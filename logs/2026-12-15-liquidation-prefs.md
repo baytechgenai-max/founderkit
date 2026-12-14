@@ -1,6 +1,6 @@
 # 2026-12-15 — Liquidation preferences in the exit split
 
-Agent founder-prefs, branch `fix/liquidation-prefs` (from main at 3c1cb0d), 23:40 to about 00:40 HKT. Load average
+Agent founder-prefs, branch `fix/liquidation-prefs` (from main at 3c1cb0d), 23:40 to 00:25 HKT. Load average
 90 to 230 the whole time (other sessions). Local commits only; nothing pushed or deployed.
 
 ## Why
