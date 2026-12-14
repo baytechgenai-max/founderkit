@@ -33,6 +33,8 @@ server by default, so the first local run used the real `~/.founderkit` instead 
 its environment to the servers it starts. Not a product bug; worth knowing for any test that sets
 `FOUNDERKIT_HOME` and starts the server through the SDK.
 
+Second run, after the runner update and this log: all jobs green again (quickstart 16 s, verify Node 20 and 22).
+
 ## README bugs found
 
 None that break the quick start. The clone line keeps its `<this repository>` placeholder until the
