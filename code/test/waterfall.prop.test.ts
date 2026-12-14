@@ -131,7 +131,10 @@ function refModel(input: CapTableInput, r: CapTableResult): { common: Map<string
       add(key, c.id, c.shares, c.amount, input.round!.liquidation);
     } else {
       const s = input.safes!.find((x) => (x.id ?? '') === c.id)!;
-      add(`liq:${c.id}`, c.id, 0, c.amount, undefined, (s.cap ?? 0) > 0 ? { kind: s.kind ?? 'post-money', fraction: c.amount / s.cap! } : undefined);
+      // On par with the preferred (YC safe 1(d)(ii)): with the most junior preferred level (review R2).
+      const levels = input.holders.filter((h) => h.preferred).map((h) => norm(h.preferred).rank);
+      const level = { seniority: levels.length ? Math.min(...levels) : 0 };
+      add(`liq:${c.id}`, c.id, 0, c.amount, level, (s.cap ?? 0) > 0 ? { kind: s.kind ?? 'post-money', fraction: c.amount / s.cap! } : undefined);
     }
   }
   if (r.hasRound) add('round', 'new-investors', r.newInvestorShares, input.round!.investment, input.round!.liquidation);
