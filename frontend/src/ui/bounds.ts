@@ -27,6 +27,9 @@ const BOUNDS: Record<string, Bound> = {
   'metrics.grossMarginPct': PERCENT,
   'metrics.netBurn': MONEY,
   'round.targetPoolPct': { min: 0, max: 50 },
+  'round.liquidation.multiple': { min: 0, max: 10 },
+  'round.liquidation.participationCap': { min: 0, max: 20 },
+  'round.liquidation.seniority': { min: 0, max: 20, whole: true },
   'capTable.optionsGranted': SHARES,
   'capTable.optionPoolAvailable': SHARES,
 };

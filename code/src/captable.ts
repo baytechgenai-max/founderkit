@@ -14,6 +14,8 @@
  * - The round's pre-money valuation covers the converted SAFEs and the pool top-up,
  *   so both dilute existing holders and not the new investor.
  * - Shares are kept fractional; real cap tables round per holder.
+ * - Exits follow a liquidation waterfall (`waterfall.ts`): preferred stock takes the greater
+ *   of its liquidation preference or its as-converted share, as set by `LiquidationTerms`.
  *
  * This is a planning model, not legal or tax advice.
  */
@@ -21,11 +23,39 @@ import { fmtMoney, fmtPct } from './format';
 
 export type HolderKind = 'founder' | 'investor' | 'employee' | 'advisor' | 'other';
 
+/**
+ * Liquidation terms of a series of preferred stock. Every field is optional; the defaults are
+ * the standard terms: a 1x non-participating preference, pari passu with the other preferred.
+ */
+export interface LiquidationTerms {
+  /** Liquidation preference as a multiple of the money invested. Default 1; 0 means none. */
+  multiple?: number;
+  /** Participating preferred takes its preference and then shares in the rest as converted. Default false. */
+  participating?: boolean;
+  /**
+   * Participating only: the most the series takes in total (preference included), as a multiple of the
+   * money invested, e.g. 3. Omit or 0 for no cap. Above the cap the series converts if that pays more.
+   */
+  participationCap?: number;
+  /** Order of payment: a higher number is paid first; equal numbers share pro rata (pari passu). Default 0. */
+  seniority?: number;
+}
+
+/** A holder's shares are preferred stock from an earlier priced round. */
+export interface PreferredTerms extends LiquidationTerms {
+  /** Money paid for these shares; the preference is `multiple x invested`. */
+  invested: number;
+  /** Series name, e.g. "Seed". Holders of the same series with the same terms and price decide together. */
+  series?: string;
+}
+
 export interface Holder {
   id?: string;
   name: string;
   kind?: HolderKind;
   shares: number;
+  /** Set when the shares are preferred stock; omit for common stock. */
+  preferred?: PreferredTerms;
 }
 
 export interface Safe {
@@ -46,6 +76,11 @@ export interface PricedRound {
   investment: number;
   /** Unissued option pool as a percent of the post-round fully diluted cap table. */
   targetPoolPct?: number;
+  /**
+   * Liquidation terms of the round's preferred. The SAFEs that convert in the round get the same
+   * terms on their own purchase amount (YC post-money safe, "Safe Preferred Stock").
+   */
+  liquidation?: LiquidationTerms;
 }
 
 export interface CapTableInput {
@@ -105,7 +140,58 @@ export interface CapTableResult {
   warnings: string[];
   insights: string[];
   currency: string;
+  /** Who has which claim in a sale; `exitWaterfall` splits an exit value with it. */
+  exit: ExitClass[];
 }
+
+/** Normalised liquidation terms (`normalizeTerms`). */
+export interface Terms {
+  multiple: number;
+  participating: boolean;
+  /** Total-return cap as a multiple of the money invested; Infinity when uncapped or non-participating. */
+  capMultiple: number;
+  seniority: number;
+}
+
+/**
+ * One payable row of the cap table in a sale (the unissued pool is never paid).
+ * `series` null is common stock (founders' and employees' shares, granted options).
+ */
+export interface ExitClass {
+  id: string;
+  name: string;
+  kind: CapRowKind;
+  /** As-converted shares. For a capped SAFE in a sale before a priced round, see `liquidity`. */
+  shares: number;
+  /** Money invested; the preference is `terms.multiple x invested`. 0 for common. */
+  invested: number;
+  terms: Terms;
+  /** Conversion unit: rows with the same key are one series and convert or not together. */
+  series: string | null;
+  /**
+   * A SAFE in a sale before any priced round (a "Liquidity Event"): it takes its Purchase Amount or
+   * converts to common at cap / Liquidity Capitalization; `fraction` is amount / cap.
+   */
+  liquidity?: { kind: 'post-money' | 'pre-money'; fraction: number };
+}
+
+/** The standard terms: 1x, non-participating, seniority 0. Clamps what an older file or hand edit may hold. */
+export function normalizeTerms(t: LiquidationTerms | undefined | null): Terms {
+  const multiple = clamp(num(t?.multiple, 1), 0, 10);
+  const participating = t?.participating === true;
+  const cap = num(t?.participationCap, 0);
+  return {
+    multiple,
+    participating,
+    // A cap below the preference would cap the preference itself; read it as "no participation".
+    capMultiple: participating && cap > 0 ? Math.max(cap, multiple) : Infinity,
+    seniority: Math.round(clamp(num(t?.seniority, 0), -100, 100)),
+  };
+}
+
+/** Same terms and the same price per share: one series (one conversion decision). */
+const seriesKey = (prefix: string, terms: Terms, pricePerShare: number): string =>
+  `${prefix}|${terms.multiple}|${terms.participating}|${terms.capMultiple}|${terms.seniority}|${pricePerShare.toPrecision(12)}`;
 
 const num = (v: unknown, fallback = 0): number =>
   typeof v === 'number' && Number.isFinite(v) ? v : fallback;
@@ -127,6 +213,7 @@ export function computeCapTable(raw: CapTableInput): CapTableResult {
       name: h.name || `Holder ${i + 1}`,
       kind: (h.kind ?? 'other') as HolderKind,
       shares: num(h.shares),
+      preferred: h.preferred && num(h.preferred.invested) > 0 ? h.preferred : undefined,
     }));
   const granted = Math.max(0, num(raw.optionsGranted));
   const available = Math.max(0, num(raw.optionPoolAvailable));
@@ -148,6 +235,7 @@ export function computeCapTable(raw: CapTableInput): CapTableResult {
           preMoney: num(raw.round.preMoney),
           investment: num(raw.round.investment),
           targetPool: clamp(num(raw.round.targetPoolPct), 0, 50) / 100,
+          terms: normalizeTerms(raw.round.liquidation),
         }
       : null;
 
@@ -368,7 +456,68 @@ export function computeCapTable(raw: CapTableInput): CapTableResult {
     }
   }
 
+  // Claims in a sale, in the order of the rows (the unissued pool is never paid).
+  const common = normalizeTerms({ multiple: 0 });
+  const exit: ExitClass[] = [];
+  for (const h of holders) {
+    const p = h.preferred;
+    if (p) {
+      const terms = normalizeTerms(p);
+      const invested = num(p.invested);
+      exit.push({
+        id: h.id,
+        name: h.name,
+        kind: h.kind,
+        shares: h.shares,
+        invested,
+        terms,
+        series: seriesKey(`holder:${(p.series ?? '').trim().toLowerCase() || h.id}`, terms, invested / h.shares),
+      });
+    } else {
+      exit.push({ id: h.id, name: h.name, kind: h.kind, shares: h.shares, invested: 0, terms: common, series: null });
+    }
+  }
+  if (granted > 0) {
+    exit.push({ id: 'options-granted', name: 'Options granted', kind: 'options', shares: granted, invested: 0, terms: common, series: null });
+  }
+  safes.forEach((s, i) => {
+    const shares = safeShares[i]!;
+    if (round) {
+      // Safe Preferred Stock: the round's terms on the SAFE's own price (its purchase amount);
+      // a SAFE that converts at the round price buys the round's own series.
+      const price = s.amount / shares;
+      const key = basis[i] === 'round' ? 'round' : seriesKey('safe', round.terms, price);
+      exit.push({ id: s.id, name: s.investor, kind: 'safe', shares, invested: s.amount, terms: round.terms, series: key });
+    } else {
+      // A sale before a priced round (YC safe, Liquidity Event): the greater of the Purchase Amount
+      // or the as-converted amount; on par with preferred, senior to common. An uncapped SAFE has no
+      // conversion price before a round, so it takes its Purchase Amount.
+      exit.push({
+        id: s.id,
+        name: s.investor,
+        kind: 'safe',
+        shares: 0,
+        invested: s.amount,
+        terms: normalizeTerms(null),
+        series: `liquidity:${s.id}`,
+        ...(s.cap > 0 ? { liquidity: { kind: s.kind, fraction: s.amount / s.cap } } : {}),
+      });
+    }
+  });
+  if (round) {
+    exit.push({
+      id: 'new-investors',
+      name: `${round.investor} (${round.name})`,
+      kind: 'new-investor',
+      shares: newInvestorShares,
+      invested: round.investment,
+      terms: round.terms,
+      series: 'round',
+    });
+  }
+
   return {
+    exit,
     rows,
     safeConversions,
     hasRound: round !== null,
@@ -390,28 +539,5 @@ export function computeCapTable(raw: CapTableInput): CapTableResult {
   };
 }
 
-export interface ExitPayout {
-  id: string;
-  name: string;
-  kind: CapRowKind;
-  pct: number;
-  payout: number;
-}
-
-/**
- * Simple exit split: pro rata by post-round ownership, ignoring the unissued pool,
- * liquidation preferences, option strike prices and taxes. A quick sanity check only.
- */
-export function exitPayouts(result: CapTableResult, exitValue: number): ExitPayout[] {
-  const paid = result.rows.filter((r) => r.kind !== 'pool' && r.sharesAfter > 0);
-  const total = sum(paid.map((r) => r.sharesAfter));
-  // NaN or Infinity (an emptied or overflowing input) pays nothing rather than NaN everywhere.
-  const exit = Math.max(0, num(exitValue));
-  return paid.map((r) => ({
-    id: r.id,
-    name: r.name,
-    kind: r.kind,
-    pct: pct(r.sharesAfter, total),
-    payout: total > 0 ? (r.sharesAfter / total) * exit : 0,
-  }));
-}
+export { exitPayouts, exitWaterfall } from './waterfall';
+export type { ExitPayout, ExitSeries, ExitTake, ExitWaterfall } from './waterfall';

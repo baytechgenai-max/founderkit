@@ -52,7 +52,8 @@ describe('cap table display at the edges', () => {
     expect(own.at(-1)!.slice(0, 3)).toEqual(['Total', '100%', '100%']);
     const exit = table(html, 'Exit payouts');
     expect(exit.map((r) => r[1])).toEqual(['33.3%', '33.3%', '33.3%', '100%']);
-    expect(exit.at(-1)).toEqual(['Total', '100%', '$100M']);
+    // Columns: holder, ownership, takes (common / preference / converts), payout.
+    expect(exit.at(-1)).toEqual(['Total', '100%', '', '$100M']);
   });
 
   it('shows a tiny real stake as "<0.1%", a sub-cent share price as "under USD 0.0001", and no exponent', () => {

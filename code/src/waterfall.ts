@@ -1,0 +1,360 @@
+/**
+ * Exit waterfall: who gets what when the company is sold for a given amount.
+ *
+ * The rules (sources and checks in docs/ACCURACY.md):
+ * 1. Preferences first, by seniority: a higher `seniority` is paid in full before a lower one;
+ *    series with the same seniority share pro rata to their preference (pari passu). A series'
+ *    preference is `multiple x money invested`.
+ * 2. What is left goes to common stock and to every series that converted or participates, pro
+ *    rata to as-converted shares. A participating series with a cap stops at its cap (preference
+ *    included) and the excess goes to the others.
+ * 3. Each convertible series takes the greater of the two: its preference (plus participation) or
+ *    what it gets as converted to common, given what the other series do. Conversion is decided
+ *    per series ("had all shares of the series been converted"), not per holder.
+ *
+ * Rule 3 is a fixed point, because one series converting lowers the price per common share and
+ * can change another series' choice. The solve is the standard one: start with no series
+ * converting; walk the series from the lowest conversion threshold (preference per share, or the
+ * cap per share for capped participating) upwards and flip the first one that gains by changing its
+ * choice; repeat until no series gains by changing. For pari passu non-participating series this
+ * converts them in order of their threshold and never undoes a conversion (after a conversion the
+ * common price stays above the threshold of everyone who converted before); the general loop also
+ * handles stacked seniority and caps, and is capped at a fixed number of flips.
+ *
+ * SAFEs: in a priced round a SAFE converts into Safe Preferred Stock with the round's terms on
+ * its own purchase amount (YC post-money safe). In a sale before any priced round (a "Liquidity
+ * Event") a SAFE takes the greater of its Purchase Amount or the amount payable on its shares at
+ * cap / Liquidity Capitalization, which counts only the securities taking the as-converted payout
+ * and leaves out the unissued pool.
+ *
+ * Planning model only: ignores option strike prices, taxes, debt, fees and escrow.
+ */
+import type { CapRowKind, CapTableResult, ExitClass } from './captable';
+
+/** How a holder is paid in this exit. */
+export type ExitTake = 'common' | 'preference' | 'converted' | 'participating';
+
+export interface ExitPayout {
+  id: string;
+  name: string;
+  kind: CapRowKind;
+  /** As-converted ownership in percent, if every series converted (the unissued pool is excluded). */
+  pct: number;
+  payout: number;
+  takes: ExitTake;
+  /** Liquidation preference in money (0 for common). */
+  preference: number;
+}
+
+export interface ExitSeries {
+  key: string;
+  /** Holder names in the series. */
+  names: string[];
+  preference: number;
+  multiple: number;
+  participating: boolean;
+  /** Participation cap as a multiple of the money invested; null when uncapped or not participating. */
+  capMultiple: number | null;
+  seniority: number;
+  /** Whether this series converts to common at this exit value. */
+  converts: boolean;
+  payout: number;
+  /**
+   * The exit value above which the series converts to common (null: it never does, e.g.
+   * uncapped participating or an uncapped SAFE before a round; or it was not computed).
+   */
+  breakpoint: number | null;
+}
+
+export interface ExitWaterfall {
+  exitValue: number;
+  payouts: ExitPayout[];
+  series: ExitSeries[];
+  /** Sum of every preference (what is paid before common gets anything). */
+  totalPreference: number;
+  /** Value of one share of common stock at this exit. */
+  commonPricePerShare: number;
+  /** Money nobody can claim (only when no one holds as-converted shares; should not happen). */
+  unallocated: number;
+}
+
+const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
+const sum = (xs: number[]): number => xs.reduce((a, b) => a + b, 0);
+
+/** Most series a breakpoint is computed for (largest preferences first); each costs a search. */
+const MAX_BREAKPOINTS = 12;
+/** Fixed iterations of the breakpoint bisection: 2^-60 of the bracket. */
+const BISECT_STEPS = 60;
+
+interface Unit {
+  key: string;
+  members: number[];
+  shares: number;
+  preference: number;
+  /** Most the series can take in total; Infinity when uncapped or non-participating. */
+  capTotal: number;
+  participating: boolean;
+  seniority: number;
+  liquidity?: { kind: 'post-money' | 'pre-money'; fraction: number };
+  /** Can changing its choice ever pay more? (Uncapped participating never converts.) */
+  canConvert: boolean;
+  threshold: number;
+}
+
+interface Evaluation {
+  pay: number[];
+  shares: number[];
+  price: number;
+  unallocated: number;
+}
+
+class Model {
+  readonly units: Unit[];
+  readonly commonShares: number;
+  readonly totalPreference: number;
+  private readonly order: number[];
+
+  constructor(readonly classes: ExitClass[]) {
+    const byKey = new Map<string, Unit>();
+    const units: Unit[] = [];
+    let commonShares = 0;
+    classes.forEach((c, i) => {
+      if (c.series === null) {
+        commonShares += c.shares;
+        return;
+      }
+      let u = byKey.get(c.series);
+      if (!u) {
+        u = {
+          key: c.series,
+          members: [],
+          shares: 0,
+          preference: 0,
+          capTotal: 0,
+          participating: c.terms.participating,
+          seniority: c.terms.seniority,
+          canConvert: false,
+          threshold: 0,
+        };
+        if (c.liquidity) u.liquidity = { ...c.liquidity };
+        byKey.set(c.series, u);
+        units.push(u);
+      }
+      u.members.push(i);
+      u.shares += c.shares;
+      u.preference += c.terms.multiple * c.invested;
+      u.capTotal += Number.isFinite(c.terms.capMultiple) ? c.terms.capMultiple * c.invested : Infinity;
+    });
+    for (const u of units) {
+      if (!u.participating) u.capTotal = Infinity;
+      const convertible = u.shares > 0 || (u.liquidity?.fraction ?? 0) > 0;
+      u.canConvert = convertible && (!u.participating || Number.isFinite(u.capTotal));
+      // Ordering only: a liquidity SAFE's shares scale with the same capitalization, so its
+      // preference per "fraction" (the cap) orders it among other SAFEs.
+      const perShare = u.liquidity ? u.preference / u.liquidity.fraction : u.shares > 0 ? (u.participating ? u.capTotal : u.preference) / u.shares : Infinity;
+      u.threshold = perShare;
+    }
+    this.units = units;
+    this.commonShares = commonShares;
+    this.totalPreference = sum(units.map((u) => u.preference));
+    this.order = units
+      .map((_, i) => i)
+      .filter((i) => units[i]!.canConvert)
+      .sort((a, b) => units[a]!.threshold - units[b]!.threshold || a - b);
+  }
+
+  /** As-converted shares of each unit when the units in `conv` convert. */
+  private sharesFor(conv: boolean[]): number[] {
+    const shares = this.units.map((u) => (u.liquidity ? 0 : u.shares));
+    if (!this.units.some((u) => u.liquidity)) return shares;
+    // Liquidity Capitalization: everything taking the as-converted payout, without the unissued pool.
+    let base = this.commonShares;
+    this.units.forEach((u, i) => {
+      if (!u.liquidity && (conv[i] || u.participating)) base += u.shares;
+    });
+    let pre = 0;
+    let postFraction = 0;
+    this.units.forEach((u, i) => {
+      if (!u.liquidity || !conv[i]) return;
+      if (u.liquidity.kind === 'pre-money') {
+        // Not checked against the original pre-money safe text: cap over the capitalization without any SAFE.
+        shares[i] = u.liquidity.fraction * base;
+        pre += shares[i]!;
+      } else {
+        postFraction += u.liquidity.fraction;
+      }
+    });
+    const liquidityCap = (base + pre) / Math.max(1e-9, 1 - postFraction);
+    this.units.forEach((u, i) => {
+      if (u.liquidity?.kind === 'post-money' && conv[i]) shares[i] = u.liquidity.fraction * liquidityCap;
+    });
+    return shares;
+  }
+
+  /** Splits `exit` with the units in `conv` converted to common. */
+  evaluate(exit: number, conv: boolean[]): Evaluation {
+    const units = this.units;
+    const shares = this.sharesFor(conv);
+    const pay = units.map(() => 0);
+    const prefPaid = units.map(() => 0);
+    let left = exit;
+    // 1. Preferences, highest seniority first; equal seniority pro rata to the preference.
+    const ranks = [...new Set(units.map((u) => u.seniority))].sort((a, b) => b - a);
+    for (const rank of ranks) {
+      const claim = units.map((u, i) => (u.seniority === rank && !conv[i] ? u.preference : 0));
+      const total = sum(claim);
+      if (total <= 0) continue;
+      const ratio = Math.min(1, left / total);
+      claim.forEach((c, i) => {
+        if (c > 0) {
+          prefPaid[i] = c * ratio;
+          pay[i] = prefPaid[i]!;
+        }
+      });
+      left = Math.max(0, left - Math.min(left, total));
+    }
+    // 2. The rest, pro rata to as-converted shares, with participation caps (water-filling).
+    const active: Array<{ unit: number; shares: number; room: number }> = [];
+    units.forEach((u, i) => {
+      if (conv[i]) active.push({ unit: i, shares: shares[i]!, room: Infinity });
+      else if (u.participating) active.push({ unit: i, shares: shares[i]!, room: Math.max(0, u.capTotal - prefPaid[i]!) });
+    });
+    let price = 0;
+    for (;;) {
+      const total = sum(active.map((a) => a.shares)) + this.commonShares;
+      if (!(total > 0) || left <= 0) break;
+      const p = left / total;
+      const capped = active.filter((a) => a.room < p * a.shares);
+      if (capped.length === 0) {
+        for (const a of active) pay[a.unit] = pay[a.unit]! + p * a.shares;
+        price = p;
+        left = 0;
+        break;
+      }
+      for (const a of capped) {
+        pay[a.unit] = pay[a.unit]! + a.room;
+        left -= a.room;
+        active.splice(active.indexOf(a), 1);
+      }
+    }
+    return { pay, shares, price, unallocated: Math.max(0, left) };
+  }
+
+  /** Which units convert at `exit` (rule 3 in the header). */
+  decide(exit: number): { conv: boolean[]; ev: Evaluation } {
+    const conv = this.units.map(() => false);
+    let ev = this.evaluate(exit, conv);
+    const tol = 1e-9 * Math.max(1, exit);
+    const maxFlips = 4 * this.order.length + 8;
+    for (let flips = 0; flips < maxFlips; flips++) {
+      let flipped = false;
+      for (const i of this.order) {
+        conv[i] = !conv[i];
+        const alt = this.evaluate(exit, conv);
+        if (alt.pay[i]! > ev.pay[i]! + tol) {
+          ev = alt;
+          flipped = true;
+          break;
+        }
+        conv[i] = !conv[i];
+      }
+      if (!flipped) break;
+    }
+    return { conv, ev };
+  }
+
+  /** The lowest exit value at which unit `i` converts, by bisection (null if it never does). */
+  breakpoint(i: number): number | null {
+    if (!this.units[i]!.canConvert) return null;
+    let hi = Math.max(1, this.totalPreference, this.units[i]!.capTotal === Infinity ? 0 : this.units[i]!.capTotal);
+    let found = false;
+    for (let k = 0; k < 80; k++) {
+      if (this.decide(hi).conv[i]) {
+        found = true;
+        break;
+      }
+      hi *= 2;
+    }
+    if (!found) return null;
+    let lo = 0;
+    for (let k = 0; k < BISECT_STEPS && hi - lo > 1e-9 * hi; k++) {
+      const mid = (lo + hi) / 2;
+      if (this.decide(mid).conv[i]) hi = mid;
+      else lo = mid;
+    }
+    return hi;
+  }
+}
+
+/**
+ * The full waterfall at `exitValue`. `breakpoints: false` skips the conversion breakpoints
+ * (a bisection per series), for callers that only need the payouts.
+ */
+export function exitWaterfall(result: CapTableResult, exitValue: number, opts: { breakpoints?: boolean } = {}): ExitWaterfall {
+  // NaN or Infinity (an emptied or overflowing input) pays nothing rather than NaN everywhere.
+  const exit = Math.max(0, num(exitValue));
+  const classes = result.exit;
+  const model = new Model(classes);
+  const { conv, ev } = model.decide(exit);
+  const unitOf = new Map<number, number>();
+  model.units.forEach((u, ui) => u.members.forEach((m) => unitOf.set(m, ui)));
+
+  // As-converted ownership if every series converted: the "share" column, as before.
+  const allShares = model.evaluate(0, model.units.map(() => true)).shares;
+  const fdShares = classes.map((c, i) => {
+    const ui = unitOf.get(i);
+    if (ui === undefined) return c.shares;
+    const u = model.units[ui]!;
+    return u.liquidity ? allShares[ui]! : c.shares;
+  });
+  const fdTotal = sum(fdShares);
+
+  const payouts: ExitPayout[] = classes.map((c, i) => {
+    const ui = unitOf.get(i);
+    const preference = c.terms.multiple * c.invested;
+    if (ui === undefined) {
+      return { id: c.id, name: c.name, kind: c.kind, pct: pct(c.shares, fdTotal), payout: c.shares * ev.price, takes: 'common' as const, preference: 0 };
+    }
+    const u = model.units[ui]!;
+    // Members of a series have the same terms and price, so shares and preference split it alike.
+    const weight = u.shares > 0 ? c.shares / u.shares : u.preference > 0 ? preference / u.preference : 1 / u.members.length;
+    const takes: ExitTake = conv[ui] ? 'converted' : u.participating ? 'participating' : 'preference';
+    return { id: c.id, name: c.name, kind: c.kind, pct: pct(fdShares[i]!, fdTotal), payout: ev.pay[ui]! * weight, takes, preference };
+  });
+
+  const ranked = model.units
+    .map((u, i) => ({ u, i }))
+    .filter(({ u }) => u.canConvert)
+    .sort((a, b) => b.u.preference - a.u.preference)
+    .slice(0, MAX_BREAKPOINTS)
+    .map(({ i }) => i);
+  const wanted = new Set(opts.breakpoints === false ? [] : ranked);
+  const series: ExitSeries[] = model.units.map((u, i) => ({
+    key: u.key,
+    names: u.members.map((m) => classes[m]!.name),
+    preference: u.preference,
+    multiple: classes[u.members[0]!]!.terms.multiple,
+    participating: u.participating,
+    capMultiple: Number.isFinite(classes[u.members[0]!]!.terms.capMultiple) ? classes[u.members[0]!]!.terms.capMultiple : null,
+    seniority: u.seniority,
+    converts: conv[i]!,
+    payout: ev.pay[i]!,
+    breakpoint: wanted.has(i) ? model.breakpoint(i) : null,
+  }));
+
+  return {
+    exitValue: exit,
+    payouts,
+    series,
+    totalPreference: model.totalPreference,
+    commonPricePerShare: ev.price,
+    unallocated: ev.unallocated,
+  };
+}
+
+const pct = (part: number, whole: number): number => (whole > 0 ? (part / whole) * 100 : 0);
+
+/** Each holder's payout at `exitValue` (the waterfall without the breakpoints). */
+export function exitPayouts(result: CapTableResult, exitValue: number): ExitPayout[] {
+  return exitWaterfall(result, exitValue, { breakpoints: false }).payouts;
+}

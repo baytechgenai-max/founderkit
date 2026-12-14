@@ -1,4 +1,4 @@
-import { computeCapTable, exitPayouts, fmtMoney, fmtNum, fmtPct, fmtSharePrice, fmtStakePct, type SafeBasis } from '@founderkit/core';
+import { computeCapTable, exitWaterfall, fmtMoney, fmtNum, fmtPct, fmtSharePrice, fmtStakePct, type SafeBasis } from '@founderkit/core';
 import { esc, field, list, tile } from '../components';
 import type { Brief, State, UiContext, ViewDefinition } from '../types';
 import type { Workspace } from '../types';
@@ -9,6 +9,12 @@ const BASIS_LABELS: Record<SafeBasis, string> = {
   round: 'Round price',
   unconverted: 'Not converted',
 };
+
+const TAKES = { common: 'Common', preference: 'Preference', converted: 'Converts', participating: 'Preference + share' } as const;
+
+/** "1x non-participating", "2x participating capped at 3x, seniority 1" (as in the assistant's summary). */
+const termsText = (s: { multiple: number; participating: boolean; capMultiple: number | null; seniority: number }): string =>
+  `${s.multiple}x ${s.participating ? (s.capMultiple === null ? 'participating' : `participating capped at ${s.capMultiple}x`) : 'non-participating'}${s.seniority ? `, seniority ${s.seniority}` : ''}`;
 
 const HOLDER_KINDS = ['founder', 'investor', 'employee', 'advisor', 'other'] as const;
 const SAFE_KINDS = ['post-money', 'pre-money'] as const;
@@ -62,7 +68,7 @@ function holdersEditor(ws: Workspace): string {
       )
       .join('') || `<div class='row empty'>No shareholders yet.</div>`;
   return `<h2>Shareholders</h2>
-    <p class='muted'>Common shares only. Every row is added up; the order does not matter.</p>
+    <p class='muted'>Every row is added up; the order does not matter. Preferred shares from an earlier priced round keep their liquidation terms (set through the assistant); edits here do not change them.</p>
     <div class='list cap' tabindex='0' role='region' aria-label='Shareholders editor, scrollable'>
       ${rows}
       <button data-act='add-row' data-l='holders'>+ Add shareholder</button>
@@ -109,6 +115,18 @@ function safesEditor(ws: Workspace, c: string): string {
     </div>`;
 }
 
+/** The round's liquidation terms (standard 1x non-participating unless changed). */
+function liquidationFields(t: { multiple?: number; participating?: boolean; participationCap?: number; seniority?: number } | undefined, c: string): string {
+  const participating = t?.participating === true;
+  return `<div class='fields'>
+        ${field('round', 'liquidation.multiple', 'Liquidation preference', t?.multiple ?? 1, 'x invested')}
+        <label class='f'><span>Participation</span><select data-s='round' data-k='liquidation.participating'><option value='0'${participating ? '' : ' selected'}>Non-participating</option><option value='1'${participating ? ' selected' : ''}>Participating</option></select></label>
+        ${participating ? field('round', 'liquidation.participationCap', 'Participation cap', t?.participationCap ?? 0, 'x, 0 = none') : ''}
+        ${field('round', 'liquidation.seniority', 'Seniority', t?.seniority ?? 0, 'higher is paid first')}
+      </div>
+      <p class='muted'>Applies to the new investors and to the SAFEs that convert in this round (on their own purchase amounts). Earlier preferred series are set per shareholder through the assistant. Amounts in ${esc(c)}.</p>`;
+}
+
 const captable: ViewDefinition = {
   id: 'captable',
   label: 'Cap table',
@@ -129,7 +147,7 @@ const captable: ViewDefinition = {
         ${field('round', 'investment', 'New investment', round?.investment, c)}
         ${field('round', 'targetPoolPct', 'Post-round option pool', round?.targetPoolPct, '% unissued')}
       </div>
-      ${roundComplete ? '' : `<p class='muted'>Both a pre-money valuation and an investment are needed before the round is modelled; until then, only capped SAFEs convert.</p>`}`;
+      ${roundComplete ? liquidationFields(round?.liquidation, c) : `<p class='muted'>Both a pre-money valuation and an investment are needed before the round is modelled; until then, only capped SAFEs convert.</p>`}`;
     // Keep the editor available even when the table is empty or the current numbers cannot be priced.
     const editors = `<details class='detail' data-keep='cap-editors'${noHolders ? ' open' : ''}><summary>Edit shareholders, option pool and SAFEs</summary>
       ${holdersEditor(ws)}
@@ -180,10 +198,21 @@ const captable: ViewDefinition = {
       '',
       '',
     ]);
-    const exit = exitPayouts(r, ctx.exitValue);
+    const w = exitWaterfall(r, ctx.exitValue);
+    const exit = w.payouts;
     const payouts =
-      exit.map((p) => `<tr><th scope='row'>${esc(p.name)}</th><td>${stakePct(p.pct)}</td><td>${fmtMoney(p.payout, c)}</td></tr>`).join('') +
-      (exit.length > 0 ? totalRow([esc(fmtPct(sum(exit.map((p) => p.pct)))), fmtMoney(sum(exit.map((p) => p.payout)), c)]) : '');
+      exit
+        .map((p) => `<tr><th scope='row'>${esc(p.name)}</th><td>${stakePct(p.pct)}</td><td>${TAKES[p.takes]}</td><td>${fmtMoney(p.payout, c)}</td></tr>`)
+        .join('') +
+      (exit.length > 0 ? totalRow([esc(fmtPct(sum(exit.map((p) => p.pct)))), '', fmtMoney(sum(exit.map((p) => p.payout)), c)]) : '');
+    const prefSeries = w.series.filter((x) => x.preference > 0);
+    const breaks = prefSeries
+      .filter((x) => x.breakpoint !== null)
+      .map((x) => `${joinWords(x.names.slice(0, 3))}${x.names.length > 3 ? ' and others' : ''} converts above ${fmtMoney(x.breakpoint!, c)}`);
+    const exitNote =
+      prefSeries.length === 0
+        ? 'No liquidation preferences: everyone is paid by ownership.'
+        : `Liquidation preferences total ${fmtMoney(w.totalPreference, c)} (${joinWords([...new Set(prefSeries.map(termsText))])}). Preferred is paid first, by seniority; each series then takes the greater of its preference or its as-converted share.${breaks.length ? ` ${breaks.join('; ')}.` : ''}`;
     return `<div class='tiles'>
       ${tile('Founders', fmtStakePct(r.founderPctAfter), `from ${fmtStakePct(r.founderPctBefore)}`, r.founderPctAfter < 50 && r.hasRound ? 'g-ok' : '')}
       ${tile('Founder dilution', fmtPct(r.founderDilutionPct), r.hasRound ? `through ${roundLabel}` : 'from SAFEs')}
@@ -198,10 +227,11 @@ const captable: ViewDefinition = {
     ${safeTable(r, c, afterById)}
     ${roundFields}
     ${editors}
-    <h2>Exit sanity check</h2>
+    <h2>Exit waterfall</h2>
     <div class='fields'>${field('exit', 'value', 'Exit value (planning figure, not saved)', ctx.exitValue, c)}</div>
-    <div class='scroll' tabindex='0' role='region' aria-label='Exit payouts, scrollable'><table><caption class='sr-only'>Exit payouts</caption><tr><th scope='col'>Holder</th><th scope='col'>Share</th><th scope='col'>Payout</th></tr>${payouts}</table></div>
-    <p class='muted'>Pro rata by post-round ownership. Ignores the unissued pool, liquidation preferences, option strike prices and taxes. A planning model, not legal or tax advice.</p>`;
+    <p class='muted'>${esc(exitNote)}</p>
+    <div class='scroll' tabindex='0' role='region' aria-label='Exit payouts, scrollable'><table><caption class='sr-only'>Exit payouts</caption><tr><th scope='col'>Holder</th><th scope='col'>Ownership</th><th scope='col'>Takes</th><th scope='col'>Payout</th></tr>${payouts}</table></div>
+    <p class='muted'>Ownership is as converted, without the unissued pool. Ignores option strike prices, taxes, debt and deal costs. A planning model, not legal or tax advice.</p>`;
   },
   brief(s: State): Brief | null {
     const ws = s.workspace;

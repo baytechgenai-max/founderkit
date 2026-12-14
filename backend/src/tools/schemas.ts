@@ -46,6 +46,25 @@ const rowId = z.string().max(60).optional().describe('Row id; keep it when you r
 /** Row shapes of the five editable lists (`strict` for the model, lenient for the view). */
 const hireRow = (strict: boolean) => obj({ id: rowId, month: monthNo, title: label.optional(), monthlyCost: posMoney }, strict);
 const cashEventRow = (strict: boolean) => obj({ id: rowId, month: monthNo, amount: posMoney, label: label.optional() }, strict);
+/** Liquidation terms of a preferred series; every field defaults to the standard 1x non-participating. */
+const termsShape = {
+  multiple: z.number().min(0).max(10).optional().describe('Liquidation preference as a multiple of the money invested. Default 1.'),
+  participating: z.boolean().optional().describe('Default false (non-participating: takes the greater of its preference or its as-converted share).'),
+  participationCap: z
+    .number()
+    .min(0)
+    .max(20)
+    .optional()
+    .describe('Participating only: most it takes in total, preference included, as a multiple of the money invested. Omit for no cap.'),
+  seniority: z
+    .number()
+    .int()
+    .min(0)
+    .max(20)
+    .optional()
+    .describe('Higher is paid first; equal numbers share pro rata (pari passu). Default 0.'),
+};
+const termsObj = (strict: boolean) => obj(termsShape, strict);
 const holderRow = (strict: boolean) =>
   obj(
     {
@@ -53,6 +72,9 @@ const holderRow = (strict: boolean) =>
       name: z.string().min(1).max(80),
       kind: z.enum(['founder', 'investor', 'employee', 'advisor', 'other']).optional(),
       shares: shareCount,
+      preferred: obj({ invested: posMoney, series: label.optional(), ...termsShape }, strict)
+        .optional()
+        .describe('Only for preferred stock from an earlier priced round: the money paid for these shares and its liquidation terms. Omit for common stock.'),
     },
     strict,
   );
@@ -99,6 +121,9 @@ const capTableShapeFor = (strict: boolean) => ({
       preMoney: posMoney,
       investment: posMoney,
       targetPoolPct: z.number().min(0).max(50).optional().describe('Unissued pool as a percent of the post-round cap table.'),
+      liquidation: termsObj(strict)
+        .optional()
+        .describe("Liquidation terms of the round's preferred; omit for the standard 1x non-participating. SAFEs converting in the round get the same terms."),
     },
     strict,
   )

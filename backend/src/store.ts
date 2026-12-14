@@ -13,7 +13,9 @@ import type {
   Holder,
   HolderKind,
   Investor,
+  LiquidationTerms,
   MetricsInput,
+  PreferredTerms,
   PricedRound,
   RunwayInput,
   Safe,
@@ -195,14 +197,40 @@ function repairCashEvent(input: unknown): CashEvent | null {
   };
 }
 
+/**
+ * Liquidation terms as stored: only the keys that were given, so a file without them (every file
+ * before 2026-12-15) repairs to the same JSON and keeps its revisions. Missing keys mean the
+ * standard terms (1x, non-participating, seniority 0). `undefined` when nothing valid is set.
+ */
+function repairTerms(input: unknown): LiquidationTerms | undefined {
+  const t = dict(input);
+  const out: LiquidationTerms = {};
+  if (typeof t.multiple === 'number' && Number.isFinite(t.multiple)) out.multiple = clamp(t.multiple, 0, 10);
+  if (typeof t.participating === 'boolean') out.participating = t.participating;
+  if (typeof t.participationCap === 'number' && Number.isFinite(t.participationCap)) out.participationCap = clamp(t.participationCap, 0, 20);
+  if (typeof t.seniority === 'number' && Number.isFinite(t.seniority)) out.seniority = clamp(Math.round(t.seniority), 0, 20);
+  return Object.keys(out).length ? out : undefined;
+}
+
+/** A holder's preferred terms; `undefined` (common stock) unless a positive amount invested is given. */
+function repairPreferred(input: unknown): PreferredTerms | undefined {
+  const p = dict(input);
+  const invested = numOr(p.invested);
+  if (!(invested > 0)) return undefined;
+  const series = strOr(p.series).trim().slice(0, 80);
+  return { invested: Math.min(invested, 1e12), ...(series ? { series } : {}), ...repairTerms(p) };
+}
+
 function repairHolder(input: unknown): Holder | null {
   const h = dict(input);
   if (typeof h.name !== 'string') return null;
+  const preferred = repairPreferred(h.preferred);
   return {
     id: strOr(h.id) || undefined,
     name: strOr(h.name, 'Holder').slice(0, 80),
     kind: (HOLDER_KINDS.includes(strOr(h.kind) as HolderKind) ? strOr(h.kind) : 'other') as HolderKind,
     shares: shareCount(h.shares),
+    ...(preferred ? { preferred } : {}),
   };
 }
 
@@ -313,6 +341,8 @@ function repairCapTable(input: unknown, base: CapTableInput): CapTableInput {
           targetPoolPct: clamp(numOr(round.targetPoolPct), 0, 50),
         }
       : null;
+  const liquidation = repairTerms(round.liquidation);
+  if (repairedRound && liquidation) repairedRound.liquidation = liquidation;
   return {
     holders,
     optionsGranted: shareCount(c.optionsGranted, base.optionsGranted ?? 0),

@@ -5,6 +5,9 @@
 import {
   computeCapTable,
   computeMetrics,
+  exitWaterfall,
+  type CapTableResult,
+  type ExitSeries,
   fmtAmount,
   fmtMetric,
   fmtMoney,
@@ -56,6 +59,57 @@ function runwayLines(ws: Workspace, month: string): string[] {
   return lines;
 }
 
+/** "1x non-participating", "2x participating capped at 3x, seniority 1". */
+export function termsText(s: Pick<ExitSeries, 'multiple' | 'participating' | 'capMultiple' | 'seniority'>): string {
+  const kind = s.participating ? (s.capMultiple === null ? 'participating' : `participating capped at ${s.capMultiple}x`) : 'non-participating';
+  return `${s.multiple}x ${kind}${s.seniority ? `, seniority ${s.seniority}` : ''}`;
+}
+
+const seriesName = (s: ExitSeries): string => (s.names.length > 2 ? `${s.names[0]} and ${s.names.length - 1} others` : s.names.join(' and '));
+
+/**
+ * One line on liquidation preferences (empty without any): their total, their terms, and the exit
+ * value above which every series converts, so the exit is split pro rata.
+ */
+function preferenceLine(r: CapTableResult, c: string): string[] {
+  const w = exitWaterfall(r, 0);
+  if (!(w.totalPreference > 0)) return [];
+  const withPref = w.series.filter((s) => s.preference > 0);
+  const distinct = [...new Set(withPref.map(termsText))];
+  const terms =
+    distinct.length === 1
+      ? `${distinct[0]}${withPref.length > 1 && withPref.every((s) => s.seniority === withPref[0]!.seniority) ? ', pari passu' : ''}`
+      : withPref.map((s) => `${seriesName(s)} ${termsText(s)}`).slice(0, 4).join('; ');
+  const never = withPref.some((s) => s.participating && s.capMultiple === null);
+  const breakpoints = w.series.map((s) => s.breakpoint).filter((b): b is number => b !== null);
+  const tail = never
+    ? 'common gets less than pro rata at any exit (uncapped participation)'
+    : breakpoints.length === withPref.length && breakpoints.length > 0
+      ? `below a ${fmtMoney(Math.max(...breakpoints), c)} exit common gets less than pro rata`
+      : 'in a small exit common gets less than pro rata';
+  return [`- Liquidation preferences ${fmtMoney(w.totalPreference, c)} (${terms}); ${tail}.`];
+}
+
+/** The waterfall at one exit value, for the model (cap_table_modeler's exitValue). */
+export function exitLines(ws: Workspace, exitValue: number): string[] {
+  const c = ws.company.currency;
+  try {
+    const r = computeCapTable({ ...ws.capTable, currency: c });
+    const w = exitWaterfall(r, exitValue);
+    const how = { common: 'common', preference: 'preference', converted: 'converts', participating: 'preference + share' } as const;
+    const sorted = [...w.payouts].sort((a, b) => b.payout - a.payout);
+    const shown = sorted.slice(0, 8).map((p) => `${p.name} ${fmtMoney(p.payout, c)} (${how[p.takes]})`);
+    const rest = sorted.slice(8);
+    if (rest.length) shown.push(`${rest.length} more ${fmtMoney(rest.reduce((a, p) => a + p.payout, 0), c)}`);
+    const lines = [`Exit at ${fmtMoney(w.exitValue, c)} through the liquidation waterfall: ${shown.join(', ')}.`];
+    const waiting = w.series.filter((s) => !s.converts && s.breakpoint !== null).slice(0, 4);
+    if (waiting.length) lines.push(`- ${waiting.map((s) => `${seriesName(s)} converts above ${fmtMoney(s.breakpoint!, c)}`).join('; ')}.`);
+    return lines;
+  } catch (err) {
+    return [`Exit: cannot be computed (${err instanceof Error ? err.message : String(err)}).`];
+  }
+}
+
 function capTableLines(ws: Workspace): string[] {
   if (!ws.capTable.holders || ws.capTable.holders.length === 0) return ['Cap table: not set up yet.'];
   try {
@@ -70,6 +124,7 @@ function capTableLines(ws: Workspace): string[] {
     return [
       `Cap table${r.hasRound ? ` after ${r.roundName}` : ''}: ${top}.`,
       ...r.insights.map((i) => `- ${i}`),
+      ...preferenceLine(r, ws.company.currency),
       ...r.warnings.map((w) => `- Warning: ${w}`),
     ];
   } catch (err) {

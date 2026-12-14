@@ -226,6 +226,9 @@ function accept(payload: unknown, fromView = false): string | null {
     return null;
   }
   const now = new Date();
+  // The model asked about one sale price (cap_table_modeler's exitValue): show the same one.
+  const asked = (p as { exitValue?: unknown }).exitValue;
+  if (!fromView && typeof asked === 'number' && Number.isFinite(asked) && asked >= 0) exitValue = asked;
   const requested = typeof p.view === 'string' && viewRegistry.has(p.view) ? p.view : undefined;
   const draft = p.draft === true;
   state = {
@@ -1014,8 +1017,9 @@ root.addEventListener('change', (ev) => {
       note = `${fieldLabel(el)} is limited to ${c.bound.min} to ${c.bound.max}; saved ${c.value}.`;
       inline = `Limited to ${c.bound.min} to ${c.bound.max}; saved ${c.value}.`;
     } else if (c.rounded) {
-      note = `${fieldLabel(el)}: shares are whole numbers; saved ${c.value}.`;
-      inline = `Shares are whole numbers; saved ${c.value}.`;
+      const what = key === 'liquidation.seniority' ? 'whole numbers only' : 'shares are whole numbers';
+      note = `${fieldLabel(el)}: ${what}; saved ${c.value}.`;
+      inline = `${what.charAt(0).toUpperCase()}${what.slice(1)}; saved ${c.value}.`;
     }
   }
   accepted(sel, inline);
@@ -1026,7 +1030,19 @@ root.addEventListener('change', (ev) => {
   } else if (section === 'round') {
     // The round is saved as one value; its base is the whole round before this edit.
     const base = fieldBases(ws.capTable, { round: true });
-    const round = { preMoney: 0, investment: 0, ...(ws.capTable.round ?? {}), [key]: value } as PricedRound;
+    const current = { preMoney: 0, investment: 0, ...(ws.capTable.round ?? {}) } as PricedRound;
+    let round: PricedRound;
+    if (key.startsWith('liquidation.')) {
+      // Liquidation terms live in round.liquidation; a 0 cap is "no cap", so it is not stored.
+      const term = key.slice('liquidation.'.length);
+      const terms: Record<string, unknown> = { ...(current.liquidation ?? {}) };
+      if (term === 'participating') terms.participating = value === 1;
+      else if (term === 'participationCap' && value === 0) delete terms.participationCap;
+      else terms[term] = value;
+      round = { ...current, liquidation: terms };
+    } else {
+      round = { ...current, [key]: value };
+    }
     ws.capTable.round = round;
     requestRender();
     save('capTable', { round }, note, sel, base);

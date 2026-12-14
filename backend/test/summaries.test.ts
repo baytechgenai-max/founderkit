@@ -47,6 +47,7 @@ describe('text summaries (what the model reads)', () => {
         '- SAFEs totalling $1.5M convert into 10.6% of the company.',
         '- Series A: $6M at $24M pre-money buys 20%; post-money is $30M.',
         '- The option pool top-up adds 7.3% of dilution that lands on existing holders, not the new investor.',
+        '- Liquidation preferences $7.5M (1x non-participating, pari passu); below a $27M exit common gets less than pro rata.',
         '',
         'SaaS metrics: ARR $504K, CAC $3,444, ARPA $500, LTV $8,114.',
         '- Grades: MoM growth 11.7% (good); Burn multiple 2.08x (ok); LTV : CAC 2.36x (ok); CAC payback 8.4 mo (good); Quick ratio 3.32x (good); Monthly revenue churn 5.1% (poor); Net revenue retention (annualized) 77.3% (poor); Magic number 1.70x (great).',
