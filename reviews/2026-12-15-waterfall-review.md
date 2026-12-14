@@ -1,7 +1,7 @@
 # 2026-12-15 — Independent review of the exit waterfall
 
-Reviewer: agent founder-review, branch `review/waterfall` (from `fix/liquidation-prefs` at 81e939d), 00:30 to
-about 02:00 HKT. Load average 50 to 80 from other sessions.
+Reviewer: agent founder-review, branch `review/waterfall` (from `fix/liquidation-prefs` at 81e939d), 00:29 to
+about 01:15 HKT. Load average 50 to 80 from other sessions.
 
 Scope: the liquidation-preference waterfall added the same night (`code/src/waterfall.ts`, its callers in
 `code/src/captable.ts`, `backend/src/{summaries,store}.ts`, `backend/src/tools/{captable,schemas}.ts`, the cap table
@@ -96,4 +96,5 @@ which remains the best next check.
 
 ## Gate
 
-`npm run verify` on the final commit: see the log `logs/2026-12-15-waterfall-review.md` for the numbers.
+`npm run verify` on the final commit: typecheck clean, 482 tests in 38 files passing, view 342.87 kB (96.88 kB gzip),
+demo build ok; `npm run demo:check` 16/16 locally.
