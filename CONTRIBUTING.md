@@ -12,7 +12,7 @@ npm test          # core, store and end-to-end stdio tests
 npm run typecheck
 ```
 
-To try the view in a real host bridge: `npm start -- --http` in one terminal, `npm run dev:host` in another, then
+To try the view in the local dev host (built on the official MCP Apps AppBridge): `npm start -- --http` in one terminal, `npm run dev:host` in another, then
 open http://127.0.0.1:3400/ (add `?selftest` for the scripted round-trip check).
 
 ## Where things go

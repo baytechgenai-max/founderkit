@@ -29,7 +29,7 @@ So far it has run only in the local dev host built on the official SDK's AppBrid
 | `infra/` | Dockerfile, compose file, example client config, local dev host. | nothing |
 
 `code/` is shared by the other two, so the numbers the model reads and the numbers the view draws come from the
-same functions. They cannot drift apart.
+same functions, and tests check that they agree.
 
 ## Two directions of data
 

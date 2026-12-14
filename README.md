@@ -4,7 +4,8 @@
 
 FounderKit is an [MCP App](https://github.com/modelcontextprotocol/ext-apps): an MCP server whose tools open an
 interactive dashboard right in the conversation. Tell your assistant "we have $900K in the bank and burn $75K a
-month" and get a runway simulator you can click on, not a paragraph of arithmetic.
+month" and get a runway simulator you can click on, not a paragraph of arithmetic. It is built for MCP Apps hosts;
+so far it is tested in our own AppBridge host, not yet in a live host such as Claude or VS Code.
 
 ![FounderKit runway simulator on the bundled sample company](docs/screenshots/runway.png)
 
@@ -80,7 +81,7 @@ assistant stops treating it as sample data.
 
 - "Show my founder dashboard."
 - "We have $900K in the bank, $75K payroll and $30K MRR growing 8% a month. How long is our runway?"
-- "What if we hire two engineers in March at $15K a month each? Don't save it."
+- "What if we hire two engineers in March at $16K a month each? Don't save it."
 - "Model a $6M Series A at $24M pre-money with a 10% post-round option pool."
 - "Import my shareholders from the Cap table tab's CSV box."
 - "I met Priya from Northwind today, she wants the data room. Cheque is about $500K."
@@ -182,7 +183,7 @@ one printable page). Pick one from the layout menu in the header; `?ui=one-pager
 layout for a link or screenshot. Your choice is remembered per device. See
 `docs/UI_LAYER.md` to add a view or a layout.
 
-To exercise the view inside a real host bridge, run `npm start -- --http` in one terminal and `npm run dev:host`
+To exercise the view inside the local dev host (built on the official MCP Apps AppBridge), run `npm start -- --http` in one terminal and `npm run dev:host`
 in another, then open `http://127.0.0.1:3400/`. Add `?selftest` to run the scripted round-trip check (tool result,
 field edit, runway and cap table editors, investor stage change, duplicate guard, model-context update, and
 starting over). The dev host is for local testing only.

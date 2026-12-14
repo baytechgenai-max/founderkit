@@ -82,6 +82,10 @@ Title: `Show HN: FounderKit – runway and cap table tools inside your AI chat`
 
 Body:
 
+[OWNER: confirm or reword the first two sentences before posting. They are written in your voice ("I kept doing
+the same thing", "So I built"); keep them only if they describe what actually happened to you. This note is not
+part of the post.]
+
 > I kept doing the same thing in chat: dumping my numbers into a prompt and getting six paragraphs of arithmetic
 > that I couldn't check or tweak. So I built FounderKit as an MCP App: the assistant calls a tool, and an
 > interactive dashboard appears next to the conversation — runway with what-if scenarios, a cap table that
@@ -106,8 +110,8 @@ benchmarks are rules of thumb), plus a short explanation of how post-money SAFEs
 ## X thread
 
 1. Your startup's numbers should live where you already work: the chat.
-2. FounderKit is an MCP App. Ask "how long is my runway if we hire two engineers in March?" and get a dashboard
-   you can click, not a paragraph.
+2. FounderKit is an MCP App. Ask "how long is my runway if we hire two engineers in March?" It is built to open a
+   dashboard you can click, not a paragraph (MCP Apps hosts; so far tested in our own AppBridge host).
 3. Cap table: post-money and pre-money SAFEs, cap and discount, option-pool top-up, dilution. The SAFE conversion
    is a fixed-point solve, not a spreadsheet formula.
 4. Your data is one local JSON file. No account. MIT. Source and from-source quick start: <repo link>.
