@@ -1,8 +1,9 @@
 # Architecture
 
 FounderKit is an [MCP App](https://github.com/modelcontextprotocol/ext-apps): a Model Context Protocol server
-whose tools point at a `ui://` resource. The host (Claude, VS Code, Goose, ...) fetches that resource, renders it in
-a sandboxed iframe next to the conversation, and connects the view to the server's tools.
+whose tools point at a `ui://` resource. The host (an MCP Apps host such as Claude, VS Code or Goose) fetches that
+resource, renders it in a sandboxed iframe next to the conversation, and connects the view to the server's tools.
+So far it has run only in the local dev host built on the official SDK's AppBridge, not yet in a live host.
 
 ```
 ┌──────────── host (Claude, VS Code, Goose, dev host) ────────────┐
@@ -168,7 +169,7 @@ stable element ids, so a view can be rearranged without touching `main.ts`.
 ## Why a single-file view
 
 MCP Apps hosts render one HTML resource; relative script and CSS URLs would 404. Vite's single-file plugin inlines
-everything; the resource is about 325 KB (91 KB gzipped). The MCP SDK's client and core modules are marked side-effect
+everything; the resource is about 343 kB (97 kB gzipped, 2026-12-15). The MCP SDK's client and core modules are marked side-effect
 free in `frontend/vite.config.ts`; `frontend/scripts/sdk-treeshake-smoke.mjs` checks that the protocol still works
 with that setting (rerun it after an SDK upgrade). The same file opens directly in a
 browser for design work, where it runs in demo mode on bundled sample data.

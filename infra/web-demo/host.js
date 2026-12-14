@@ -53,7 +53,7 @@ const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
 await server.connect(serverSide);
 const client = new Client(
   { name: 'founderkit-web-demo', version: '0.1.0' },
-  // Declares MCP Apps support, as Claude, ChatGPT or VS Code do, so the server's text tells
+  // Declares MCP Apps support, as an MCP Apps host does, so the server's text tells
   // the model the founder is looking at the interactive view.
   { capabilities: { extensions: { 'io.modelcontextprotocol/ui': { mimeTypes: [RESOURCE_MIME_TYPE] } } } },
 );

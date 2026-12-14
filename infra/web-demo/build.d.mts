@@ -4,3 +4,4 @@ export declare function scanForLeaks(files: Record<string, string>): Array<{ fil
 export declare function bundleHost(): Promise<string>;
 export declare function buildWebDemo(outDir?: string): Promise<{ outDir: string; files: string[]; bytes: Record<string, number> }>;
 export declare const HEADERS: string;
+export declare const PAGE: string;

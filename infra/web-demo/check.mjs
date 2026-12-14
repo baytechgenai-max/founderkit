@@ -84,7 +84,7 @@ try {
   await ready();
   check('the title names FounderKit', /FounderKit/.test(await page.title()), await page.title());
   const note = await page.locator('.notice').innerText();
-  check('the demo note is on screen', /This is a demo; real use runs locally in your AI chat/.test(note) && /fictional/.test(note) && /only in this browser/.test(note), note);
+  check('the demo note is on screen', /This is a demo; real use runs locally in your AI chat/.test(note) && /fictional/.test(note) && /only in this browser/.test(note) && /not yet tested in a live host/.test(note) && !/ChatGPT/.test(note), note);
   const h1 = await view().locator('#app header h1').innerText();
   check('the view shows the fictional sample company', /Lumen Labs/.test(h1), h1);
   mkdirSync(SHOTS, { recursive: true });

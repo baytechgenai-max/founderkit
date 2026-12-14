@@ -6,13 +6,13 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/GITHUB-ORG-TBD/founderkit.git"
+    "url": "git+https://github.com/baytechgenai-max/founderkit.git"
   },
-  "homepage": "https://github.com/GITHUB-ORG-TBD/founderkit#readme",
+  "homepage": "https://github.com/baytechgenai-max/founderkit#readme",
   "bugs": {
-    "url": "https://github.com/GITHUB-ORG-TBD/founderkit/issues"
+    "url": "https://github.com/baytechgenai-max/founderkit/issues"
   },
-  "mcpName": "io.github.GITHUB-ORG-TBD/founderkit-mcp",
+  "mcpName": "io.github.baytechgenai-max/founderkit-mcp",
   "keywords": [
     "mcp",
     "mcp-apps",
@@ -23,8 +23,7 @@
     "safe",
     "fundraising",
     "saas-metrics",
-    "claude",
-    "chatgpt"
+    "claude"
   ],
   "bin": {
     "founderkit-mcp": "dist/index.js"

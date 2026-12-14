@@ -15,8 +15,8 @@ chat. How the numbers are worked out, with sources and limits: [docs/ACCURACY.md
 | View | What you get |
 |---|---|
 | **Runway** | Months of cash, cash-out date, default alive or dead, breakeven, hiring and fundraising what-ifs, four scenarios side by side |
-| **Cap table** | Ownership before and after, post-money and pre-money SAFE conversion (caps and discounts), a priced round with option pool top-up, founder dilution, exit payouts, CSV import (comma, semicolon or tab) from a spreadsheet or a Carta stockholder export |
-| **Metrics** | A graded SaaS scorecard: burn multiple, LTV:CAC, CAC payback, quick ratio, churn, net revenue retention, magic number. A metric whose inputs were left blank shows "No data", never a grade; emptying an entered input sets it back to blank |
+| **Cap table** | Ownership before and after, post-money and pre-money SAFE conversion (caps and discounts), a priced round with option pool top-up, founder dilution, exit payouts, CSV import (comma, semicolon or tab) from a spreadsheet or a Carta-style stockholder export |
+| **Metrics** | A graded SaaS scorecard: MoM growth, burn multiple, LTV:CAC, CAC payback, quick ratio, churn, net revenue retention, magic number. A metric whose inputs were left blank shows "No data", never a grade; emptying an entered input sets it back to blank |
 | **Pipeline** | Investor board from target to committed, committed versus target, weighted coverage, follow-up nudges for stale conversations and overdue next steps |
 
 <details>
@@ -44,7 +44,8 @@ npm install
 npm run build
 ```
 
-Then add it to an MCP host that supports MCP Apps (Claude, VS Code, Goose and others). For hosts that launch
+Then add it to an MCP host that supports MCP Apps, such as Claude, VS Code or Goose (not yet tested in a live
+host: so far it runs in a local test host built on the official MCP Apps SDK, see Development). For hosts that launch
 stdio servers, add this to the host's MCP config, with your real path:
 
 ```json
@@ -169,7 +170,9 @@ npm run build       # frontend single-file bundle, then the server bundle
 npm run dev         # HTTP server from source on http://127.0.0.1:3333/mcp
 ```
 
-Open `frontend/dist/app.html` directly in a browser to see the view on sample data without a host. Add `?autoplay`
+Open `frontend/dist/app.html` directly in a browser to see the view on sample data without a host. The README
+screenshots are taken from that file by `frontend/scripts/readme-screenshots.mjs` (headless Chrome; set
+`PLAYWRIGHT_CORE` to a playwright-core folder); rerun it after a visible view change. Add `?autoplay`
 for the recordable demo: it types a question, reveals the dashboard, then walks through the views in about 15
 seconds (combine with `?theme=dark`).
 
@@ -187,7 +190,8 @@ Set `FOUNDERKIT_HOME=./data/local` to keep a development workspace inside the cl
 
 ## Troubleshooting
 
-- **The view does not appear.** The host must support MCP Apps (Claude, VS Code, Goose and others). Elsewhere the
+- **The view does not appear.** The host must support MCP Apps (such as Claude, VS Code or Goose; FounderKit is not yet
+  tested in a live host). Elsewhere the
   tools still answer in text. If the tool works but the view is blank, run `npm run build` so
   `backend/dist/app.html` exists.
 - **"UI bundle is missing" in the view.** The frontend was not built. Run `npm run build`.

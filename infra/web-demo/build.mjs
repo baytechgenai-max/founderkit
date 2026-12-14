@@ -67,7 +67,8 @@ export async function bundleHost() {
   return out.outputFiles[0].text;
 }
 
-const PAGE = `<!doctype html>
+/** The page shell. Exported so a test can check what the demo says about hosts. */
+export const PAGE = `<!doctype html>
 <html lang='en'>
 <head>
 <meta charset='utf-8'>
@@ -84,7 +85,7 @@ const PAGE = `<!doctype html>
   <p class='lede'>Runway, cap table, SaaS metrics and a fundraising pipeline as an interactive view inside your AI chat.</p>
 </header>
 <aside class='notice' role='note' aria-label='About this demo'>
-  <p><strong>This is a demo; real use runs locally in your AI chat.</strong> FounderKit is an MCP App: in Claude, ChatGPT, VS Code or another MCP host the assistant opens this view and reads the same numbers. Here, this page plays the host and the assistant is simulated.</p>
+  <p><strong>This is a demo; real use runs locally in your AI chat.</strong> FounderKit is an MCP App: in an MCP Apps host (such as Claude or VS Code) the assistant opens this view and reads the same numbers. It has been tested in a local test host built on the official MCP Apps SDK, not yet tested in a live host. Here, this page plays the host and the assistant is simulated.</p>
   <p><strong>Sample data:</strong> Lumen Labs and everyone in it are fictional. Your edits are stored only in this browser (localStorage) and nothing is sent anywhere. <button type='button' id='reset'>Reset the demo</button> <a class='jump' href='#try'>Try asking the simulated assistant</a></p>
 </aside>
 <main class='grid'>

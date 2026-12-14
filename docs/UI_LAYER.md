@@ -366,7 +366,8 @@ stdio and checks compact replies, rapid edits, a same-field refusal plus reload,
 field-level merge, a section changed elsewhere, a stage change, and Keep refused /
 allowed / Discard
 (`npm run build`, then `node --experimental-websocket backend/scripts/view-e2e.mjs --port 9541`).
-As of 2026-12-11 it, the `--host` suite and the `?selftest` what-if leg have not been run.
+All three were run on 2026-12-15 on the current build: `view-e2e` 14/14, the `--host` suite 8/8 and the
+`?selftest` what-if leg passing (`STATUS.md`, demo and verification pass).
 
 ## Known limits
 

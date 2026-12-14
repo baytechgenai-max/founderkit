@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "FounderKit: interactive founder tools (runway, cap table, fundraising pipeline, SaaS metrics) as an MCP App for Claude, ChatGPT, VS Code and other MCP hosts.",
+  "description": "FounderKit: interactive founder tools (runway, cap table, fundraising pipeline, SaaS metrics) as an MCP App for MCP Apps hosts such as Claude and VS Code.",
   "license": "MIT",
   "engines": {
     "node": ">=20"

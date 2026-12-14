@@ -8,7 +8,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { HEADERS, bundleHost, scanForLeaks } from '../../infra/web-demo/build.mjs';
+import { HEADERS, PAGE, bundleHost, scanForLeaks } from '../../infra/web-demo/build.mjs';
 import { createHash as shimHash } from '../../infra/web-demo/shims/crypto.js';
 import { promises as shimFs, resetDemoFiles } from '../../infra/web-demo/shims/fs.js';
 
@@ -97,5 +97,16 @@ describe('web demo: response headers (_headers)', () => {
     const csp = /Content-Security-Policy: (.*)/.exec(HEADERS)?.[1] ?? '';
     expect(csp).toMatch(/frame-ancestors 'self'(;|$)/);
     expect(HEADERS).toMatch(/X-Frame-Options: SAMEORIGIN/);
+  });
+});
+
+describe('web demo: what the page claims', () => {
+  // FounderKit has only run in the local AppBridge test host. The public page must not say it
+  // works in a named real host (claims audit, 2026-12-15).
+  it('does not present Claude, ChatGPT or VS Code as tested hosts', () => {
+    const notice = /<aside class='notice'[\s\S]*?<\/aside>/.exec(PAGE)?.[0] ?? '';
+    expect(notice).toMatch(/not yet tested in a live host/);
+    expect(notice).not.toMatch(/ChatGPT/);
+    expect(notice).not.toMatch(/in Claude, /);
   });
 });

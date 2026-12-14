@@ -23,7 +23,7 @@ export type View = 'overview' | 'runway' | 'captable' | 'metrics' | 'pipeline';
 /**
  * Whether the connected host renders MCP Apps views. 'unknown' when the server never saw the
  * client's capabilities (stateless HTTP); that keeps the view wording, since HTTP hosts are
- * usually the MCP Apps ones (Claude, ChatGPT).
+ * usually the MCP Apps ones.
  */
 export type UiSupport = 'yes' | 'no' | 'unknown';
 

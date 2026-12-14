@@ -23,7 +23,7 @@ the views in about 15 seconds by itself.
 5. **Work the pipeline.** "I met Priya from Northwind today, she wants the data room, cheque about $500K." The
    pipeline board moves her to Meeting with today's date. Ask "who do I need to follow up with?" and two stale
    conversations surface.
-6. **Read the scorecard.** "Grade my SaaS metrics." Nine graded metrics with the formula and benchmark behind
+6. **Read the scorecard.** "Grade my SaaS metrics." Eight graded metrics with the formula and benchmark behind
    each, and the two that need work called out.
 
 **Close:** everything lives in one JSON file on your machine. No account, no cloud, no telemetry.

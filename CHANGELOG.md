@@ -16,7 +16,7 @@ of it.
   round price consistent. Shareholders can be imported from a CSV (name / shares, optional role), including Carta
   stockholder exports ("Stockholder Name" or "Stakeholder Name"), with line-numbered errors for rows that cannot be
   read.
-- **SaaS metrics scorecard**: nine graded metrics with formulas and benchmarks, plus CAC, ARPA and LTV.
+- **SaaS metrics scorecard**: eight graded metrics with formulas and benchmarks, plus ARR, CAC, ARPA and LTV as ungraded context.
 - **Fundraising pipeline**: seven-stage board, committed versus target, weighted coverage, follow-up nudges for
   stale conversations and overdue next-step deadlines, add and update investors from chat or the board.
 - **MCP App view**: single self-contained HTML, light and dark themes, phone width, `ui://` resource, app-only
