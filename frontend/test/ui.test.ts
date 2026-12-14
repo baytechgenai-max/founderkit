@@ -258,6 +258,9 @@ describe('metrics nobody entered (key_decisions/2026-12-12-optimize-calls.md, ca
     // Expansion and contraction count as 0 when blank, and show 0.
     expect(html).toMatch(/data-k='expansionMrr' value='0'>/);
     expect(html).toContain('11 metrics have no data yet');
+    // A list of inputs reads as a list (2026-12-15 browser run): "sales and marketing spend" is one input.
+    expect(tileOf(html, 'LTV : CAC')).toContain('Needs customers, new MRR, churned MRR, new customers and sales and marketing spend.');
+    expect(tileOf(html, 'Burn multiple')).toContain('Needs new MRR, churned MRR and net burn.');
     expect(metrics.brief?.(state(ws, 'metrics'), ctx)?.headline).toBe('Metrics not set up');
     const home = overview.render(state(ws, 'overview'), ctx);
     expect(home).not.toMatch(/Monthly revenue churn: <b class='g-great'>/);

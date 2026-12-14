@@ -1,4 +1,4 @@
-import { computeMetrics, fmtMetric } from '@founderkit/core';
+import { computeMetrics, fmtMetric, joinNames } from '@founderkit/core';
 import { esc, field, list, optionalField } from '../components';
 import type { Brief, State, ViewDefinition } from '../types';
 
@@ -13,7 +13,7 @@ const metrics: ViewDefinition = {
     const cards = r.metrics
       .map(
         (x) => `<div class='tile' title='${esc(x.formula)}'><span>${esc(x.label)}</span>
-        <b class='g-${x.grade}'>${x.needs ? 'No data' : esc(fmtMetric(x, c))}</b><small>${x.needs ? `Needs ${esc(x.needs.join(' and '))}. ` : x.grade === 'na' ? '' : `${x.grade}. `}${esc(x.benchmark)}</small></div>`,
+        <b class='g-${x.grade}'>${x.needs ? 'No data' : esc(fmtMetric(x, c))}</b><small>${x.needs ? `Needs ${esc(joinNames(x.needs))}. ` : x.grade === 'na' ? '' : `${x.grade}. `}${esc(x.benchmark)}</small></div>`,
       )
       .join('');
     // Formulas are reachable by keyboard and touch too, not only as a hover tooltip.

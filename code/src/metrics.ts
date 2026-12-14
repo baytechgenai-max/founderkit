@@ -256,7 +256,7 @@ export function computeMetrics(raw: MetricsInput): MetricsResult {
   if (needed.size > 0) {
     // In the order the inputs appear in the form.
     const names = (Object.keys(INPUT_NAMES) as NeededInput[]).filter((k) => needed.has(k)).map((k) => INPUT_NAMES[k]);
-    const list = names.length === 1 ? names[0] : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
+    const list = joinNames(names);
     const n = metrics.filter((m) => m.needs).length;
     insights.push(`${n} ${n === 1 ? 'metric has' : 'metrics have'} no data yet: enter ${list} (0 if there was none) to see ${n === 1 ? 'it' : 'them'}.`);
   }
@@ -277,4 +277,9 @@ export function fmtMetric(m: Pick<Metric, 'value' | 'unit'>, currency = 'USD'): 
     default:
       return `${toFixedSigned(m.value, 2)}x`;
   }
+}
+
+/** "a", "a and b", "a, b and c": input names in a sentence (some contain "and" themselves). */
+export function joinNames(names: readonly string[]): string {
+  return names.length <= 1 ? (names[0] ?? '') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
 }

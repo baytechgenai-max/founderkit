@@ -141,7 +141,10 @@ const relay = (name, args) => new Promise((resolve, reject) => {
 });
 const iframe = document.getElementById('view');
 const bridge = new AppBridge(null, { name: 'fk-view-e2e', version: '0' },
-  { serverTools: {}, logging: {}, updateModelContext: { text: {} }, message: { text: {} }, openLinks: {} });
+  { serverTools: {}, logging: {}, updateModelContext: { text: {} }, message: { text: {} }, openLinks: {} },
+  // The initial context goes in the constructor: setHostContext() before connect() sends a
+  // notification on no transport and rejects with "Not connected" (an uncaught page error).
+  { hostContext: { theme: 'light' } });
 window.fkCalls = [];
 bridge.oncalltool = async (params) => {
   window.fkCalls.push({ name: params.name, args: params.arguments ?? {} });
@@ -157,7 +160,6 @@ window.fkModelTool = async (name, args = {}) => {
   await bridge.sendToolResult(result);
   return true;
 };
-bridge.setHostContext({ theme: 'light' });
 await bridge.connect(new PostMessageTransport(iframe.contentWindow, iframe.contentWindow));
 iframe.srcdoc = window.__APP_HTML__;
 `;

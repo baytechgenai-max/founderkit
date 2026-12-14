@@ -41,10 +41,13 @@ const viewCallArgs = [];
 let lastContext = null;
 let lastMessage = null;
 
+// The initial host context goes in the constructor: setHostContext() before connect() sends a
+// notification with no transport and rejects with "Not connected" (an unhandled rejection).
 const bridge = new AppBridge(
   null,
   { name: 'founderkit-dev-host', version: '0.1.0' },
   { openLinks: {}, serverTools: {}, logging: {}, updateModelContext: { text: {} }, message: { text: {} } },
+  { hostContext: { theme: new URLSearchParams(location.search).get('theme') === 'dark' ? 'dark' : 'light' } },
 );
 bridge.oncalltool = async (params) => {
   viewCalls.push(params.name);
@@ -79,6 +82,9 @@ async function runTool(name, args = {}) {
   await bridge.sendToolResult(result);
   return result;
 }
+
+// For browser-check.mjs --host: lets a test act as the model (run a tool, send the result to the view).
+window.fkHost = { runTool, mcp };
 
 const bar = document.getElementById('bar');
 for (const name of MODEL_TOOLS) {
@@ -321,7 +327,11 @@ async function selftest() {
       conflict.savedOpex === 77777 && conflict.savedCash === 1234567 &&
       conflict.afterDiscard.opex === '77777' && !conflict.afterDiscard.draftBanner;
     // Destructive path: "Start empty" wipes the sample in this throwaway workspace. It takes two
-    // clicks: the first only warns, the second resets (main.ts `pendingReset`).
+    // clicks: the first only warns, the second resets (main.ts `pendingReset`). The first view
+    // save above adopted the sample, and "Start empty" is only offered on the sample banner
+    // (key_decisions/2026-12-11-sample-semantics.md), so the model reloads the sample first.
+    await runTool('reset_workspace', { mode: 'sample' });
+    await sleep(400);
     doc().querySelector("nav button[data-view='overview']").click();
     await sleep(100);
     const freshButton = () => doc().querySelector("button[data-act='fresh']");
@@ -360,11 +370,6 @@ async function selftest() {
   document.getElementById('result').textContent = `FKRESULT_START${JSON.stringify(out, null, 1)}FKRESULT_END`;
 }
 
-try {
-  bridge.setHostContext({ theme: new URLSearchParams(location.search).get('theme') === 'dark' ? 'dark' : 'light' });
-} catch (err) {
-  log(`setHostContext failed: ${err.message}`);
-}
 // Connect the bridge before the view loads so its ui/initialize request is not missed.
 await bridge.connect(new PostMessageTransport(iframe.contentWindow, iframe.contentWindow));
 iframe.src = '/app.html';

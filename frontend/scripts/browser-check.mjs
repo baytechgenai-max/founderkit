@@ -649,6 +649,31 @@ async function whatIf(page) {
 }
 
 /**
+ * The 2026-12-12 and 2026-12-13 view changes, first run in a browser on 2026-12-15: cap table
+ * Total rows, "No data" tiles and blank metric inputs, and clearing an entered input.
+ */
+async function recentViews(page) {
+  await page.viewport(1000);
+  await page.goto('?ui=classic', '#captable');
+  const totals = await page.eval(`[...document.querySelectorAll('table tr')].map((r) => [...r.children].map((c) => c.textContent.trim())).filter((r) => r[0] === 'Total')`);
+  check('cap table: the ownership and exit tables end with a Total row at 100%', totals.length === 2 && totals.every((r) => r[1] === '100%'), { totals });
+
+  await page.goto('?ui=classic&empty', '#metrics');
+  const change = (k, v) => page.eval(`(() => { const el = document.querySelector("input[data-s='metrics'][data-k='${k}']"); el.value = ${JSON.stringify(v)}; el.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+  await change('mrr', '10000');
+  await sleep(250);
+  const tiles = await page.eval(`[...document.querySelectorAll('.tile')].map((t) => t.textContent.trim().replace(/\\s+/g, ' '))`);
+  const noData = tiles.filter((t) => /No data/.test(t));
+  check('metrics: with only MRR entered, the other metrics read "No data" and name their inputs, no grade', noData.length === 11 && !tiles.some((t) => /\b(great|good|poor)\. /.test(t)) && noData.every((t) => /Needs /.test(t)), { tiles });
+  await change('newMrr', '500');
+  await sleep(250);
+  await change('newMrr', '');
+  await sleep(250);
+  const cleared = await page.eval(`(() => { const el = document.querySelector("input[data-s='metrics'][data-k='newMrr']"); return { value: el.value, placeholder: el.placeholder, status: document.querySelector('[data-status]')?.textContent ?? '' }; })()`);
+  check('metrics: emptying an entered input clears it back to "Not entered"', cleared.value === '' && cleared.placeholder === 'Not entered' && /New MRR cleared/.test(cleared.status), cleared);
+}
+
+/**
  * `--host http://127.0.0.1:3491`: the real save path through infra/dev-host (an MCP Apps
  * host that proxies the view's tool calls to a running FounderKit HTTP server). Run the
  * server against a throwaway FOUNDERKIT_HOME: this suite edits and resets the workspace.
@@ -703,6 +728,10 @@ async function hostSave(page) {
   const clamp = { value: await inView(`d.querySelector("input[data-s='runway'][data-k='grossMarginPct']").value`), status: await statusText() };
   check('host: an out-of-range value is clamped to the server bound and explained', clamp.value === '100' && /limited to 0 to 100/.test(clamp.status), clamp);
 
+  // The first edit adopted the sample, and "Start empty" is only offered on the sample banner, so the
+  // model reloads the sample first (the dev host exposes its tool runner as window.fkHost).
+  await page.eval(`window.fkHost.runTool('reset_workspace', { mode: 'sample' }).then(() => true)`);
+  await sleep(600);
   await nav('overview');
   await inView(`d.querySelector("button[data-act='fresh']").click()`);
   await sleep(600);
@@ -711,10 +740,11 @@ async function hostSave(page) {
   await inView(`d.querySelector("button[data-act='fresh']").click()`);
   await sleep(1500);
   const second = { banner: await inView(`d.querySelector('.banner')?.textContent ?? ''`), status: await statusText(), h1: await inView(`d.querySelector('h1')?.textContent`) };
-  check('host: the second click starts an empty workspace', !/sample/i.test(second.banner) && /empty workspace/i.test(second.status), second);
+  // The empty banner offers to load the sample back ("...or load the sample company"), so only the sample banner is ruled out.
+  check('host: the second click starts an empty workspace', !/^Sample company/.test(second.banner) && /Nothing entered yet/.test(second.banner) && /empty workspace/i.test(second.status), second);
 }
 
-const suites = { clickSwallow, tabFlow, liveRegion, keyboard, layouts, responsive, a11y, axe, fieldErrors, whatIf, hostSave };
+const suites = { clickSwallow, tabFlow, liveRegion, keyboard, layouts, responsive, a11y, axe, fieldErrors, whatIf, recentViews, hostSave };
 
 const browser = await launch();
 try {
