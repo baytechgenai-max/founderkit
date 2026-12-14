@@ -458,6 +458,19 @@ export function computeCapTable(raw: CapTableInput): CapTableResult {
 
   // Claims in a sale, in the order of the rows (the unissued pool is never paid).
   const common = normalizeTerms({ multiple: 0 });
+  // Terms that are read a particular way get said out loud (review 2026-12-15, R8).
+  const termsNote = (who: string, t: LiquidationTerms | undefined): void => {
+    const cap = num(t?.participationCap);
+    if (!(cap > 0)) return;
+    const multiple = clamp(num(t?.multiple, 1), 0, 10);
+    if (t?.participating !== true) {
+      warnings.push(`${who}: a participation cap of ${cap}x has no effect on non-participating preferred.`);
+    } else if (cap <= multiple) {
+      warnings.push(`${who}: a participation cap of ${cap}x is not above the ${multiple}x preference (the cap includes it), so it takes its preference and no share of the rest.`);
+    }
+  };
+  for (const h of holders) if (h.preferred) termsNote(h.name, h.preferred);
+  if (round) termsNote(round.name, raw.round?.liquidation);
   const exit: ExitClass[] = [];
   for (const h of holders) {
     const p = h.preferred;

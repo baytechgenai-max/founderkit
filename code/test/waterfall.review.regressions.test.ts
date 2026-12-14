@@ -94,3 +94,21 @@ describe('R3: a discount-only SAFE in a sale before a round is flagged, not sile
     expect(mfn.warnings.join(' ')).not.toMatch(/discount-only/);
   });
 });
+
+describe('R8: participation caps that do nothing are said, not silently dropped', () => {
+  const base = { holders: [{ id: 'f', name: 'Founders', kind: 'founder' as const, shares: 8e6 }] };
+  it('a cap on non-participating preferred', () => {
+    const r = computeCapTable({ ...base, round: { name: 'Series A', preMoney: 8e6, investment: 2e6, liquidation: { participationCap: 3 } } });
+    expect(r.warnings).toContain('Series A: a participation cap of 3x has no effect on non-participating preferred.');
+  });
+  it('a cap not above the preference', () => {
+    const r = computeCapTable({
+      holders: [...base.holders, { id: 's', name: 'Seed fund', shares: 1e6, preferred: { invested: 1e6, multiple: 2, participating: true, participationCap: 1.5 } }],
+    });
+    expect(r.warnings.join(' ')).toContain('Seed fund: a participation cap of 1.5x is not above the 2x preference');
+  });
+  it('a normal capped participating series gets no such warning', () => {
+    const r = computeCapTable({ ...base, round: { preMoney: 8e6, investment: 2e6, liquidation: { participating: true, participationCap: 3 } } });
+    expect(r.warnings.join(' ')).not.toMatch(/participation cap/);
+  });
+});

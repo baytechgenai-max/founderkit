@@ -91,6 +91,11 @@ of it.
   converts; the round has fields for the terms; `cap_table_modeler` takes `exitValue` (not saved) and earlier
   preferred on a shareholder (`preferred: { invested, multiple, participating, participationCap, seniority, series }`).
   Workspace files without these terms load unchanged and get the standard terms. Sources in `docs/ACCURACY.md`.
+  After an independent review the same night (`reviews/2026-12-15-waterfall-review.md`): cap tables with hundreds of
+  separately entered preferred holders no longer take seconds to minutes (the solve was cubic, and every cap-table
+  summary computed breakpoints); SAFEs in a sale before a round sit on par with the preferred whatever seniority
+  number a lone series was given; a discount-only SAFE in a sale before a round gets a warning that it can take more
+  than its money back.
 
 - **Text answers on hosts without MCP Apps**: runway status reads "default dead" instead of "(default-dead)", a
   profitable plan says "cash-flow positive by $14K/month" instead of "net burn -$14K/month", a flat burn no
