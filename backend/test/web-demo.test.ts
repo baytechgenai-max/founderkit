@@ -8,7 +8,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { bundleHost, scanForLeaks } from '../../infra/web-demo/build.mjs';
+import { HEADERS, bundleHost, scanForLeaks } from '../../infra/web-demo/build.mjs';
 import { createHash as shimHash } from '../../infra/web-demo/shims/crypto.js';
 import { promises as shimFs, resetDemoFiles } from '../../infra/web-demo/shims/fs.js';
 
@@ -89,5 +89,13 @@ describe('web demo: nothing private ships', () => {
     const app = path.join(repo, 'frontend', 'dist', 'app.html');
     if (!existsSync(app)) return; // Built after the tests in `npm run verify`; CI builds first.
     expect(scanForLeaks({ 'app.html': readFileSync(app, 'utf8') })).toEqual([]);
+  });
+});
+
+describe('web demo: response headers (_headers)', () => {
+  it('lets only the site itself frame its pages', () => {
+    const csp = /Content-Security-Policy: (.*)/.exec(HEADERS)?.[1] ?? '';
+    expect(csp).toMatch(/frame-ancestors 'self'(;|$)/);
+    expect(HEADERS).toMatch(/X-Frame-Options: SAMEORIGIN/);
   });
 });

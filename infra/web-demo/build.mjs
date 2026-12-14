@@ -148,9 +148,11 @@ body { margin: 0; background: var(--bg); color: var(--fg); font: 15px/1.5 system
 `;
 
 // Cloudflare Pages response headers. Nothing on this site talks to the network: the view and
-// the host script make no requests (connect-src 'none').
-const HEADERS = `/*
-  Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'none'; frame-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'
+// the host script make no requests (connect-src 'none'). Only this site may frame its pages
+// (index.html frames app.html); other sites may not (frame-ancestors, X-Frame-Options).
+export const HEADERS = `/*
+  Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'none'; frame-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'
+  X-Frame-Options: SAMEORIGIN
   X-Content-Type-Options: nosniff
   Referrer-Policy: no-referrer
   Permissions-Policy: camera=(), microphone=(), geolocation=()
