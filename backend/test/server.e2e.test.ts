@@ -1,0 +1,954 @@
+/** Drives the real server over stdio, the same way an MCP host does. */
+import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
+import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { largeWorkspace } from './fixtures/large-workspace';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const repoRoot = path.join(here, '..', '..');
+const entry = path.join(here, '..', 'src', 'index.ts');
+const home = mkdtempSync(path.join(os.tmpdir(), 'fk-e2e-'));
+const workspaceFile = path.join(home, 'workspace.json');
+
+interface RpcMessage {
+  id?: number;
+  result?: any;
+  error?: { message: string };
+}
+
+let child: ChildProcessWithoutNullStreams;
+let buffer = '';
+let nextId = 1;
+const pending = new Map<number, (msg: RpcMessage) => void>();
+
+// Starting the server from source (tsx) took over 10 s at load averages of 30 to 40 (review 2026-12-13).
+const INIT_TIMEOUT_MS = 28_000;
+
+function rpc(method: string, params?: unknown): Promise<any> {
+  const id = nextId++;
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(`timeout waiting for ${method}`)), method === 'initialize' ? INIT_TIMEOUT_MS : 10_000);
+    pending.set(id, (msg) => {
+      clearTimeout(timer);
+      if (msg.error) reject(new Error(msg.error.message));
+      else resolve(msg.result);
+    });
+    child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id, method, params })}\n`);
+  });
+}
+
+const tool = (name: string, args: Record<string, unknown> = {}): Promise<any> =>
+  rpc('tools/call', { name, arguments: args });
+const onDisk = (): any => JSON.parse(readFileSync(workspaceFile, 'utf8'));
+
+beforeAll(async () => {
+  child = spawn(process.execPath, ['--import', 'tsx', entry], {
+    cwd: repoRoot,
+    env: { ...process.env, FOUNDERKIT_HOME: home },
+  });
+  child.stdout.on('data', (chunk: Buffer) => {
+    buffer += chunk.toString('utf8');
+    let nl = buffer.indexOf('\n');
+    while (nl >= 0) {
+      const line = buffer.slice(0, nl).trim();
+      buffer = buffer.slice(nl + 1);
+      nl = buffer.indexOf('\n');
+      if (!line) continue;
+      const msg = JSON.parse(line) as RpcMessage;
+      if (typeof msg.id === 'number') {
+        pending.get(msg.id)?.(msg);
+        pending.delete(msg.id);
+      }
+    }
+  });
+  const init = await rpc('initialize', {
+    protocolVersion: '2025-06-18',
+    capabilities: {},
+    clientInfo: { name: 'e2e', version: '0' },
+  });
+  expect(init.serverInfo.name).toBe('founderkit');
+  child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' })}\n`);
+}, 30_000);
+
+afterAll(() => {
+  child?.kill();
+});
+
+describe('founderkit server over stdio', () => {
+  it('lists tools with UI metadata and hides view-only tools from the model', async () => {
+    const { tools } = await rpc('tools/list');
+    const byName = new Map<string, any>(tools.map((t: any) => [t.name, t]));
+    for (const name of ['founder_dashboard', 'runway_simulator', 'cap_table_modeler', 'saas_metrics_scorecard', 'fundraising_pipeline', 'upsert_investor']) {
+      expect(byName.get(name)?._meta?.ui?.resourceUri, name).toBe('ui://founderkit/app.html');
+    }
+    expect(byName.get('fk_save_section')._meta.ui.visibility).toEqual(['app']);
+    expect(byName.get('fk_import_holders')._meta.ui.visibility).toEqual(['app']);
+    expect(byName.get('founder_dashboard')._meta.ui.visibility).toBeUndefined();
+  });
+
+  it('annotates every tool accurately: local-only, read-only only where nothing is written', async () => {
+    const { tools } = await rpc('tools/list');
+    expect(tools).toHaveLength(13);
+    const readOnly = new Set(['founder_dashboard', 'fk_get_state']);
+    for (const t of tools) {
+      expect(t.annotations?.openWorldHint, t.name).toBe(false);
+      expect(t.annotations?.readOnlyHint, t.name).toBe(readOnly.has(t.name));
+      if (!readOnly.has(t.name)) expect(t.annotations?.destructiveHint, t.name).toBe(true);
+      expect(t.title, t.name).toBeTruthy();
+    }
+    const byName = new Map<string, any>(tools.map((t: any) => [t.name, t]));
+    expect(byName.get('upsert_investor').annotations.idempotentHint).toBe(false);
+    expect(byName.get('reset_workspace').annotations.idempotentHint).toBe(true);
+    // Model-facing inputs are closed, so hosts and models see that unknown fields are not accepted.
+    expect(byName.get('cap_table_modeler').inputSchema.additionalProperties).toBe(false);
+    expect(byName.get('cap_table_modeler').inputSchema.properties.safes.items.additionalProperties).toBe(false);
+    expect(byName.get('cap_table_modeler').description).toContain('replace the saved list');
+    expect(byName.get('runway_simulator').description).toContain('replace the saved list');
+  });
+
+  it('serves the UI resource with the MCP Apps mime type', async () => {
+    const { resources } = await rpc('resources/list');
+    expect(resources[0].uri).toBe('ui://founderkit/app.html');
+    const read = await rpc('resources/read', { uri: 'ui://founderkit/app.html' });
+    expect(read.contents[0].mimeType).toBe('text/html;profile=mcp-app');
+    expect(read.contents[0].text.length).toBeGreaterThan(100);
+  });
+
+  it('offers prompts that point the model at the right tools', async () => {
+    const { prompts } = await rpc('prompts/list');
+    const names = prompts.map((p: { name: string }) => p.name);
+    expect(names).toEqual(expect.arrayContaining(['startup-review', 'raise-readiness', 'term-sheet-what-if']));
+    const review = await rpc('prompts/get', { name: 'startup-review' });
+    expect(review.messages[0].content.text).toContain('founder_dashboard');
+    const sheet = await rpc('prompts/get', {
+      name: 'term-sheet-what-if',
+      arguments: { preMoney: '30000000', investment: '5000000', poolPct: '12' },
+    });
+    expect(sheet.messages[0].content.text).toContain('pre-money 30000000');
+    expect(sheet.messages[0].content.text).toContain('save=false');
+  });
+
+  it('starts on sample data and says so to the model', async () => {
+    const res = await tool('founder_dashboard');
+    expect(res.isError).toBeFalsy();
+    expect(res.content[0].text).toContain('SAMPLE data');
+    expect(res.structuredContent.view).toBe('overview');
+    expect(res.structuredContent.workspace.isSample).toBe(true);
+  });
+
+  it('does not save a what-if scenario', async () => {
+    const res = await tool('runway_simulator', { cash: 123_456, save: false });
+    expect(res.structuredContent.draft).toBe(true);
+    expect(res.structuredContent.workspace.runway.cash).toBe(123_456);
+    expect(onDisk().isSample).toBe(true);
+    expect(onDisk().runway.cash).not.toBe(123_456);
+  });
+
+  it('replaces the sample company once real numbers arrive', async () => {
+    const res = await tool('runway_simulator', { cash: 900_000, monthlyPayroll: 75_000 });
+    expect(res.content[0].text).toContain('Sample data was replaced');
+    expect(res.content[0].text).toContain('12.0 months');
+    const ws = onDisk();
+    expect(ws.isSample).toBe(false);
+    expect(ws.runway.cash).toBe(900_000);
+    expect(ws.pipeline.investors).toHaveLength(0);
+  });
+
+  it('adds an investor, then updates the same one by name', async () => {
+    const first = await tool('upsert_investor', { name: 'Priya Raman', firm: 'Northwind', stage: 'meeting', checkSize: 500_000 });
+    expect(first.structuredContent.view).toBe('pipeline');
+    const second = await tool('upsert_investor', { name: 'priya raman', stage: 'committed' });
+    expect(second.content[0].text).toContain('Committed');
+    const investors = onDisk().pipeline.investors;
+    expect(investors).toHaveLength(1);
+    expect(investors[0].stage).toBe('committed');
+    expect(investors[0].firm).toBe('Northwind');
+    expect(investors[0].lastContact).toMatch(/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/);
+    expect(second.structuredContent.focusInvestor).toBe(investors[0].id);
+  });
+
+  it('saves edits made in the view and rejects invalid ones', async () => {
+    const ok = await tool('fk_save_section', { section: 'metrics', data: { mrr: 40_000, churnedMrr: 500 }, view: 'metrics' });
+    expect(ok.isError).toBeFalsy();
+    expect(ok.structuredContent.view).toBe('metrics');
+    expect(onDisk().metrics.mrr).toBe(40_000);
+    const bad = await tool('fk_save_section', { section: 'runway', data: { cash: 'lots' } });
+    expect(bad.isError).toBe(true);
+    expect(onDisk().runway.cash).toBe(900_000);
+  });
+
+  it('saves planned hires and cash events from the view', async () => {
+    const res = await tool('fk_save_section', {
+      section: 'runway',
+      data: {
+        hires: [{ month: 2, title: 'Designer', monthlyCost: 12_000 }],
+        raises: [{ month: 6, amount: 1_000_000, label: 'Seed' }],
+        oneOffs: [{ month: 1, amount: 5_000, label: 'Legal' }],
+      },
+      view: 'runway',
+    });
+    expect(res.isError).toBeFalsy();
+    const ws = onDisk();
+    // Every saved row gets a stable id (row-level saves rely on it).
+    expect(ws.runway.hires).toEqual([{ id: expect.any(String), month: 2, title: 'Designer', monthlyCost: 12_000 }]);
+    expect(ws.runway.raises[0].amount).toBe(1_000_000);
+    expect(ws.runway.oneOffs[0].label).toBe('Legal');
+    expect(res.content[0].text).toContain('$1M of new funding');
+  });
+
+  it('saves shareholders and SAFEs from the cap table editor', async () => {
+    const res = await tool('fk_save_section', {
+      section: 'capTable',
+      data: {
+        holders: [
+          { name: 'Ada', kind: 'founder', shares: 8_000_000 },
+          { name: 'Grace', kind: 'founder', shares: 2_000_000 },
+        ],
+        safes: [{ investor: 'Angel', amount: 500_000, kind: 'post-money', cap: 5_000_000 }],
+        optionsGranted: 500_000,
+        optionPoolAvailable: 500_000,
+      },
+      view: 'captable',
+    });
+    expect(res.isError).toBeFalsy();
+    const ws = onDisk();
+    expect(ws.capTable.holders.map((h: { name: string }) => h.name)).toEqual(['Ada', 'Grace']);
+    expect(ws.capTable.safes[0].cap).toBe(5_000_000);
+    expect(res.content[0].text).toContain('Founders go from');
+  });
+
+  it('reports a cap table error in words instead of crashing', async () => {
+    const res = await tool('cap_table_modeler', {
+      holders: [{ name: 'Ada', kind: 'founder', shares: 8_000_000 }],
+      safes: [{ investor: 'Greedy', amount: 10_000_000, cap: 10_000_000 }],
+    });
+    expect(res.isError).toBeFalsy();
+    expect(res.content[0].text).toContain('cannot be computed');
+    const divergent = await tool('cap_table_modeler', {
+      holders: [{ name: 'Ada', kind: 'founder', shares: 10_000_000 }],
+      safes: [{ investor: 'Angel', amount: 2_000_000 }],
+      round: { preMoney: 1_000_000, investment: 1_000_000 },
+    });
+    expect(divergent.isError).toBeFalsy();
+    expect(divergent.content[0].text).toContain('cannot be computed');
+    expect(divergent.content[0].text).not.toContain('0% fully diluted (100% dilution)');
+  });
+
+  it('rejects a misspelled SAFE field instead of saving an uncapped SAFE', async () => {
+    const before = onDisk().capTable;
+    const res = await tool('cap_table_modeler', {
+      safes: [{ investor: 'Seed fund', amount: 1_500_000, valuationCap: 36_000_000 }],
+    });
+    expect(res.isError).toBe(true);
+    expect(res.content[0].text).toContain('safes.0');
+    expect(res.content[0].text).toContain('Unknown field valuationCap');
+    expect(res.content[0].text).toContain('Valid fields: id, investor, amount, kind, cap, discountPct');
+    expect(onDisk().capTable).toEqual(before);
+  });
+
+  it('names the failing field when the view sends invalid data, and tolerates extra view fields', async () => {
+    const bad = await tool('fk_save_section', { section: 'capTable', data: { holders: [{ name: 'Ada' }] } });
+    expect(bad.isError).toBe(true);
+    expect(bad.content[0].text).toBe('Invalid capTable data: holders.0.shares: Invalid input: expected number, received undefined');
+    const extra = await tool('fk_save_section', {
+      section: 'runway',
+      data: { hires: [{ month: 3, monthlyCost: 9_000, title: 'Ops', uiRowKey: 'r1' }] },
+    });
+    expect(extra.isError).toBeFalsy();
+    expect(onDisk().runway.hires).toEqual([{ id: expect.any(String), month: 3, monthlyCost: 9_000, title: 'Ops' }]);
+  });
+
+  it('tells the model to answer in text when the host has not declared MCP Apps support', async () => {
+    // This test client initializes with empty capabilities, like a text-only MCP client.
+    const res = await tool('founder_dashboard');
+    expect(res.content[0].text).toContain('did not declare MCP Apps support');
+    expect(res.content[0].text).not.toContain('The founder is looking at');
+  });
+
+  it('runs the real-data Series A fixture through the tool and reports the hand-checked numbers', async () => {
+    const fixture = JSON.parse(readFileSync(path.join(repoRoot, 'code', 'test', 'fixtures', 'realdata-captable.json'), 'utf8'));
+    const { holders, optionsGranted, optionPoolAvailable, safes, round } = fixture;
+    const res = await tool('cap_table_modeler', { holders, optionsGranted, optionPoolAvailable, safes, round, save: false });
+    expect(res.isError).toBeFalsy();
+    const text: string = res.content[0].text;
+    expect(text).toContain('Founders go from 80% to 53% fully diluted');
+    expect(text).toContain('Series A: $10M at $40M pre-money buys 20%; post-money is $50M.');
+    expect(text).toContain('SAFEs totalling $2M convert into 8.4% of the company.');
+    expect(res.structuredContent.draft).toBe(true);
+  });
+
+  it('refuses to remove an investor that does not exist', async () => {
+    const res = await tool('remove_investor', { name: 'Nobody' });
+    expect(res.isError).toBe(true);
+    expect(onDisk().pipeline.investors).toHaveLength(1);
+  });
+
+  it('resets to an empty workspace on request', async () => {
+    const res = await tool('reset_workspace', { mode: 'empty' });
+    expect(res.structuredContent.workspace.isSample).toBe(false);
+    expect(onDisk().pipeline.investors).toHaveLength(0);
+    expect(onDisk().runway.cash).toBe(0);
+  });
+
+  it('adopts the sample in place on the first view edit (key_decisions/2026-12-11-sample-semantics.md, option C)', async () => {
+    await tool('reset_workspace', { mode: 'sample' });
+    const sample = onDisk();
+    const res = await tool('fk_save_section', { section: 'runway', data: { cash: 2_000_000 }, view: 'runway' });
+    expect(res.isError).toBeFalsy();
+    expect(res.content[0].text).toContain('This is now your workspace');
+    expect(res.content[0].text).not.toContain('SAMPLE data');
+    expect(res.structuredContent.adopted).toBe(true);
+    expect(res.structuredContent.workspace.isSample).toBe(false);
+    const ws = onDisk();
+    expect(ws.isSample).toBe(false);
+    expect(ws.runway.cash).toBe(2_000_000);
+    // Every other number and row is kept; only the bundled name goes.
+    // (Any save writes the repaired form, which spells out `discountPct: 0` on SAFEs.)
+    expect(ws.capTable).toMatchObject(sample.capTable);
+    expect(ws.metrics).toEqual(sample.metrics);
+    expect(ws.pipeline.investors).toEqual(sample.pipeline.investors);
+    expect({ ...ws.runway, cash: sample.runway.cash }).toEqual(sample.runway);
+    expect(ws.company.name).toBe('My company');
+    expect(ws.company.currency).toBe(sample.company.currency);
+    // The model's summary no longer calls it a sample, and the next save is a plain save.
+    expect((await tool('founder_dashboard')).content[0].text).not.toContain('SAMPLE');
+    const next = await tool('fk_save_section', { section: 'runway', data: { cash: 1_900_000 } });
+    expect(next.content[0].text).not.toContain('This is now your workspace');
+    expect(next.structuredContent.adopted).toBeUndefined();
+    // Numbers from the conversation now update the adopted workspace instead of replacing it.
+    const real = await tool('saas_metrics_scorecard', { mrr: 12_000 });
+    expect(real.content[0].text).not.toContain('Sample data was replaced');
+    expect(onDisk().runway.cash).toBe(1_900_000);
+    expect(onDisk().pipeline.investors).toHaveLength(sample.pipeline.investors.length);
+  });
+
+  it('keeps a name the founder chose when adopting, and adopts from a compact reply with the company section', async () => {
+    await tool('reset_workspace', { mode: 'sample' });
+    await tool('set_company_profile', { name: 'Acme Robotics' });
+    const revs = (await tool('fk_get_state')).structuredContent.revisions;
+    const res = await tool('fk_save_section', { section: 'metrics', data: { mrr: 50_000 }, delta: true, expectedRevision: revs.metrics });
+    const sc = res.structuredContent;
+    expect(sc.delta.isSample).toBe(false);
+    expect(sc.adopted).toBe(true);
+    // The company section rides along, so the view does not take it for a change made elsewhere.
+    expect(Object.keys(sc.delta.sections).sort()).toEqual(['company', 'metrics']);
+    expect(sc.delta.sections.company.name).toBe('Acme Robotics');
+    expect(sc.revisions.company).toBe(revs.company);
+    expect(onDisk()).toMatchObject({ isSample: false, company: { name: 'Acme Robotics' }, metrics: { mrr: 50_000 } });
+  });
+
+  it('adopts on what-if Keep, an investor save and a CSV import, but not on a refused save', async () => {
+    // What-if Keep on the sample.
+    await tool('reset_workspace', { mode: 'sample' });
+    const whatIf = await tool('runway_simulator', { monthlyOpex: 54_321, save: false });
+    expect(onDisk().isSample).toBe(true);
+    const keep = await tool('fk_save_section', {
+      section: 'runway',
+      data: whatIf.structuredContent.workspace.runway,
+      view: 'runway',
+      expectedRevision: whatIf.structuredContent.revisions.runway,
+      delta: true,
+    });
+    expect(keep.isError).toBeFalsy();
+    expect(keep.structuredContent.delta.isSample).toBe(false);
+    expect(onDisk()).toMatchObject({ isSample: false, runway: { monthlyOpex: 54_321 } });
+
+    // A refused save leaves the sample as it is.
+    await tool('reset_workspace', { mode: 'sample' });
+    const stale = await tool('fk_save_section', { section: 'runway', data: { cash: 1 }, expectedRevision: 'not-the-revision' });
+    expect(stale.isError).toBe(true);
+    expect(onDisk().isSample).toBe(true);
+
+    // An investor saved from the pipeline board.
+    const inv = await tool('fk_save_investor', { name: 'Board Add', stage: 'target', base: null, delta: true });
+    expect(inv.isError).toBeFalsy();
+    expect(inv.structuredContent.adopted).toBe(true);
+    expect(inv.structuredContent.delta.isSample).toBe(false);
+    expect(inv.content[0].text).toContain('This is now your workspace');
+    expect(onDisk().isSample).toBe(false);
+
+    // A CSV import.
+    await tool('reset_workspace', { mode: 'sample' });
+    const imp = await tool('fk_import_holders', { csv: 'name,shares\nAda,6000000\nGrace,4000000', mode: 'replace' });
+    expect(imp.isError).toBeFalsy();
+    expect(imp.content[0].text).toContain('This is now your workspace');
+    expect(onDisk().isSample).toBe(false);
+    expect(onDisk().capTable.holders.map((h: { name: string }) => h.name)).toEqual(['Ada', 'Grace']);
+  });
+
+  it('models a metrics what-if without saving it', async () => {
+    const before = onDisk().metrics.mrr;
+    const res = await tool('saas_metrics_scorecard', { mrr: 999_999, save: false });
+    expect(res.structuredContent.draft).toBe(true);
+    expect(res.structuredContent.workspace.metrics.mrr).toBe(999_999);
+    expect(onDisk().metrics.mrr).toBe(before);
+  });
+
+  it('reloads state for the view', async () => {
+    const res = await tool('fk_get_state', {});
+    expect(res.structuredContent.workspace.company.name).toBeTruthy();
+    expect(res.structuredContent.view).toBe('overview');
+    const runway = await tool('fk_get_state', { view: 'runway' });
+    expect(runway.structuredContent.view).toBe('runway');
+  });
+
+  it('applies the reporting currency to summaries', async () => {
+    await tool('set_company_profile', { currency: 'EUR', name: 'Acme GmbH' });
+    const res = await tool('runway_simulator', { cash: 500_000, monthlyPayroll: 50_000 });
+    expect(res.content[0].text).toContain('Acme GmbH');
+    expect(res.content[0].text).toContain('€');
+    expect(onDisk().company.currency).toBe('EUR');
+  });
+
+  it('rejects malformed dates instead of saving them', async () => {
+    await tool('upsert_investor', { name: 'Date Check', stage: 'meeting' });
+    const bad = await tool('upsert_investor', { name: 'Date Check', lastContact: '3 December' });
+    expect(bad.isError).toBe(true);
+    expect(
+      onDisk().pipeline.investors.find((i: { name: string; lastContact?: string }) => i.name === 'Date Check')!
+        .lastContact,
+    ).not.toBe('3 December');
+  });
+
+  it('stores deadlines and flags overdue follow-ups', async () => {
+    const past = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
+    const res = await tool('upsert_investor', {
+      name: 'Deadline Test',
+      stage: 'diligence',
+      nextStep: 'Send the deck',
+      nextStepBy: past,
+    });
+    expect(res.content[0].text).toContain('overdue next step');
+    const saved = onDisk().pipeline.investors.find((i: { name: string }) => i.name === 'Deadline Test');
+    expect(saved.nextStepBy).toBe(past);
+    const bad = await tool('upsert_investor', { name: 'Deadline Test', nextStepBy: 'tomorrow' });
+    expect(bad.isError).toBe(true);
+  });
+
+  it('keeps investor and profile edits on the sample, and carries them into real numbers', async () => {
+    await tool('reset_workspace', { mode: 'sample' });
+    const added = await tool('upsert_investor', {
+      name: 'Sam Rivera',
+      firm: 'Test Capital',
+      stage: 'meeting',
+      checkSize: 500_000,
+    });
+    expect(added.content[0].text).toContain('SAMPLE data');
+    await tool('set_company_profile', { name: 'Acme Robotics' });
+    let ws = onDisk();
+    expect(ws.isSample).toBe(true);
+    expect(ws.runway.cash).toBe(1_450_000);
+    expect(ws.pipeline.investors).toHaveLength(11);
+    // Real financial numbers still retire the sample, but keep what the founder added.
+    const real = await tool('runway_simulator', { cash: 900_000, monthlyPayroll: 75_000 });
+    expect(real.content[0].text).toContain('Sample data was replaced');
+    ws = onDisk();
+    expect(ws.isSample).toBe(false);
+    expect(ws.runway.cash).toBe(900_000);
+    expect(ws.company.name).toBe('Acme Robotics');
+    expect(ws.pipeline.investors.map((i: { name: string }) => i.name)).toEqual(['Sam Rivera']);
+  });
+
+  it('shows the metrics scorecard when only churn is entered', async () => {
+    await tool('reset_workspace', { mode: 'empty' });
+    const res = await tool('saas_metrics_scorecard', { churnedMrr: 500 });
+    expect(res.content[0].text).not.toContain('not set up yet');
+    // Churn needs new MRR too (its start MRR is unknown without it), and a blank is not 0
+    // (key_decisions/2026-12-12-optimize-calls.md, call 1): the model is told what to ask for.
+    expect(res.content[0].text).toContain('metrics have no data yet: enter new MRR, customers');
+    expect(res.content[0].text).not.toContain('Monthly revenue churn');
+    expect(onDisk().metrics.churnedMrr).toBe(500);
+    const both = await tool('saas_metrics_scorecard', { mrr: 10_000, newMrr: 0 });
+    expect(both.content[0].text).toContain('Monthly revenue churn 4.8% (ok)');
+  });
+
+  it('clears an entered metric back to "not entered" with null, from the model and from the view', async () => {
+    await tool('reset_workspace', { mode: 'empty' });
+    await tool('saas_metrics_scorecard', { mrr: 10_000, newMrr: 0, churnedMrr: 500, grossMarginPct: 70 });
+    // The model: null clears; a what-if clear saves nothing.
+    const whatIf = await tool('saas_metrics_scorecard', { churnedMrr: null, save: false });
+    expect(whatIf.content[0].text).toContain('metrics have no data yet');
+    expect(onDisk().metrics.churnedMrr).toBe(500);
+    const cleared = await tool('saas_metrics_scorecard', { churnedMrr: null, grossMarginPct: null });
+    expect(cleared.isError).toBeFalsy();
+    expect(cleared.content[0].text).not.toContain('Monthly revenue churn');
+    expect(cleared.content[0].text).toContain('metrics have no data yet: enter churned MRR');
+    expect(onDisk().metrics).toEqual({ mrr: 10_000, newMrr: 0 });
+    // The view: an emptied field sends null with its base, and merges like any field edit.
+    const loaded = (await tool('fk_get_state')).structuredContent;
+    await tool('saas_metrics_scorecard', { customers: 40 }); // another chat, another field
+    const res = await tool('fk_save_section', {
+      section: 'metrics',
+      data: { newMrr: null },
+      base: { newMrr: 0 },
+      expectedRevision: loaded.revisions.metrics,
+      delta: true,
+    });
+    expect(res.isError).toBeFalsy();
+    expect(res.structuredContent.merged).toBe(true);
+    expect(res.structuredContent.delta.sections.metrics).toEqual({ mrr: 10_000, customers: 40 });
+    expect(onDisk().metrics).toEqual({ mrr: 10_000, customers: 40 });
+    // Clearing a value that changed elsewhere is refused, naming the field.
+    await tool('saas_metrics_scorecard', { netBurn: 20_000 });
+    const stale = await tool('fk_save_section', { section: 'metrics', data: { netBurn: null }, base: { netBurn: 15_000 }, expectedRevision: loaded.revisions.metrics });
+    expect(stale.isError).toBe(true);
+    expect(stale.structuredContent.conflict).toEqual({ section: 'metrics', field: 'netBurn', reason: 'changed' });
+    expect(onDisk().metrics.netBurn).toBe(20_000);
+    // MRR cannot be cleared.
+    const mrr = await tool('fk_save_section', { section: 'metrics', data: { mrr: null } });
+    expect(mrr.isError).toBe(true);
+    expect(mrr.content[0].text).toMatch(/^Invalid metrics data: mrr: /);
+    expect(onDisk().metrics.mrr).toBe(10_000);
+  });
+
+  it('imports shareholders from a CSV, appends, and reports rejected rows', async () => {
+    await tool('reset_workspace', { mode: 'empty' });
+    const good = await tool('fk_import_holders', {
+      csv: 'Name,Shares,Role\nAda Lovelace,4500000,founder\n"Acme, Inc.",1150000,investor\n',
+    });
+    expect(good.content[0].text).toContain('Imported 2 shareholders');
+    expect(onDisk().capTable.holders).toEqual([
+      { id: expect.any(String), name: 'Ada Lovelace', kind: 'founder', shares: 4_500_000 },
+      { id: expect.any(String), name: 'Acme, Inc.', kind: 'investor', shares: 1_150_000 },
+    ]);
+
+    const appended = await tool('fk_import_holders', { csv: 'Grace Hopper,3500000,founder\n', mode: 'append' });
+    expect(appended.content[0].text).toContain('(appended)');
+    expect(onDisk().capTable.holders).toHaveLength(3);
+
+    const bad = await tool('fk_import_holders', { csv: 'Name,Shares\n,100\n' });
+    expect(bad.isError).toBe(true);
+    expect(bad.content[0].text).toContain('missing a name');
+    expect(onDisk().capTable.holders).toHaveLength(3);
+
+    const partial = await tool('fk_import_holders', { csv: 'Name,Shares\nAda,100\nGrace,nope\n' });
+    expect(partial.content[0].text).toContain('Imported 1 shareholder');
+    expect(partial.content[0].text).toContain('no readable share count');
+    expect(onDisk().capTable.holders).toHaveLength(1);
+  });
+});
+
+describe('optimistic concurrency on the view save tools', () => {
+  const SECTIONS = ['company', 'runway', 'capTable', 'metrics', 'pipeline'];
+  const revisions = async (): Promise<Record<string, string>> => (await tool('fk_get_state')).structuredContent.revisions;
+
+  it('every result carries one revision per section; a what-if carries the saved ones', async () => {
+    await tool('reset_workspace', { mode: 'empty' });
+    await tool('runway_simulator', { cash: 1_000_000, monthlyPayroll: 80_000 });
+    const saved = await revisions();
+    expect(Object.keys(saved).sort()).toEqual([...SECTIONS].sort());
+    const whatIf = await tool('runway_simulator', { cash: 5, save: false });
+    expect(whatIf.structuredContent.draft).toBe(true);
+    // The draft's numbers differ, but Keep must be checked against what is saved.
+    expect(whatIf.structuredContent.revisions).toEqual(saved);
+    const read = await tool('cap_table_modeler');
+    expect(read.structuredContent.revisions).toEqual(saved);
+  });
+
+  it('saves with a current revision, refuses a stale one with a reason, and keeps the old behaviour without one', async () => {
+    const base = await revisions();
+    const ok = await tool('fk_save_section', { section: 'runway', data: { cash: 700_000 }, expectedRevision: base.runway });
+    expect(ok.isError).toBeFalsy();
+    expect(ok.structuredContent.revisions.runway).not.toBe(base.runway);
+    expect(onDisk().runway.cash).toBe(700_000);
+
+    const stale = await tool('fk_save_section', { section: 'runway', data: { cash: 1 }, expectedRevision: base.runway });
+    expect(stale.isError).toBe(true);
+    expect(stale.content[0].text).toContain('The runway changed somewhere else');
+    expect(stale.structuredContent.conflict).toEqual({ section: 'runway', expected: base.runway, actual: ok.structuredContent.revisions.runway });
+    expect(onDisk().runway.cash).toBe(700_000);
+
+    // Omitted: saved unconditionally, exactly as before this field existed.
+    const legacy = await tool('fk_save_section', { section: 'runway', data: { cash: 650_000 } });
+    expect(legacy.isError).toBeFalsy();
+    expect(legacy.structuredContent.workspace.runway.cash).toBe(650_000);
+  });
+
+  it('refuses a what-if Keep when the section was saved elsewhere after the what-if', async () => {
+    const whatIf = await tool('runway_simulator', { monthlyOpex: 12_345, save: false });
+    const draftRunway = whatIf.structuredContent.workspace.runway;
+    const keepRevision = whatIf.structuredContent.revisions.runway;
+    // Another chat saves the runway in between.
+    await tool('runway_simulator', { cash: 2_000_000 });
+    const keep = await tool('fk_save_section', { section: 'runway', data: draftRunway, view: 'runway', expectedRevision: keepRevision });
+    expect(keep.isError).toBe(true);
+    expect(onDisk().runway.cash).toBe(2_000_000);
+    expect(onDisk().runway.monthlyOpex).not.toBe(12_345);
+
+    // A new what-if, and a save to a different section in between: Keep still goes through.
+    const again = await tool('runway_simulator', { monthlyOpex: 12_345, save: false });
+    await tool('saas_metrics_scorecard', { mrr: 9_000 });
+    const kept = await tool('fk_save_section', {
+      section: 'runway',
+      data: again.structuredContent.workspace.runway,
+      expectedRevision: again.structuredContent.revisions.runway,
+    });
+    expect(kept.isError).toBeFalsy();
+    expect(onDisk().runway).toMatchObject({ cash: 2_000_000, monthlyOpex: 12_345 });
+  });
+
+  it('refuses after a hand edit of the workspace file', async () => {
+    const base = await revisions();
+    const ws = onDisk();
+    ws.metrics.mrr = 31_337;
+    writeFileSync(workspaceFile, JSON.stringify(ws, null, 2));
+    const res = await tool('fk_save_section', { section: 'metrics', data: { mrr: 1 }, expectedRevision: base.metrics });
+    expect(res.isError).toBe(true);
+    expect(res.content[0].text).toContain('SaaS metrics changed');
+    expect(onDisk().metrics.mrr).toBe(31_337);
+  });
+
+  it('checks fk_save_investor against the pipeline revision', async () => {
+    await tool('upsert_investor', { name: 'Rev Check', stage: 'contacted' });
+    const base = await revisions();
+    const id = onDisk().pipeline.investors.find((i: { name: string }) => i.name === 'Rev Check').id;
+    await tool('upsert_investor', { name: 'Rev Check', stage: 'committed' }); // the chat moves them on
+    const stale = await tool('fk_save_investor', { id, name: 'Rev Check', stage: 'meeting', expectedRevision: base.pipeline });
+    expect(stale.isError).toBe(true);
+    expect(stale.content[0].text).toContain('fundraising pipeline changed');
+    expect(onDisk().pipeline.investors.find((i: { id: string }) => i.id === id).stage).toBe('committed');
+  });
+});
+
+describe('compact replies for the view (delta: true)', () => {
+  it('returns only the touched section and revisions, and the merge reproduces the saved workspace', async () => {
+    await tool('reset_workspace', { mode: 'empty' });
+    const full = (await tool('fk_get_state')).structuredContent;
+    const res = await tool('fk_save_section', { section: 'runway', data: { cash: 321 }, delta: true, expectedRevision: full.revisions.runway });
+    const sc = res.structuredContent;
+    expect(sc.workspace).toBeUndefined();
+    expect(Object.keys(sc.delta.sections)).toEqual(['runway']);
+    expect(sc.delta.isSample).toBe(false);
+    expect(sc.revisions.runway).not.toBe(full.revisions.runway);
+    // The text for the model is unchanged by the reply shape.
+    expect(res.content[0].text).toContain('Saved.');
+    const merged = { ...full.workspace, ...sc.delta.sections, updatedAt: sc.delta.updatedAt };
+    expect(merged).toEqual(onDisk());
+  });
+
+  it('sends one investor (verified) or the whole pipeline (unverified) for fk_save_investor', async () => {
+    const added = await tool('upsert_investor', { name: 'Delta Person', stage: 'target' });
+    const id = added.structuredContent.focusInvestor;
+    const rev = added.structuredContent.revisions.pipeline;
+    const verified = await tool('fk_save_investor', { id, name: 'Delta Person', stage: 'meeting', expectedRevision: rev, delta: true });
+    expect(verified.structuredContent.delta.sections).toEqual({});
+    expect(verified.structuredContent.delta.investors).toMatchObject([{ id, stage: 'meeting' }]);
+    const unverified = await tool('fk_save_investor', { id, name: 'Delta Person', stage: 'diligence', delta: true });
+    expect(unverified.structuredContent.delta.investors).toBeUndefined();
+    expect(unverified.structuredContent.delta.sections.pipeline.investors.length).toBe(onDisk().pipeline.investors.length);
+  });
+
+  it('patches only the pipeline target when the pipeline revision was verified', async () => {
+    const rev = (await tool('fk_get_state')).structuredContent.revisions.pipeline;
+    const res = await tool('fk_save_section', { section: 'pipeline', data: { target: 3_000_000 }, delta: true, expectedRevision: rev });
+    expect(res.structuredContent.delta.sections).toEqual({});
+    expect(res.structuredContent.delta.patches).toEqual({ pipeline: { target: 3_000_000 } });
+  });
+
+  it('keeps every view save reply small on a large workspace (200 shareholders, 300 investors)', async () => {
+    const big = largeWorkspace();
+    const bytes = (v: unknown): number => Buffer.byteLength(JSON.stringify(v));
+    const measure = async (name: string, args: Record<string, unknown>): Promise<number> => {
+      writeFileSync(workspaceFile, JSON.stringify(big));
+      const res = await tool(name, args);
+      expect(res.isError, name).toBeFalsy();
+      return bytes(res);
+    };
+    writeFileSync(workspaceFile, JSON.stringify(big));
+    const revs = (await tool('fk_get_state')).structuredContent.revisions;
+    const fullReply = await measure('fk_get_state', {});
+    expect(fullReply).toBeGreaterThan(150_000);
+    const sizes = {
+      runwayField: await measure('fk_save_section', { section: 'runway', data: { cash: 1 }, delta: true, expectedRevision: revs.runway }),
+      holders: await measure('fk_save_section', { section: 'capTable', data: { holders: big.capTable.holders }, delta: true, expectedRevision: revs.capTable }),
+      target: await measure('fk_save_section', { section: 'pipeline', data: { target: 1 }, delta: true, expectedRevision: revs.pipeline }),
+      stage: await measure('fk_save_investor', { id: 'inv-3', name: 'Investor 4', stage: 'meeting', delta: true, expectedRevision: revs.pipeline }),
+      importAppend: await measure('fk_import_holders', { csv: 'name,shares\nNew,1\n', mode: 'append', delta: true }),
+    };
+    // Budgets: a field save or a stage change stays under 5% of the full reply; a whole
+    // cap table (200 rows) under 12%.
+    expect(sizes.runwayField).toBeLessThan(fullReply * 0.05);
+    expect(sizes.target).toBeLessThan(fullReply * 0.05);
+    expect(sizes.stage).toBeLessThan(fullReply * 0.05);
+    expect(sizes.holders).toBeLessThan(fullReply * 0.12);
+    expect(sizes.importAppend).toBeLessThan(fullReply * 0.12);
+  });
+});
+
+
+describe('row-level saves: two windows, different rows merge, the same row is refused', () => {
+  const state = async (): Promise<any> => (await tool('fk_get_state')).structuredContent;
+  const holder = (ws: any, name: string): any => ws.capTable.holders.find((h: { name: string }) => h.name === name);
+
+  it('gives rows stable ids, including in an older file without them', async () => {
+    writeFileSync(
+      workspaceFile,
+      JSON.stringify({
+        version: 1,
+        company: { name: 'Legacy' },
+        runway: { cash: 10, hires: [{ month: 2, title: 'Eng', monthlyCost: 1 }] },
+        capTable: { holders: [{ name: 'Ada', kind: 'founder', shares: 6 }, { name: 'Grace', kind: 'founder', shares: 4 }] },
+        pipeline: { investors: [{ name: 'Priya', stage: 'meeting' }] },
+      }),
+    );
+    const a = await state();
+    const b = await state();
+    expect(a.workspace.capTable.holders.every((h: { id?: string }) => h.id)).toBe(true);
+    expect(b.workspace.capTable.holders.map((h: { id: string }) => h.id)).toEqual(a.workspace.capTable.holders.map((h: { id: string }) => h.id));
+    expect(b.revisions).toEqual(a.revisions);
+    // Regression: the investor without an id got a new random one on every load, so this was refused.
+    const inv = a.workspace.pipeline.investors[0];
+    const save = await tool('fk_save_investor', { id: inv.id, name: 'Priya', stage: 'diligence', expectedRevision: a.revisions.pipeline, delta: true });
+    expect(save.isError).toBeFalsy();
+    expect(onDisk().pipeline.investors[0]).toMatchObject({ id: inv.id, stage: 'diligence' });
+  });
+
+  it('merges edits to different holders made from one revision, and says so', async () => {
+    await tool('cap_table_modeler', {
+      holders: [
+        { name: 'Ada', kind: 'founder', shares: 6_000_000 },
+        { name: 'Grace', kind: 'founder', shares: 4_000_000 },
+      ],
+      optionPoolAvailable: 1_000_000,
+    });
+    const loaded = await state(); // both windows load this
+    const rev = loaded.revisions.capTable;
+    const ada = holder(loaded.workspace, 'Ada');
+    const grace = holder(loaded.workspace, 'Grace');
+    const first = await tool('fk_save_section', {
+      section: 'capTable',
+      rows: [{ op: 'update', list: 'holders', id: ada.id, base: ada, row: { ...ada, shares: 6_500_000 } }],
+      expectedRevision: rev,
+      delta: true,
+    });
+    expect(first.isError).toBeFalsy();
+    expect(first.structuredContent.merged).toBeUndefined();
+    const second = await tool('fk_save_section', {
+      section: 'capTable',
+      rows: [{ op: 'update', list: 'holders', id: grace.id, base: grace, row: { ...grace, shares: 4_500_000 } }],
+      expectedRevision: rev, // stale: the first window saved since
+      delta: true,
+    });
+    expect(second.isError).toBeFalsy();
+    expect(second.structuredContent.merged).toBe(true);
+    expect(second.content[0].text).toContain('Merged with changes made elsewhere to the cap table');
+    // The reply carries the whole merged section, so the second window shows Ada's new shares too.
+    expect(second.structuredContent.delta.sections.capTable.holders.map((h: { shares: number }) => h.shares)).toEqual([6_500_000, 4_500_000]);
+    expect(onDisk().capTable.holders.map((h: { shares: number }) => h.shares)).toEqual([6_500_000, 4_500_000]);
+    // A row added in one window and a row removed in the other also merge.
+    const added = { id: 'holder-e2e-new', name: 'Linus', kind: 'employee', shares: 50_000 };
+    await tool('fk_save_section', { section: 'capTable', rows: [{ op: 'insert', list: 'holders', row: added, at: 2 }], expectedRevision: rev });
+    const removed = await tool('fk_save_section', {
+      section: 'capTable',
+      rows: [{ op: 'delete', list: 'holders', id: grace.id, base: { ...grace, shares: 4_500_000 } }],
+      expectedRevision: second.structuredContent.revisions.capTable,
+    });
+    expect(removed.isError).toBeFalsy();
+    expect(onDisk().capTable.holders.map((h: { name: string }) => h.name)).toEqual(['Ada', 'Linus']);
+  });
+
+  it('refuses a real same-row conflict with the row named, and writes nothing', async () => {
+    const loaded = await state();
+    const rev = loaded.revisions.capTable;
+    const ada = holder(loaded.workspace, 'Ada');
+    await tool('fk_save_section', { section: 'capTable', rows: [{ op: 'update', list: 'holders', id: ada.id, base: ada, row: { ...ada, shares: 1 } }], expectedRevision: rev });
+    const before = readFileSync(workspaceFile, 'utf8');
+    const res = await tool('fk_save_section', {
+      section: 'capTable',
+      rows: [{ op: 'update', list: 'holders', id: ada.id, base: ada, row: { ...ada, shares: 2 } }],
+      expectedRevision: rev,
+      delta: true,
+    });
+    expect(res.isError).toBe(true);
+    expect(res.content[0].text).toBe(
+      'The shareholder "Ada" was changed somewhere else (another chat, another window or an edit to the workspace file) after this view loaded it, so this edit was not saved.',
+    );
+    expect(res.structuredContent.conflict).toEqual({ section: 'capTable', list: 'holders', id: ada.id, reason: 'changed' });
+    expect(readFileSync(workspaceFile, 'utf8')).toBe(before);
+  });
+
+  it('still refuses a stale save that sends a whole list or a field (compatibility)', async () => {
+    const loaded = await state();
+    const rev = loaded.revisions.capTable;
+    await tool('fk_save_section', { section: 'capTable', data: { optionsGranted: 10 }, expectedRevision: rev });
+    const wholeList = await tool('fk_save_section', { section: 'capTable', data: { holders: loaded.workspace.capTable.holders }, expectedRevision: rev });
+    expect(wholeList.isError).toBe(true);
+    expect(wholeList.content[0].text).toContain('The cap table changed somewhere else');
+    // Rows plus a field: the field needs the section unchanged, so this is refused too.
+    const ada = holder(loaded.workspace, 'Ada');
+    const mixed = await tool('fk_save_section', {
+      section: 'capTable',
+      data: { optionPoolAvailable: 5 },
+      rows: [{ op: 'update', list: 'holders', id: ada.id, base: ada, row: { ...ada, shares: 3 } }],
+      expectedRevision: rev,
+    });
+    expect(mixed.isError).toBe(true);
+    // And a whole-list save with a current revision works exactly as before.
+    const fresh = await state();
+    const ok = await tool('fk_save_section', { section: 'capTable', data: { holders: fresh.workspace.capTable.holders }, expectedRevision: fresh.revisions.capTable });
+    expect(ok.isError).toBeFalsy();
+  });
+
+  it('merges runway rows: a hire edited here while a one-off cost was added elsewhere', async () => {
+    await tool('runway_simulator', { cash: 900_000, hires: [{ month: 2, title: 'Designer', monthlyCost: 10_000 }], oneOffs: [] });
+    const loaded = await state();
+    const hire = loaded.workspace.runway.hires[0];
+    expect(hire.id).toBeTruthy();
+    // Another chat adds a cost (the model resends the hire with its id; ids are kept).
+    await tool('runway_simulator', { hires: [hire], oneOffs: [{ month: 1, amount: 4_000, label: 'Laptops' }] });
+    const res = await tool('fk_save_section', {
+      section: 'runway',
+      rows: [{ op: 'update', list: 'hires', id: hire.id, base: hire, row: { ...hire, monthlyCost: 11_000 } }],
+      expectedRevision: loaded.revisions.runway,
+      delta: true,
+    });
+    expect(res.isError).toBeFalsy();
+    expect(res.structuredContent.merged).toBe(true);
+    expect(onDisk().runway.hires).toEqual([{ ...hire, monthlyCost: 11_000 }]);
+    expect(onDisk().runway.oneOffs).toMatchObject([{ amount: 4_000, label: 'Laptops' }]);
+  });
+
+  it('merges investor saves for different investors and refuses the same investor', async () => {
+    await tool('upsert_investor', { name: 'Merge A', stage: 'contacted' });
+    await tool('upsert_investor', { name: 'Merge B', stage: 'contacted' });
+    const loaded = await state();
+    const rev = loaded.revisions.pipeline;
+    const find = (name: string): any => loaded.workspace.pipeline.investors.find((i: { name: string }) => i.name === name);
+    const a = find('Merge A');
+    const b = find('Merge B');
+    await tool('fk_save_investor', { id: a.id, name: a.name, stage: 'meeting', base: a, expectedRevision: rev, delta: true });
+    const other = await tool('fk_save_investor', { id: b.id, name: b.name, stage: 'diligence', base: b, expectedRevision: rev, delta: true });
+    expect(other.isError).toBeFalsy();
+    expect(other.structuredContent.merged).toBe(true);
+    // Merged: the whole pipeline comes back, not just this investor.
+    expect(other.structuredContent.delta.sections.pipeline.investors.find((i: { id: string }) => i.id === a.id).stage).toBe('meeting');
+    const same = await tool('fk_save_investor', { id: a.id, name: a.name, stage: 'passed', base: a, expectedRevision: rev });
+    expect(same.isError).toBe(true);
+    expect(same.content[0].text).toContain('The investor "Merge A" was changed somewhere else');
+    expect(same.structuredContent.conflict).toMatchObject({ section: 'pipeline', list: 'investors', id: a.id, reason: 'changed' });
+    const stages = Object.fromEntries(onDisk().pipeline.investors.map((i: { name: string; stage: string }) => [i.name, i.stage]));
+    expect(stages).toMatchObject({ 'Merge A': 'meeting', 'Merge B': 'diligence' });
+    // A new investor whose name was added elsewhere meanwhile is refused, not merged into theirs.
+    const dup = await tool('fk_save_investor', { name: 'merge b', stage: 'target', base: null, expectedRevision: rev });
+    expect(dup.isError).toBe(true);
+    expect(dup.structuredContent.conflict.reason).toBe('exists');
+  });
+
+  it('names a bad row change instead of saving it', async () => {
+    const wrongList = await tool('fk_save_section', { section: 'runway', rows: [{ op: 'insert', list: 'holders', row: { id: 'x', name: 'X', shares: 1 } }] });
+    expect(wrongList.content[0].text).toBe('Invalid runway rows: rows.0.list: holders belongs to the capTable section');
+    const noId = await tool('fk_save_section', { section: 'runway', rows: [{ op: 'insert', list: 'hires', row: { month: 1, monthlyCost: 1 } }] });
+    expect(noId.content[0].text).toBe('Invalid runway rows: rows.0.row.id: a new row needs an id');
+    const badRow = await tool('fk_save_section', { section: 'runway', rows: [{ op: 'insert', list: 'hires', row: { id: 'h', month: 0, monthlyCost: 1 } }] });
+    expect(badRow.isError).toBe(true);
+    expect(badRow.content[0].text).toContain('rows.0.row.month');
+    const noBase = await tool('fk_save_section', { section: 'runway', rows: [{ op: 'delete', list: 'hires', id: 'h' }] });
+    expect(noBase.content[0].text).toContain('rows.0.base: required for delete');
+  });
+});
+
+describe('field-level saves: a stale field edit lands when that field is unchanged', () => {
+  const state = async (): Promise<any> => (await tool('fk_get_state')).structuredContent;
+
+  it('saves cash although another window added a hire meanwhile, and says it merged', async () => {
+    await tool('runway_simulator', { cash: 800_000, hires: [{ month: 2, title: 'Engineer', monthlyCost: 12_000 }], oneOffs: [] });
+    const loaded = await state(); // both windows load this
+    const rev = loaded.revisions.runway;
+    const hire = loaded.workspace.runway.hires[0];
+    await tool('fk_save_section', { section: 'runway', rows: [{ op: 'insert', list: 'hires', row: { id: 'hire-e2e-2', month: 5, title: 'Designer', monthlyCost: 9_000 }, at: 1 }], expectedRevision: rev });
+    const res = await tool('fk_save_section', {
+      section: 'runway',
+      data: { cash: 950_000 },
+      base: { cash: loaded.workspace.runway.cash },
+      expectedRevision: rev, // stale: the hire was added since
+      delta: true,
+    });
+    expect(res.isError).toBeFalsy();
+    expect(res.structuredContent.merged).toBe(true);
+    expect(res.content[0].text.split('\n')[0]).toBe('Saved. Merged with changes made elsewhere to the runway.');
+    // The whole merged section comes back, so this window shows the other window's hire too.
+    expect(res.structuredContent.delta.sections.runway.hires.map((h: { id: string }) => h.id)).toEqual([hire.id, 'hire-e2e-2']);
+    expect(onDisk().runway.cash).toBe(950_000);
+  });
+
+  it('refuses a cash edit made on an old cash value, names the field, and writes nothing', async () => {
+    const loaded = await state();
+    const rev = loaded.revisions.runway;
+    await tool('fk_save_section', { section: 'runway', data: { cash: 1 }, base: { cash: loaded.workspace.runway.cash }, expectedRevision: rev });
+    const before = readFileSync(workspaceFile, 'utf8');
+    const res = await tool('fk_save_section', { section: 'runway', data: { cash: 2 }, base: { cash: loaded.workspace.runway.cash }, expectedRevision: rev, delta: true });
+    expect(res.isError).toBe(true);
+    expect(res.content[0].text).toBe(
+      'The cash in bank was changed somewhere else (another chat, another window or an edit to the workspace file) after this view loaded it, so this edit was not saved.',
+    );
+    expect(res.structuredContent.conflict).toEqual({ section: 'runway', field: 'cash', reason: 'changed' });
+    expect(readFileSync(workspaceFile, 'utf8')).toBe(before);
+  });
+
+  it('merges the priced round with a holder edit, and the pipeline target with an investor added in chat', async () => {
+    await tool('cap_table_modeler', { holders: [{ name: 'Ada', kind: 'founder', shares: 8_000_000 }], round: null });
+    const loaded = await state();
+    const ada = loaded.workspace.capTable.holders[0];
+    await tool('fk_save_section', { section: 'capTable', rows: [{ op: 'update', list: 'holders', id: ada.id, base: ada, row: { ...ada, shares: 9_000_000 } }], expectedRevision: loaded.revisions.capTable });
+    const round = { preMoney: 12_000_000, investment: 3_000_000, targetPoolPct: 10 };
+    const res = await tool('fk_save_section', { section: 'capTable', data: { round }, base: { round: null }, expectedRevision: loaded.revisions.capTable, delta: true });
+    expect(res.isError).toBeFalsy();
+    expect(res.structuredContent.merged).toBe(true);
+    expect(onDisk().capTable).toMatchObject({ round, holders: [{ id: ada.id, shares: 9_000_000 }] });
+
+    const pipe = await state();
+    await tool('upsert_investor', { name: 'Field Merge Fund', stage: 'contacted' });
+    const target = await tool('fk_save_section', {
+      section: 'pipeline',
+      data: { target: 2_500_000 },
+      base: { target: pipe.workspace.pipeline.target },
+      expectedRevision: pipe.revisions.pipeline,
+      delta: true,
+    });
+    expect(target.isError).toBeFalsy();
+    // Merged: the whole pipeline comes back (not just the target patch), with the new investor in it.
+    expect(target.structuredContent.delta.patches).toBeUndefined();
+    expect(target.structuredContent.delta.sections.pipeline.investors.some((i: { name: string }) => i.name === 'Field Merge Fund')).toBe(true);
+    expect(onDisk().pipeline.target).toBe(2_500_000);
+  });
+
+  it('keeps the old per-section check when base does not name every field, or is absent', async () => {
+    const loaded = await state();
+    const rev = loaded.revisions.runway;
+    await tool('fk_save_section', { section: 'runway', data: { monthlyOpex: 31_000 } });
+    const partial = await tool('fk_save_section', { section: 'runway', data: { cash: 5, monthlyPayroll: 6 }, base: { cash: loaded.workspace.runway.cash }, expectedRevision: rev });
+    expect(partial.isError).toBe(true);
+    expect(partial.content[0].text).toContain('The runway changed somewhere else');
+    expect(partial.structuredContent.conflict).toMatchObject({ section: 'runway', expected: rev });
+    // Base without a revision: checked field by field (a save from a replaced copy).
+    const unverified = await tool('fk_save_section', { section: 'runway', data: { cash: 7 }, base: { cash: 123_456 } });
+    expect(unverified.isError).toBe(true);
+    expect(unverified.structuredContent.conflict).toEqual({ section: 'runway', field: 'cash', reason: 'changed' });
+    const fresh = await state();
+    const ok = await tool('fk_save_section', { section: 'runway', data: { cash: 7 }, base: { cash: fresh.workspace.runway.cash } });
+    expect(ok.isError).toBeFalsy();
+    expect(ok.structuredContent.merged).toBeUndefined();
+    expect(onDisk().runway).toMatchObject({ cash: 7, monthlyOpex: 31_000 });
+  });
+
+  // Round 2: a read-only workspace folder is reported in words, as a tool error, not a raw errno.
+  it.runIf(process.platform !== 'win32' && process.getuid?.() !== 0)('says plainly that a read-only workspace folder cannot be saved to', async () => {
+    await tool('fk_get_state'); // creates the workspace if no earlier test did
+    const before = readFileSync(workspaceFile, 'utf8');
+    chmodSync(home, 0o500);
+    try {
+      const read = await tool('fk_get_state');
+      expect(read.isError).toBeFalsy();
+      const res = await tool('saas_metrics_scorecard', { mrr: 77_000 });
+      expect(res.isError).toBe(true);
+      expect(res.content[0].text).toContain(`Not saved: FounderKit cannot write to ${home} (the folder is not writable, EACCES).`);
+      expect(res.content[0].text).not.toContain('.lock');
+    } finally {
+      chmodSync(home, 0o700);
+    }
+    expect(readFileSync(workspaceFile, 'utf8')).toBe(before);
+  });
+});

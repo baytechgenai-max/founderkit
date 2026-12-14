@@ -1,0 +1,852 @@
+/**
+ * Workspace store: one human-readable JSON file on the local disk.
+ * Default location is ~/.founderkit/workspace.json (override with FOUNDERKIT_HOME).
+ */
+import { promises as fs, readFileSync, readlinkSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { createHash, randomUUID } from 'node:crypto';
+import type {
+  CapTableInput,
+  CashEvent,
+  Hire,
+  Holder,
+  HolderKind,
+  Investor,
+  MetricsInput,
+  PricedRound,
+  RunwayInput,
+  Safe,
+} from '@founderkit/core';
+import { isStage } from '@founderkit/core';
+import sample from '../../data/sample-workspace.json';
+
+export interface Workspace {
+  version: 1;
+  /** True until the founder replaces the bundled sample data. */
+  isSample: boolean;
+  company: { name: string; currency: string; stage?: string };
+  runway: RunwayInput;
+  capTable: CapTableInput;
+  metrics: MetricsInput;
+  pipeline: { roundName?: string; target: number | null; investors: Investor[] };
+  updatedAt: string;
+}
+
+const sampleData = sample as unknown as {
+  company: { name: string };
+  pipeline: { investors: Array<{ id?: string }> };
+};
+
+/** Name of the bundled sample company, used to decide whether a name was chosen by the founder. */
+export const SAMPLE_COMPANY_NAME = sampleData.company.name;
+
+/** Ids of the bundled sample investors, so founder-added investors can survive the sample being replaced. */
+export const SAMPLE_INVESTOR_IDS: ReadonlySet<string> = new Set(
+  sampleData.pipeline.investors.map((i) => i.id).filter((id): id is string => typeof id === 'string'),
+);
+
+const pad2 = (n: number): string => String(n).padStart(2, '0');
+
+/** Calendar date in the machine's local timezone, YYYY-MM-DD. */
+export function isoDate(d: Date = new Date()): string {
+  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+}
+
+/** Calendar month in the machine's local timezone, YYYY-MM. */
+export function currentMonth(d: Date = new Date()): string {
+  return isoDate(d).slice(0, 7);
+}
+
+export function newId(prefix: string): string {
+  return `${prefix}-${randomUUID().slice(0, 8)}`;
+}
+
+export function sampleWorkspace(now: Date = new Date()): Workspace {
+  const raw = structuredClone(sample) as unknown as {
+    company: Workspace['company'];
+    runway: RunwayInput;
+    capTable: CapTableInput;
+    metrics: MetricsInput;
+    pipeline: {
+      roundName?: string;
+      target: number | null;
+      investors: Array<Investor & { lastContactDaysAgo?: number; nextStepDaysFromNow?: number }>;
+    };
+  };
+  const stamp = now.toISOString();
+  const shift = (days: number): string => isoDate(new Date(now.getTime() + days * 86_400_000));
+  const investors: Investor[] = raw.pipeline.investors.map((inv) => {
+    const { lastContactDaysAgo, nextStepDaysFromNow, ...rest } = inv;
+    const lastContact =
+      typeof lastContactDaysAgo === 'number'
+        ? isoDate(new Date(now.getTime() - lastContactDaysAgo * 86_400_000))
+        : undefined;
+    const nextStepBy = typeof nextStepDaysFromNow === 'number' ? shift(nextStepDaysFromNow) : undefined;
+    return { ...rest, lastContact, nextStepBy, createdAt: stamp, updatedAt: stamp };
+  });
+  const ws: Workspace = {
+    version: 1,
+    isSample: true,
+    company: raw.company,
+    runway: raw.runway,
+    capTable: raw.capTable,
+    metrics: raw.metrics,
+    pipeline: { roundName: raw.pipeline.roundName, target: raw.pipeline.target, investors },
+    updatedAt: stamp,
+  };
+  assignRowIds(ws);
+  return ws;
+}
+
+export function emptyWorkspace(now: Date = new Date()): Workspace {
+  return {
+    version: 1,
+    isSample: false,
+    company: { name: 'My company', currency: 'USD' },
+    runway: { cash: 0, monthlyRevenue: 0, revenueGrowthPct: 0, grossMarginPct: 80, monthlyPayroll: 0, monthlyOpex: 0, hires: [], raises: [], oneOffs: [], horizonMonths: 36 },
+    capTable: { holders: [], optionsGranted: 0, optionPoolAvailable: 0, safes: [], round: null },
+    metrics: { mrr: 0 },
+    pipeline: { target: null, investors: [] },
+    updatedAt: now.toISOString(),
+  };
+}
+
+/** The reply note after a view edit adopted the sample (see `adoptSample`). */
+export const ADOPTED_NOTE =
+  'This is now your workspace: the numbers on screen were kept, including sample rows you have not changed. Delete what does not apply.';
+
+/**
+ * Adopts the sample in place: the founder's first save from the view makes the workspace
+ * theirs (key_decisions/2026-12-11-sample-semantics.md, option C, accepted 2026-12-11).
+ * Unlike numbers from the conversation (`fromModel` in server.ts), which replace the
+ * sample, nothing is dropped: every number and row stays as it is. Only the bundled
+ * company name, if the founder has not changed it, becomes the empty workspace's name,
+ * so nothing still says "sample". Call it inside `Store.update` after the edit is applied.
+ * Returns whether the workspace was a sample (and so was adopted now).
+ */
+export function adoptSample(w: Workspace): boolean {
+  if (!w.isSample) return false;
+  w.isSample = false;
+  if (w.company.name === SAMPLE_COMPANY_NAME) w.company.name = emptyWorkspace().company.name;
+  return true;
+}
+
+// ---------------------------------------------------------------------------
+// Repair: a hand-edited or older file must never crash a tool or a view.
+// ---------------------------------------------------------------------------
+
+type Dict = Record<string, unknown>;
+const dict = (v: unknown): Dict => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Dict) : {});
+const numOr = (v: unknown, fallback = 0): number => (typeof v === 'number' && Number.isFinite(v) ? v : fallback);
+const strOr = (v: unknown, fallback = ''): string => (typeof v === 'string' ? v : fallback);
+const clamp = (n: number, lo: number, hi: number): number => Math.min(hi, Math.max(lo, n));
+const monthNo = (v: unknown): number => clamp(Math.round(numOr(v, 1)), 1, 120);
+/** Share counts are whole numbers (optimize call 9); a hand-edited fraction is rounded, as CSV import does. */
+const shareCount = (v: unknown, fallback = 0): number => Math.max(0, Math.round(numOr(v, fallback)));
+
+const HOLDER_KINDS = ['founder', 'investor', 'employee', 'advisor', 'other'] as const;
+
+// Rows of the five editable lists. Each row has a stable `id`, so two windows can edit
+// different rows of one list and the server can merge them (see `rows.ts`).
+
+/** The lists whose rows the view edits one at a time, and the section each belongs to. */
+export const ROW_LISTS = {
+  holders: 'capTable',
+  safes: 'capTable',
+  hires: 'runway',
+  raises: 'runway',
+  oneOffs: 'runway',
+} as const;
+export type RowList = keyof typeof ROW_LISTS;
+export const ROW_LIST_NAMES = Object.keys(ROW_LISTS) as RowList[];
+
+const ID_PREFIX: Record<RowList | 'investors', string> = {
+  holders: 'holder',
+  safes: 'safe',
+  hires: 'hire',
+  raises: 'raise',
+  oneOffs: 'cost',
+  investors: 'inv',
+};
+
+/** Longest id the save tools accept (`schemas.ts`). */
+const MAX_ID = 60;
+
+function repairHire(input: unknown): Hire | null {
+  const h = dict(input);
+  if (Object.keys(h).length === 0) return null;
+  return {
+    id: strOr(h.id) || undefined,
+    month: monthNo(h.month),
+    monthlyCost: Math.max(0, numOr(h.monthlyCost)),
+    title: strOr(h.title) || undefined,
+  };
+}
+
+function repairCashEvent(input: unknown): CashEvent | null {
+  const e = dict(input);
+  if (Object.keys(e).length === 0) return null;
+  return {
+    id: strOr(e.id) || undefined,
+    month: monthNo(e.month),
+    amount: Math.max(0, numOr(e.amount)),
+    label: strOr(e.label) || undefined,
+  };
+}
+
+function repairHolder(input: unknown): Holder | null {
+  const h = dict(input);
+  if (typeof h.name !== 'string') return null;
+  return {
+    id: strOr(h.id) || undefined,
+    name: strOr(h.name, 'Holder').slice(0, 80),
+    kind: (HOLDER_KINDS.includes(strOr(h.kind) as HolderKind) ? strOr(h.kind) : 'other') as HolderKind,
+    shares: shareCount(h.shares),
+  };
+}
+
+function repairSafe(input: unknown): Safe | null {
+  const s = dict(input);
+  if (typeof s.investor !== 'string') return null;
+  return {
+    id: strOr(s.id) || undefined,
+    investor: strOr(s.investor, 'SAFE').slice(0, 80),
+    amount: Math.max(0, numOr(s.amount)),
+    kind: s.kind === 'pre-money' ? ('pre-money' as const) : ('post-money' as const),
+    cap: Math.max(0, numOr(s.cap)),
+    discountPct: clamp(numOr(s.discountPct), 0, 90),
+  };
+}
+
+const ROW_REPAIRS: Record<RowList, (input: unknown) => { id?: string } | null> = {
+  holders: repairHolder,
+  safes: repairSafe,
+  hires: repairHire,
+  raises: repairCashEvent,
+  oneOffs: repairCashEvent,
+};
+
+/** A row of `list` in the form the store saves it (null when it is not a valid row). Keeps the id given. */
+export function repairRow(list: RowList, input: unknown): Record<string, unknown> | null {
+  return ROW_REPAIRS[list](input) as Record<string, unknown> | null;
+}
+
+/**
+ * Gives every row a unique id, keeping the ids it has. A missing, overlong or duplicate id
+ * is derived from the row's position and content, not drawn at random: an older or
+ * hand-edited file must give the same ids on every load (two windows have to agree on
+ * them, and the section revisions must not move between loads), until the next save
+ * writes them to the file.
+ */
+export function withRowIds<T extends { id?: string }>(rows: T[], list: RowList | 'investors'): T[] {
+  const seen = new Set<string>();
+  const fresh: number[] = [];
+  const out = rows.map((row, index) => {
+    const id = typeof row.id === 'string' ? row.id.trim() : '';
+    if (id && id.length <= MAX_ID && !seen.has(id)) {
+      seen.add(id);
+      return id === row.id ? row : { ...row, id };
+    }
+    fresh.push(index);
+    return row;
+  });
+  for (const index of fresh) {
+    const { id: _drop, ...content } = out[index]!;
+    for (let salt = 0; ; salt += 1) {
+      const digest = createHash('sha256').update(`${list}:${index}:${salt}:${JSON.stringify(content)}`).digest('base64url');
+      const id = `${ID_PREFIX[list]}-${digest.slice(0, 8)}`;
+      if (seen.has(id)) continue;
+      seen.add(id);
+      // Put the id first, as the repaired rows do, so the file reads naturally.
+      out[index] = { id, ...content } as unknown as T;
+      break;
+    }
+  }
+  return out;
+}
+
+/** Fills in missing row ids in place (after a tool replaced a list with rows that have none). */
+export function assignRowIds(ws: Workspace): void {
+  ws.capTable.holders = withRowIds(ws.capTable.holders ?? [], 'holders');
+  ws.capTable.safes = withRowIds(ws.capTable.safes ?? [], 'safes');
+  ws.runway.hires = withRowIds(ws.runway.hires ?? [], 'hires');
+  ws.runway.raises = withRowIds(ws.runway.raises ?? [], 'raises');
+  ws.runway.oneOffs = withRowIds(ws.runway.oneOffs ?? [], 'oneOffs');
+  ws.pipeline.investors = withRowIds(ws.pipeline.investors, 'investors');
+}
+
+function repairRunway(input: unknown, base: RunwayInput): RunwayInput {
+  const r = dict(input);
+  const list = <T>(v: unknown, repair: (row: unknown) => T | null): T[] =>
+    Array.isArray(v) ? v.map(repair).filter((row): row is T => row !== null) : [];
+  return {
+    cash: numOr(r.cash, base.cash),
+    monthlyRevenue: Math.max(0, numOr(r.monthlyRevenue, base.monthlyRevenue)),
+    revenueGrowthPct: numOr(r.revenueGrowthPct, base.revenueGrowthPct),
+    grossMarginPct: clamp(numOr(r.grossMarginPct, base.grossMarginPct ?? 100), 0, 100),
+    monthlyPayroll: Math.max(0, numOr(r.monthlyPayroll, base.monthlyPayroll)),
+    monthlyOpex: Math.max(0, numOr(r.monthlyOpex, base.monthlyOpex)),
+    opexGrowthPct: numOr(r.opexGrowthPct, base.opexGrowthPct),
+    hires: withRowIds(list(r.hires, repairHire), 'hires'),
+    raises: withRowIds(list(r.raises, repairCashEvent), 'raises'),
+    oneOffs: withRowIds(list(r.oneOffs, repairCashEvent), 'oneOffs'),
+    horizonMonths: clamp(Math.round(numOr(r.horizonMonths, base.horizonMonths ?? 36)), 1, 120),
+    startMonth: typeof r.startMonth === 'string' ? r.startMonth : base.startMonth,
+  };
+}
+
+function repairCapTable(input: unknown, base: CapTableInput): CapTableInput {
+  const c = dict(input);
+  const list = <T>(v: unknown, repair: (row: unknown) => T | null): T[] =>
+    Array.isArray(v) ? v.map(repair).filter((row): row is T => row !== null) : [];
+  const holders = withRowIds(list(c.holders, repairHolder), 'holders');
+  const safes = withRowIds(list(c.safes, repairSafe), 'safes');
+  const round = dict(c.round);
+  const repairedRound: PricedRound | null =
+    numOr(round.preMoney) > 0 && numOr(round.investment) > 0
+      ? {
+          name: strOr(round.name) || undefined,
+          investor: strOr(round.investor) || undefined,
+          preMoney: numOr(round.preMoney),
+          investment: numOr(round.investment),
+          targetPoolPct: clamp(numOr(round.targetPoolPct), 0, 50),
+        }
+      : null;
+  return {
+    holders,
+    optionsGranted: shareCount(c.optionsGranted, base.optionsGranted ?? 0),
+    optionPoolAvailable: shareCount(c.optionPoolAvailable, base.optionPoolAvailable ?? 0),
+    safes,
+    round: repairedRound,
+  };
+}
+
+function repairMetrics(input: unknown, base: MetricsInput): MetricsInput {
+  const m = dict(input);
+  const out: MetricsInput = { mrr: Math.max(0, numOr(m.mrr, base.mrr)) };
+  const nonNegative = ['newMrr', 'expansionMrr', 'churnedMrr', 'contractionMrr', 'customers', 'newCustomers', 'salesMarketingSpend'] as const;
+  // null (a hand edit, or a clear from an older writer) is "not entered", like a missing key, not 0.
+  for (const key of nonNegative) {
+    if (m[key] !== undefined && m[key] !== null) out[key] = Math.max(0, numOr(m[key]));
+  }
+  if (m.grossMarginPct !== undefined && m.grossMarginPct !== null) out.grossMarginPct = clamp(numOr(m.grossMarginPct), 0, 100);
+  if (m.netBurn !== undefined && m.netBurn !== null) out.netBurn = numOr(m.netBurn);
+  return out;
+}
+
+/**
+ * Applies a metrics patch in place: a number sets the input, `null` clears it back to "not
+ * entered" (the key is removed, so `computeMetrics` gives the metrics that need it no grade,
+ * and gross margin returns to its 80% default). MRR is never cleared.
+ */
+export function patchMetrics(metrics: MetricsInput, patch: Partial<Record<keyof MetricsInput, unknown>>): void {
+  const target = metrics as unknown as Record<string, unknown>;
+  for (const [key, value] of Object.entries(patch)) {
+    if (value === undefined) continue;
+    if (value === null) {
+      if (key !== 'mrr') delete target[key];
+    } else {
+      target[key] = value;
+    }
+  }
+}
+
+export function repairInvestor(input: unknown): Investor | null {
+  const i = dict(input);
+  if (typeof i.name !== 'string' || !i.name.trim()) return null;
+  return {
+    // An empty id is filled in by `withRowIds` (derived, so it is the same on every load).
+    id: strOr(i.id),
+    name: strOr(i.name).slice(0, 80),
+    firm: strOr(i.firm) || undefined,
+    stage: isStage(i.stage) ? i.stage : 'target',
+    checkSize: typeof i.checkSize === 'number' && Number.isFinite(i.checkSize) ? Math.max(0, i.checkSize) : undefined,
+    lastContact: typeof i.lastContact === 'string' ? i.lastContact : undefined,
+    nextStep: strOr(i.nextStep) || undefined,
+    nextStepBy: typeof i.nextStepBy === 'string' ? i.nextStepBy : undefined,
+    notes: strOr(i.notes) || undefined,
+    intro: strOr(i.intro) || undefined,
+    createdAt: strOr(i.createdAt) || undefined,
+    updatedAt: strOr(i.updatedAt) || undefined,
+  };
+}
+
+/** Fill in anything missing so a hand-edited or older file never crashes a view. */
+export function repairWorkspace(input: unknown): Workspace {
+  const base = emptyWorkspace();
+  if (!input || typeof input !== 'object') return base;
+  const w = input as Partial<Workspace>;
+  const company = dict(w.company);
+  const pipeline = dict(w.pipeline);
+  const investors = Array.isArray(pipeline.investors)
+    ? withRowIds(pipeline.investors.map(repairInvestor).filter((i): i is Investor => i !== null), 'investors')
+    : [];
+  return {
+    version: 1,
+    isSample: w.isSample === true,
+    company: {
+      name: strOr(company.name) || base.company.name,
+      currency: strOr(company.currency) || base.company.currency,
+      stage: strOr(company.stage) || undefined,
+    },
+    runway: repairRunway(w.runway, base.runway),
+    capTable: repairCapTable(w.capTable, base.capTable),
+    metrics: repairMetrics(w.metrics, base.metrics),
+    pipeline: {
+      roundName: strOr(pipeline.roundName) || undefined,
+      target: numOr(pipeline.target) > 0 ? numOr(pipeline.target) : null,
+      investors,
+    },
+    updatedAt: typeof w.updatedAt === 'string' ? w.updatedAt : base.updatedAt,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Revisions: optimistic concurrency for saves that replace a whole section.
+// ---------------------------------------------------------------------------
+
+/** The workspace sections a save can target, each with its own revision. */
+export const SECTIONS = ['company', 'runway', 'capTable', 'metrics', 'pipeline'] as const;
+export type Section = (typeof SECTIONS)[number];
+export type Revisions = Record<Section, string>;
+
+/**
+ * A content hash per section. It is computed on the repaired form, the one `load()`
+ * returns, so a value returned after a save equals the value the next load computes,
+ * and a hand edit of the file changes it too (a counter in the file would miss those).
+ * Identical content gives an identical revision, which is the right answer for a
+ * lost-update check: nothing would be lost.
+ *
+ * `repairWorkspace` rebuilds every object with a fixed key order and JSON drops
+ * undefined fields, so plain `JSON.stringify` of the repaired section is already
+ * canonical (key order or missing optional fields in the input do not matter).
+ */
+export function sectionRevisions(ws: Workspace): Revisions {
+  const repaired = repairWorkspace(ws);
+  const out = {} as Revisions;
+  for (const section of SECTIONS) {
+    out[section] = createHash('sha256').update(JSON.stringify(repaired[section]) ?? 'null').digest('base64url').slice(0, 16);
+  }
+  return out;
+}
+
+/**
+ * One field of a section in the form the store saves it, as JSON, for comparing a
+ * field-level save's `base` with the saved value (`rows.ts`). It goes through the same
+ * repair as a load, so key order, defaults and clamping never make two equal values look
+ * different. `null` or `undefined` means "not set": an absent optional metric, no priced
+ * round, no pipeline target.
+ */
+export function canonicalField(section: Section, field: string, value: unknown): string {
+  const input = value === undefined || value === null ? {} : { [field]: value };
+  const repaired = repairWorkspace({ [section]: input }) as unknown as Record<Section, Record<string, unknown>>;
+  return JSON.stringify(repaired[section]?.[field] ?? null);
+}
+
+/** A save was based on an older revision of a section than the one on disk. */
+export class RevisionConflict extends Error {
+  constructor(
+    readonly section: Section,
+    readonly expected: string,
+    readonly actual: string,
+  ) {
+    super(`The ${section} section changed since revision ${expected} (now ${actual}).`);
+    this.name = 'RevisionConflict';
+  }
+}
+
+export interface UpdateOptions {
+  /**
+   * Revisions the caller based its change on. If any section's revision on disk differs,
+   * `update()` rejects with `RevisionConflict` and writes nothing.
+   */
+  expect?: Partial<Revisions>;
+  /**
+   * With `merge: true`, a section whose revision differs is not refused here: it is passed
+   * to `mutate` as stale, and `mutate` decides (a row- or field-level save checks each
+   * row or field it touches against the value it was based on, and throws to refuse;
+   * see `rows.ts`).
+   */
+  merge?: boolean;
+}
+
+/** What `update()` tells `mutate` about the revisions it was given. */
+export interface UpdateContext {
+  /** Sections in `expect` whose revision on disk differs (only ever non-empty with `merge: true`). */
+  stale: Section[];
+}
+
+export function defaultHome(): string {
+  return process.env.FOUNDERKIT_HOME ? path.resolve(process.env.FOUNDERKIT_HOME) : path.join(os.homedir(), '.founderkit');
+}
+
+/** Uniquifies corrupt-file backups when concurrent loads race. */
+let corruptBackupSeq = 0;
+
+/** A lock older than this is taken over even if its process still runs (a hung holder). */
+const LOCK_STALE_MS = 10_000;
+/** Waiting longer than this for a live lock gives up with an error instead of hanging the tool call. */
+const LOCK_WAIT_MS = 15_000;
+
+/** Lock timing; tests shorten it, the server uses the defaults. */
+export interface LockTiming {
+  /** A lock held longer than this is taken over (default 10 s). */
+  lockStaleMs?: number;
+  /** A save waits this long for a live lock, then gives up with an error (default 15 s). */
+  lockWaitMs?: number;
+}
+
+const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+/**
+ * Milliseconds on the machine's monotonic clock: one clock for every process of a boot (Linux
+ * CLOCK_MONOTONIC, macOS mach_absolute_time), and wall-clock corrections never move it.
+ */
+const monoNow = (): number => Number(process.hrtime.bigint() / 1_000_000n);
+
+/** The save's lock was taken over while it ran (it was held past the stale time). */
+export class LockLost extends Error {
+  constructor(readonly lock: string) {
+    super(
+      `Not saved: another FounderKit process took over the workspace lock (${lock}) while this save was running, because it took too long. Nothing was changed by this save; try again.`,
+    );
+    this.name = 'LockLost';
+  }
+}
+
+/** Error codes that mean the folder or disk cannot take a write, whatever is retried. */
+const CANNOT_WRITE: Record<string, string> = {
+  EACCES: 'the folder is not writable',
+  EPERM: 'the folder is not writable',
+  EROFS: 'the folder is on a read-only disk',
+  ENOSPC: 'the disk is full',
+  EDQUOT: 'the disk quota is used up',
+};
+
+/**
+ * A save that could not be written: says what is wrong in words, instead of the raw
+ * "EACCES: permission denied, open '.../workspace.json.lock'" that reads like a lock problem.
+ * Nothing was written when this is thrown (the lock was never taken, or the temp file was
+ * removed).
+ */
+export class WorkspaceNotWritable extends Error {
+  constructor(
+    readonly dir: string,
+    readonly code: string,
+  ) {
+    super(
+      `Not saved: FounderKit cannot write to ${dir} (${CANNOT_WRITE[code] ?? code}, ${code}). Nothing was changed. Free up space or make the folder writable, or set FOUNDERKIT_HOME to a folder that is.`,
+    );
+    this.name = 'WorkspaceNotWritable';
+  }
+}
+
+/** `err` as a WorkspaceNotWritable when it is one of the CANNOT_WRITE codes, else `err` unchanged. */
+function asWriteError(err: unknown, dir: string): unknown {
+  const code = (err as NodeJS.ErrnoException | null)?.code;
+  return typeof code === 'string' && code in CANNOT_WRITE ? new WorkspaceNotWritable(dir, code) : err;
+}
+
+let bootIdentity: string | undefined;
+
+/**
+ * Which boot (and, on Linux, which pid namespace) this process runs in: the scope in which
+ * a lock's pid means something. Written into every lock and compared before a pid is
+ * trusted.
+ *
+ * Not `os.hostname()`: on macOS it follows the network (a DHCP name, or an IP address), so
+ * after a crash and a network change the dead process's lock looked foreign and waited out
+ * the 10 s age rule. Not an id file in the FounderKit home either: on a shared drive two
+ * machines would read the same file and judge each other's pids.
+ *
+ * Linux: `linux:<hash of the kernel boot id and the pid namespace>`, exact, and two
+ * containers sharing a volume stay apart (if /proc hides either, the host name, which is the
+ * container id, is hashed in instead). Elsewhere: `boot:<boot time in seconds>`, from
+ * `os.uptime()` (on macOS this is `kern.boottime`, which stays put across sleep, network
+ * changes and clock corrections), compared with a 2 s tolerance (`sameBoot`). Read from the
+ * OS without starting a process; nothing in it names the machine or the network.
+ */
+export function lockMachine(): string {
+  if (bootIdentity === undefined) {
+    if (process.platform === 'linux') {
+      // Containers share the kernel (its boot id and uptime) but not pids, so without the pid
+      // namespace the host name (the container id) stands in, as before; never the boot time.
+      let boot = '';
+      let ns = '';
+      try {
+        boot = readFileSync('/proc/sys/kernel/random/boot_id', 'utf8').trim();
+        ns = readlinkSync('/proc/self/ns/pid');
+      } catch {
+        // Hardened /proc: whatever was read, plus the host name below.
+      }
+      bootIdentity = `linux:${createHash('sha256').update(`${boot}:${ns || `host:${os.hostname()}`}`).digest('hex').slice(0, 16)}`;
+    }
+    bootIdentity ??= `boot:${Math.floor(Date.now() / 1000 - os.uptime())}`;
+  }
+  return bootIdentity;
+}
+
+/** Two `lockMachine()` values name the same boot (boot times read a second apart may differ by one). */
+export function sameBoot(a: string, b: string): boolean {
+  if (a === b) return true;
+  const [ka, va] = [a.slice(0, 5), Number(a.slice(5))];
+  const [kb, vb] = [b.slice(0, 5), Number(b.slice(5))];
+  return ka === 'boot:' && kb === 'boot:' && Number.isFinite(va) && Number.isFinite(vb) && Math.abs(va - vb) <= 2;
+}
+
+/** False only when no process has this pid. EPERM means one exists that we may not signal. */
+function processRuns(pid: unknown): boolean {
+  if (typeof pid !== 'number' || !Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === 'EPERM';
+  }
+}
+
+export class Store {
+  readonly file: string;
+  private queue: Promise<unknown> = Promise.resolve();
+  private readonly staleMs: number;
+  private readonly waitMs: number;
+
+  constructor(
+    readonly dir: string = defaultHome(),
+    timing: LockTiming = {},
+  ) {
+    this.file = path.join(dir, 'workspace.json');
+    this.staleMs = timing.lockStaleMs ?? LOCK_STALE_MS;
+    this.waitMs = timing.lockWaitMs ?? LOCK_WAIT_MS;
+  }
+
+  /** Load the workspace, creating it from the bundled sample on first run. */
+  async load(): Promise<Workspace> {
+    let text: string;
+    try {
+      text = await fs.readFile(this.file, 'utf8');
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
+      return this.create(sampleWorkspace());
+    }
+    try {
+      return repairWorkspace(JSON.parse(text));
+    } catch {
+      // Keep the unreadable file for the founder to recover, then start clean.
+      // Concurrent loads can both see the corrupt file; the one that loses the
+      // rename race must reuse whatever the winner wrote instead of failing.
+      const backup = `${this.file}.corrupt-${Date.now()}-${process.pid}-${(corruptBackupSeq += 1)}`;
+      try {
+        await fs.rename(this.file, backup);
+      } catch (err) {
+        // A folder that cannot be written: leave the file as it is and show the sample,
+        // unsaved, as on a first run there; the first save says why it cannot be saved.
+        if (asWriteError(err, this.dir) instanceof WorkspaceNotWritable) return sampleWorkspace();
+        if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
+      }
+      try {
+        return repairWorkspace(JSON.parse(await fs.readFile(this.file, 'utf8')));
+      } catch {
+        return this.create(sampleWorkspace());
+      }
+    }
+  }
+
+  /**
+   * Serialize all mutations so concurrent tool calls cannot interleave writes.
+   * With `expect`, the revision check runs inside the queue, against the file as it is
+   * now, so no other write can slip in between the check and this one.
+   *
+   * The queue only orders this process's calls. Every chat starts its own server, so two
+   * chats are two processes on one file; a lock file next to the workspace serializes
+   * them too, or one chat's read-modify-write would overwrite the other's (and two
+   * revision-checked saves could both pass their check).
+   */
+  update(mutate: (ws: Workspace, ctx: UpdateContext) => void | Promise<void>, options: UpdateOptions = {}): Promise<Workspace> {
+    const run = this.queue.then(() => this.locked((stillHeld) => this.apply(mutate, options, stillHeld)));
+    this.queue = run.catch(() => undefined);
+    return run;
+  }
+
+  private async apply(
+    mutate: (ws: Workspace, ctx: UpdateContext) => void | Promise<void>,
+    options: UpdateOptions,
+    stillHeld: () => Promise<boolean>,
+  ): Promise<Workspace> {
+    const ws = await this.load();
+    const expected = Object.entries(options.expect ?? {}).filter(([, rev]) => typeof rev === 'string') as Array<[Section, string]>;
+    const stale: Section[] = [];
+    if (expected.length > 0) {
+      const current = sectionRevisions(ws);
+      for (const [section, rev] of expected) {
+        if (current[section] === rev) continue;
+        if (!options.merge) throw new RevisionConflict(section, rev, current[section]);
+        stale.push(section);
+      }
+    }
+    // A throw from `mutate` rejects the update before anything is written.
+    await mutate(ws, { stale });
+    // Rows added by a tool (a model's new list, a CSV import) get their ids before they are saved.
+    assignRowIds(ws);
+    ws.updatedAt = new Date().toISOString();
+    await this.write(ws, async () => {
+      // A holder past the stale time may have lost its lock to another save, which then wrote
+      // a newer file: renaming this copy over it would lose that save.
+      if (!(await stillHeld())) throw new LockLost(`${this.file}.lock`);
+    });
+    return ws;
+  }
+
+  /**
+   * Runs `fn` holding `workspace.json.lock` (created with O_EXCL, holding this pid and a
+   * token). A lock whose process no longer runs, that cannot be read, or that is older
+   * than the stale time is taken over; release removes the lock only if it is still ours.
+   * `fn` gets `stillHeld()`, checked before the save's rename (see `apply`).
+   *
+   * No file time is trusted: on a network drive, or a folder shared with a VM or container,
+   * the mtime comes from another clock. A lock from this boot is aged by the monotonic clock
+   * it records (`mono`; `at` for older locks), one clock for every process here. A lock from
+   * elsewhere is aged by how long this waiter has seen it unchanged, on its own clock.
+   */
+  private async locked<T>(fn: (stillHeld: () => Promise<boolean>) => Promise<T>): Promise<T> {
+    const lock = `${this.file}.lock`;
+    const token = randomUUID();
+    await fs.mkdir(this.dir, { recursive: true }).catch((err: unknown) => {
+      throw asWriteError(err, this.dir);
+    });
+    const machine = lockMachine();
+    const deadline = monoNow() + this.waitMs;
+    /** Each lock text this waiter has seen, and when it first saw it (monotonic ms). */
+    const seen = new Map<string, number>();
+    for (let attempt = 0; ; attempt++) {
+      try {
+        // `host` is for a person reading the file (and for locks from older versions).
+        const body = { pid: process.pid, machine, host: os.hostname(), token, at: Date.now(), mono: monoNow() };
+        await fs.writeFile(lock, JSON.stringify(body), { flag: 'wx', mode: 0o600 });
+        break;
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw asWriteError(err, this.dir);
+      }
+      const stale = await this.staleLock(lock, seen);
+      if (stale !== null) {
+        // Remove it only if it is still the lock judged stale: another waiter may have
+        // taken it over meanwhile, and its fresh lock must stay. The O_EXCL create decides.
+        if ((await fs.readFile(lock, 'utf8').catch(() => null)) === stale) await fs.rm(lock, { force: true });
+        continue;
+      }
+      if (monoNow() > deadline) {
+        throw new Error(`The workspace is locked by another FounderKit process (${lock}). Try again, or delete the lock file if no FounderKit is running.`);
+      }
+      await sleep(Math.min(50, 2 + attempt * 2) + Math.random() * 5);
+    }
+    const acquired = monoNow();
+    // Held for under half the stale time, no one can have taken it over: a waiter here ages it
+    // from `mono` (after `acquired`), and a waiter elsewhere has seen it for less than that.
+    // So the read that checks the token is skipped.
+    const stillHeld = async (): Promise<boolean> => {
+      if (monoNow() - acquired < this.staleMs / 2) return true;
+      try {
+        return (JSON.parse(await fs.readFile(lock, 'utf8')) as { token?: unknown }).token === token;
+      } catch {
+        return false; // Gone, or replaced mid-write after a takeover.
+      }
+    };
+    try {
+      return await fn(stillHeld);
+    } finally {
+      if (await stillHeld()) await fs.rm(lock, { force: true });
+    }
+  }
+
+  /** The lock file's text when it is stale (see `locked`), otherwise null. */
+  private async staleLock(lock: string, seen: Map<string, number>): Promise<string | null> {
+    let text: string;
+    try {
+      text = await fs.readFile(lock, 'utf8');
+    } catch (err) {
+      // Released between our create and this read: not stale, just retry the create.
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null;
+      throw err;
+    }
+    if (!seen.has(text)) seen.set(text, monoNow());
+    const watched = monoNow() - seen.get(text)!;
+    let held: { pid?: unknown; machine?: unknown; host?: unknown; at?: unknown; mono?: unknown } | null;
+    try {
+      held = JSON.parse(text) as typeof held;
+    } catch {
+      held = null;
+    }
+    if (!held || typeof held !== 'object') {
+      // Being written right now (create and write are not one step), or garbage. Give a
+      // writer a moment before calling it garbage.
+      return watched > 1_000 ? text : null;
+    }
+    // A pid only means something on the machine and boot that wrote it (a workspace on a
+    // shared drive): a lock from elsewhere is left to the age rule. Locks written before
+    // `machine` existed are judged by host name.
+    const local =
+      typeof held.machine === 'string' ? sameBoot(held.machine, lockMachine()) : !(typeof held.host === 'string' && held.host !== os.hostname());
+    if (local && !processRuns(held.pid)) return text;
+    const age =
+      local && typeof held.machine === 'string' && typeof held.mono === 'number' ? monoNow() - held.mono
+      : local && typeof held.at === 'number' ? Date.now() - held.at
+      : watched;
+    return age > this.staleMs ? text : null;
+  }
+
+  /**
+   * First run: write the sample only if there is still no workspace. Another server (a
+   * second chat starting at the same moment) may have created the file, and even saved an
+   * edit to it, since this one saw it missing; a plain write would replace that edit with
+   * the sample. The temp file is hard-linked into place, which fails if the file exists.
+   */
+  private async create(fresh: Workspace): Promise<Workspace> {
+    const tmp = `${this.file}.${process.pid}.${randomUUID().slice(0, 8)}.tmp`;
+    try {
+      await fs.mkdir(this.dir, { recursive: true });
+      await fs.writeFile(tmp, `${JSON.stringify(fresh, null, 2)}\n`, { mode: 0o600 });
+    } catch (err) {
+      // A folder that cannot be written (read-only, full): still show the sample, so reading
+      // tools work. It is not saved, and the first save says why (WorkspaceNotWritable).
+      if (asWriteError(err, this.dir) instanceof WorkspaceNotWritable) {
+        await fs.rm(tmp, { force: true }).catch(() => undefined);
+        return fresh;
+      }
+      throw err;
+    }
+    try {
+      await fs.link(tmp, this.file);
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code;
+      if (code === 'EEXIST') {
+        await fs.rm(tmp, { force: true });
+        return this.load();
+      }
+      // A file system without hard links: fall back to the plain atomic rename.
+      try {
+        await fs.rename(tmp, this.file);
+      } catch (renameErr) {
+        await fs.rm(tmp, { force: true }).catch(() => undefined);
+        throw renameErr;
+      }
+      return fresh;
+    }
+    await fs.rm(tmp, { force: true });
+    return fresh;
+  }
+
+  private async write(ws: Workspace, beforeRename?: () => Promise<void>): Promise<void> {
+    await fs.mkdir(this.dir, { recursive: true });
+    const tmp = `${this.file}.${process.pid}.${randomUUID().slice(0, 8)}.tmp`;
+    try {
+      await fs.writeFile(tmp, `${JSON.stringify(ws, null, 2)}\n`, { mode: 0o600 });
+      await beforeRename?.();
+      await fs.rename(tmp, this.file);
+    } catch (err) {
+      // A full disk or a vanished directory must not leave a half-written temp file behind.
+      await fs.rm(tmp, { force: true }).catch(() => undefined);
+      throw asWriteError(err, this.dir);
+    }
+  }
+}

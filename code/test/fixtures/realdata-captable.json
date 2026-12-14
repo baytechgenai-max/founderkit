@@ -1,0 +1,24 @@
+{
+  "$comment": "Fictional Series A company (Ledgerline, Inc.). Inputs only: expected numbers are derived independently in code/test/fixtures/reference.ts and hand-checked in code/test/realdata.test.ts.",
+  "currency": "USD",
+  "holders": [
+    { "id": "h-ceo", "name": "Maya Chen (CEO)", "kind": "founder", "shares": 4500000 },
+    { "id": "h-cto", "name": "Daniel Okafor (CTO)", "kind": "founder", "shares": 3500000 },
+    { "id": "h-emp1", "name": "First engineer (RSA)", "kind": "employee", "shares": 150000 },
+    { "id": "h-adv", "name": "Advisor", "kind": "advisor", "shares": 100000 }
+  ],
+  "optionsGranted": 750000,
+  "optionPoolAvailable": 1000000,
+  "safes": [
+    { "id": "safe-angel", "investor": "Pre-seed angels", "amount": 500000, "kind": "post-money", "cap": 8000000, "discountPct": 20 },
+    { "id": "safe-seed", "investor": "Seed fund", "amount": 1500000, "kind": "post-money", "cap": 36000000, "discountPct": 20 }
+  ],
+  "round": {
+    "name": "Series A",
+    "investor": "Lead investor",
+    "preMoney": 40000000,
+    "investment": 10000000,
+    "targetPoolPct": 12
+  },
+  "exitValue": 200000000
+}

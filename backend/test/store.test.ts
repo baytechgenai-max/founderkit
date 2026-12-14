@@ -1,0 +1,630 @@
+import { existsSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { describe, expect, it, vi } from 'vitest';
+import {
+  RevisionConflict,
+  SECTIONS,
+  ADOPTED_NOTE,
+  SAMPLE_COMPANY_NAME,
+  Store,
+  WorkspaceNotWritable,
+  adoptSample,
+  lockMachine,
+  patchMetrics,
+  sameBoot,
+  emptyWorkspace,
+  repairWorkspace,
+  sampleWorkspace,
+  sectionRevisions,
+  canonicalField,
+} from '../src/store';
+import { computeMetrics } from '@founderkit/core';
+
+const tmp = (): string => mkdtempSync(path.join(os.tmpdir(), 'fk-store-'));
+
+describe('store', () => {
+  it('creates the sample workspace on first load', async () => {
+    const store = new Store(tmp());
+    const ws = await store.load();
+    expect(ws.isSample).toBe(true);
+    expect(ws.pipeline.investors.length).toBeGreaterThan(5);
+    const onDisk = JSON.parse(readFileSync(store.file, 'utf8'));
+    expect(onDisk.company.name).toBe(ws.company.name);
+  });
+
+  it('heals a corrupt workspace when several loads race', async () => {
+    const dir = tmp();
+    const store = new Store(dir);
+    writeFileSync(store.file, '{ not json');
+    const results = await Promise.all(Array.from({ length: 8 }, () => store.load()));
+    expect(results).toHaveLength(8);
+    for (const ws of results) {
+      expect(ws.runway).toBeDefined();
+      expect(ws.capTable).toBeDefined();
+    }
+    const healed = JSON.parse(readFileSync(store.file, 'utf8'));
+    expect(healed).toHaveProperty('runway');
+    expect(healed).toHaveProperty('pipeline.investors'.split('.')[0]);
+    expect(readdirSync(dir).some((name) => name.includes('.corrupt-'))).toBe(true);
+  });
+
+  it('turns relative sample dates into real ones', () => {
+    const base = new Date(2026, 11, 3, 12, 0, 0);
+    const ws = sampleWorkspace(base);
+    const priya = ws.pipeline.investors.find((i) => i.id === 'inv-1')!;
+    expect(priya.lastContact).toBe('2026-12-02');
+    expect(priya.nextStepBy).toBe('2026-12-05');
+    const dev = ws.pipeline.investors.find((i) => i.id === 'inv-6')!;
+    expect(dev.nextStepBy).toBe('2026-11-30');
+    expect('lastContactDaysAgo' in priya).toBe(false);
+    expect('nextStepDaysFromNow' in priya).toBe(false);
+  });
+
+  it('serializes concurrent updates without losing writes', async () => {
+    const store = new Store(tmp());
+    await store.update((w) => {
+      Object.assign(w, emptyWorkspace());
+    });
+    await Promise.all(
+      Array.from({ length: 25 }, (_, i) =>
+        store.update((w) => {
+          w.pipeline.investors.push({ id: `i-${i}`, name: `Investor ${i}`, stage: 'target' });
+        }),
+      ),
+    );
+    const ws = await store.load();
+    expect(ws.pipeline.investors).toHaveLength(25);
+    expect(readdirSync(store.dir).filter((f) => f.endsWith('.tmp'))).toHaveLength(0);
+  });
+
+  it('keeps a corrupt file as a backup and starts clean', async () => {
+    const store = new Store(tmp());
+    await store.load();
+    writeFileSync(store.file, '{ not json');
+    const ws = await store.load();
+    expect(ws.isSample).toBe(true);
+    expect(readdirSync(store.dir).some((f) => f.includes('.corrupt-'))).toBe(true);
+  });
+
+  it('repairs malformed nested sections instead of crashing', () => {
+    const ws = repairWorkspace({
+      company: { name: 42 },
+      runway: { cash: 'lots', hires: {}, raises: 'x', oneOffs: [{ month: 'x', amount: 'y' }] },
+      capTable: { holders: 'nope', safes: {}, optionsGranted: 'z' },
+      metrics: { mrr: 'n/a', churnedMrr: 'x' },
+    });
+    expect(ws.company.name).toBe('My company');
+    expect(ws.runway.cash).toBe(0);
+    expect(ws.runway.hires).toEqual([]);
+    expect(ws.runway.raises).toEqual([]);
+    expect(ws.runway.oneOffs).toMatchObject([{ month: 1, amount: 0 }]);
+    expect(ws.capTable.holders).toEqual([]);
+    expect(ws.capTable.safes).toEqual([]);
+    expect(ws.metrics.mrr).toBe(0);
+    expect(ws.metrics.churnedMrr).toBe(0);
+  });
+
+  it('repairs partial or hand-edited workspaces', () => {
+    const ws = repairWorkspace({
+      company: { name: 'Acme' },
+      pipeline: { target: -5, investors: [{ name: 'A', stage: 'nonsense' }, { nope: true }, null] },
+    });
+    expect(ws.company).toEqual({ name: 'Acme', currency: 'USD' });
+    expect(ws.pipeline.target).toBeNull();
+    expect(ws.pipeline.investors).toHaveLength(1);
+    expect(ws.pipeline.investors[0]!.stage).toBe('target');
+    expect(ws.pipeline.investors[0]!.id).toBeTruthy();
+    expect(repairWorkspace(null).version).toBe(1);
+  });
+});
+
+describe('adopting the sample (key_decisions/2026-12-11-sample-semantics.md, option C)', () => {
+  it('flips isSample, keeps every number and row, and renames only the bundled company name', () => {
+    const before = sampleWorkspace(new Date('2026-12-11T12:00:00Z'));
+    const w = structuredClone(before);
+    expect(adoptSample(w)).toBe(true);
+    expect(w.isSample).toBe(false);
+    expect(before.company.name).toBe(SAMPLE_COMPANY_NAME);
+    expect(w.company.name).toBe('My company');
+    expect({ ...w, isSample: true, company: before.company }).toEqual(before);
+    // Already adopted (or never a sample): nothing changes, and it says so.
+    const again = structuredClone(w);
+    expect(adoptSample(again)).toBe(false);
+    expect(again).toEqual(w);
+    const empty = emptyWorkspace();
+    expect(adoptSample(empty)).toBe(false);
+    expect(empty.isSample).toBe(false);
+    expect(ADOPTED_NOTE).toContain('This is now your workspace');
+  });
+
+  it('keeps a company name the founder chose', () => {
+    const w = sampleWorkspace();
+    w.company.name = 'Acme Robotics';
+    adoptSample(w);
+    expect(w.company.name).toBe('Acme Robotics');
+  });
+
+  it('inside Store.update: written with the edit, and a refused update adopts nothing', async () => {
+    const store = new Store(tmp());
+    const loaded = await store.load();
+    expect(loaded.isSample).toBe(true);
+    const revs = sectionRevisions(loaded);
+    await expect(
+      store.update(
+        (w) => {
+          w.runway.cash = 1;
+          adoptSample(w);
+        },
+        { expect: { runway: 'stale-revision' } },
+      ),
+    ).rejects.toBeInstanceOf(RevisionConflict);
+    expect(JSON.parse(readFileSync(store.file, 'utf8')).isSample).toBe(true);
+    const ws = await store.update(
+      (w) => {
+        w.runway.cash = 2_000_000;
+        adoptSample(w);
+      },
+      { expect: { runway: revs.runway! } },
+    );
+    const onDisk = JSON.parse(readFileSync(store.file, 'utf8'));
+    expect(onDisk.isSample).toBe(false);
+    expect(onDisk.runway.cash).toBe(2_000_000);
+    expect(onDisk.capTable).toMatchObject(loaded.capTable); // the write spells out `discountPct: 0`
+    expect(ws.isSample).toBe(false);
+    // isSample is not part of any section: only the edited section and the renamed company move.
+    const after = sectionRevisions(ws);
+    expect(after.metrics).toBe(revs.metrics);
+    expect(after.capTable).toBe(revs.capTable);
+    expect(after.pipeline).toBe(revs.pipeline);
+    expect(after.runway).not.toBe(revs.runway);
+    expect(after.company).not.toBe(revs.company);
+  });
+});
+
+describe('section revisions (optimistic concurrency)', () => {
+  it('gives every section a short content hash that ignores key order and undefined fields', () => {
+    const ws = emptyWorkspace();
+    const revs = sectionRevisions(ws);
+    expect(Object.keys(revs)).toEqual([...SECTIONS]);
+    for (const rev of Object.values(revs)) expect(rev).toMatch(/^[\w-]{16}$/);
+    const reordered = { ...ws, runway: Object.fromEntries(Object.entries(ws.runway).reverse()) } as typeof ws;
+    expect(sectionRevisions(reordered)).toEqual(revs);
+    expect(sectionRevisions({ ...ws, company: { ...ws.company, stage: undefined } })).toEqual(revs);
+    // updatedAt is not part of any section.
+    expect(sectionRevisions({ ...ws, updatedAt: '2000-01-01T00:00:00.000Z' })).toEqual(revs);
+  });
+
+  it('changes only the revision of the section whose content changed', async () => {
+    const store = new Store(tmp());
+    const before = sectionRevisions(await store.load());
+    const after = sectionRevisions(await store.update((w) => void (w.runway.cash += 1)));
+    for (const s of SECTIONS) {
+      if (s === 'runway') expect(after[s]).not.toBe(before[s]);
+      else expect(after[s]).toBe(before[s]);
+    }
+  });
+
+  it('a revision computed from an update result equals the one the next load computes', async () => {
+    const store = new Store(tmp());
+    // A holder without a kind (allowed by the view's save schema) is repaired to 'other' on load.
+    const saved = await store.update((w) => {
+      w.capTable.holders = [{ name: 'No kind', shares: 10 } as never];
+    });
+    expect(sectionRevisions(saved)).toEqual(sectionRevisions(await store.load()));
+  });
+
+  it('refuses a stale expected revision and writes nothing', async () => {
+    const store = new Store(tmp());
+    const base = sectionRevisions(await store.load());
+    await store.update((w) => void (w.runway.cash = 111));
+    const fileBefore = readFileSync(store.file, 'utf8');
+    const mutate = vi.fn((w: ReturnType<typeof emptyWorkspace>) => void (w.runway.cash = 999));
+    const err = await store.update(mutate, { expect: { runway: base.runway } }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(RevisionConflict);
+    expect(err).toMatchObject({ section: 'runway', expected: base.runway });
+    expect(mutate).not.toHaveBeenCalled();
+    expect(readFileSync(store.file, 'utf8')).toBe(fileBefore);
+    // The queue survives a refusal.
+    expect((await store.update((w) => void (w.runway.cash = 5))).runway.cash).toBe(5);
+  });
+
+  it('accepts a current revision, and a stale one for a different section does not block it', async () => {
+    const store = new Store(tmp());
+    const base = sectionRevisions(await store.load());
+    await store.update((w) => void (w.pipeline.target = 1_000_000)); // pipeline changes elsewhere
+    const ws = await store.update((w) => void (w.runway.cash = 42), { expect: { runway: base.runway } });
+    expect(ws.runway.cash).toBe(42);
+  });
+
+  it('detects a hand edit of the file', async () => {
+    const store = new Store(tmp());
+    const base = sectionRevisions(await store.load());
+    const onDisk = JSON.parse(readFileSync(store.file, 'utf8'));
+    onDisk.metrics.mrr = 1;
+    writeFileSync(store.file, JSON.stringify(onDisk));
+    await expect(store.update((w) => void (w.metrics.mrr = 2), { expect: { metrics: base.metrics } })).rejects.toBeInstanceOf(
+      RevisionConflict,
+    );
+  });
+
+  it('serializes the check with other writes: of two saves based on one revision, exactly one lands', async () => {
+    const store = new Store(tmp());
+    const base = sectionRevisions(await store.load());
+    const results = await Promise.allSettled([
+      store.update((w) => void (w.runway.cash = 1), { expect: { runway: base.runway } }),
+      store.update((w) => void (w.runway.cash = 2), { expect: { runway: base.runway } }),
+    ]);
+    expect(results.map((r) => r.status)).toEqual(['fulfilled', 'rejected']);
+    expect((await store.load()).runway.cash).toBe(1);
+  });
+});
+
+describe('two servers on one workspace (each chat runs its own server process)', () => {
+  // Each Store has its own in-process queue, so two instances on one directory stand in
+  // for two server processes: only the file-system lock serializes them.
+  it('loses no write when two stores update the same file concurrently', async () => {
+    const dir = tmp();
+    const a = new Store(dir);
+    const b = new Store(dir);
+    await a.update((w) => {
+      Object.assign(w, emptyWorkspace());
+    });
+    await Promise.all(
+      Array.from({ length: 30 }, (_, i) =>
+        (i % 2 ? a : b).update((w) => {
+          w.pipeline.investors.push({ id: `i-${i}`, name: `Investor ${i}`, stage: 'target' });
+        }),
+      ),
+    );
+    const ws = await a.load();
+    expect(ws.pipeline.investors.map((i) => i.id).sort()).toEqual(Array.from({ length: 30 }, (_, i) => `i-${i}`).sort());
+    expect(readdirSync(dir).filter((f) => f.endsWith('.tmp') || f.endsWith('.lock'))).toEqual([]);
+  });
+
+  it('of two stale-checked saves from two stores based on one revision, exactly one lands', async () => {
+    const dir = tmp();
+    const a = new Store(dir);
+    const b = new Store(dir);
+    const base = sectionRevisions(await a.load());
+    const results = await Promise.allSettled([
+      a.update((w) => void (w.runway.cash = 1), { expect: { runway: base.runway } }),
+      b.update((w) => void (w.runway.cash = 2), { expect: { runway: base.runway } }),
+    ]);
+    expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+    const refused = results.find((r) => r.status === 'rejected') as PromiseRejectedResult;
+    expect(refused.reason).toBeInstanceOf(RevisionConflict);
+  });
+
+  it('releases the lock when the change is refused', async () => {
+    const dir = tmp();
+    const store = new Store(dir);
+    await store.load();
+    await expect(store.update(() => {
+      throw new Error('refused');
+    })).rejects.toThrow('refused');
+    expect(readdirSync(dir).filter((f) => f.endsWith('.lock'))).toEqual([]);
+    await store.update((w) => void (w.runway.cash = 7));
+    expect((await store.load()).runway.cash).toBe(7);
+  });
+
+  it('takes over a lock left by a process that no longer runs', async () => {
+    const dir = tmp();
+    const store = new Store(dir);
+    await store.load();
+    // No process has this pid (pids are far below 2^30 on macOS and Linux).
+    writeFileSync(`${store.file}.lock`, JSON.stringify({ pid: 2 ** 30 + 7, token: 'gone', at: Date.now() }));
+    const started = Date.now();
+    await store.update((w) => void (w.runway.cash = 9));
+    expect(Date.now() - started).toBeLessThan(1_000);
+    expect((await store.load()).runway.cash).toBe(9);
+    expect(readdirSync(dir).filter((f) => f.endsWith('.lock'))).toEqual([]);
+  });
+
+  it('takes over an unreadable or very old lock', async () => {
+    const dir = tmp();
+    const store = new Store(dir);
+    await store.load();
+    writeFileSync(`${store.file}.lock`, 'not json');
+    await store.update((w) => void (w.runway.cash = 11));
+    expect((await store.load()).runway.cash).toBe(11);
+    // A live pid (this one) but written long ago: a hung holder must not block saves forever.
+    writeFileSync(`${store.file}.lock`, JSON.stringify({ pid: process.pid, token: 'old', at: Date.now() - 60_000 }));
+    const { utimesSync } = await import('node:fs');
+    const old = new Date(Date.now() - 60_000);
+    utimesSync(`${store.file}.lock`, old, old);
+    await store.update((w) => void (w.runway.cash = 12));
+    expect((await store.load()).runway.cash).toBe(12);
+  });
+});
+
+describe('failed writes', () => {
+  it('leave no temp file and no lock behind, and the next save works', async () => {
+    const { promises } = await import('node:fs');
+    const dir = tmp();
+    const store = new Store(dir);
+    await store.load();
+    const rename = vi.spyOn(promises, 'rename').mockRejectedValueOnce(Object.assign(new Error('no space left'), { code: 'ENOSPC' }));
+    try {
+      // Said in words, not as the raw errno (round 2).
+      await expect(store.update((w) => void (w.runway.cash = 5))).rejects.toThrow(/^Not saved: FounderKit cannot write to .* \(the disk is full, ENOSPC\)\. Nothing was changed\./);
+    } finally {
+      rename.mockRestore();
+    }
+    expect(readdirSync(dir).filter((f) => f.endsWith('.tmp') || f.endsWith('.lock'))).toEqual([]);
+    await store.update((w) => void (w.runway.cash = 6));
+    expect((await store.load()).runway.cash).toBe(6);
+  });
+});
+
+describe('first run with two servers starting at once', () => {
+  it('does not write the sample over a workspace another server created and edited meanwhile', async () => {
+    const { promises } = await import('node:fs');
+    const dir = tmp();
+    const a = new Store(dir);
+    const b = new Store(dir);
+    await a.update((w) => void (w.runway.cash = 123_456));
+    // B saw no file a moment ago (its read raced A's first write): its load must not overwrite A's edit.
+    const read = vi.spyOn(promises, 'readFile').mockRejectedValueOnce(Object.assign(new Error('missing'), { code: 'ENOENT' }));
+    let ws;
+    try {
+      ws = await b.load();
+    } finally {
+      read.mockRestore();
+    }
+    expect(ws.runway.cash).toBe(123_456);
+    expect((await a.load()).runway.cash).toBe(123_456);
+    expect(readdirSync(dir).filter((f) => f.endsWith('.tmp'))).toEqual([]);
+  });
+
+  it('still creates the sample, with owner-only permissions, when there is no file', async () => {
+    const { statSync } = await import('node:fs');
+    const store = new Store(path.join(tmp(), 'nested', 'home'));
+    const ws = await store.load();
+    expect(ws.isSample).toBe(true);
+    expect(statSync(store.file).mode & 0o777).toBe(0o600);
+    expect(readdirSync(store.dir)).toEqual(['workspace.json']);
+  });
+});
+
+describe('a lock written on another machine (a workspace on a shared drive)', () => {
+  it('is not taken over just because its pid does not run here', async () => {
+    const dir = tmp();
+    // Review 2026-12-13: a remote lock is aged by how long this waiter has seen it, not by its file time.
+    const store = new Store(dir, { lockStaleMs: 600 });
+    await store.load();
+    const lock = `${store.file}.lock`;
+    writeFileSync(lock, JSON.stringify({ pid: 2 ** 30 + 7, host: 'some-other-host.invalid', token: 'remote', at: Date.now() }));
+    let saved = false;
+    const pending = store.update((w) => void (w.runway.cash = 21)).then(() => (saved = true));
+    await new Promise((r) => setTimeout(r, 300));
+    expect(saved).toBe(false);
+    // Once this waiter has seen it unchanged for the stale time, the age rule takes it over.
+    await pending;
+    expect((await store.load()).runway.cash).toBe(21);
+  });
+});
+
+// Round 2 (logs/2026-12-12-optimize.md): a folder that cannot be written, and a real crash.
+const canChmod = process.platform !== 'win32' && process.getuid?.() !== 0;
+
+describe.runIf(canChmod)('a workspace folder that cannot be written', () => {
+  it('still loads, and a save is refused in words, writing nothing and leaving no lock', async () => {
+    const { chmodSync } = await import('node:fs');
+    const dir = tmp();
+    const store = new Store(dir);
+    await store.update((w) => void (w.runway.cash = 31));
+    const before = readFileSync(store.file, 'utf8');
+    chmodSync(dir, 0o500);
+    try {
+      expect((await store.load()).runway.cash).toBe(31);
+      const err = await store.update((w) => void (w.runway.cash = 32)).catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(WorkspaceNotWritable);
+      expect((err as Error).message).toBe(
+        `Not saved: FounderKit cannot write to ${dir} (the folder is not writable, EACCES). Nothing was changed. Free up space or make the folder writable, or set FOUNDERKIT_HOME to a folder that is.`,
+      );
+    } finally {
+      chmodSync(dir, 0o700);
+    }
+    expect(readFileSync(store.file, 'utf8')).toBe(before);
+    expect(readdirSync(dir)).toEqual(['workspace.json']);
+    // Writable again: the next save works.
+    await store.update((w) => void (w.runway.cash = 33));
+    expect((await store.load()).runway.cash).toBe(33);
+  });
+
+  it('on first run, shows the sample without saving it, and the first save says why', async () => {
+    const { chmodSync } = await import('node:fs');
+    const dir = tmp();
+    chmodSync(dir, 0o500);
+    try {
+      const store = new Store(dir);
+      const ws = await store.load();
+      expect(ws.isSample).toBe(true);
+      expect(readdirSync(dir)).toEqual([]);
+      await expect(store.update((w) => void (w.runway.cash = 1))).rejects.toBeInstanceOf(WorkspaceNotWritable);
+      expect(readdirSync(dir)).toEqual([]);
+    } finally {
+      chmodSync(dir, 0o700);
+    }
+  });
+});
+
+describe.runIf(canChmod)('a corrupt workspace in a folder that cannot be written', () => {
+  it('shows the sample, unsaved, and leaves the file as it is', async () => {
+    const { chmodSync } = await import('node:fs');
+    const dir = tmp();
+    const store = new Store(dir);
+    writeFileSync(store.file, '{ not json');
+    chmodSync(dir, 0o500);
+    try {
+      expect((await store.load()).isSample).toBe(true);
+      await expect(store.update((w) => void (w.runway.cash = 1))).rejects.toBeInstanceOf(WorkspaceNotWritable);
+    } finally {
+      chmodSync(dir, 0o700);
+    }
+    expect(readdirSync(dir)).toEqual(['workspace.json']);
+    expect(readFileSync(store.file, 'utf8')).toBe('{ not json');
+  });
+});
+
+describe('a server killed while it holds the lock (a crashed chat)', () => {
+  it('leaves a lock the next save takes over at once, and nothing is lost', async () => {
+    const { spawn } = await import('node:child_process');
+    const dir = tmp();
+    const store = new Store(dir);
+    await store.update((w) => void (w.runway.cash = 41));
+    const storeUrl = new URL('../src/store.ts', import.meta.url).href;
+    const holder = `import { Store } from ${JSON.stringify(storeUrl)};
+      void new Store(${JSON.stringify(dir)}).update(async () => { process.stdout.write('HOLDING\\n'); await new Promise(() => undefined); });`;
+    const child = spawn(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', holder], { stdio: ['ignore', 'pipe', 'inherit'] });
+    try {
+      await new Promise<void>((resolve, reject) => {
+        child.stdout!.on('data', (d) => String(d).includes('HOLDING') && resolve());
+        child.on('exit', (code) => reject(new Error(`holder exited early (${code})`)));
+      });
+      expect(JSON.parse(readFileSync(`${store.file}.lock`, 'utf8')).pid).toBe(child.pid);
+    } finally {
+      child.kill('SIGKILL');
+    }
+    await new Promise((r) => child.on('exit', r));
+    const started = Date.now();
+    await store.update((w) => void (w.runway.cash = 42));
+    expect(Date.now() - started).toBeLessThan(1_000);
+    expect((await store.load()).runway.cash).toBe(42);
+    expect(readdirSync(dir)).toEqual(['workspace.json']);
+  }, 20_000);
+});
+
+// Round 3: the lock names the boot it was written in, not the host name, which on macOS follows the network.
+describe('lock identity', () => {
+  it('names this boot the same way every time, and compares boot times with a 2 s tolerance', () => {
+    expect(lockMachine()).toBe(lockMachine());
+    expect(lockMachine()).toMatch(/^(linux:[0-9a-f]{16}|boot:\d+)$/);
+    expect(sameBoot('boot:1796304481', 'boot:1796304483')).toBe(true);
+    expect(sameBoot('boot:1796304481', 'boot:1796304484')).toBe(false);
+    expect(sameBoot('linux:00112233aabbccdd', 'linux:00112233aabbccdd')).toBe(true);
+    expect(sameBoot('linux:00112233aabbccdd', 'linux:00112233aabbccde')).toBe(false);
+    expect(sameBoot('boot:12', 'linux:12')).toBe(false);
+    expect(sameBoot('boot:x', 'boot:x2')).toBe(false);
+  });
+
+  it('takes over a crashed server\'s lock at once after the host name changed (a network change)', async () => {
+    const { spawn } = await import('node:child_process');
+    const dir = tmp();
+    const store = new Store(dir);
+    await store.update((w) => void (w.runway.cash = 51));
+    const storeUrl = new URL('../src/store.ts', import.meta.url).href;
+    // The holder sees one network name, this process another (macOS reports a DHCP name or an IP address).
+    const holder = `import os from 'node:os';
+      os.hostname = () => '192.168.31.87';
+      const { Store } = await import(${JSON.stringify(storeUrl)});
+      void new Store(${JSON.stringify(dir)}).update(async () => { process.stdout.write('HOLDING\\n'); await new Promise(() => undefined); });`;
+    const child = spawn(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', holder], { stdio: ['ignore', 'pipe', 'inherit'] });
+    let held: { pid: number; host: string; machine: string };
+    try {
+      await new Promise<void>((resolve, reject) => {
+        child.stdout!.on('data', (d) => String(d).includes('HOLDING') && resolve());
+        child.on('exit', (code) => reject(new Error(`holder exited early (${code})`)));
+      });
+      held = JSON.parse(readFileSync(`${store.file}.lock`, 'utf8'));
+    } finally {
+      child.kill('SIGKILL');
+    }
+    await new Promise((r) => child.on('exit', r));
+    expect(held.pid).toBe(child.pid);
+    expect(held.host).toBe('192.168.31.87');
+    expect(sameBoot(held.machine, lockMachine())).toBe(true);
+    const hostname = vi.spyOn(os, 'hostname').mockReturnValue('10.0.0.12');
+    try {
+      const started = Date.now();
+      await store.update((w) => void (w.runway.cash = 52));
+      expect(Date.now() - started).toBeLessThan(1_000);
+    } finally {
+      hostname.mockRestore();
+    }
+    expect((await store.load()).runway.cash).toBe(52);
+    expect(readdirSync(dir)).toEqual(['workspace.json']);
+  }, 20_000);
+
+  it('leaves a lock from another boot or machine to the age rule, even with this host name', async () => {
+    const dir = tmp();
+    const store = new Store(dir, { lockStaleMs: 600 });
+    await store.load();
+    const lock = `${store.file}.lock`;
+    const other = lockMachine().startsWith('boot:') ? `boot:${Number(lockMachine().slice(5)) - 3_600}` : 'linux:00000000deadbeef';
+    writeFileSync(lock, JSON.stringify({ pid: 2 ** 30 + 7, machine: other, host: os.hostname(), token: 'remote', at: Date.now() }));
+    let saved = false;
+    const pending = store.update((w) => void (w.runway.cash = 53)).then(() => (saved = true));
+    await new Promise((r) => setTimeout(r, 300));
+    expect(saved).toBe(false);
+    await pending;
+    expect((await store.load()).runway.cash).toBe(53);
+  });
+
+  // On a real Linux machine /proc gives the boot id and pid namespace; this covers a /proc that hides them.
+  it.runIf(!existsSync('/proc/self/ns/pid'))('on Linux without /proc, keeps two containers (two host names) apart, never using the shared boot time', async () => {
+    const platform = Object.getOwnPropertyDescriptor(process, 'platform')!;
+    Object.defineProperty(process, 'platform', { ...platform, value: 'linux' });
+    const ids: string[] = [];
+    try {
+      for (const name of ['c0ffee000001', 'c0ffee000002', 'c0ffee000001']) {
+        vi.resetModules();
+        const hostname = vi.spyOn(os, 'hostname').mockReturnValue(name);
+        try {
+          ids.push((await import('../src/store')).lockMachine());
+        } finally {
+          hostname.mockRestore();
+        }
+      }
+    } finally {
+      Object.defineProperty(process, 'platform', platform);
+      vi.resetModules();
+    }
+    expect(ids[0]).toMatch(/^linux:[0-9a-f]{16}$/);
+    expect(ids[1]).not.toBe(ids[0]);
+    expect(ids[2]).toBe(ids[0]);
+  });
+
+  it('still judges a lock from an older version (host name only) by its pid when the host name matches', async () => {
+    const dir = tmp();
+    const store = new Store(dir);
+    await store.load();
+    writeFileSync(`${store.file}.lock`, JSON.stringify({ pid: 2 ** 30 + 7, host: os.hostname(), token: 'v0', at: Date.now() }));
+    const started = Date.now();
+    await store.update((w) => void (w.runway.cash = 54));
+    expect(Date.now() - started).toBeLessThan(1_000);
+    expect((await store.load()).runway.cash).toBe(54);
+  });
+});
+
+// Round 3: an entered metric can be cleared back to "not entered" (null in a save).
+describe('clearing a metric input', () => {
+  it('patchMetrics: null removes the input, a number sets it, MRR is never cleared', () => {
+    const m = { mrr: 30_000, newMrr: 3_000, churnedMrr: 0, grossMarginPct: 70 };
+    patchMetrics(m, { churnedMrr: null, grossMarginPct: null, newMrr: 4_000, mrr: null, customers: undefined });
+    expect(m).toEqual({ mrr: 30_000, newMrr: 4_000 });
+    expect('churnedMrr' in m).toBe(false);
+  });
+
+  it('a cleared input is saved as missing and reads back as "not entered", not 0', async () => {
+    const store = new Store(tmp());
+    await store.update((w) => void (w.metrics = { mrr: 30_000, newMrr: 3_000, churnedMrr: 0 }));
+    expect(computeMetrics((await store.load()).metrics).metrics.find((x) => x.key === 'revenueChurn')?.needs).toBeUndefined();
+    await store.update((w) => patchMetrics(w.metrics, { churnedMrr: null }));
+    expect(JSON.parse(readFileSync(store.file, 'utf8')).metrics).toEqual({ mrr: 30_000, newMrr: 3_000 });
+    const churn = computeMetrics((await store.load()).metrics).metrics.find((x) => x.key === 'revenueChurn');
+    expect(churn).toMatchObject({ value: null, grade: 'na', needs: ['churned MRR'] });
+  });
+
+  it('reads null in a hand-edited file as not entered (it used to become 0), and compares it equal to missing', async () => {
+    const store = new Store(tmp());
+    await store.load();
+    const onDisk = JSON.parse(readFileSync(store.file, 'utf8'));
+    onDisk.metrics = { mrr: 30_000, newMrr: null, churnedMrr: null, grossMarginPct: null, netBurn: null, customers: 12 };
+    writeFileSync(store.file, JSON.stringify(onDisk));
+    expect((await store.load()).metrics).toEqual({ mrr: 30_000, customers: 12 });
+    expect(canonicalField('metrics', 'churnedMrr', null)).toBe(canonicalField('metrics', 'churnedMrr', undefined));
+    expect(canonicalField('metrics', 'churnedMrr', 0)).not.toBe(canonicalField('metrics', 'churnedMrr', null));
+  });
+});

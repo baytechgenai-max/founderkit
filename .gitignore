@@ -1,0 +1,7 @@
+node_modules/
+dist/
+*.log
+.DS_Store
+# Runtime workspace data (your real company numbers) never gets committed.
+data/local/
+.env

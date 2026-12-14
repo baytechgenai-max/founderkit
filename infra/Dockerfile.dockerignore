@@ -1,0 +1,19 @@
+# Build-context filter for infra/Dockerfile (BuildKit reads <Dockerfile>.dockerignore).
+# Kept next to the Dockerfile so infra/ stays self-contained.
+
+# Host dependencies and build output: the image runs `npm ci` and builds from source.
+**/node_modules
+**/dist
+
+# Never send a real workspace into the build context (FOUNDERKIT_HOME=./data/local).
+data/local
+**/*.corrupt-*
+**/workspace.json
+
+# Not needed to build the server.
+reviews
+logs
+key_decisions
+docs
+**/*.log
+.DS_Store

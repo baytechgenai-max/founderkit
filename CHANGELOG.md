@@ -1,0 +1,233 @@
+# Changelog
+
+All notable changes are listed here. Versions follow semantic versioning.
+
+## 0.1.0 (unreleased)
+
+First published release. Not tagged or dated yet: it is published once the GitHub organization and the npm name
+are settled (launch checklist in `docs/LAUNCH.md`). Everything that was listed as Unreleased on 2026-12-11 is part
+of it.
+
+- **Runway simulator**: fractional runway, cash-out month, default alive or dead, breakeven, an inline editor for
+  planned hires, fundraises and one-off costs, four what-if scenarios, a monthly detail table and a cash chart that
+  turns dashed once the projection depends on new funding.
+- **Cap table**: post-money and pre-money SAFEs with caps and discounts, a priced round with an option pool
+  top-up, founder dilution, per-share price and an exit sanity check. A fixed-point solve keeps SAFEs, pool and
+  round price consistent. Shareholders can be imported from a CSV (name / shares, optional role), including Carta
+  stockholder exports ("Stockholder Name" or "Stakeholder Name"), with line-numbered errors for rows that cannot be
+  read.
+- **SaaS metrics scorecard**: nine graded metrics with formulas and benchmarks, plus CAC, ARPA and LTV.
+- **Fundraising pipeline**: seven-stage board, committed versus target, weighted coverage, follow-up nudges for
+  stale conversations and overdue next-step deadlines, add and update investors from chat or the board.
+- **MCP App view**: single self-contained HTML, light and dark themes, phone width, `ui://` resource, app-only
+  save tools, model-context updates after edits, and an `?autoplay` demo mode for recording the 15-second pitch.
+- **Pluggable UI layer**: views and layouts register themselves in `frontend/src/ui/`; two layouts ship
+  (`classic` tabs and `briefing` summaries). `?ui=` / `?density=` override the remembered preference; keyboard
+  arrow navigation, focus/caret retention across saves, and a contributor guide (`docs/UI_LAYER.md`).
+- **Server**: stdio and Streamable HTTP transports (the HTTP transport serves both the 2024-2025 and 2026-07-28
+  protocol eras), a single JSON workspace with atomic writes, sample company on first run, three MCP prompts,
+  text-only fallback for hosts without MCP Apps support.
+- **Tooling**: test suites for the core math, the workspace store and an end-to-end stdio flow, a browser
+  self-test host, Docker image and compose file, devcontainer, GitHub Actions CI.
+
+### Added before release
+
+- **Your first edit adopts the sample**: editing the sample company in the view (a field, what-if Keep, an
+  investor or a CSV import) makes it your workspace in place. Every number is kept, the bundled company name
+  becomes "My company", and neither the banner nor the assistant calls it sample data any more. Numbers given to
+  the assistant still replace the sample, as before. `fk_save_section`, `fk_save_investor` and
+  `fk_import_holders` reply with `adopted: true` when this happens.
+- **SAFEs above half the company**: when SAFEs convert into more than 50% of the company, the cap table view and
+  the assistant's summary show a warning (usually a typo, such as an extra zero). The terms are still priced,
+  never refused.
+- The SAFE table says that shares and prices are rounded for display only (whole shares, 4-decimal price) and
+  that closing documents round each conversion down.
+- **One-pager layout**: every section's summary on one page, with print styles; pick it from the new layout
+  menu or with `?ui=one-pager`.
+- **Concurrent-edit protection**: an edit in the view is refused, and nothing is written, when that section was
+  saved somewhere else after the view loaded it (another chat, another window or a hand edit of the workspace
+  file). The view says so and loads the saved numbers instead of silently overwriting them.
+  `fk_save_section` and `fk_save_investor` take an optional `expectedRevision`, and every tool result carries
+  `revisions`.
+- **Row-level merge**: two windows editing *different* rows of one list (shareholders, SAFEs, hires, raises,
+  one-off costs, investors) now both save; the second reply shows the merged list. Editing the *same* row in
+  both is still refused, naming the row ("The shareholder "Ada" was changed somewhere else..."). Whole-list
+  saves are still checked per section. Every list row now has a stable `id`; older workspace files
+  get them on load (the same on every load) and keep them from the next save. `fk_save_section` takes `rows`
+  and `fk_save_investor` takes `base`; saves that send whole lists work as before.
+- **Field-level merge**: a single-field edit in the view (cash, a metric, options granted, the priced round, the
+  pipeline target) now saves even when another window or chat changed *something else* in that section
+  meanwhile, and the reply shows both. An edit to a field that changed elsewhere is refused and names it ("The
+  cash in bank was changed somewhere else..."). `fk_save_section` takes `base`, the value each field had before
+  the edit; without it a save is checked per section as before. The priced round counts as one field.
+- **Smaller save replies**: the view's own saves (`delta: true`) return only the sections they changed, so a
+  field edit on a large workspace (200 shareholders, 300 investors) replies with about 1 to 16 KB instead of
+  about 166 KB. Model-facing tools are unchanged. Older views and servers keep working with full replies.
+- **Inline field errors**: every refused value, clamped number and server rejection is shown under the field and
+  linked to it with `aria-describedby`; errors also mark the field `aria-invalid`.
+- **What-if Keep / Discard**: the what-if banner offers "Keep these numbers" (saves the scenario's section, and
+  is refused if that section was saved elsewhere since the scenario was made) and "Discard what-if". Try it in
+  the demo with `?whatif`.
+- **View action registry**: a view can register its own actions and toolbar buttons (`registerAction`,
+  `registerToolbarItem` in `frontend/src/ui/actions.ts`) without editing `main.ts`; built-in action ids are
+  reserved, and a failing action shows an error instead of breaking the view.
+
+- **Clear a metric back to blank**: emptying an entered metric input in the view (new or churned MRR, customers,
+  new customers, sales and marketing spend, net burn) sets it back to "Not entered", and the metrics that need it
+  show "No data" again. The assistant can do the same by passing `null` for any metric input except MRR
+  (`saas_metrics_scorecard`); gross margin then returns to its 80% default. A `null` written into the workspace
+  file by hand also reads as not entered (it used to become 0).
+
+### Fixed before release
+
+- **Text answers on hosts without MCP Apps**: runway status reads "default dead" instead of "(default-dead)", a
+  profitable plan says "cash-flow positive by $14K/month" instead of "net burn -$14K/month", a flat burn no
+  longer "peaks at" the same number, a cap table with no round or SAFEs says "Founders hold 100%" instead of
+  "go from 100% to 100% (0% dilution)", holders that round to 0% are left out of the top list, "1 investors" is
+  "1 investor", an empty pipeline names its target, long follow-up lists end "and 167 more." instead of ", ....",
+  and SaaS metrics are split into plain values and a graded line.
+- **Two chats at once**: every chat starts its own FounderKit server, and two of them saving to one workspace at
+  the same moment could overwrite each other's change (three processes making 25 saves each kept 27 of 75), and
+  two conflicting view saves could both pass the "changed somewhere else" check. Saves now take a lock file next
+  to the workspace (`workspace.json.lock`); a lock left by a crashed process is taken over. A failed write no
+  longer leaves a temporary file behind. The lock names the boot it was written in, not the host name, which on
+  macOS follows the network: after a crash and a network change the next save no longer waits up to 10 s.
+- **Runway `requiredRaise`**: the "needs about $X of new cash" figure could be $1 short (about 0.4% of growing
+  plans), so a plan funded with exactly that amount still said cash runs out. Cash-out is now judged to the cent,
+  like every figure the runway reports.
+- **CSV share counts**: "1,5" no longer imports as 15, "12 34" as 1234, "0x10" as 16, or "1.234,5" as 1.
+  Separators must form real thousands groups (1,000,000, 1 000 000 or 10,00,000); anything else is refused with
+  the line number.
+- **Follow-up nudges**: a hand-edited date without zero padding ("2026-1-5") was read in the machine's time zone, so
+  whether an investor showed as stale depended on where the server ran, and an overdue check compared text, so
+  "2026-9-5" was never before "2026-10-01". Dates are now read as calendar days everywhere, and an unreadable
+  deadline is no longer reported as overdue.
+- **CSV banners**: a first line such as "# Exported from Carta, 2026-12-01" was split at its comma and taken as the
+  header, so every real row failed. `#` lines before the first row are now skipped; a later row such as
+  "#1 Fund,500" is still data.
+- **Number display**: tiny negatives no longer print "-0%", "-0", "-0.0 mo" or "-0.00x"; $9,999.60 reads "$10K"
+  like $10,000; amounts past the trillions read "$1,250T" instead of "$1250T", and absurd ones (past 10^18, from
+  runaway growth over 120 months) read "over $1,000,000T" instead of an exponent like "$4.4e+41". Percentages and
+  ratios past 10^18 read "over 10¹⁸%"; an exponent such as "4.6e+40%" was once cut to "4.586224706467439e+4%".
+- **Amounts in cents**: sums of cents are not exact in binary, and three figures read the leftover. A first-month
+  company (all of its MRR new this month) entering cents was graded "MoM growth 678287486224433152% (great)" and
+  "Monthly revenue churn 3009363325222912% (poor)" in about 1 in 5 random cases; it now has no start MRR, so no
+  growth, churn or NRR. Flat MRR in cents showed a burn multiple like "36650387592533336x" in about 1 in 3 cases;
+  it is now "poor" with no number. A company whose revenue covered its costs to the cent read "not at breakeven
+  yet" in about 1 in 10 cases while showing a net burn of $0; it is now "profitable". A round committed in full,
+  in cents, read "weighted pipeline covers 100%" and "does not cover the target yet" in about 1 in 7 cases; it now
+  covers its target.
+- **Wording**: an empty pipeline says "Most rounds take 50 to 100 investor conversations" (it said "seed rounds"
+  for a Series A too), and "$1M committed of the $8M target" replaces "of a $8M target".
+- **Metrics nobody entered are not graded**: with only MRR entered, the scorecard graded "Monthly revenue churn 0%
+  (great)", "MoM growth 0% (poor)" and "NRR 100% (good)" from blank fields. A metric whose inputs were never
+  entered now shows "No data", gets no grade and says which input it needs; the blank inputs show as empty fields
+  ("Not entered") instead of 0, and an entered 0 is still a value. New and churned MRR are both needed for
+  growth, churn, NRR, quick ratio, burn multiple and magic number; expansion and contraction count as 0 when
+  blank. The assistant's summary lists what to ask for, says when LTV or CAC payback rests on the default 80%
+  gross margin, and lists grades that have no number (a quick ratio with no churn, a burn with flat MRR).
+- **CSV headers**: "Stakeholder Name" and "Stakeholder" are read as the holder column, like "Stockholder Name".
+- **CSV delimiters and European numbers**: a semicolon-separated file (Excel's CSV where the comma is the decimal
+  mark) was split on commas, so "Lin;7,175,132" imported a holder "Lin;7" with 175 shares and no error. Semicolon
+  and tab files are now read by their delimiter. "10.000" (ten thousand in Germany) was imported as 10 shares, and
+  "12.500" as 13 with only a warning. A share count that reads two ways is now refused with its line number and
+  both readings; "1.234.567" and "1'234'567" are read as whole numbers. A quote that never closes is reported
+  with its line and the lines it swallowed, instead of "at the end of the CSV".
+- **Cap table display**: each ownership and exit figure is rounded on its own, the same figure the assistant's
+  summary gives, and each table ends with an exact Total row (100%). Equal founders read 33.3% each, never 33.4%
+  next to 33.3%. A small real stake shows "<0.1%"
+  instead of "0%", a share price below 0.0001 shows "under USD 0.0001" instead of "USD 0.0000", and fractional
+  share counts no longer give a price like "USD 1e+23". A cap table with an option pool but no holder with shares
+  is refused with "needs at least one holder with shares" instead of showing "Option pool 100%" and an exit that
+  pays no one.
+- **Pipeline coverage**: 99.6% of the target read "covers 100%" next to "does not cover the target yet"; it now
+  reads 99%. A target of a few cents printed "Infinity%" or "7.07e+21%"; past 1,000% it now reads "over 1,000%".
+- **Whole share counts**: a fractional share count (0.001 shares) was accepted, and a round on it was priced at
+  "over USD 10¹⁸" a share. The tools now refuse one with "holders.0.shares: Use a whole number of shares (0 or
+  more).", the view rounds it to a whole share and says so, and a fraction in a hand-edited file is rounded on
+  load. CSV import skips a row whose shares round to 0 (with a note) and refuses one above 10,000,000,000,000,
+  quoting the cell with what it reads as ("1e20" reads as 100,000,000,000,000,000,000).
+- **Targets below one unit**: a pipeline target of $0.004 or $0.40 read "of the $0 target"; it now reads
+  "of the <$0.01 target" or "of the $0.40 target", and so do committed amounts that small. In yen, won and other
+  currencies without cents it reads "<¥1", not "¥0.40".
+- **Two chats on a shared or synced folder**: a lock's age was read from its file time, which a network drive or a
+  VM stamps with another clock. A clock 10 s ahead broke every live lock, so two saves could overwrite each other;
+  a clock behind left a crashed machine's lock blocking saves. Ages are now measured on this machine's clocks, and
+  a save whose lock was taken over (held past 10 s) is refused instead of overwriting the newer save.
+- **CSV delimiter from several rows**: the delimiter was read from the first row only, so a comma file whose header
+  or first row had an unquoted ";" or tab ("Name,Shares,Notes; internal") was split on it and every row failed.
+  It is now chosen from up to 50 rows: a recognised header row decides, then the delimiter that splits every row
+  with a steady number of fields. A file two delimiters read equally well is refused with its line ("Line 3: can't
+  tell whether this file is separated by commas or semicolons...") instead of being guessed.
+- **Currency codes**: "usd" or " eur" from the assistant display as "$" and "€", like "USD" and "EUR".
+- **Read-only workspace folder**: a save there failed with "EACCES: permission denied, open
+  '.../workspace.json.lock'", which reads like a lock problem, and a first run there, or a damaged workspace file
+  there, failed every tool. A save now says "Not saved: FounderKit cannot write to <folder> (the folder is not
+  writable, EACCES)..." (or that the disk is full), and reads show the sample without saving it, leaving any
+  existing file as it is.
+- **Smaller view**: the view file is about 7 KB smaller (2 KB gzipped), from build settings only.
+- **Package**: `founderkit-mcp` no longer declares the MCP SDKs and zod as runtime dependencies. The server is one
+  bundled file, so they were never used at runtime, but `npm install` fetched them anyway and an offline install
+  of the tarball failed.
+- **Pipeline saves on older files**: an investor without an `id` in a hand-edited or older workspace got a new
+  random id on every load, so the pipeline's revision changed on each read and every pipeline edit from the
+  view was refused as "changed somewhere else" until another tool rewrote the file. Missing ids are now derived
+  from the row and stable across loads.
+- **Cap table solve**: SAFE-heavy terms that do have a price (for example one uncapped SAFE at 99.5% of the
+  pre-money) were refused as "cannot be priced consistently", because the solve stopped after 5,000 steps with a
+  fixed 1e-7-share tolerance. It now uses a relative stop rule with an error bound and detects divergence early.
+  Realistic cap tables are unchanged.
+- **Exit split**: `exitPayouts` returned NaN or Infinity for a non-finite exit value; it now pays 0.
+- **Runway insights**: a plan that is profitable today but burns again later (say a large hire in month 3) no
+  longer says only "Runway is not the constraint"; it adds when the burn returns, how large it gets and the cash
+  left at the end of the horizon.
+- **Cap table**: pre-money SAFEs now include the round's option pool top-up in their cap price denominator, as the
+  YC pre-money safe does, so the top-up no longer dilutes them. Example: $500K at an $8M pre-money cap ahead of a
+  Series A with a 12% post-round pool now converts into 676,692 shares instead of 625,000. Cap tables without a
+  priced round or a pool target are unchanged. (Approved by the owner on 2026-12-11; still to be confirmed against
+  the YC pre-money safe text before launch.)
+- **Tools**: misspelled or unknown fields are rejected with a list of valid fields instead of being dropped
+  silently (a `valuationCap` typo used to save an uncapped SAFE). Save errors from the view name the failing
+  field, tool descriptions say that lists replace the saved list, and every tool declares its read-only,
+  destructive, idempotent and open-world hints.
+- Hosts without MCP Apps support are asked to answer in text instead of being told a view is on screen.
+- **View interactions**: committing a field by clicking a tab, a button or the next field now works on the first
+  click, and Tab moves on after an edit. Clearing a number keeps the old value and says why instead of saving 0;
+  numbers are clamped to the server's limits. A save response no longer pulls you back to another tab.
+- **Accessibility**: view switches and repeated messages are announced, tabs and panels carry tab semantics,
+  every row control names its row, tables have captions and row headers, metric formulas are in a disclosure
+  instead of hover-only, and control borders meet 3:1 contrast.
+- Focus lands on the new row after Add and on a sensible neighbour after Delete; the last row deletion can be
+  undone, and "Start empty" asks for a second click before clearing everything.
+- Enter adds an investor, and a half-typed investor survives re-renders.
+- The sample banner no longer calls saved edits a playground; it says that the first edit makes the sample your
+  workspace.
+- One view that fails to render no longer blanks the whole screen.
+- The Docker build context excludes local workspaces and host `node_modules`.
+- The SAFE editor and the option pool note now explain caps and pool dilution correctly for both post-money and
+  pre-money SAFEs.
+- Cap table: impossible SAFE and round combinations (for example an uncapped SAFE larger than the pre-money) are
+  rejected with an explanation instead of returning overflowing share counts and "0% owned" rows.
+- Runway: one-off cash events count as activity, breakeven requires actual revenue, and the optimistic and
+  pessimistic scenarios no longer invert for negative growth.
+- "Today" and the first projected month use the machine's local calendar date, not UTC.
+- Adding investors or naming the company no longer discards the sample; founder-added investors and the chosen
+  name survive when real financial numbers replace it.
+- Hand-edited workspaces with wrong-typed nested sections are repaired instead of breaking tools and views.
+- Money formatting carries into the next unit ($1M rather than $1000K).
+- The metrics summary and the scorecard agree on when the scorecard has no data.
+- The view escapes values in the runway event editors.
+- Stored UI preferences are type-checked; a stale or hostile localStorage value falls back to defaults instead of
+  preventing the view from rendering.
+- Edits keep focus and the caret instead of dropping them to the page; saves no longer rebuild the view just to
+  show "Saving".
+- Overview cards are reachable and operable from the keyboard.
+- Light-theme grade tones meet WCAG AA at body size.
+- CSV import asks before replacing an existing cap table, keeps the chosen mode and draft across re-renders, and
+  reports skipped rows and notes.
+- Draft (what-if) scenarios are read-only: field edits, add/delete rows, CSV import, adding investors and stage
+  changes are refused instead of mutating local state.
+- Frontend view-layer tests: config precedence and hostile stored values, render contracts, escaping, empty
+  states, briefs and both layouts.
+- Two concurrent loads that find a corrupt workspace no longer fail one of them; the losing request reuses the
+  healed file and corrupt-file backups get unique names.

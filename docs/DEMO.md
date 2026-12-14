@@ -1,0 +1,28 @@
+# A 90-second demo
+
+For a launch post, a screen recording or a quick try. Everything below runs on the bundled sample company, so
+you can rehearse it before you have your own numbers.
+
+**Setup:** `npm install && npm run build`, connect a host to `backend/dist/index.js`, start a chat. Recording
+instead of presenting? Open `frontend/dist/app.html?autoplay&theme=dark` — it types the opening question and walks
+the views in about 15 seconds by itself.
+
+1. **Ask for the dashboard.** "Show my founder dashboard." The overview appears: runway 13.3 months, founders at
+   54.6% after the Series A, burn multiple 2.08x, $1M committed of a $6M round.
+2. **Make it a what-if.** "What if we hire two engineers in March at $16K a month each, and don't save it?"
+   The runway view opens with the hiring plan; the chart turns dashed at the cash-out month, and a note says
+   nothing was saved.
+3. **Touch it.** Switch to Runway and change cash in the bank to 3,000,000. The tiles and chart update, the
+   status reads Saved, and the assistant now knows the new number for your next question. Click **+ Add hire**,
+   set month 1 and a large monthly cost, and watch the runway tile drop; the hiring plan is saved too.
+4. **Model a term sheet.** "Model a $6M Series A at $24M pre-money with a 10% post-round option pool." The cap
+   table shows the pool top-up diluting founders, not the new investor, and the exit sanity check shows what
+   everyone would take home at a $100M exit. Open **Edit shareholders, SAFEs and option pool** to change any
+   number by hand.
+5. **Work the pipeline.** "I met Priya from Northwind today, she wants the data room, cheque about $500K." The
+   pipeline board moves her to Meeting with today's date. Ask "who do I need to follow up with?" and two stale
+   conversations surface.
+6. **Read the scorecard.** "Grade my SaaS metrics." Nine graded metrics with the formula and benchmark behind
+   each, and the two that need work called out.
+
+**Close:** everything lives in one JSON file on your machine. No account, no cloud, no telemetry.

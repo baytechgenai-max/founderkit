@@ -1,0 +1,15 @@
+# docker compose -f infra/docker-compose.yml up --build
+# Then connect your MCP host to http://localhost:3333/mcp
+services:
+  founderkit:
+    build:
+      context: ..
+      dockerfile: infra/Dockerfile
+    ports:
+      - '127.0.0.1:3333:3333'
+    volumes:
+      - founderkit-data:/data
+    restart: unless-stopped
+
+volumes:
+  founderkit-data:

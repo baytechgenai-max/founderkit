@@ -1,0 +1,202 @@
+# FounderKit
+
+**Your startup's numbers, live inside your AI chat.**
+
+FounderKit is an [MCP App](https://github.com/modelcontextprotocol/ext-apps): an MCP server whose tools open an
+interactive dashboard right in the conversation. Tell your assistant "we have $900K in the bank and burn $75K a
+month" and get a runway simulator you can click on, not a paragraph of arithmetic.
+
+![FounderKit runway simulator on the bundled sample company](docs/screenshots/runway.png)
+
+| View | What you get |
+|---|---|
+| **Runway** | Months of cash, cash-out date, default alive or dead, breakeven, hiring and fundraising what-ifs, four scenarios side by side |
+| **Cap table** | Ownership before and after, post-money and pre-money SAFE conversion (caps and discounts), a priced round with option pool top-up, founder dilution, exit payouts, CSV import (comma, semicolon or tab) from a spreadsheet or a Carta stockholder export |
+| **Metrics** | A graded SaaS scorecard: burn multiple, LTV:CAC, CAC payback, quick ratio, churn, net revenue retention, magic number. A metric whose inputs were left blank shows "No data", never a grade; emptying an entered input sets it back to blank |
+| **Pipeline** | Investor board from target to committed, committed versus target, weighted coverage, follow-up nudges for stale conversations and overdue next steps |
+
+<details>
+<summary>More screenshots (sample data)</summary>
+
+![Overview](docs/screenshots/overview.png)
+![Cap table and dilution](docs/screenshots/captable.png)
+![SaaS metrics scorecard](docs/screenshots/metrics.png)
+![Fundraising pipeline](docs/screenshots/pipeline.png)
+![Runway, dark theme](docs/screenshots/runway-dark.png)
+
+</details>
+
+Everything is local. Your workspace is one readable JSON file at `~/.founderkit/workspace.json`. No account, no
+cloud, no telemetry. Current test results, the next queue and the work log live in [STATUS.md](STATUS.md).
+
+## Quick start
+
+Requires Node.js 20 or newer. FounderKit is not on npm yet, so run it from a clone:
+
+```bash
+git clone <this repository> founderkit && cd founderkit
+npm install
+npm run build
+```
+
+Then add it to an MCP host that supports MCP Apps (Claude, VS Code, Goose and others). For hosts that launch
+stdio servers, add this to the host's MCP config, with your real path:
+
+```json
+{
+  "mcpServers": {
+    "founderkit": {
+      "command": "node",
+      "args": ["/ABSOLUTE/PATH/TO/founderkit/backend/dist/index.js"]
+    }
+  }
+}
+```
+
+For hosts that connect over HTTP, run `npm start -- --http` and point them at `http://127.0.0.1:3333/mcp`.
+
+Hosts that do not support MCP Apps still work: every tool returns a short text summary (runway status, the
+largest holders, graded metrics, follow-ups due), and the assistant is told to put the numbers in its reply, so
+you get the answers even without the interactive views.
+
+It starts with a fictional sample company so every view has something to show. The first real financial number you
+give the assistant replaces the sample. Investors you add and a company name you set are kept; only the fabricated
+financial sections are discarded. If you start by editing in the view instead, your first saved edit makes the
+sample your workspace in place: every number on screen is kept (delete the sample rows that do not apply), and the
+assistant stops treating it as sample data.
+
+## Things to say
+
+- "Show my founder dashboard."
+- "We have $900K in the bank, $75K payroll and $30K MRR growing 8% a month. How long is our runway?"
+- "What if we hire two engineers in March at $15K a month each? Don't save it."
+- "Model a $6M Series A at $24M pre-money with a 10% post-round option pool."
+- "Import my shareholders from the Cap table tab's CSV box."
+- "I met Priya from Northwind today, she wants the data room. Cheque is about $500K."
+- "Which investors do I need to follow up with?"
+
+You can also edit numbers directly in the view. Edits are saved and the assistant is told what changed, so the
+next question you ask is answered from current numbers.
+
+## Tools
+
+| Tool | Purpose |
+|---|---|
+| `founder_dashboard` | Overview of all four areas |
+| `runway_simulator` | Runway and burn; `save: false` for what-ifs |
+| `cap_table_modeler` | Cap table, SAFEs, priced round; `save: false` for hypothetical term sheets |
+| `saas_metrics_scorecard` | Graded SaaS metrics from one month of numbers |
+| `fundraising_pipeline` | Investor board; set the round target and name |
+| `upsert_investor`, `remove_investor` | Keep the pipeline current from chat |
+| `set_company_profile`, `reset_workspace` | Name, currency, stage; start over |
+
+Four more tools (`fk_get_state`, `fk_save_section`, `fk_save_investor`, `fk_import_holders`) are visible only to the
+view, not the model.
+
+## Prompts
+
+Hosts that show a prompt menu get three ready-made starting points:
+
+| Prompt | What it does |
+|---|---|
+| `startup-review` | Reviews runway, cap table, metrics and pipeline, and ends with three actions |
+| `raise-readiness` | Checks whether the numbers and pipeline support the next round |
+| `term-sheet-what-if` | Models a term sheet with `save=false` and compares it with the saved round |
+
+## How the model works, and its limits
+
+FounderKit is a planning tool, not a system of record. It models what you type; your lawyer and your
+Carta-class tooling keep the official records.
+
+- **Post-money SAFEs** follow the YC post-money definition: ownership is amount / cap of the company
+  capitalization, which includes every converting SAFE and the existing pool but not the new round.
+- **Pre-money SAFEs** follow the YC pre-money definition: the cap price is cap / (the capitalization before any
+  SAFE converts, plus any option pool top-up made for the round). Other SAFEs are left out, so pre-money SAFEs
+  do not dilute each other; the top-up is included, so pre-money SAFE holders are not diluted by it. This reading
+  was checked from the safe's definitions, not yet line by line against the published text: confirming it
+  against the YC pre-money safe text is a launch-checklist item (`docs/LAUNCH.md`).
+- **A SAFE converts** at the lowest of its cap price, its discount price and the round price.
+- **The pre-money valuation covers** converted SAFEs and the pool top-up, so both dilute existing holders and
+  not the new investor.
+- **One priced round at a time.** Model an earlier closed round by entering the resulting share counts as holders.
+- **Exit payouts** are pro rata and ignore liquidation preferences, option strike prices and taxes.
+- **Share precision**: the cap-table solver stops when a step is under one part in 10^12 of the capitalization,
+  with an error bound. Terms that cannot be priced at all (SAFEs that would need more than the round gives them)
+  are refused with a sentence saying what to change, not priced wrong. Shares are shown as whole shares and the
+  price to 4 decimals; only the display is rounded, never the math.
+- **SAFEs above half the company**: when SAFEs convert into more than 50% of the company, the cap table and the
+  assistant's summary add a warning (usually a typo, such as an extra zero). The terms are still priced.
+- **Benchmarks** on the scorecard are common investor rules of thumb. They vary by stage and business model.
+- **Runway** treats month 1 as the current month and applies hires, one-offs and raises in the month you give.
+- **Two windows or two chats** on the same workspace: edits to different rows (shareholders, SAFEs, hires,
+  raises, one-off costs, investors) or different fields (cash, the priced round, the pipeline target, ...) both
+  save. An edit to a row or field that changed elsewhere since the view loaded it is refused, nothing is
+  written, and the view reloads the saved numbers and names what changed. The priced round counts as one field.
+
+The math lives in `code/` with no dependencies and is covered by tests with hand-checked numbers.
+
+## Repository layout
+
+```
+code/       Pure TypeScript domain library (runway, cap table, metrics, pipeline) and its tests
+backend/    MCP server: tools, prompts, UI resource, JSON workspace store, stdio and HTTP transports
+frontend/   The in-chat view, built into one self-contained HTML file
+data/       Sample workspace (fictional company)
+docs/       Architecture notes, demo script, screenshots
+infra/      Dockerfile, docker-compose, example MCP client config, local dev host
+```
+
+## Development
+
+```bash
+npm test            # core math, store, text summaries, view layer, stdio and HTTP end-to-end tests
+npm run typecheck
+npm run build       # frontend single-file bundle, then the server bundle
+npm run dev         # HTTP server from source on http://127.0.0.1:3333/mcp
+```
+
+Open `frontend/dist/app.html` directly in a browser to see the view on sample data without a host. Add `?autoplay`
+for the recordable demo: it types a question, reveals the dashboard, then walks through the views in about 15
+seconds (combine with `?theme=dark`).
+
+The view is pluggable: layouts and views register themselves in `frontend/src/ui/`. Three layouts ship: **classic**
+(tabs), **briefing** (a summary first, the full view underneath) and **one-pager** (every section's summary on
+one printable page). Pick one from the layout menu in the header; `?ui=one-pager` and `?density=compact` force a
+layout for a link or screenshot. Your choice is remembered per device. See
+`docs/UI_LAYER.md` to add a view or a layout.
+
+To exercise the view inside a real host bridge, run `npm start -- --http` in one terminal and `npm run dev:host`
+in another, then open `http://127.0.0.1:3400/`. Add `?selftest` to run the scripted round-trip check (tool result,
+field edit, runway and cap table editors, investor stage change, duplicate guard, model-context update, and
+starting over). The dev host is for local testing only.
+Set `FOUNDERKIT_HOME=./data/local` to keep a development workspace inside the clone (it is git-ignored).
+
+## Troubleshooting
+
+- **The view does not appear.** The host must support MCP Apps (Claude, VS Code, Goose and others). Elsewhere the
+  tools still answer in text. If the tool works but the view is blank, run `npm run build` so
+  `backend/dist/app.html` exists.
+- **"UI bundle is missing" in the view.** The frontend was not built. Run `npm run build`.
+- **The HTTP server rejects the host.** It only accepts local `Host` headers. For a tunnel you control, pass
+  `--allowed-hosts your-tunnel.example`.
+- **Port 3333 is in use.** Start with `--port 3400` (or set `PORT`).
+- **Where is my data?** `~/.founderkit/workspace.json`, or `$FOUNDERKIT_HOME/workspace.json`. Delete it to start
+  over; an unreadable file is kept as `workspace.json.corrupt-<timestamp>`.
+- **Dates look off.** "Today" and the first projected month use your machine's local calendar, not UTC.
+- **Node too old.** Node.js 20 or newer is required.
+
+## Development checklist
+
+`npm run verify` runs the typecheck, the full test suite (core math, store, stdio and HTTP transports) and both
+builds. Contributors: see `CONTRIBUTING.md`.
+
+## Privacy and security
+
+- The server reads and writes only its workspace directory.
+- The HTTP transport binds to `127.0.0.1` and rejects requests with a foreign `Host` header. It has no
+  authentication: do not expose it to a network you do not trust.
+- Tool results (your numbers) go to whichever AI host you connect, under that host's data policy.
+
+## License
+
+MIT

@@ -1,0 +1,386 @@
+# The pluggable UI layer
+
+Last verified against the code: **2026-12-11**.
+
+The view ships as one self-contained HTML file, so "pluggable" here means *code
+seams*, not a runtime plugin loader. Every screen and every layout is a plain object
+that registers itself; `frontend/src/main.ts` composes whatever is registered.
+
+## The four layers
+
+| Layer | Files | Job |
+|---|---|---|
+| Contracts | `ui/types.ts` | `State`, `View`, `UiConfig`, `UiContext`, `ViewDefinition`, `UiProfile`, `Brief`, `ShellInput` |
+| Registries | `ui/registry.ts`, `ui/actions.ts` | `Registry<T>` plus the `viewRegistry` / `profileRegistry` / `actionRegistry` / `toolbarRegistry` singletons |
+| Views | `ui/views/*.ts`, `ui/views/index.ts` | One module per tab; returns the markup for its section only |
+| Profiles | `ui/profiles.ts`, `ui/layouts/*.ts` | Layouts; return the whole screen and place the active view |
+
+Shared helpers: `ui/components.ts` (see below), `ui/config.ts` (preferences),
+`ui/bounds.ts` (input bounds mirrored from the server schemas), `ui/event-lists.ts`,
+`ui/field-errors.ts` (inline field messages), `ui/whatif.ts` (what-if Keep / Discard,
+built on the action registry) and `ui/sync.ts` (section revisions and compact save
+replies; see [Staying in sync](#staying-in-sync-with-the-saved-workspace-uisyncts)).
+
+The contract every view implements:
+
+```ts
+export interface ViewDefinition {
+  id: View;            // any string; the built-in ids autocomplete
+  label: string;
+  render(state: State, ctx: UiContext): string;
+  /** Optional summary; profiles that do not want it simply ignore it. */
+  brief?(state: State, ctx: UiContext): Brief | null;
+}
+```
+
+## How to add a view (one module, one registration)
+
+1. Add a module exporting a `ViewDefinition`. Compute numbers with `@founderkit/core`,
+   not inline. `View` is `KnownView | (string & {})`, so a new id needs no edit to
+   `types.ts`.
+
+```ts
+// ui/views/kpis.ts
+const kpis: ViewDefinition = {
+  id: 'kpis',
+  label: 'KPIs',
+  render(s: State): string { /* markup, every user string through esc() */ },
+  brief(s: State): Brief | null { /* optional one-screen summary */ },
+};
+export default kpis;
+```
+
+2. Import it and add it to the list in `ui/views/index.ts` (tab order = array order):
+
+```ts
+const defaultViews: ViewDefinition[] = [overview, runway, captable, metrics, pipeline, kpis];
+```
+
+That is the whole change for a **read-only** view: it gets a tab in classic and
+briefing, a section in the one-pager (if it has a `brief`), keyboard navigation, focus
+handling and failure isolation. `frontend/test/pluggability.test.ts` registers a
+throwaway view with an unknown id and checks all of this.
+
+An **interactive** view can reuse the existing input contracts without touching
+`main.ts`: `data-s='runway|metrics|capTable|round|pipeline' data-k='<field>'` saves a
+field of that workspace section (bounded by `ui/bounds.ts`), and `data-l`/`data-i`/`data-k`
+edits rows of `holders`, `safes`, `hires`, `raises`, `oneOffs`. Anything else (a button
+that computes and saves, an input with its own rules, a toolbar button) is an
+**action**, registered as below. Only a brand-new workspace section still needs a
+server schema.
+
+## How to add an action or a toolbar button (registration, no `main.ts` edit)
+
+`ui/actions.ts` holds two more registries. A view module registers what it needs next
+to its `ViewDefinition`:
+
+```ts
+// ui/views/goals.ts
+import { registerAction, registerToolbarItem } from '../actions';
+
+registerAction({
+  id: 'goals:double',          // namespace your ids
+  mutates: true,               // refused (with a notice) while a what-if is on screen
+  run(a) {                     // a: ActionApi
+    a.state.workspace.metrics.mrr = (a.state.workspace.metrics.mrr ?? 0) * 2;
+    a.save('metrics', { mrr: a.state.workspace.metrics.mrr }, 'Doubled the goal.');
+  },
+});
+registerToolbarItem({ id: 'goals-ask', label: 'Ask about goals', action: 'goals:ask', views: ['goals'] });
+```
+
+- Any element in the view with `data-act='goals:double'` runs it: buttons and links on
+  click, inputs and selects on change (read `a.el.value`; `a.trigger` says which).
+- Toolbar items render as buttons at the top of the active view in `classic` and
+  `briefing` (`viewToolbar()`), filtered by `views` and an optional `when(state, ctx)`.
+  The one-pager has no toolbar. Print CSS hides it.
+- `ActionApi` is the whole surface: `state` (live; mutate the workspace, then `save`),
+  `ctx`, `el`, `trigger`, `save(section, data, note?)`, `callTool(name, args, { ok })`,
+  `reload(note?)`, `render()`, `navigate(view, layout?)`, `setStatus(text, tone?)`,
+  `focusAfterRender(selector, select?)`, `fieldError(target, message | null)`, `ask(text)`.
+  Each one already handles demo mode (nothing is sent), what-if mode (`save` refuses),
+  deferred rendering, announcements and stale responses.
+- Failure isolation: a throw or a rejected promise becomes an error status
+  ("That action failed: …"); the view keeps working.
+- The shell's own ids (`RESERVED_ACTIONS`: `ui-profile`, `ui-density`, `ask`, `sample`,
+  `fresh`, `import-csv`, `add-row`, `del-row`, `add`, `undo`) are dispatched first.
+  `registerAction` refuses them with a console warning instead of registering an
+  action that could never run. Any other id replaces an earlier registration.
+
+The built-in what-if **Keep / Discard** (`ui/whatif.ts`) uses exactly this path, and
+`frontend/test/actions.test.ts` registers a throwaway "Goals" view with an action and a
+toolbar button and checks dispatch, the what-if guard, failure isolation and the
+reserved ids.
+
+## How to add a layout (one module, one registration)
+
+Implement `UiProfile` in its own module and add it to `builtInProfiles` in
+`ui/profiles.ts`. No view is touched. `ui/layouts/one-pager.ts` was added exactly this
+way on 2026-12-11 to test the path.
+
+```ts
+export interface UiProfile {
+  id: string;
+  label: string;
+  /** One line shown as the option's tooltip in the layout menu. */
+  description: string;
+  shell(input: ShellInput): string;
+}
+```
+
+```ts
+// ui/profiles.ts
+const builtInProfiles: UiProfile[] = [classicProfile, briefingProfile, onePagerProfile];
+for (const profile of builtInProfiles) profileRegistry.register(profile);
+```
+
+`ShellInput` gives `state`, `ctx`, `views` (all registered), `profiles` (for the menu)
+and `status`. Build a shell from the helpers so every layout gets the same behaviour:
+
+| Helper | Use |
+|---|---|
+| `activeView(views, state.view)` | the view to show (falls back to the first) |
+| `safeRender(view, state, ctx)` / `safeBrief(...)` | render or brief one view; a throw becomes an inline alert for that view only |
+| `viewNav(views, state.view, chips?)` | tab row: `nav` landmark > `role=tablist` > `role=tab` buttons, roving tabindex |
+| `viewPanel(view, body)` | `<main>` + `role=tabpanel` labelled by the active tab; use it with `viewNav` |
+| `uiTools(config, profiles)` | layout `<select>` (two or more profiles) and the Compact toggle (always) |
+| `banner(state, ctx)` / `footer(status, ctx)` | sample / what-if banners (what-if offers Keep / Discard when the changed section is known); status line plus Undo and "Ask for advice" |
+| `viewToolbar(state, ctx)` | registered toolbar buttons for the active view; empty string when there are none |
+| `tile(label, value, sub, tone)` | stat tile; `tone` must be `g-great|g-good|g-ok|g-poor|muted`, anything else is dropped |
+
+A shell without tabs (like the one-pager) still wraps its content in `<main>`. To link
+to another layout, give a button `data-view='<id>' data-ui='<profile id>'`: the click
+switches view and layout together (the one-pager's "Open" buttons do this).
+
+`render()` sets `body[data-ui]` and `body[data-density]`, so CSS can target a profile
+(`body[data-ui='one-pager'] .tiles.brief b { ... }`). An unknown profile id falls back
+to `classic`, and the layout menu then shows `classic` as selected.
+
+## The built-in layouts
+
+| id | What it is for |
+|---|---|
+| `classic` | Tabs along the top; every section one click away. Default. |
+| `briefing` | Headline and stats for the active view, full view in a disclosure (opened automatically when the section is not set up yet). |
+| `one-pager` | Every view's brief on one page in tab order, no editors; print CSS hides the controls. For a weekly look, a screenshot or a printout. |
+
+## The optional `brief()` contract
+
+`brief()` returns `{ headline, sub?, stats: [{ label, value, sub?, tone? }] }`.
+`briefing` calls it for the active view; `one-pager` calls it for every view and skips
+views without one (overview). `classic` ignores it. A brief must compute from the same
+core functions as `render`, or the two will drift. A brief that throws is treated as
+"no brief".
+
+## Configuration precedence
+
+`?ui=briefing&density=compact` **>** `localStorage['founderkit.ui']` **>**
+`{ profile: 'classic', density: 'comfortable' }`.
+
+The URL value is a starting point, not a lock: choosing a layout or toggling Compact
+persists the choice and removes `ui` / `density` from the URL (`history.replaceState`,
+guarded), so the choice survives a reload. Storage access is try/catch-guarded and
+stored values are type-checked. UI preferences stay out of the workspace JSON.
+
+## What `main.ts` owns
+
+- State and drafts: `state`, `status`, `exitValue`, `csvDraft`, `csvMode`,
+  `investorDraft`, open `details[data-keep]` panels (a `Map` fed by a capture-phase
+  `toggle` listener, so panels keep their state across view switches), the last
+  deletion for Undo. (The interim `sampleEdited` flag is gone: the server now adopts the
+  sample on the first view save and the reply says `adopted: true`, which the status line
+  reports through `adoptedStatus()`; see `key_decisions/2026-12-11-sample-semantics.md`.)
+- The MCP App connection: `callServerTool` for the view-only tools, `toolresult` /
+  `hostcontextchanged`, the debounced `updateModelContext`, `sendMessage`.
+- Rendering and its safety rules:
+  - **Deferred renders.** A render caused by `change` runs on the next task and never
+    while a pointer button is down. Otherwise committing a field by clicking a tab,
+    a button or the next field swallowed that click, and Tab after an edit stayed on
+    the same field. Verified in headless Chrome (`frontend/scripts/browser-check.mjs`).
+  - **Focus.** Focus and caret are restored by selector after each render; an action
+    can force a target (new row's name, the row after a delete, an invalid field). Focus
+    is never restored when the frame does not have focus (the founder is typing in chat).
+  - **Responses.** Server calls go out one at a time (`callChain`). A save response keeps
+    the founder's current tab. Only the latest call's reply is merged into the screen; a
+    superseded reply only updates the revisions of the sections it touched, so the next
+    queued save is checked against it (see below).
+  - **Announcements.** One persistent `#live` region in `app.html`; `announce()` clears
+    it and sets the text on the next task, so repeated messages are spoken again.
+    "Saving..." is shown but not spoken; view switches announce "<Label> view".
+- Validation: empty or unreadable numbers are refused (old value kept, reason announced,
+  focus returned); numbers are clamped to `ui/bounds.ts`, with a note when clamped.
+- Inline field messages (`ui/field-errors.ts`): every refusal, clamp and server
+  rejection is also written under the field, linked with `aria-describedby`. Errors set
+  `aria-invalid`; notes (a clamped value that was saved) do not. A field inside a
+  `<label>` gets an explicit `aria-label` with the label's own text, so the message
+  never leaks into its name. Messages live in a selector-keyed map that survives
+  re-renders; a valid commit, typing a fix (investor name, CSV text), switching view,
+  adding or deleting a row of that list, or new numbers from the conversation clear
+  them. The live-region announcement still happens. Checked in headless Chrome through
+  the accessibility tree (name, description, invalid).
+- What-if scenarios: a tool result with `draft: true` sets `state.draft` and
+  `state.draftSection` (`runway`, `capTable` or `metrics`, from the result's `view`).
+  Editing stays blocked; the banner offers **Keep these numbers** (`fk_save_section`
+  with the whole changed section and, as `expectedRevision`, the revision of that
+  section in the *saved* workspace the what-if was made from) and **Discard what-if**
+  (`fk_get_state`). If the section was saved elsewhere since, Keep is refused, the
+  what-if stays on screen and the status points at Discard. No new server tool was
+  needed. In demo mode `?whatif` loads a runway scenario to try it.
+
+It must never contain view markup, financial math, layout chrome, or branches on
+"which view is this".
+
+## Staying in sync with the saved workspace (`ui/sync.ts`)
+
+The workspace can change behind the view: another chat, another window of the same
+host, or a hand edit of `workspace.json`. `ui/sync.ts` holds the pure merge and
+bookkeeping functions for this (unit-tested in `frontend/test/sync.test.ts`);
+`main.ts` (`accept()`, `call()`, `send()`, `refreshSaved()`) wires them in. Design
+record: `key_decisions/2026-12-11-response-shape.md`.
+
+**Revisions.** Every tool result carries `revisions`, one content hash per section
+(`company`, `runway`, `capTable`, `metrics`, `pipeline`), kept as `state.revisions`. A
+what-if result carries the saved workspace's revisions, not the draft's.
+
+**Outgoing saves.** `withSyncArgs(tool, args, revisions)` adds `delta: true` to the three
+view save tools (`fk_save_section`, `fk_save_investor`, `fk_import_holders`) and, unless
+the caller already set one (Keep does), `expectedRevision` for the guarded section:
+`guardedSection()` returns the saved section for `fk_save_section`, `pipeline` for
+`fk_save_investor`, and nothing for `fk_import_holders` (replace mode replaces by intent,
+append appends on the server). Other tools are sent unchanged.
+
+**Compact replies.** A save with `delta: true` gets back `revisions` and
+`delta: { isSample, updatedAt, sections?, patches?, investors? }` instead of the whole
+workspace. `mergeDelta(ws, delta)` returns a new workspace (never mutates): `sections`
+replace the view's copy, `patches` are shallow-merged into a section, `investors` are
+upserted by id. The server sends `patches` / `investors` only when `expectedRevision`
+matched, because only then is the rest of the view's copy known to be current.
+`touchedSections(delta)` lists what the delta carried data for.
+
+**Revisions after a reply.** `absorbRevisions(known, reply, touched)` takes the reply's
+revision only for touched sections and returns the other sections whose revision moved
+as `stale`. `accept()` then queues one `fk_get_state` reload (`refreshSaved()`) and says
+"Saved. The runway changed elsewhere and was reloaded." A stale section keeps its old
+revision until the reload lands, so a save already queued for it is refused by the
+server rather than applied over the change. A full workspace (from the chat or
+`fk_get_state`) replaces the copy and its revisions outright.
+
+**Edits made on a copy that was replaced.** `SectionEpochs` keeps a counter per section.
+`accept()` bumps it (via `changedSections(before, after)`) whenever a full result
+replaces a section with different content. `call()` records the counter when the edit is
+made; `send()` drops the call if it moved before the call went out, and shows "Not
+saved: the runway was replaced by newer saved numbers before this edit was sent" under
+the field. Without this, the queued edit would go out with the new revision and
+overwrite what replaced it.
+
+**Refusals.** A stale `expectedRevision` comes back as `isError` with a plain sentence
+and `structuredContent.conflict`. The sentence goes through the normal inline-message
+path (under the field, `aria-describedby`, status line). For a normal edit the view then
+reloads the saved numbers and says the edit was not saved; during a what-if it keeps the
+scenario on screen and points at Discard.
+
+**Compatibility.** A view on a server without revisions sends no `expectedRevision` and
+merges full replies; the functions treat a missing revision on either side as
+unchanged. An older view on a new server sends neither field and gets full replies.
+
+**Row-level saves.** List rows (`holders`, `safes`, `hires`, `raises`, `oneOffs`) carry a
+stable `id`; the store fills one in for older files (derived from position and content, so
+every load agrees) and for rows a tool adds without one. `main.ts` `commitRows()` sends
+only what changed: `rowChanges(list, before, after)` diffs by id into
+`{ op: 'insert' | 'update' | 'delete', list, id, base, row, at }`, where `base` is the row
+as it was before the edit, and the save goes out as `fk_save_section { section, rows }`
+with no `data`. New rows get `newRowId(list)`. Investor saves send `base` (the investor
+before the edit; `null` for a new one). If the section's revision is stale, the server
+checks just those rows (`backend/src/rows.ts`): edits to different rows merge, an edit to
+a row that changed or was removed elsewhere is refused with
+`conflict: { section, list, id, reason }`, and nothing is written. A merged reply carries
+`merged: true` and the whole section, and the status says it also shows changes made
+elsewhere.
+
+**Field-level saves.** A single-field edit (`data-s`/`data-k`: `cash`, `optionsGranted`,
+a metric, the priced round, the pipeline target) sends `base` next to `data`: the value
+each field had before the edit, read with `fieldBases(sectionBefore, data)` (a copy;
+`null` for a field that was not set). With a stale revision the server compares each
+field with the saved one (`checkFieldBases` in `backend/src/rows.ts`, in saved form via
+`canonicalField`), so a cash edit lands although another window added a hire, and the
+reply is `merged: true` with the whole section. A field that changed elsewhere is refused
+with `conflict: { section, field, reason: 'changed' }` and a sentence naming it ("The
+cash in bank was changed somewhere else ..."); nothing is written and the view reloads.
+The priced round is one value: two windows editing different round fields conflict.
+
+**Self-checked saves.** `isSelfChecked(tool, args)` marks saves that carry everything they
+were based on: row changes, fields all named in `base`, or an investor with `base`. One
+made on a copy that was replaced since (epoch moved) still goes out, but without
+`expectedRevision` (`withSyncArgs(..., { unverified: true })`), so the server checks its
+rows and fields instead of trusting the revision. After a merged or unverified reply the
+section's epoch is bumped, so any other queued save made on the old copy is checked the
+same way (self-checked) or dropped (everything else) rather than sent blind.
+
+Still per section: whole-list saves (what-if Keep, an older view, `rowChanges()` returning
+null because a row has no id) and `ActionApi.save()` from a registered action, which sends
+no `base`. A stale one is refused and the view reloads. Rows are never reordered by the
+view, so `rowChanges()` does not express order.
+
+## Constraints
+
+- **Single-file bundle.** Registration happens at import time; no runtime plugin
+  loading, and every new view or profile means a rebuild.
+- **Event contracts are `data-*` attributes**, read by delegation inside `#app` only:
+  `data-view` (navigate; with `data-ui`, also switch layout), `data-act` (shell:
+  `ui-profile` on a select, `ui-density`, `ask`, `sample`, `fresh`, `import-csv`,
+  `add-row`, `del-row`, `add`, `undo`; registered: `whatif-keep`, `whatif-discard` and
+  any id from `registerAction`), `data-tool` (toolbar item id, for focus restore),
+  `data-s`/`data-k` (single field), `data-l`/`data-i`/`data-k`
+  (row field), `data-inv` (investor stage select), and the ids `#csv-text`, `#csv-mode`,
+  `#csv-file`, `#nv-name|firm|check` (Enter in any of them adds the investor).
+- **`esc()` everywhere.** Any interpolated string that can contain user or model data
+  goes through it; it also escapes `'`, which is why attributes use single quotes.
+- **Re-render safety.** The DOM is replaced wholesale on every change. Panels that must
+  stay open need `<details data-keep='unique-id'>`; scroll regions keep `scrollLeft` when
+  they carry `role='region'` and a unique `aria-label`.
+- **Accessibility patterns to keep:** row editors name the row (`aria-label='Shares,
+  shareholder 2'`, `'Remove shareholder Maya (CEO)'`); tables have a `caption` (may be
+  `sr-only`) and `th scope='row'`; horizontally scrolling containers get
+  `tabindex='0' role='region' aria-label='…, scrollable'`; form controls use
+  `--line-strong` borders (3:1).
+
+## Checking a change
+
+```bash
+npm run verify                                   # typecheck, vitest, both builds
+node --experimental-websocket frontend/scripts/browser-check.mjs   # headless Chrome, demo build
+```
+
+The browser check runs click-swallow, Tab flow, live-region, keyboard, layout,
+responsive (320/390/768, light/dark, screenshots in `$TMPDIR/fk-ui-shots`), a
+built-in contrast/structure audit that proves itself against planted defects, inline
+field messages (read back from Chrome's accessibility tree) and what-if Keep / Discard
+on `?whatif`. `--port` picks the CDP port (default 9513).
+`--axe /path/to/axe.min.js` adds axe-core; `--host http://127.0.0.1:3400/` drives the
+real save path through `infra/dev-host` (use a throwaway `FOUNDERKIT_HOME`). The dev
+host's own `?selftest` also covers Keep / Discard through the real view-only tools.
+The demo build never calls the server, so the browser check does not exercise
+`call()` or `ui/sync.ts`. `backend/scripts/view-e2e.mjs` does: it runs the built view in
+headless Chrome inside the SDK's AppBridge, relays tool calls to the real server over
+stdio and checks compact replies, rapid edits, a same-field refusal plus reload, a
+field-level merge, a section changed elsewhere, a stage change, and Keep refused /
+allowed / Discard
+(`npm run build`, then `node --experimental-websocket backend/scripts/view-e2e.mjs --port 9541`).
+As of 2026-12-11 it, the `--host` suite and the `?selftest` what-if leg have not been run.
+
+## Known limits
+
+- A view that needs a brand-new workspace section still needs a server schema and a
+  `fk_save_section` enum entry; actions can only save the existing sections.
+- Built-in row and form actions (`add-row`, `import-csv`, `add`, …) still live in
+  `main.ts` as reserved shell actions; moving them onto the registry is possible but
+  was not needed for third-party views.
+- Keep saves the whole changed section. A save of that section made elsewhere between
+  the what-if and Keep is no longer overwritten: Keep is refused (see
+  [Staying in sync](#staying-in-sync-with-the-saved-workspace-uisyncts)).
+- Edits from two windows merge when they touch different rows or different fields;
+  the same row or field is refused. Whole-list saves (Keep) and saves from registered
+  actions (`ActionApi.save()` takes no `base`) are still checked per section, and the
+  second writer is refused and reloads.
+- Delete has Undo for the most recent row deletion only.
+- No live MCP host (Claude, VS Code) has been run against these changes yet.

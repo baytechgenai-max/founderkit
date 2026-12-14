@@ -1,0 +1,737 @@
+#!/usr/bin/env node
+/**
+ * Headless-Chrome interaction checks for the built view (frontend/dist/app.html).
+ *
+ * Runs the demo build (no MCP host needed) and checks the behaviour unit tests cannot see:
+ *   - click-swallow: commit a field by clicking a tab / another field in one motion
+ *   - Tab flow: type and Tab through the runway assumptions without losing focus
+ *   - live region: one persistent node; repeated and view-change messages are announced
+ *   - keyboard: overview cards reachable and operable; Enter-to-add on the investor form
+ *   - layouts: every registered profile renders; one-pager shows every brief
+ *   - responsive: no horizontal page overflow at 320/390/768 px, light and dark (+ screenshots)
+ *   - axe-core (optional): pass --axe /path/to/axe.min.js
+ *
+ * Usage (Node 20 needs the WebSocket flag; Node 22+ does not):
+ *   node --experimental-websocket frontend/scripts/browser-check.mjs [--port 9513] [--axe path] [--shots dir] [--only a,b]
+ *
+ * Prints one JSON report on stdout and exits non-zero if a check fails.
+ * Uses a throwaway --user-data-dir and installs nothing.
+ */
+import { spawn } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const args = process.argv.slice(2);
+const flag = (name, fallback) => {
+  const i = args.indexOf(name);
+  return i >= 0 ? args[i + 1] : fallback;
+};
+const PORT = Number(flag('--port', '9513'));
+const AXE = flag('--axe', process.env.AXE_PATH);
+const SHOTS = flag('--shots', path.join(os.tmpdir(), 'fk-ui-shots'));
+const ONLY = flag('--only', '')
+  .split(',')
+  .filter(Boolean);
+const APP = pathToFileURL(path.resolve(here, '..', 'dist', 'app.html')).href;
+const CHROME = flag('--chrome', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome');
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// ---------------------------------------------------------------------------
+// Minimal CDP client (flattened sessions over the browser socket)
+// ---------------------------------------------------------------------------
+
+class Cdp {
+  constructor(url) {
+    this.ws = new WebSocket(url);
+    this.id = 0;
+    this.pending = new Map();
+    this.listeners = [];
+    this.ws.onmessage = (ev) => {
+      const msg = JSON.parse(ev.data);
+      if (msg.id && this.pending.has(msg.id)) {
+        const { resolve, reject } = this.pending.get(msg.id);
+        this.pending.delete(msg.id);
+        if (msg.error) reject(new Error(`${msg.error.message} ${msg.error.data ?? ''}`));
+        else resolve(msg.result);
+      } else if (msg.method) {
+        for (const l of this.listeners) l(msg);
+      }
+    };
+    this.ready = new Promise((resolve, reject) => {
+      this.ws.onopen = resolve;
+      this.ws.onerror = reject;
+    });
+  }
+  send(method, params = {}, sessionId) {
+    const id = ++this.id;
+    this.ws.send(JSON.stringify({ id, method, params, sessionId }));
+    return new Promise((resolve, reject) => this.pending.set(id, { resolve, reject }));
+  }
+  close() {
+    this.ws.close();
+  }
+}
+
+async function launch() {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'fk-ui-chrome-'));
+  const proc = spawn(
+    CHROME,
+    [
+      '--headless=new',
+      `--remote-debugging-port=${PORT}`,
+      `--user-data-dir=${dir}`,
+      '--no-first-run',
+      '--no-default-browser-check',
+      '--disable-gpu',
+      '--allow-file-access-from-files',
+      'about:blank',
+    ],
+    { stdio: 'ignore' },
+  );
+  let wsUrl;
+  for (let i = 0; i < 100 && !wsUrl; i++) {
+    await sleep(100);
+    try {
+      const res = await fetch(`http://127.0.0.1:${PORT}/json/version`);
+      wsUrl = (await res.json()).webSocketDebuggerUrl;
+    } catch {
+      // not up yet
+    }
+  }
+  if (!wsUrl) throw new Error(`Chrome did not open CDP on port ${PORT}`);
+  const cdp = new Cdp(wsUrl);
+  await cdp.ready;
+  return {
+    cdp,
+    async stop() {
+      cdp.close();
+      proc.kill('SIGTERM');
+      await sleep(300);
+      try {
+        rmSync(dir, { recursive: true, force: true });
+      } catch {
+        // best effort
+      }
+    },
+  };
+}
+
+async function openPage(cdp) {
+  const { targetId } = await cdp.send('Target.createTarget', { url: 'about:blank' });
+  const { sessionId } = await cdp.send('Target.attachToTarget', { targetId, flatten: true });
+  const s = (method, params) => cdp.send(method, params, sessionId);
+  await s('Page.enable');
+  await s('Runtime.enable');
+  await s('Accessibility.enable');
+  const errors = [];
+  cdp.listeners.push((msg) => {
+    if (msg.sessionId !== sessionId) return;
+    if (msg.method === 'Runtime.exceptionThrown') errors.push(msg.params.exceptionDetails?.exception?.description ?? 'exception');
+  });
+  const page = {
+    errors,
+    send: s,
+    async eval(expression) {
+      const r = await s('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
+      if (r.exceptionDetails) throw new Error(`${r.exceptionDetails.exception?.description ?? r.exceptionDetails.text}\n in: ${expression.slice(0, 200)}`);
+      return r.result.value;
+    },
+    async viewport(width, height = 900, dark = false) {
+      await s('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: width < 600 });
+      await s('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: dark ? 'dark' : 'light' }] });
+    },
+    async goto(query = '', hash = '') {
+      // Force a real navigation even when only the hash changes.
+      await s('Page.navigate', { url: 'about:blank' });
+      await sleep(50);
+      await s('Page.navigate', { url: `${APP}${query}${hash}` });
+      for (let i = 0; i < 100; i++) {
+        await sleep(50);
+        const ok = await page.eval(`document.readyState === 'complete' && !!document.querySelector('#app header, #app main, #app footer')`).catch(() => false);
+        if (ok) return;
+      }
+      throw new Error(`page did not render: ${query}${hash}`);
+    },
+    async center(selector) {
+      const r = await page.eval(`(() => { const el = document.querySelector(${JSON.stringify(selector)}); if (!el) return null;
+        el.scrollIntoView({ block: 'center' }); const b = el.getBoundingClientRect(); return { x: b.x + b.width / 2, y: b.y + b.height / 2 }; })()`);
+      if (!r) throw new Error(`no element ${selector}`);
+      return r;
+    },
+    /** A real pointer click with a human-length press, so blur/change land between down and up. */
+    async click(selector, holdMs = 120) {
+      const { x, y } = await page.center(selector);
+      await s('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
+      await s('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', clickCount: 1 });
+      await sleep(holdMs);
+      await s('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', clickCount: 1 });
+      await sleep(80);
+    },
+    async type(text) {
+      await s('Input.insertText', { text });
+    },
+    async key(key, code = key, keyCode = 0, modifiers = 0) {
+      await s('Input.dispatchKeyEvent', { type: 'rawKeyDown', key, code, windowsVirtualKeyCode: keyCode, modifiers });
+      if (key === 'Enter') await s('Input.dispatchKeyEvent', { type: 'char', key, text: '\r', windowsVirtualKeyCode: 13 });
+      await s('Input.dispatchKeyEvent', { type: 'keyUp', key, code, windowsVirtualKeyCode: keyCode, modifiers });
+      await sleep(60);
+    },
+    async selectAll(selector) {
+      await page.eval(`(() => { const el = document.querySelector(${JSON.stringify(selector)}); el.focus(); el.select?.(); })()`);
+    },
+    async shot(name) {
+      mkdirSync(SHOTS, { recursive: true });
+      const { data } = await s('Page.captureScreenshot', { format: 'png', captureBeyondViewport: true });
+      const file = path.join(SHOTS, `${name}.png`);
+      writeFileSync(file, Buffer.from(data, 'base64'));
+      return file;
+    },
+    /** Name, description and invalid state of one element, from Chrome's accessibility tree. */
+    async ax(selector) {
+      const { result } = await s('Runtime.evaluate', { expression: `document.querySelector(${JSON.stringify(selector)})` });
+      if (!result.objectId) throw new Error(`no element ${selector}`);
+      const { nodes } = await s('Accessibility.getPartialAXTree', { objectId: result.objectId, fetchRelatives: false });
+      const node = nodes.find((n) => !n.ignored) ?? nodes[0];
+      const prop = (name) => node?.properties?.find((p) => p.name === name)?.value?.value;
+      return { name: node?.name?.value ?? '', description: node?.description?.value ?? '', invalid: [true, 'true'].includes(prop('invalid')) };
+    },
+  };
+  return page;
+}
+
+// ---------------------------------------------------------------------------
+// Checks
+// ---------------------------------------------------------------------------
+
+const results = [];
+const check = (name, pass, detail) => results.push({ name, pass: !!pass, detail });
+
+const activeView = `document.querySelector('[data-nav] .on')?.dataset.view ?? null`;
+const activeKey = `(() => { const a = document.activeElement; return a ? (a.dataset?.k ?? a.dataset?.view ?? a.id ?? a.tagName) : null; })()`;
+
+/**
+ * Records each time the live region's own content changes to a non-empty text (what a
+ * screen reader would announce), and whether the node is still the original one.
+ * Mutations elsewhere in the page are ignored.
+ */
+const liveProbe = `(() => {
+  const node = document.getElementById('live');
+  window.__liveNode = node;
+  window.__live = [];
+  if (!node) return;
+  new MutationObserver(() => {
+    const t = node.textContent ?? '';
+    if (t) window.__live.push(t);
+  }).observe(node, { subtree: true, childList: true, characterData: true });
+})()`;
+const liveRead = `({ said: window.__live, sameNode: window.__liveNode === document.getElementById('live') && !!window.__liveNode })`;
+
+async function clickSwallow(page) {
+  await page.viewport(1000);
+  await page.goto('?ui=classic', '#runway');
+  const cash = "input[data-s='runway'][data-k='cash']";
+  await page.click(cash);
+  await page.selectAll(cash);
+  await page.type('2000000');
+  await page.click("[data-nav] [data-view='metrics']");
+  await sleep(200);
+  const view = await page.eval(activeView);
+  check('click-swallow: committing a field by clicking a tab switches on the first click', view === 'metrics', { view });
+  await page.click("[data-nav] [data-view='runway']");
+  await sleep(200);
+  const kept = await page.eval(`document.querySelector(${JSON.stringify(cash)})?.value`);
+  check('click-swallow: the committed value survives', kept === '2000000', { kept });
+
+  await page.click(cash);
+  await page.selectAll(cash);
+  await page.type('2100000');
+  await page.click("input[data-s='runway'][data-k='monthlyRevenue']");
+  await sleep(200);
+  const focus = await page.eval(activeKey);
+  check('click-swallow: clicking the next field after an edit focuses that field', focus === 'monthlyRevenue', { focus });
+
+  // A button in the view (Add hire) must also act on the first click after an edit.
+  await page.eval(`document.querySelector("details[data-keep='runway-plans-hiring']").open = true`);
+  const before = await page.eval(`document.querySelectorAll("input[data-l='hires'][data-k='month']").length`);
+  await page.click(cash);
+  await page.selectAll(cash);
+  await page.type('2200000');
+  await page.click("button[data-act='add-row'][data-l='hires']");
+  await sleep(250);
+  const after = await page.eval(`document.querySelectorAll("input[data-l='hires'][data-k='month']").length`);
+  check('click-swallow: clicking Add hire after an edit adds a row on the first click', after === before + 1, { before, after });
+}
+
+async function tabFlow(page) {
+  await page.viewport(1000);
+  await page.goto('?ui=classic', '#runway');
+  const keys = ['cash', 'monthlyRevenue', 'revenueGrowthPct', 'grossMarginPct', 'monthlyPayroll', 'monthlyOpex'];
+  await page.click(`input[data-s='runway'][data-k='cash']`);
+  const seen = [];
+  for (let i = 0; i < keys.length - 1; i++) {
+    await page.selectAll(`input[data-s='runway'][data-k='${keys[i]}']`);
+    await page.type(String(10 + i));
+    await page.key('Tab', 'Tab', 9);
+    await sleep(120);
+    seen.push(await page.eval(activeKey));
+  }
+  check('tab flow: type then Tab moves through all six runway fields', JSON.stringify(seen) === JSON.stringify(keys.slice(1)), { seen });
+  const values = await page.eval(`${JSON.stringify(keys.slice(0, -1))}.map((k) => document.querySelector("input[data-s='runway'][data-k='" + k + "']").value)`);
+  check('tab flow: every typed value was kept', JSON.stringify(values) === JSON.stringify(['10', '11', '12', '13', '14']), { values });
+}
+
+async function liveRegion(page) {
+  await page.viewport(1000);
+  await page.goto('?ui=classic', '#runway');
+  await page.eval(liveProbe);
+  const cash = "input[data-s='runway'][data-k='cash']";
+  // Two edits in a row produce the same status text; both must be announced.
+  for (const v of ['1000000', '1100000']) {
+    await page.click(cash);
+    await page.selectAll(cash);
+    await page.type(v);
+    await page.key('Tab', 'Tab', 9);
+    await sleep(250);
+  }
+  await page.click("[data-nav] [data-view='metrics']");
+  await sleep(250);
+  const r = await page.eval(liveRead);
+  const repeats = r.said.filter((t) => /not saved|Saved/i.test(t)).length;
+  check('live region: the node persists across re-renders', r.sameNode, r);
+  check('live region: a repeated status is announced each time', repeats >= 2, { repeats, said: r.said });
+  check('live region: switching view is announced', r.said.some((t) => /Metrics/i.test(t)), { said: r.said });
+  check('live region: clicking a field does not announce a view change', !r.said.some((t) => /Runway view/.test(t)), { said: r.said });
+
+  // Clearing a number must not silently commit 0; it should say why.
+  await page.goto('?ui=classic', '#runway');
+  await page.eval(liveProbe);
+  await page.click(cash);
+  await page.selectAll(cash);
+  await page.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'Backspace', code: 'Backspace', windowsVirtualKeyCode: 8 });
+  await page.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Backspace', code: 'Backspace', windowsVirtualKeyCode: 8 });
+  await page.key('Tab', 'Tab', 9);
+  await sleep(250);
+  const after = await page.eval(`({ value: document.querySelector(${JSON.stringify(cash)}).value, live: ${liveRead} })`);
+  check('empty number: clearing a field keeps the old value and explains', after.value !== '' && after.value !== '0' && after.live.said.length > 0, after);
+}
+
+async function keyboard(page) {
+  await page.viewport(1000);
+  await page.goto('?ui=classic');
+  // Tab from the top until an overview card has focus.
+  await page.eval(`document.activeElement?.blur()`);
+  let found = null;
+  for (let i = 0; i < 20 && !found; i++) {
+    await page.key('Tab', 'Tab', 9);
+    found = await page.eval(`document.activeElement?.classList.contains('card') ? document.activeElement.dataset.view : null`);
+  }
+  check('keyboard: Tab reaches an overview card', !!found, { found });
+  if (found) {
+    await page.key('Enter', 'Enter', 13);
+    await sleep(150);
+    check('keyboard: Enter on a card opens its view', (await page.eval(activeView)) === found, { view: await page.eval(activeView) });
+  }
+  // Arrow keys with a modifier must not switch tabs.
+  await page.goto('?ui=classic', '#runway');
+  await page.eval(`document.querySelector("[data-nav] [data-view='runway']").focus()`);
+  await page.key('ArrowRight', 'ArrowRight', 39, 4 /* meta */);
+  check('keyboard: Cmd+Arrow on the tab row is left to the host', (await page.eval(activeView)) === 'runway', {});
+  await page.key('ArrowRight', 'ArrowRight', 39);
+  check('keyboard: Arrow on the tab row moves to the next tab', (await page.eval(activeView)) === 'captable', {});
+
+  // Enter in the add-investor form adds the investor.
+  await page.goto('?ui=classic', '#pipeline');
+  const before = await page.eval(`document.querySelectorAll('.inv').length`);
+  await page.click('#nv-name');
+  await page.type('Keyboard Capital');
+  await page.key('Enter', 'Enter', 13);
+  await sleep(200);
+  const after = await page.eval(`document.querySelectorAll('.inv').length`);
+  check('keyboard: Enter in the investor name adds the investor', after === before + 1, { before, after });
+}
+
+async function layouts(page) {
+  await page.viewport(1000);
+  await page.goto('?ui=classic');
+  const profiles = await page.eval(`[...document.querySelectorAll("[data-act='ui-profile'] option, button[data-act='ui-profile']")].map((o) => o.value || o.textContent)`);
+  check('layouts: the layout switch lists the registered profiles', profiles.length >= 1, { profiles });
+  for (const id of ['classic', 'briefing', 'one-pager']) {
+    await page.goto(`?ui=${id}`, '#runway');
+    const ui = await page.eval(`document.body.dataset.ui`);
+    check(`layouts: ?ui=${id} renders that profile`, ui === id, { ui });
+  }
+  await page.goto('?ui=one-pager');
+  const sections = await page.eval(`document.querySelectorAll('.op-section').length`);
+  check('layouts: one-pager shows a section per briefed view', sections >= 4, { sections });
+  // Explicit switch persists and is not overridden by the URL afterwards.
+  await page.goto('?ui=one-pager');
+  await page.eval(`(() => { const s = document.querySelector("select[data-act='ui-profile']"); s.value = 'briefing'; s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+  await sleep(150);
+  const switched = await page.eval(`({ ui: document.body.dataset.ui, search: location.search })`);
+  check('layouts: choosing a layout applies it and drops ?ui from the URL', switched.ui === 'briefing' && !/ui=/.test(switched.search), switched);
+}
+
+async function responsive(page) {
+  const out = [];
+  for (const dark of [false, true]) {
+    for (const width of [320, 390, 768]) {
+      await page.viewport(width, 800, dark);
+      for (const [ui, hash] of [
+        ['classic', '#overview'],
+        ['classic', '#runway'],
+        ['classic', '#captable'],
+        ['classic', '#pipeline'],
+        ['briefing', '#metrics'],
+        ['one-pager', ''],
+      ]) {
+        await page.goto(`?ui=${ui}`, hash);
+        // Open every disclosure so editors are measured too.
+        await page.eval(`document.querySelectorAll('details').forEach((d) => (d.open = true))`);
+        await sleep(60);
+        const o = await page.eval(`({ sw: document.documentElement.scrollWidth, w: window.innerWidth })`);
+        const name = `${ui}${hash.replace('#', '-')}-${width}-${dark ? 'dark' : 'light'}`;
+        const overflow = o.sw > o.w + 1;
+        out.push({ name, ...o, overflow });
+        if (width !== 768 || ui === 'one-pager') await page.shot(name);
+      }
+    }
+  }
+  const bad = out.filter((x) => x.overflow);
+  check('responsive: no horizontal page overflow at 320/390/768, light and dark', bad.length === 0, { bad, shots: SHOTS });
+}
+
+async function axe(page) {
+  if (!AXE || !existsSync(AXE)) {
+    check('axe: skipped (pass --axe /path/to/axe.min.js)', true, {});
+    return;
+  }
+  const src = readFileSync(AXE, 'utf8');
+  const summary = {};
+  for (const dark of [false, true]) {
+    await page.viewport(1000, 900, dark);
+    for (const [ui, hash] of [
+      ['classic', '#overview'],
+      ['classic', '#runway'],
+      ['classic', '#captable'],
+      ['classic', '#metrics'],
+      ['classic', '#pipeline'],
+      ['briefing', '#runway'],
+      ['one-pager', ''],
+    ]) {
+      await page.goto(`?ui=${ui}`, hash);
+      await page.eval(`document.querySelectorAll('details').forEach((d) => (d.open = true))`);
+      await page.eval(src);
+      const v = await page.eval(`axe.run(document, { runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa', 'best-practice'] } })
+        .then((r) => r.violations.map((x) => ({ id: x.id, impact: x.impact, n: x.nodes.length, target: x.nodes[0]?.target?.join(' '), why: x.nodes[0]?.failureSummary?.split('\\n')[1]?.trim() })))`);
+      summary[`${ui}${hash}-${dark ? 'dark' : 'light'}`] = v;
+    }
+  }
+  const serious = Object.entries(summary).flatMap(([k, vs]) => vs.filter((x) => x.impact === 'serious' || x.impact === 'critical').map((x) => `${k}: ${x.id} (${x.n})`));
+  check('axe: no serious or critical violations', serious.length === 0, { serious, summary });
+}
+
+/**
+ * A built-in audit for when axe-core is not available: WCAG text contrast on every visible
+ * text node (4.5:1, or 3:1 for large text), 3:1 control boundaries, accessible names on
+ * controls, duplicate ids, dangling aria references and heading order.
+ */
+const audit = `(() => {
+  const parse = (c) => { const m = c.match(/[\\d.]+/g); return m ? m.map(Number) : [0, 0, 0, 0]; };
+  const lum = ([r, g, b]) => [r, g, b].map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; })
+    .reduce((s, v, i) => s + v * [0.2126, 0.7152, 0.0722][i], 0);
+  const ratio = (a, b) => { const x = lum(a), y = lum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
+  const bgOf = (el) => { for (let e = el; e; e = e.parentElement) { const c = parse(getComputedStyle(e).backgroundColor); if (c.length < 4 || c[3] > 0.5) return c.slice(0, 3); } return [255, 255, 255]; };
+  const visible = (el) => { const r = el.getBoundingClientRect(); const cs = getComputedStyle(el); return r.width > 0 && r.height > 0 && cs.visibility !== 'hidden' && !el.closest('.sr-only,[aria-hidden=true]'); };
+  const issues = [];
+  const seen = new Set();
+  const walker = document.createTreeWalker(document.getElementById('app'), NodeFilter.SHOW_TEXT);
+  for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+    const el = n.parentElement;
+    if (!el || !n.textContent.trim() || seen.has(el) || !visible(el)) continue;
+    seen.add(el);
+    const cs = getComputedStyle(el);
+    const size = parseFloat(cs.fontSize); const bold = Number(cs.fontWeight) >= 700;
+    const need = size >= 24 || (bold && size >= 18.66) ? 3 : 4.5;
+    const r = ratio(parse(cs.color).slice(0, 3), bgOf(el));
+    if (r < need) issues.push({ rule: 'text-contrast', ratio: +r.toFixed(2), need, text: n.textContent.trim().slice(0, 40), cls: el.className });
+  }
+  for (const el of document.querySelectorAll('#app input:not([type=file]), #app select, #app textarea')) {
+    if (!visible(el)) continue;
+    const r = ratio(parse(getComputedStyle(el).borderTopColor).slice(0, 3), bgOf(el.parentElement));
+    if (r < 3) issues.push({ rule: 'control-boundary', ratio: +r.toFixed(2), el: el.dataset.k ?? el.id });
+  }
+  for (const el of document.querySelectorAll('#app button, #app input, #app select, #app textarea, #app [role=link], #app [role=tab]')) {
+    const name = (el.getAttribute('aria-label') || el.labels?.[0]?.textContent || el.textContent || el.getAttribute('title') || '').trim();
+    if (!name) issues.push({ rule: 'control-name', el: el.outerHTML.slice(0, 80) });
+  }
+  const ids = [...document.querySelectorAll('[id]')].map((e) => e.id);
+  for (const id of new Set(ids.filter((x, i) => ids.indexOf(x) !== i))) issues.push({ rule: 'duplicate-id', id });
+  for (const el of document.querySelectorAll('[aria-labelledby],[aria-describedby],[aria-controls]')) {
+    for (const attr of ['aria-labelledby', 'aria-describedby', 'aria-controls']) {
+      for (const ref of (el.getAttribute(attr) ?? '').split(/\\s+/).filter(Boolean)) if (!document.getElementById(ref)) issues.push({ rule: 'dangling-ref', attr, ref });
+    }
+  }
+  let last = 0;
+  for (const h of document.querySelectorAll('#app h1, #app h2, #app h3, #app h4')) {
+    if (!visible(h) && !h.closest('details')) continue;
+    const level = Number(h.tagName[1]);
+    if (last && level > last + 1) issues.push({ rule: 'heading-skip', from: last, to: level, text: h.textContent.trim().slice(0, 30) });
+    last = level;
+  }
+  if (!document.querySelector('main')) issues.push({ rule: 'no-main-landmark' });
+  return issues;
+})()`;
+
+async function a11y(page) {
+  const summary = {};
+  for (const dark of [false, true]) {
+    await page.viewport(1000, 900, dark);
+    for (const [ui, hash] of [
+      ['classic', '#overview'],
+      ['classic', '#runway'],
+      ['classic', '#captable'],
+      ['classic', '#metrics'],
+      ['classic', '#pipeline'],
+      ['briefing', '#runway'],
+      ['briefing', '#metrics'],
+      ['one-pager', ''],
+    ]) {
+      await page.goto(`?ui=${ui}`, hash);
+      await page.eval(`document.querySelectorAll('details').forEach((d) => (d.open = true))`);
+      await sleep(60);
+      const issues = await page.eval(audit);
+      if (issues.length) summary[`${ui}${hash}-${dark ? 'dark' : 'light'}`] = issues;
+    }
+  }
+  check('a11y audit: contrast, control boundaries, names, ids, refs, headings, landmark', Object.keys(summary).length === 0, summary);
+
+  // The audit must be able to fail: plant one defect of each kind and expect each to be found.
+  await page.viewport(1000, 900, false);
+  await page.goto('?ui=classic', '#runway');
+  await page.eval(`document.getElementById('app').insertAdjacentHTML('beforeend',
+    "<p style='color:#bbb'>faint text</p><button></button><input style='border:1px solid #eee'><span id='dup'></span><span id='dup'></span><div aria-labelledby='nope'></div><h4>skip</h4>")`);
+  const planted = new Set((await page.eval(audit)).map((x) => x.rule));
+  const want = ['text-contrast', 'control-name', 'control-boundary', 'duplicate-id', 'dangling-ref', 'heading-skip'];
+  check('a11y audit self-test: every planted defect is detected', want.every((r) => planted.has(r)), { found: [...planted] });
+}
+
+/**
+ * Inline field messages (ui/field-errors.ts), read back through Chrome's accessibility
+ * tree: the message must be the field's accessible description, must not leak into its
+ * name, and must go away once the value is fixed.
+ */
+async function fieldErrors(page) {
+  await page.viewport(1000);
+  await page.goto('?ui=classic', '#runway');
+  await page.eval(liveProbe);
+  const cash = "input[data-s='runway'][data-k='cash']";
+  const before = await page.ax(cash);
+  await page.click(cash);
+  await page.selectAll(cash);
+  await page.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'Backspace', code: 'Backspace', windowsVirtualKeyCode: 8 });
+  await page.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Backspace', code: 'Backspace', windowsVirtualKeyCode: 8 });
+  await page.key('Tab', 'Tab', 9);
+  await sleep(250);
+  const bad = await page.ax(cash);
+  const shown = await page.eval(`(() => { const el = document.querySelector(${JSON.stringify(cash)}); const ref = document.getElementById(el.getAttribute('aria-describedby') ?? ''); const r = ref?.getBoundingClientRect();
+    return { text: ref?.textContent ?? null, visible: !!r && r.width > 0 && r.height > 0, focused: document.activeElement === el, said: window.__live }; })()`);
+  check('field errors: a refused number shows visible text under the field', /Enter a number/.test(shown.text ?? '') && shown.visible, shown);
+  check('field errors: the text is the field\'s description and it is marked invalid', /Enter a number/.test(bad.description) && bad.invalid, bad);
+  check('field errors: the field keeps its name (no message text in it)', bad.name === before.name && !/Enter a number/.test(bad.name), { before: before.name, after: bad.name });
+  check('field errors: the status announcement still happens, focus stays on the field', shown.focused && shown.said.some((t) => /enter a number/i.test(t)), shown);
+  await page.selectAll(cash);
+  await page.type('1500000');
+  await page.key('Tab', 'Tab', 9);
+  await sleep(250);
+  const fixed = await page.ax(cash);
+  const left = await page.eval(`document.querySelectorAll('.field-msg').length`);
+  check('field errors: a valid value clears the message, description and invalid state', !fixed.invalid && !fixed.description && left === 0, { fixed, left });
+
+  // Clamped: the saved value is valid, so it is a note (described, not invalid).
+  const margin = "input[data-s='runway'][data-k='grossMarginPct']";
+  await page.click(margin);
+  await page.selectAll(margin);
+  await page.type('150');
+  await page.key('Tab', 'Tab', 9);
+  await sleep(250);
+  const clamped = { ...(await page.ax(margin)), value: await page.eval(`document.querySelector(${JSON.stringify(margin)}).value`) };
+  check('field errors: a clamped value is explained under the field without marking it invalid', clamped.value === '100' && /Limited to 0 to 100/.test(clamped.description) && !clamped.invalid, clamped);
+
+  // Row editors: the message goes under the whole row.
+  await page.eval(`document.querySelector("details[data-keep='runway-plans-hiring']").open = true`);
+  const month = "input[data-l='hires'][data-i='0'][data-k='month']";
+  await page.click(month);
+  await page.selectAll(month);
+  await page.type('500');
+  await page.key('Tab', 'Tab', 9);
+  await sleep(250);
+  const row = { ...(await page.ax(month)), placed: await page.eval(`document.querySelector(${JSON.stringify(month)}).closest('.row').nextElementSibling?.className ?? null`) };
+  check('field errors: a row field is explained under its row', /1 to 120/.test(row.description) && row.placed === 'field-msg note', row);
+
+  // A layout switch re-renders everything; navigation clears messages.
+  await page.click("[data-nav] [data-view='metrics']");
+  await sleep(150);
+  await page.click("[data-nav] [data-view='runway']");
+  await sleep(150);
+  check('field errors: switching view clears messages', (await page.eval(`document.querySelectorAll('.field-msg').length`)) === 0, {});
+
+  // Add investor with no name: message under the name; typing clears it.
+  await page.goto('?ui=classic', '#pipeline');
+  await page.click('#nv-firm');
+  await page.type('Some Fund');
+  await page.key('Enter', 'Enter', 13);
+  await sleep(200);
+  const inv = await page.ax('#nv-name');
+  check('field errors: adding an investor with no name explains it under the name field', /investor's name/.test(inv.description) && inv.invalid && inv.name === 'Name (required)', inv);
+  await page.click('#nv-name');
+  await page.type('A');
+  await sleep(100);
+  const typing = await page.ax('#nv-name');
+  check('field errors: typing a name clears the message', !typing.invalid && !typing.description, typing);
+
+  // The audit must still pass with messages on screen, in both themes.
+  const issues = {};
+  for (const dark of [false, true]) {
+    await page.viewport(1000, 900, dark);
+    await page.goto('?ui=classic', '#runway');
+    for (const [sel, v] of [[cash, ''], [margin, '150']]) {
+      await page.click(sel);
+      await page.selectAll(sel);
+      if (v) await page.type(v);
+      else {
+        await page.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'Backspace', code: 'Backspace', windowsVirtualKeyCode: 8 });
+        await page.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Backspace', code: 'Backspace', windowsVirtualKeyCode: 8 });
+      }
+      await page.key('Tab', 'Tab', 9);
+      await sleep(200);
+    }
+    const found = await page.eval(audit);
+    if (found.length) issues[dark ? 'dark' : 'light'] = found;
+    await page.shot(`field-errors-${dark ? 'dark' : 'light'}`);
+  }
+  check('field errors: a11y audit passes with an error and a note on screen (light and dark)', Object.keys(issues).length === 0, issues);
+}
+
+/** What-if Keep / Discard on the demo build (`?whatif` loads an unsaved runway scenario). */
+async function whatIf(page) {
+  await page.viewport(1000);
+  const hires = `document.querySelectorAll("input[data-l='hires'][data-k='month']").length`;
+  const bannerText = `[...document.querySelectorAll('.banner')].map((b) => b.textContent.trim()).join(' | ')`;
+  await page.goto('?ui=classic&whatif');
+  await page.eval(`document.querySelector("details[data-keep='runway-plans-hiring']").open = true`);
+  const start = { banner: await page.eval(bannerText), hires: await page.eval(hires), view: await page.eval(activeView) };
+  check('what-if: the scenario banner names the section and offers Keep and Discard', /What-if scenario on the runway/.test(start.banner) && !!(await page.eval(`document.querySelector("[data-act='whatif-keep']") && document.querySelector("[data-act='whatif-discard']")`)), start);
+  // Edits stay blocked while the scenario is on screen.
+  const cash = "input[data-s='runway'][data-k='cash']";
+  const cashBefore = await page.eval(`document.querySelector(${JSON.stringify(cash)}).value`);
+  await page.click(cash);
+  await page.selectAll(cash);
+  await page.type('1');
+  await page.key('Tab', 'Tab', 9);
+  await sleep(200);
+  check('what-if: field edits are still refused during the scenario', (await page.eval(`document.querySelector(${JSON.stringify(cash)}).value`)) === cashBefore, {});
+  await page.click("[data-act='whatif-keep']");
+  await sleep(250);
+  await page.eval(`document.querySelector("details[data-keep='runway-plans-hiring']").open = true`);
+  const kept = { banner: await page.eval(bannerText), hires: await page.eval(hires), status: await page.eval(`document.querySelector('[data-status]')?.textContent ?? ''`) };
+  check('what-if: Keep ends the scenario and keeps its numbers', !/What-if/.test(kept.banner) && kept.hires === start.hires && /Kept the what-if runway numbers/.test(kept.status), kept);
+
+  await page.goto('?ui=classic&whatif');
+  await page.click("[data-act='whatif-discard']");
+  await sleep(250);
+  await page.eval(`document.querySelector("details[data-keep='runway-plans-hiring']")?.setAttribute('open', '')`);
+  const discarded = { banner: await page.eval(bannerText), hires: await page.eval(hires), view: await page.eval(activeView) };
+  check('what-if: Discard shows the saved numbers and stays on the same view', !/What-if/.test(discarded.banner) && discarded.hires === start.hires - 1 && discarded.view === 'runway', discarded);
+}
+
+/**
+ * `--host http://127.0.0.1:3491`: the real save path through infra/dev-host (an MCP Apps
+ * host that proxies the view's tool calls to a running FounderKit HTTP server). Run the
+ * server against a throwaway FOUNDERKIT_HOME: this suite edits and resets the workspace.
+ */
+async function hostSave(page) {
+  const HOST = flag('--host');
+  if (!HOST) return;
+  await page.viewport(1000, 900, false);
+  await page.send('Page.navigate', { url: HOST });
+  const inView = (expr) => page.eval(`(() => { const f = document.querySelector('#view'); const d = f.contentDocument; const w = f.contentWindow; return (${expr}); })()`);
+  for (let i = 0; i < 100; i++) {
+    await sleep(100);
+    if (await inView(`!!d?.querySelector('#app header h1')`).catch(() => false)) break;
+  }
+  await inView(`(() => { const node = d.getElementById('live'); w.__live = []; new w.MutationObserver(() => { if (node.textContent) w.__live.push(node.textContent); }).observe(node, { childList: true, subtree: true, characterData: true }); })()`);
+  const change = (selector, value) => inView(`(() => { const el = d.querySelector(${JSON.stringify(selector)}); el.value = ${JSON.stringify(value)}; el.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+  const nav = (view) => inView(`d.querySelector("[data-nav] [data-view='${view}']").click()`);
+  const statusText = () => inView(`d.querySelector('[data-status]')?.textContent ?? ''`);
+
+  await nav('runway');
+  await change("input[data-s='runway'][data-k='cash']", '1600000');
+  await sleep(1500);
+  await change("input[data-s='runway'][data-k='cash']", '1700000');
+  await sleep(1500);
+  const said = await inView(`w.__live`);
+  // The first save on the sample adopts it (key_decisions/2026-12-11-sample-semantics.md, option C), so it is
+  // announced with the adoption note; the second is a plain "Saved".
+  check(
+    'host: every save is announced, the first as adopting the sample, "Saving..." is not spoken',
+    said.some((t) => t.startsWith('Saved. This is now your workspace')) && said.includes('Saved') && !said.includes('Saving...'),
+    { said },
+  );
+  const bannerText = await inView(`d.querySelector('.banner')?.textContent ?? ''`);
+  check('host: after a view edit, the sample is adopted and no sample banner is shown', !/Sample company|editing the sample/.test(bannerText), { bannerText });
+
+  // Save, then switch tab before the response lands: the response must not pull the founder back.
+  await inView(`(() => { const el = d.querySelector("input[data-s='runway'][data-k='cash']"); el.value = '1800000'; el.dispatchEvent(new Event('change', { bubbles: true })); d.querySelector("[data-nav] [data-view='metrics']").click(); })()`);
+  await sleep(1500);
+  const view = await inView(`d.querySelector('[data-nav] .on')?.dataset.view`);
+  check('host: a save response does not undo a tab switch made while it was in flight', view === 'metrics', { view });
+
+  // Two quick edits: the screen ends on the latest value, not an older response.
+  await nav('runway');
+  await change("input[data-s='runway'][data-k='monthlyOpex']", '30000');
+  await change("input[data-s='runway'][data-k='monthlyOpex']", '31000');
+  await sleep(1800);
+  const opex = await inView(`d.querySelector("input[data-s='runway'][data-k='monthlyOpex']").value`);
+  check('host: rapid edits settle on the latest value', opex === '31000', { opex });
+
+  await change("input[data-s='runway'][data-k='grossMarginPct']", '150');
+  await sleep(1500);
+  const clamp = { value: await inView(`d.querySelector("input[data-s='runway'][data-k='grossMarginPct']").value`), status: await statusText() };
+  check('host: an out-of-range value is clamped to the server bound and explained', clamp.value === '100' && /limited to 0 to 100/.test(clamp.status), clamp);
+
+  await nav('overview');
+  await inView(`d.querySelector("button[data-act='fresh']").click()`);
+  await sleep(600);
+  const first = { banner: await inView(`d.querySelector('.banner')?.textContent ?? ''`), status: await statusText() };
+  check('host: Start empty asks for a second click before wiping', /sample/i.test(first.banner) && /again to confirm/.test(first.status), first);
+  await inView(`d.querySelector("button[data-act='fresh']").click()`);
+  await sleep(1500);
+  const second = { banner: await inView(`d.querySelector('.banner')?.textContent ?? ''`), status: await statusText(), h1: await inView(`d.querySelector('h1')?.textContent`) };
+  check('host: the second click starts an empty workspace', !/sample/i.test(second.banner) && /empty workspace/i.test(second.status), second);
+}
+
+const suites = { clickSwallow, tabFlow, liveRegion, keyboard, layouts, responsive, a11y, axe, fieldErrors, whatIf, hostSave };
+
+const browser = await launch();
+try {
+  const page = await openPage(browser.cdp);
+  for (const [name, fn] of Object.entries(suites)) {
+    if (ONLY.length && !ONLY.includes(name)) continue;
+    try {
+      await fn(page);
+    } catch (err) {
+      check(`${name}: threw`, false, { error: String(err?.message ?? err) });
+    }
+  }
+  check('no uncaught page errors', page.errors.length === 0, { errors: page.errors.slice(0, 5) });
+} finally {
+  await browser.stop();
+}
+
+const failed = results.filter((r) => !r.pass);
+console.log(JSON.stringify({ app: APP, passed: results.length - failed.length, failed: failed.length, results }, null, 2));
+process.exit(failed.length ? 1 : 0);

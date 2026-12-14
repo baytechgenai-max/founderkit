@@ -1,0 +1,556 @@
+# FounderKit — status
+
+Last updated: **2026-12-13** (after the review of the 2026-12-12 optimize rounds). This is the single progress/status file for the product.
+Keep it current after each work loop; dated detail lives in `logs/`.
+
+## What this is
+
+FounderKit is an MCP App: an MCP server whose tools open an interactive dashboard inside
+an AI chat — runway simulator, cap table with SAFE conversion, graded SaaS metrics and a
+fundraising pipeline. Local-first: the workspace is one JSON file, no account, no cloud,
+no telemetry. MIT.
+
+## Snapshot
+
+| | |
+|---|---|
+| Version | 0.1.0, the first published version (decided 2026-12-11), not yet published to npm or GitHub; repository fields are the placeholder `GITHUB-ORG-TBD` |
+| Tests | **405 passing, 29 files** (2026-12-13, after the review; 395 / 26 after optimize round 5): core math, money and edge-case property suites (formatting, runway, cap table, metrics, pipeline dates, CSV, amounts in cents; round 4: exit and ownership sums, CSV delimiters and locales, pipeline coverage; round 5: CSV delimiter from several rows with a seeded fuzz, whole share counts, targets below one unit; review: lock ages under clock skew and a taken-over holder, view/text ownership agreement over seeded workspaces, zero-decimal currencies, CSV exponent messages), a stdio e2e of every model tool over 30 seeded extreme workspaces with a garbage-token check plus a seeded sweep of all 13 tools at the schema bounds, real-data references, CSV import, seeded fuzz (runway/metrics/pipeline), cap-table properties, SAFE edge-case properties, runway edge cases, workspace store (incl. revisions, the cross-process lock and its boot identity, first-run race, a real crash while holding the lock with and without a host name change, read-only folders, clearing a metric, and repair as a fixed point), row ids, row and field merge, store fuzz/atomicity, text summaries (snapshot-style), stdio e2e (incl. stale-save refusal, compact replies, row and field merge, sample adoption, clearing a metric), HTTP e2e, view layer, view actions, view sync, pluggability, render budget (CPU time, plus a 64x-to-256x scaling check) |
+| Typecheck | clean across `code/`, `backend/`, `frontend/` (strict) |
+| Build | view **332.64 kB / 93.40 kB gzip** (single file; −7.2 kB from build settings, then +1.4 kB for "no data" metrics, +0.6 kB for clearing and number display, +2.1 kB for CSV delimiters and display formatters, and +2.3 kB for delimiter detection from several rows and whole share counts, on 2026-12-12; +0.7 kB for zero-decimal currencies and Total rows on 2026-12-13); server bundle (1.5 MB, unminified by decision for 0.1) has zero runtime dependencies |
+| Packaging | `npm pack -w backend` (loop 4): 5 files, 385.5 kB packed; **installs offline** into an empty directory (1 package, after moving the never-loaded SDK/zod `dependencies` to `devDependencies`); stdio initialize, 13 tools and a real tool call pass from the installed bin. Publishing needs the owner (name, repository, version): [review](reviews/2026-12-11-release-readiness.md) |
+| Environments | macOS; **Node 20.19 and 24.22** (loop 4 tarball smoke on both; full suite **275/275 on 24.22**); Node 22.23 and 18.17 tarball smoke on an earlier loop 4 build; headless Chrome harness **42/42** checks on the loop 2 demo build (**not rerun on the loop 3 or 4 builds**) |
+| Performance | tool calls over stdio **1–2 ms** median (p95 ≤ 5.5 ms) on 200 shareholders, 12 SAFEs, 300 investors (2026-12-11); **3.7–6.2 ms** median at load about 35 on 2026-12-12, about 2.8 ms of it CPU, nothing dominant. Saves hold a lock file: about +0.3–1 ms each; under stress (4 processes saving back to back) p50 1.7 ms, p95 3–13 ms, max about 0.25 s, nothing lost. Section revisions add **0.24 ms** mean (0.32 ms p95) per call. The view's own saves now get compact replies: **1.2–16 KB instead of about 166 KB** on that workspace. Model tools and `fk_get_state` still return the whole workspace (about 166 KB there) |
+| Not verified | any browser run of the 2026-12-12 and 2026-12-13 view builds (2026-12-13 cap table Total rows; round 1 tree-shaking setting; round 2 "No data" tiles and blank metric fields; round 3 clearing a field by emptying it; the SDK handshake is checked in Node by `frontend/scripts/sdk-treeshake-smoke.mjs`); the headless Chrome check on the loop 3 and 4 builds (skipped on the owner's instruction in loop 4); the real save path through the built view (`backend/scripts/view-e2e.mjs` written, run blocked by permissions, **unrun**; the `call()` chain, merge and conflict handling are covered only by unit tests and the server e2e); the what-if step of the dev-host `?selftest` and the harness `--host` suite (server start blocked); axe-core; a Docker rebuild since 12-11; a live Claude/ChatGPT/VS Code host; a screen reader; Windows; the lock's Linux `/proc` branch on a real Linux machine or container; a founder's own data |
+
+## Working now
+
+- **Five views**: overview, runway (scenarios, hiring/fundraise/one-off plans), cap table
+  (post- and pre-money SAFEs, priced round, pool top-up, exit split), SaaS scorecard,
+  fundraising board with stale/overdue nudges.
+- **Blank metric inputs are not 0** (2026-12-12): a metric whose inputs were never entered
+  shows "No data", gets no grade and names the input it needs, in the view and the text.
+  [record](key_decisions/2026-12-12-optimize-calls.md) Emptying an entered input (view) or passing `null`
+  (tools, any input except MRR) clears it back to "Not entered".
+- **Numbers checked against independent references**: a realistic Series A cap table and an
+  18-month runway match closed-form calculations to the share and the cent.
+- **13 tools** (9 for the model, 4 view-only), each with explicit annotations; model inputs
+  are strict, so misspelled fields are rejected with the valid list. 3 prompts; text
+  fallback that tells the model to answer in text on hosts without MCP Apps; its wording
+  is pinned by snapshot-style tests (`backend/test/summaries.test.ts`).
+- **Concurrent-edit protection**: every result carries a content-hash revision per
+  section. The view's saves send the revision they were based on; if that section was
+  saved elsewhere meanwhile (another chat, another window, a hand edit of the file), the
+  server refuses, writes nothing, and the view shows why and reloads the saved numbers.
+  [record](key_decisions/2026-12-11-response-shape.md)
+- **Row-level merge**: every list row has a stable id. Two windows editing *different*
+  rows of one list (shareholders, SAFEs, hires, raises, one-off costs, investors) both
+  save, and the second reply shows the merged list; the *same* row edited in both is
+  refused, naming the row. [record](key_decisions/2026-12-11-row-merge.md)
+- **Field-level merge** (loop 4): a single-field edit (cash, a metric, options granted, the
+  priced round, the pipeline target) sends the value it was based on, so it saves even
+  when another window changed something else in that section; an edit to a field that
+  changed elsewhere is refused, naming the field. Whole-list saves (what-if Keep) and
+  registered actions' saves are still checked per section.
+  [record](key_decisions/2026-12-11-field-merge.md)
+- **Compact save replies**: the view's own saves return only the sections they touched
+  plus revisions; `frontend/src/ui/sync.ts` merges them and reloads any other section
+  that changed elsewhere. Calls go out one at a time.
+- **Pluggable UI**: views and layouts register themselves in `frontend/src/ui/`; three
+  layouts `classic` (tabs), `briefing` (summary first) and `one-pager`, chosen from a layout
+  menu; `?ui=` / `?density=` override a per-device preference. An **action and toolbar
+  registry** (`ui/actions.ts`) lets a third-party view add interactive buttons and inputs
+  without editing `main.ts`. Pointer-aware rendering (no swallowed clicks), announced view
+  switches, focus targets after add/delete, Undo for the last deletion, two-click "Start
+  empty", per-view failure isolation.
+- **Inline field messages**: every refusal, clamp and server rejection is written under the
+  field and linked with `aria-describedby` (errors also set `aria-invalid`).
+- **Sample adoption** (owner decision, 2026-12-11): the first save from the view (an edit,
+  what-if Keep, an investor, a CSV import) makes the sample company the founder's workspace in
+  place. Numbers are kept and nothing calls it a sample any more. Numbers from the chat still
+  replace the sample. [record](key_decisions/2026-12-11-sample-semantics.md)
+- **SAFE majority warning**: SAFEs converting into more than 50% of the company get a warning
+  in the cap-table view and the text summary; the terms are still priced.
+- **What-if Keep / Discard**: a what-if scenario's banner offers "Keep these numbers"
+  (saves the changed section, refused if it was saved elsewhere since) and "Discard
+  what-if".
+- **CSV import** for shareholders (Carta exports work: "Stockholder Name" or "Stakeholder Name"), with line-numbered
+  errors, replace confirmation, append mode and draft/import state preserved across
+  re-renders.
+- **Workspace**: one JSON file at `~/.founderkit/workspace.json`, atomic writes,
+  serialized updates, deep repair of hand-edited files, corrupt-file backup. Since 2026-12-12 saves also hold
+  `workspace.json.lock`, so two chats (two server processes) cannot overwrite each other, and the first-run sample
+  never replaces a workspace another server just created. A lock's pid is trusted only in the boot that wrote it
+  (`lockMachine()`), not by host name, so a crash followed by a network change no longer stalls the next save. A folder that cannot be written fails a save with a
+  plain message naming it (nothing written), and a first run there still shows the sample, unsaved. Since
+  2026-12-13 lock ages never come from file times (a network drive or VM clock could break live locks), and a save
+  whose lock was taken over is refused instead of overwriting the newer save.
+- **Backend** split into `backend/src/tools/*` modules behind one composition root.
+
+## Owner decisions (2026-12-11)
+
+The owner decided all eight on 2026-12-11. Records are marked **Accepted (2026-12-11, owner)**;
+details in `logs/2026-12-11-decisions.md`.
+
+1. **Pre-money SAFE formula**: approved. The pool top-up counts in the pre-money Company
+   Capitalization, and the SAFEs do not. Rounding is in display only: the SAFE table now
+   says so. [record](key_decisions/2026-12-11-cap-table-formulas.md)
+2. **Tool annotations**: keep the strict `destructiveHint: true` on every writer. No change.
+   [record](key_decisions/2026-12-11-tool-annotations.md)
+3. **Sample semantics**: option C, **implemented**. The first view save adopts the sample
+   in place (`adoptSample()`, also on what-if Keep, investor saves and CSV import): numbers
+   kept, `isSample` false, the bundled name becomes "My company", and the banner and model
+   context stop calling it a sample. The view-side `sampleEdited` copy is removed.
+   [record](key_decisions/2026-12-11-sample-semantics.md)
+4. **One-pager layout**: stays a built-in.
+5. **CSV import default**: stays "Replace all" with confirmation.
+6. **Model-tool replies**: left as is. Decide after the live-host check.
+   [record](key_decisions/2026-12-11-response-shape.md#4-proposed-trimming-model-facing-results)
+7. **SAFE edge cases**: (A) **implemented**: a warning, never a refusal, when SAFEs convert
+   into more than 50% of the company, in the cap-table view and the text summary. (B) keep
+   the plan status, and rely on the burn-returns insight line.
+   [record](key_decisions/2026-12-11-safe-edge-cases.md)
+8. **Release**: version **0.1.0**, the first published version. The Unreleased changes are
+   folded into the 0.1.0 entry in `CHANGELOG.md`, still undated. The copyright holder is
+   "FounderKit contributors" (`LICENSE` and `backend/LICENSE` already said so). The package
+   name stays `founderkit-mcp`. `repository`, `homepage`, `bugs` and `mcpName` in
+   `backend/package.json` hold the marked placeholder `GITHUB-ORG-TBD`, and
+   `prepublishOnly` refuses to publish while it is there.
+
+### Calls decided by Claude for the owner (2026-12-12, pending owner review)
+
+Recorded in `key_decisions/2026-12-12-optimize-calls.md`:
+
+1. **Missing metrics are not 0**: implemented (see Working now).
+2. **No minifying of the server bundle for 0.1**: readable stack traces beat about 10 ms per chat start.
+3. **"Stakeholder Name"** accepted for the holder column in CSV import: implemented.
+4. **CSV delimiters and two-way share counts** (round 4): semicolon and tab files are read by their delimiter;
+   "12.500" is refused with both readings rather than imported as 13 (or "10.000" as 10).
+5. **No exponents** (round 4): figures past 10^18 read "over $1,000,000T" / "over 10¹⁸%".
+6. **Ownership columns total 100.0%** in the cap table view (largest remainder); tiny real stakes read "<0.1%".
+   **Superseded by call 12.**
+7. **Pipeline coverage** is never "100%" short of the target, and reads "over 1,000%" past that.
+8. **A cap table needs a holder with shares**: a pool or options alone are refused.
+9. **Share counts are whole numbers** (round 5): the tools refuse a fraction, the view rounds it and says so, a
+   hand-edited fraction is rounded on load.
+10. **Stated amounts below one unit show cents** (round 5): "of the <$0.01 target", not "of the $0 target".
+11. **CSV delimiter from several rows** (round 5): a recognised header decides; a file two delimiters read equally
+    well is refused with its line.
+12. **Ownership figures match the text** (review 2026-12-13): each row rounded on its own, as the model reads it,
+    plus an exact Total row; equal founders read 33.3% each, not 33.4% / 33.3% / 33.3%.
+13. **Zero-decimal currencies** (review): a yen or won amount below one unit reads "<¥1", not "¥0.40".
+14. **A save whose lock was taken over is refused** (review), rather than overwriting the newer save.
+
+### Still pending
+
+- **GitHub organization name**: replace `GITHUB-ORG-TBD` in `backend/package.json`.
+- **npm name availability** for `founderkit-mcp` (needs the network).
+- **YC text check**: confirm the pre-money SAFE formula against the YC pre-money safe text
+  before launch (launch checklist in `docs/LAUNCH.md`).
+- **Live-host check** for model-tool reply size (decision 6): what Claude, ChatGPT and VS Code
+  forward to the model, and which hosts declare MCP Apps support.
+
+## Test / optimize loop
+
+### 2026-12-13, review of the 2026-12-12 optimize rounds
+
+One agent, independent review from the code, then two known gaps. Details: `logs/2026-12-13-review.md`; calls 12 to
+14 in `key_decisions/2026-12-12-optimize-calls.md`. Every fix has a test that fails on the old code.
+
+- **Lock under clock skew (bug, data loss)**: lock age came from the file's mtime, which a network drive or VM stamps
+  with another clock. A clock 10 s ahead broke every live lock (two saves, one lost); a clock behind left a crashed
+  remote lock blocking saves. Ages now come from the monotonic clock the lock records (this boot) or from how long
+  the waiter has seen it (elsewhere), and a holder whose lock was taken over refuses its write (`LockLost`, call 14).
+  3 tests.
+- **View and text disagreed on ownership (bug)**: call 6's whole-column rounding showed figures the model never
+  saw; equal founders read 33.4% / 33.3% / 33.3%, and 126 of 1,500 seeded workspaces differed. Rows are now rounded
+  on their own, with an exact Total row (call 12). A cross-check of runway, burn, raise, grades and pipeline
+  insights found no other mismatch. 2 tests.
+- **Gaps closed**: "<¥1" instead of "¥0.40" (call 13); CSV errors quote the cell with what it reads as ("1e20" reads
+  as 100,000,000,000,000,000,000), and rounding notes print no exponents. 5 tests.
+- **No bug**: deadlock with the revision check, readers blocked by writers, display rounding reaching stored or
+  model numbers, another user's lock, and the tree-shaking setting. The built view and a build without the option
+  carry the same 43 bridge method strings, and the smoke script passes.
+- **Harness**: the starting gate was red from load timeouts (load 27–41). The stdio `initialize` wait is now 28 s,
+  and the render-scaling test has a 60 s wall-clock cap.
+- Gate: `npm run verify` green, **405 tests / 29 files**; view **332.64 kB / 93.40 kB gzip**.
+### 2026-12-12, optimize loop, round 5
+
+One agent (13:19 onwards), no sub-agents. It closed round 4's three gaps, each with tests that fail on the old code,
+and ran a seeded sweep of every tool over stdio. Details: the "Round 5" section of `logs/2026-12-12-optimize.md`.
+Product calls 9 to 11 are in `key_decisions/2026-12-12-optimize-calls.md`.
+
+- **Share counts (call 9)**: 0.001 shares priced a round at "over USD 10¹⁸". Share counts are now whole numbers:
+  - the tools refuse a fraction, naming the field;
+  - the view rounds it and says so;
+  - repair rounds a hand-edited fraction;
+  - CSV import skips a count that rounds to 0 and refuses one past 10^13 ("1e20" used to be saved).
+- **Targets below one unit (call 10)**: "of the $0 target" now reads "of the <$0.01 target" or "of the $0.40
+  target", in the view, the brief and the text.
+- **CSV delimiter (call 11)**: it is chosen from up to 50 rows. A recognised header decides; otherwise the
+  delimiter that splits every row with a steady field count wins, then the most plausible names and counts. A tie
+  is refused with its line. Fuzz over 3 × 20,000 files with unquoted `;`, `,` and tabs in names:
+  - no silent wrong row, before or after;
+  - rows imported went from about 90% to 99.8%;
+  - files that lost every row went from 1,949 to 126 per 20,000, and those are now one clear refusal.
+- **Whole-surface sweep**: all 13 tools over stdio, 1,000 seeded extreme workspaces, about 18,000 calls with
+  arguments at the schema bounds. No garbage token and no "$0 target". A 20-workspace slice is now in the e2e.
+- Tests: +13 (7 core, 2 backend unit, 2 e2e, 2 view). With the original code all 13 fail, and so do the
+  extended round-4 e2e and the round-4 view assertion that was updated deliberately ("of $0" to "of <$0.01").
+- Gate: `npm run verify` green, **395 tests / 26 files** (was 382); view **331.97 kB / 93.15 kB gzip**.
+
+### 2026-12-12, optimize loop, round 4
+
+One agent (13:01 onwards), no sub-agents. Seeded hunts for nonsense output in the areas round 3 had not covered.
+Details: the "Round 4" section of `logs/2026-12-12-optimize.md`. Product calls 4 to 8 are in
+`key_decisions/2026-12-12-optimize-calls.md`.
+
+- **CSV (3 bugs)**: a semicolon file was split on commas, so "Lin;7,175,132" became a holder "Lin;7" with 175 shares
+  and no error. "10.000" (German ten thousand) was imported as 10 shares with no warning. The delimiter is now read
+  from the first row (tab, semicolon or comma), and a count that reads two ways is refused with its line and
+  both readings. An unterminated quote now names its line. A fuzz of 3 × 20,000 files found no silent wrong
+  count after the fix.
+- **Cap table and exit (3 bugs, 1 call)**:
+  - A table with only a pool or options showed "Option pool 100%" and an exit that paid no one; it is now refused.
+  - Fractional share counts gave prices like "USD 1e+23", and sub-cent prices showed "USD 0.0000".
+  - A tiny real stake showed "0%".
+  - Ownership columns totalled 99.9% to 100.3% in about half of realistic tables; they now total 100.0%.
+  - Exit payouts summed to the exit and ownership to 100% over every priced table: no bug there.
+- **Pipeline (2 bugs)**: 99.6% coverage read "covers 100%" next to "does not cover the target yet". A target of a
+  few cents printed "Infinity%" or "7.07e+21%". Stale and overdue matched a calendar-day reference across month
+  ends, leap days and DST Sundays: no bug there.
+- **Text fallback end to end**: a seeded extreme-workspace generator, 240 stdio calls over 30 workspaces, and no
+  garbage tokens. The only finding was the exponent display past 10^18, in 199 of 2,000 workspaces; it is replaced
+  by "over ..." bounds (call 5).
+- Tests: +18 (11 core, 4 view, 3 e2e); with the original code 16 of 18 fail.
+- Gate: `npm run verify` green, **382 tests / 23 files** (was 364); view **329.68 kB / 92.38 kB gzip**.
+
+### 2026-12-12, optimize loop, round 3
+
+One agent (12:39 onwards), no sub-agents. Optimization only; no servers, browsers, Docker or network. Details:
+the "Round 3" section of `logs/2026-12-12-optimize.md`.
+
+- **Lock identity (bug)**: a lock left by a crash was trusted by pid only when its host name matched, and on macOS
+  `os.hostname()` follows the network (here `192.168.31.87`). Reproduced with a real SIGKILLed holder and a host
+  name change: the next save waited **10.2 s**; now well under 1 s. Locks record `machine`: on Linux the boot id
+  plus pid namespace (the host name if `/proc` hides them), elsewhere the boot time from `os.uptime()` (2 s
+  tolerance). No id file in the home, so a shared drive is still safe; no subprocess. 5 tests, A/B.
+- **Clearing a metric**: `null` clears any metric input except MRR in `saas_metrics_scorecard` and
+  `fk_save_section`; emptying an optional field in the view sends it, with its field-level base. A `null` in a
+  hand-edited file used to read as **0** (churn "0% (great)"); now it is not entered. Tests: store 3, e2e 1,
+  view 5.
+- **Amounts in cents (4 bugs)**: float leftovers of cent sums were read as real values.
+  - A first-month company was graded "MoM growth 678287486224433152% (great)" in about 1 in 5 random cases.
+  - Flat MRR showed a burn multiple near 3.7e16x in about 1 in 3.
+  - Revenue covering costs to the cent read "not at breakeven yet" with a $0 burn in about 1 in 10.
+  - A fully committed round read "covers 100%" and "does not cover the target yet" in about 1 in 7.
+
+  All four are now 0 of 20,000. The fixes are relative tolerances (scale-invariant), and breakeven is judged to
+  the cent.
+- **Display (bug)**: `fmtPct` cut "4.586e+40" to "e+4", 36 orders of magnitude too small. Exponents now start at
+  1e18 for percentages and ratios, as they do for money. 5 new money properties; all fail on the old code.
+- **Store**: a new property checks that repair is a fixed point (300 corruptions, revisions included). It held.
+- **View robustness**: 1,500 random bound workspaces were rendered through all views and shells: nothing threw or
+  printed NaN.
+- **Bundle**: zod's JSON-schema code (39 kB rendered) is wired into zod's own getters, so it is not safely
+  removable. Nothing changed.
+- Gate: `npm run verify` green, **364 tests / 20 files** (was 344); view **327.58 kB / 91.48 kB gzip**.
+
+### 2026-12-12, optimize loop, round 2
+
+One agent (12:16 onwards), no sub-agents. Optimization only; no servers, browsers, Docker or network. Details:
+the "Round 2" section of `logs/2026-12-12-optimize.md`.
+
+- **The three calls**: recorded; "missing metrics are not 0" and "Stakeholder Name" implemented with tests
+  (A/B: 7 and 1 new tests fail on the old code). Before: MRR alone graded "churn 0% (great)". After: "No data"
+  tiles, blank fields marked "Not entered", and "11 metrics have no data yet: enter new MRR, churned MRR, ...".
+  A property checks that the `needs` lists are complete (mutation-checked).
+- **Store (3 bugs)**: a save in a read-only folder failed with a raw "EACCES ... workspace.json.lock" that reads
+  like a lock problem, and a first run there, or a corrupt file there, failed every tool, reads included. Now `WorkspaceNotWritable` says
+  what is wrong (also for a full disk), writes nothing, and reads serve the sample unsaved (A/B: 4 tests). A real crash
+  while holding the lock (SIGKILL) is recovered in about 5 ms; now a test. Contention measured; a faster-polling
+  backoff was worse (p95 12–37 ms against 3–13 ms), so the backoff is unchanged.
+- **Text and display (2 bugs)**: grades without a number ("Quick ratio (great)" with no churn, "Burn multiple
+  (poor)" with flat MRR) were named in Strong / Needs work but missing from the Grades line; a lower-case currency
+  code printed "eur 1.25M". Summaries also say when LTV or payback rests on the default 80% gross margin.
+- **Money math**: new properties for `requiredRaise` (never less for longer; each dollar in the bank lowers the ask
+  by a dollar) and an exhaustive CSV header check (162 header combinations).
+- **Handlers**: revision hashing measured (0.33 ms, repair only 0.06 ms of it); nothing changed.
+- Gate: `npm run verify` green, **344 tests / 20 files** (was 325); view **326.94 kB / 91.26 kB gzip**.
+
+### 2026-12-12, optimize loop
+
+One agent (11:30–12:30) with two forked sub-agents for the money math. Optimization only (features frozen). No
+servers, browsers, Docker or network. Details: `logs/2026-12-12-optimize.md`.
+
+- **Store (bug)**: two server processes on one workspace lost updates. Three processes × 25 saves kept **27 of 75**,
+  and two revision-checked saves based on one revision both landed. Saves now hold `workspace.json.lock` (O_EXCL,
+  pid + host + token, stale takeover). After: **75 of 75**, and exactly one of the two lands. Also fixed: the
+  first-run sample could overwrite another server's fresh edit (it is now hard-linked into place), and a failed
+  write left its temp file behind. 9 tests, each A/B.
+- **Money math (6 bugs, two new suites, 27 tests)**:
+  - `requiredRaise` could be $1 short (0.4% of growing plans).
+  - Negative zero printed as "-0%", "-0", "-0.0 mo" and "-0.00x".
+  - CSV share counts were guessed ("1,5" became 15, "0x10" became 16).
+  - Two spellings near $10K.
+  - Pipeline staleness depended on the server's time zone, and overdue dates were compared as strings.
+  - A Carta banner line with a comma broke CSV import.
+  - `fmtMoney` printed "$1000000T" past the trillions.
+- **Render-budget test**: the same 10/25 ms budgets, now on CPU time (`process.cpuUsage()`). Wall-clock waiting at
+  high load no longer counts, and wall time is still logged. A new scaling check bounds output growth (exact) and
+  CPU growth (under 10x) from 64x to 256x the rows. The failure under heavy load was not reproduced: load today was
+  20–60, and a synthetic load generator was blocked.
+- **View bundle**: −7.21 kB / −2.10 kB gzip from build settings: no modulepreload polyfill, and the MCP SDK's
+  client and core modules marked side-effect free. Checked in Node by the new `frontend/scripts/sdk-treeshake-smoke.mjs`.
+- **Handlers**: profiled; nothing dominant (see Performance). Measured server minification (about −10 ms per chat
+  start, 1.6 to 0.9 MB) but did not adopt it, because it mangles stack traces. That is an owner call.
+- **Text**: "Most rounds take 50 to 100..." (it said "seed rounds" for a Series A too); "committed of the $8M
+  target" (was "of a $8M").
+- **Found, needs the owner**: with only MRR entered, missing new and churned MRR count as 0, so the summary grades
+  "churn 0% (great)" from data nobody entered.
+- Gate: `npm run verify` green, **325 tests / 20 files** (was 286 / 18); view **325.52 kB / 90.77 kB gzip**.
+
+### 2026-12-11, owner decisions
+
+One agent (decisions pass, 22:05 onwards). No servers, browsers, Docker or network. Details:
+`logs/2026-12-11-decisions.md`.
+
+- All eight decisions recorded, and the records marked Accepted. Implemented: sample adoption
+  (`adoptSample()` in `backend/src/store.ts`, called by the three view save tools; the
+  view-side `sampleEdited` copy removed), the SAFE majority warning (`SAFE_MAJORITY_PCT` in
+  `code/src/captable.ts`), the display-rounding note under the SAFE table, 0.1.0 release
+  metadata (CHANGELOG fold, `GITHUB-ORG-TBD` placeholders, `prepublishOnly` guard), and
+  LAUNCH checklist items (YC text, org, npm name, live host, date).
+- Tests: +11 net (275 to 286). Store 3; stdio e2e 3, one of which replaces the old
+  "playground" test; view 3 (status line, adopting delta, rounding note), plus the sample
+  banner test rewritten; SAFE warning 3 (core, summary, view).
+- Gate: `npm run verify` green, **286 tests / 18 files**; view **332.34 kB / 92.68 kB gzip**
+  (+0.28 kB, +0.14 kB gzip). One earlier run failed only the wall-clock render budget
+  (`perf.test.ts`, p95 28–43 ms against 25 ms) while the machine's load average was 200–400
+  on 18 cores; the full gate then passed under similar load. Not run: the browser and host
+  checks (`browser-check.mjs` host assertions updated for adoption, still unrun).
+
+### 2026-12-11, loop 4
+
+One agent (founder-loop4, 20:15–20:40). The owner said to skip verification, so no
+servers, browsers, Docker or network were used. Details: `logs/2026-12-11-loop4.md`;
+record `key_decisions/2026-12-11-field-merge.md`; review
+`reviews/2026-12-11-release-readiness.md`.
+
+- **Field-level merge** (Next queue item 5, done): `fk_save_section` takes `base`, the
+  value each field in `data` had before the edit. When stale, each field is compared in
+  saved form (`checkFieldBases`, `canonicalField`); an unchanged field merges, a changed
+  one is refused with `conflict: { section, field, reason }`. Callers without `base` keep
+  the per-section check. View: `fieldBases()`, `isSelfChecked()` (was `isRowLevel()`).
+  Tests: 5 store, 4 stdio e2e, 4 view sync. `view-e2e.mjs` step 3 rewritten (still unrun).
+- **Release rehearsal**: packed, installed offline, ran over stdio on Node 20/24 (and 22/18
+  on an earlier build). **Bug**: the tarball declared the MCP SDKs and zod as runtime
+  dependencies although the bundle never loads them, so an offline install failed and
+  every online install fetched them. Moved to `devDependencies` (Next queue item 6).
+- **Docs drift fixed**: README (solver precision text was the pre-loop-3 rule; two-window
+  behaviour added), ARCHITECTURE ("every edit is a full section patch"; layouts and UI
+  modules list; bundle size), UI_LAYER (field and self-checked saves), LAUNCH (tarball
+  contents).
+- **Text fallback**: 9 awkward outputs fixed ("(default-dead)", "net burn -€14K",
+  "peaks at" the same number, "100% to 100%", 0% holders, "1 investors", an empty
+  pipeline hiding its target, ", ....", 12 metrics on one line); 6 snapshot-style tests.
+- Gate: `npm run verify` green, **275 tests / 18 files**; view **332.06 kB / 92.54 kB gzip**
+  (+0.62 kB, +0.22 kB gzip).
+
+### 2026-12-11, loop 3
+
+One agent (founder-loop3, 14:40–15:05) with a forked sub-agent for the engine defect hunt.
+Details: `logs/2026-12-11-loop3.md`; records `key_decisions/2026-12-11-row-merge.md`
+(implemented) and `key_decisions/2026-12-11-safe-edge-cases.md` (proposed).
+
+- **Row-level merge** (Next queue item 5, done):
+  - Stable row ids on all five lists plus investors. The repair path derives missing or
+    duplicate ids from position and content, the same on every load, and `Store.update()`
+    fills them in before each write.
+  - `fk_save_section` takes `rows` (insert, update or delete by id, each with its `base`)
+    and `fk_save_investor` takes `base`. `Store.update(..., { merge: true })` hands stale
+    sections to the save, which checks only the rows it touches (`backend/src/rows.ts`).
+  - The view diffs list edits into row changes (`rowChanges()` in `ui/sync.ts`). A
+    row-level save on a replaced copy goes out unverified rather than being dropped.
+  - Whole-list and field saves behave as before. Tests: 17 store, 7 stdio e2e, 7 view unit.
+  - A one-holder edit on the 200-holder workspace now sends **260 bytes instead of
+    13,304**.
+- **Bugs found and fixed, each with a regression test**:
+  1. **Pipeline saves on older files**: an investor without an id got a new random id on
+     every load, so every pipeline save from the view was refused. A/B over stdio: the old
+     build returned two different revisions for two reads of one file and refused the
+     save; the new build returns the same revision and saves.
+  2. **SAFE solve**: valid SAFE-heavy terms were refused as "cannot be priced" (5,000
+     steps, 1e-7-share tolerance). In 40,000 random cases, 169 were refused that have a
+     price; all had founders under 0.5%. It now uses a relative stop rule with an error
+     bound.
+  3. **`exitPayouts`**: a non-finite exit value gave NaN.
+  4. **Runway insights**: a burn that comes back after breakeven was not mentioned.
+- **New property suites**: `code/test/captable.safes.prop.test.ts` (14: mixed
+  pre/post-money SAFEs, cap 0, discount-only, uncapped) and `code/test/runway.edge.test.ts`
+  (4).
+- Gate: `npm run verify` green, **256 tests / 17 files**; view bundle **331.44 kB / 92.32
+  kB gzip** (+2.0 kB, +0.8 kB gzip).
+- **Blocked, not run**: `frontend/scripts/browser-check.mjs --port 9551` was denied twice by
+  the permission classifier, so the loop 3 view build has no headless Chrome run. HTTP
+  servers and axe-core were not attempted, as instructed.
+
+### 2026-12-11, loop 2
+
+Two parallel streams again: UI (founder-loop2, 13:35–14:05) then engine (founder-engine-2,
+14:05–14:26). Details: the "Loop 2" sections of `logs/2026-12-11-ui-stream.md` and
+`logs/2026-12-11-engine-stream.md`; record `key_decisions/2026-12-11-response-shape.md`.
+
+- **UI loop 2** (gate: **177 tests / 13 files**; browser check **42/42**, was 27):
+  - view **action and toolbar registry** (`ui/actions.ts`, 13 tests with a throwaway
+    "Goals" view); shell action ids are reserved and refused with a warning;
+  - **inline field errors** with `aria-describedby` (`ui/field-errors.ts`), checked
+    through Chrome's accessibility tree in light and dark; it caught a missing space in a
+    copied label ("Cash in bank todayUSD"), fixed;
+  - **what-if Keep / Discard** on the view side (`ui/whatif.ts`), no new server tool;
+  - corrected **SAFE editor and option-pool help text** for pre-money vs post-money SAFEs,
+    pinned by a test;
+  - A/B: the two new browser suites fail 6 checks on the pre-loop bundle, pass on the new
+    one. Bundle +6.9 kB (+2.3 kB gzip).
+  - The dev-host `?selftest` had already been repaired and run (`ok: true`) by the engine
+    stream earlier in the day; a what-if leg was added but not run.
+- **Engine loop 2** (gate: **207 tests / 14 files**; browser check 42/42 on the demo build):
+  - **per-section revisions with stale-save refusal** (optimistic concurrency):
+    `fk_save_section` and `fk_save_investor` take an optional `expectedRevision`; the check
+    runs inside the store's write queue, so nothing can land between check and write.
+    What-if results carry the saved workspace's revisions, so Keep is checked against what
+    was saved when the scenario was made. A/B: hashing the unrepaired section fails 5 of 14
+    store tests;
+  - **compact view-save replies** (`delta: true`) and the view-side merge in
+    `frontend/src/ui/sync.ts` (13 unit tests). Measured over stdio on the large workspace
+    (bytes per JSON-RPC reply):
+
+    | Call | Before | After |
+    |---|---|---|
+    | `fk_save_section` runway field | 165,746 | 4,770 |
+    | `fk_save_section` all 200 holders | 165,962 | 15,905 |
+    | `fk_save_section` pipeline target | 165,869 | 1,178 |
+    | `fk_save_investor` stage | 165,893 | 1,634 |
+    | `fk_import_holders` append | 166,078 | 16,021 |
+    | model tools, `fk_get_state` | 165,733–167,132 | +160 (revisions) |
+
+  - revisions cost **+0.24 ms** mean per call (0.32 ms p95); view bundle **+3.0 kB
+    (+1.0 kB gzip)** to 329.43 kB / 91.54 kB gzip.
+- **Blocked, not verified**: `backend/scripts/view-e2e.mjs` (the real save path: built view
+  in headless Chrome inside the SDK's AppBridge, tool calls relayed to the real server over
+  stdio) is written, but its rerun after a script fix was denied by the permission
+  classifier. The dev-host what-if step and the `--host` suite were not run (starting the
+  HTTP server was denied). axe-core, Docker and a live host are still open.
+
+### 2026-12-11, loop 1
+
+Two parallel streams: engine/quality (`code/`, `backend/`, `infra/`) and UI (`frontend/`).
+Details: `logs/2026-12-11-engine-stream.md`, `logs/2026-12-11-ui-stream.md`.
+
+- **Real-data pass done** (11 tests): cap table and runway match independent closed-form
+  references. It found one real bug: **pre-money SAFEs ignored the round's pool top-up** in
+  their cap price. Fixed in `code/src/captable.ts` (`cap / (sPre + topUp)`), with an A/B
+  regression test; README wording updated to match. Needs owner confirmation (decision 1).
+- **Tool surface**: annotations on all 13 tools, strict model inputs (a `valuationCap`
+  typo used to save an uncapped SAFE), descriptions say lists replace, save errors name the
+  field, honest text fallback on hosts without a view.
+- **UI**: fixed click-swallow and Tab-after-edit, reliable announcements, no tab pull-back
+  after save, refused empty numbers and clamping, focus after add/delete, Undo, tab/table
+  semantics and contrast. Added the `one-pager` layout to test pluggability; the friction it
+  exposed is fixed and covered by `pluggability.test.ts`.
+- **Runtime**: packed tarball runs standalone on Node 20.19 and 24.22, and the suite passed
+  on 24.22 (148 tests at the time). Added
+  `infra/Dockerfile.dockerignore` (build context 124 MB to 788 KB, keeps real workspaces out).
+- **Dev-host `?selftest` repaired** (stale status selector, two-click reset) and run:
+  `ok: true`.
+- **Performance** measured at 200 shareholders: no optimization warranted.
+- Gate: `npm run verify` green, **163 tests / 12 files**; view bundle 319.49 kB / 88.20 kB
+  gzip (+11.2 kB).
+- **Blocked, not verified**: axe-core (no trusted local copy, injection blocked; the
+  built-in audit passed instead), the real save path (`--host` suite written but unrun,
+  because starting the backend and dev host was blocked), the Docker rebuild (Docker Hub
+  unreachable), and any live host.
+
+### 2026-12-05
+
+- Added the view-layer test suite and four seeded fuzz/property suites (store, cap table,
+  runway/metrics/pipeline, render budget); render budget has ~40x headroom.
+- Draft (what-if) workspaces made truly read-only.
+- Fixed a race where concurrent `load()` calls on a corrupt workspace could throw.
+- Gate: 131 tests / 10 files.
+
+### 2026-12-04
+
+- Extracted the pluggable UI layer from a single 830-line `main.ts`. See
+  `key_decisions/2026-12-04-ui-layer.md`.
+- Ran 11 parallel agents (polish streams, three independent reviews, a contributor guide,
+  a verifier); results in `reviews/`. Fixed the high-severity findings the same day.
+
+## Next queue
+
+1. **Owner decisions**: done 2026-12-11, and implemented. Still pending: the four items
+   under "Still pending" above.
+2. **Run the blocked real-save-path checks** with permission to start processes:
+   `npm run build`, then `node --experimental-websocket backend/scripts/view-e2e.mjs --port 9541`
+   (compact replies, rapid edits, refusal plus reload, Keep refused/allowed, Discard); the
+   dev-host `?selftest` what-if leg and `browser-check.mjs --host` against `infra/dev-host`
+   with a throwaway `FOUNDERKIT_HOME` (server refusals shown inline).
+3. **Other blocked checks**: axe-core via `--axe <path>` with a trusted copy; rebuild the
+   Docker image, health-check `/health` and run one tool call.
+4. **Live-host verification**: Claude, ChatGPT, VS Code and one non–MCP-Apps host, plus
+   VoiceOver or NVDA. Record which hosts declare MCP Apps support and what they forward to
+   the model; that settles decision 6.
+5. **Browser runs of the merge paths**: rerun `browser-check.mjs --port 9551` on the
+   current build, and `view-e2e.mjs` (its step 3 now covers a same-field refusal and a
+   field-level merge). Optionally give `ActionApi.save()` an optional `base` so registered
+   actions' field saves merge too.
+6. **Packaging** (dependencies fixed in loop 4, metadata placeholders 2026-12-11): replace
+   `GITHUB-ORG-TBD` once the org is named, re-pack, run `npm publish --dry-run` online and
+   the HTTP transport from the tarball.
+7. **Stateless HTTP**: read the 2026-07-28 per-request capability envelope so the text
+   fallback knows whether the host renders views.
+8. **Remaining UI items**: a versioned `founderkit.ui` key; a dev warning when a view,
+   profile or non-reserved action registration replaces an earlier one (today only
+   reserved shell action ids warn); optionally move the built-in row/form actions onto the
+   action registry.
+9. **Publish**: the name stays `founderkit-mcp` pending an npm availability check; then
+   publish to npm (checklist in `docs/LAUNCH.md`) and create the repository under the
+   GitHub organization.
+10. **Still unverified**: Windows, and a founder's own spreadsheet (the fixtures are
+    realistic but fictional).
+11. **From the 2026-12-12 optimize loop**:
+    - **Owner review** of the fourteen calls in `key_decisions/2026-12-12-optimize-calls.md` (decided by Claude;
+      12 to 14 from the 2026-12-13 review, 12 supersedes 6).
+    - **Browser run**: load the current view build in a browser once (tree-shaking setting; "No data" tiles and
+      blank metric fields with a placeholder; emptying a field clears it; the cap table Total rows).
+    - **Linux**: run `backend/test/store.test.ts` and `backend/test/lock.clock.test.ts` on a Linux machine and in two
+      containers sharing a volume (the lock's `/proc` identity branch and the shared monotonic clock are untested
+      there).
+    - Ratios from nonsense inputs print long but correct numbers below 1e18 (pipeline coverage is now capped at
+      "over 1,000%"; metrics ratios are not).
+    - Left from the 2026-12-13 review: a crashed holder's `.tmp` file is never cleaned up (litter, no data loss); the
+      lock fence is a check before the rename, not atomic; `apportion()` is unused by the view; the view's
+      share-rounding message runs only on a DOM event.
+
+## Verify it
+
+```bash
+npm run verify     # typecheck, all 405 tests, both builds
+npm test           # tests only
+npm run dev        # HTTP server from source on http://127.0.0.1:3333/mcp
+```
+
+Demo without a host: open `frontend/dist/app.html` (add `?theme=dark`, `?ui=briefing`,
+`?ui=one-pager`, `?whatif`, `?autoplay`). Build the frontend first with `npm run build`.
+Browser checks: `node --experimental-websocket frontend/scripts/browser-check.mjs`; real
+save path: `node --experimental-websocket backend/scripts/view-e2e.mjs` (not yet run).
+
+## Artifacts
+
+- `README.md` — product, quick start, tools, limits.
+- `CHANGELOG.md` — user-visible changes.
+- `docs/UI_LAYER.md` — how to add a view, an action or a layout; how the view stays in sync.
+- `docs/ARCHITECTURE.md` — layers, transports, data flow.
+- `key_decisions/` — dated decision records with options and open questions.
+- `reviews/` — independent architecture, accessibility and interaction reviews.
+- `logs/` — dated work logs with verification evidence.

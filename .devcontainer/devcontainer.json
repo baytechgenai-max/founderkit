@@ -1,0 +1,15 @@
+{
+  "name": "FounderKit",
+  "image": "mcr.microsoft.com/devcontainers/javascript-node:20",
+  "postCreateCommand": "npm ci && npm run build",
+  "forwardPorts": [3333, 3400],
+  "portsAttributes": {
+    "3333": { "label": "FounderKit MCP (HTTP)" },
+    "3400": { "label": "FounderKit dev host" }
+  },
+  "customizations": {
+    "vscode": {
+      "extensions": ["dbaeumer.vscode-eslint", "esbenp.prettier-vscode"]
+    }
+  }
+}

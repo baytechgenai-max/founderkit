@@ -1,0 +1,27 @@
+# Security
+
+## What FounderKit can touch
+
+The server reads and writes one data file, `<workspace>/workspace.json`, with `<workspace>` defaulting to
+`~/.founderkit` and overridable through `FOUNDERKIT_HOME`. Next to it, and nowhere else, it may create a
+short-lived temporary file for each atomic write, `workspace.json.lock` while a save is in progress (so two chats
+cannot overwrite each other), and `workspace.json.corrupt-<timestamp>` when the file could not be read. All are
+created with owner-only permissions except the corrupt backup, which keeps the original file's. It makes no outbound network requests. The view makes
+no network requests either; it talks to the host and the server only through MCP messages.
+
+## Reporting a vulnerability
+
+Open a private security advisory on the repository (Security, then Advisories), or email the maintainer listed in
+the repository profile. Please do not open a public issue for an exploit.
+
+## Deployment notes
+
+- The HTTP transport binds to `127.0.0.1`, rejects requests whose `Host` header is not local (unless you pass
+  `--allowed-hosts` for a tunnel you control) and sets permissive CORS so browser-based hosts can call it. It has
+  **no authentication**. Do not expose it to an untrusted network without a proxy that adds authentication.
+- The Docker image runs as the unprivileged `node` user with the workspace on a volume. The compose file publishes
+  the port on `127.0.0.1` only.
+- Tool arguments coming from a model are validated with zod before anything is written. Workspace contents are
+  treated as data: strings are escaped before they reach the view's HTML.
+- Your numbers are sent to whichever AI host you connect, under that host's data policy. FounderKit itself does
+  not transmit them anywhere.

@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "founderkit": {
+      "command": "node",
+      "args": ["/ABSOLUTE/PATH/TO/founderkit/backend/dist/index.js"]
+    }
+  }
+}

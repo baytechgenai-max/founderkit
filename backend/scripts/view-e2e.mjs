@@ -1,0 +1,380 @@
+#!/usr/bin/env node
+/**
+ * The real save path, end to end: the built view (frontend/dist/app.html) in headless
+ * Chrome, inside a minimal MCP Apps host (the SDK's AppBridge), talking to the real
+ * FounderKit server over stdio. No HTTP server is started: the host page relays each
+ * tools/call through a CDP binding to this process, which forwards it to the server's
+ * stdin and hands the reply back.
+ *
+ * It checks what unit tests cannot: main.ts's call chain, compact replies merged into
+ * the view, and the lost-update refusals shown under the field and in the status line.
+ *
+ * Usage (build first: npm run build):
+ *   node --experimental-websocket backend/scripts/view-e2e.mjs [--port 9541] [--chrome path] [--source]
+ *     --source  run backend/src/index.ts through tsx instead of backend/dist/index.js
+ *
+ * Prints one JSON report and exits non-zero if a check fails. Uses a throwaway
+ * FOUNDERKIT_HOME and a throwaway Chrome --user-data-dir, both removed afterwards.
+ */
+import { spawn } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { build } from 'esbuild';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const repo = path.resolve(here, '..', '..');
+const args = process.argv.slice(2);
+const flag = (name, fallback) => {
+  const i = args.indexOf(name);
+  return i >= 0 ? args[i + 1] : fallback;
+};
+const PORT = Number(flag('--port', '9541'));
+const CHROME = flag('--chrome', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome');
+const APP_HTML = path.join(repo, 'frontend', 'dist', 'app.html');
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// ---------------------------------------------------------------------------
+// The FounderKit server over stdio
+// ---------------------------------------------------------------------------
+
+const home = mkdtempSync(path.join(os.tmpdir(), 'fk-view-e2e-'));
+const wsFile = path.join(home, 'workspace.json');
+const serverArgs = args.includes('--source')
+  ? ['--import', 'tsx', path.join(repo, 'backend', 'src', 'index.ts')]
+  : [path.join(repo, 'backend', 'dist', 'index.js')];
+const server = spawn(process.execPath, serverArgs, { cwd: repo, env: { ...process.env, FOUNDERKIT_HOME: home } });
+let serverBuf = '';
+let serverId = 1;
+const serverPending = new Map();
+server.stdout.on('data', (chunk) => {
+  serverBuf += chunk.toString('utf8');
+  let nl;
+  while ((nl = serverBuf.indexOf('\n')) >= 0) {
+    const line = serverBuf.slice(0, nl);
+    serverBuf = serverBuf.slice(nl + 1);
+    if (!line.trim()) continue;
+    const msg = JSON.parse(line);
+    if (typeof msg.id === 'number' && serverPending.has(msg.id)) {
+      serverPending.get(msg.id)({ msg, bytes: Buffer.byteLength(line) });
+      serverPending.delete(msg.id);
+    }
+  }
+});
+function serverRpc(method, params) {
+  return new Promise((resolve, reject) => {
+    const id = serverId++;
+    const timer = setTimeout(() => reject(new Error(`server timeout: ${method}`)), 10_000);
+    serverPending.set(id, (r) => {
+      clearTimeout(timer);
+      resolve(r);
+    });
+    server.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id, method, params })}\n`);
+  });
+}
+/** A tool call made "elsewhere": another chat, straight to the server, the view is not told. */
+async function elsewhere(name, toolArgs) {
+  const { msg } = await serverRpc('tools/call', { name, arguments: toolArgs });
+  if (msg.error || msg.result?.isError) throw new Error(`${name} failed: ${JSON.stringify(msg.error ?? msg.result)}`);
+  return msg.result;
+}
+const onDisk = () => JSON.parse(readFileSync(wsFile, 'utf8'));
+
+// ---------------------------------------------------------------------------
+// Chrome over CDP
+// ---------------------------------------------------------------------------
+
+class Cdp {
+  constructor(url) {
+    this.ws = new WebSocket(url);
+    this.id = 0;
+    this.pending = new Map();
+    this.listeners = [];
+    this.ws.onmessage = (ev) => {
+      const msg = JSON.parse(ev.data);
+      if (msg.id && this.pending.has(msg.id)) {
+        const { resolve, reject } = this.pending.get(msg.id);
+        this.pending.delete(msg.id);
+        if (msg.error) reject(new Error(msg.error.message));
+        else resolve(msg.result);
+      } else if (msg.method) {
+        for (const l of this.listeners) l(msg);
+      }
+    };
+    this.ready = new Promise((resolve, reject) => {
+      this.ws.onopen = resolve;
+      this.ws.onerror = reject;
+    });
+  }
+  send(method, params = {}, sessionId) {
+    const id = ++this.id;
+    this.ws.send(JSON.stringify({ id, method, params, sessionId }));
+    return new Promise((resolve, reject) => this.pending.set(id, { resolve, reject }));
+  }
+}
+
+const chromeDir = mkdtempSync(path.join(os.tmpdir(), 'fk-view-e2e-chrome-'));
+const chrome = spawn(
+  CHROME,
+  ['--headless=new', `--remote-debugging-port=${PORT}`, `--user-data-dir=${chromeDir}`, '--no-first-run', '--no-default-browser-check', '--disable-gpu', 'about:blank'],
+  { stdio: 'ignore' },
+);
+
+// ---------------------------------------------------------------------------
+// The host page: AppBridge + an iframe with the view, tool calls relayed to Node
+// ---------------------------------------------------------------------------
+
+const hostEntry = `
+import { AppBridge, PostMessageTransport } from '@modelcontextprotocol/ext-apps/app-bridge';
+const pending = new Map();
+let next = 1;
+window.__fkReply = (id, result, error) => {
+  const p = pending.get(id);
+  pending.delete(id);
+  if (error) p.reject(new Error(error)); else p.resolve(result);
+};
+const relay = (name, args) => new Promise((resolve, reject) => {
+  const id = next++;
+  pending.set(id, { resolve, reject });
+  window.fkRelay(JSON.stringify({ id, name, args }));
+});
+const iframe = document.getElementById('view');
+const bridge = new AppBridge(null, { name: 'fk-view-e2e', version: '0' },
+  { serverTools: {}, logging: {}, updateModelContext: { text: {} }, message: { text: {} }, openLinks: {} });
+window.fkCalls = [];
+bridge.oncalltool = async (params) => {
+  window.fkCalls.push({ name: params.name, args: params.arguments ?? {} });
+  return relay(params.name, params.arguments ?? {});
+};
+bridge.onupdatemodelcontext = async () => ({});
+bridge.onmessage = async () => ({});
+window.fkInitialized = new Promise((resolve) => { bridge.oninitialized = resolve; });
+/** The model calls a tool: the host runs it and sends the result to the view. */
+window.fkModelTool = async (name, args = {}) => {
+  const result = await relay(name, args);
+  await bridge.sendToolInput({ arguments: args });
+  await bridge.sendToolResult(result);
+  return true;
+};
+bridge.setHostContext({ theme: 'light' });
+await bridge.connect(new PostMessageTransport(iframe.contentWindow, iframe.contentWindow));
+iframe.srcdoc = window.__APP_HTML__;
+`;
+
+async function hostPage() {
+  const bundle = await build({
+    stdin: { contents: hostEntry, resolveDir: repo, loader: 'js' },
+    bundle: true,
+    format: 'esm',
+    platform: 'browser',
+    target: 'es2022',
+    write: false,
+    logLevel: 'warning',
+  });
+  // The view goes in as a string (srcdoc keeps it same-origin, so the checks can read its DOM).
+  const appHtml = JSON.stringify(readFileSync(APP_HTML, 'utf8')).replace(/</g, '\\u003c');
+  const file = path.join(chromeDir, 'host.html');
+  writeFileSync(
+    file,
+    `<!doctype html><meta charset='utf-8'><title>fk view e2e</title>
+<iframe id='view' style='width:960px;height:900px'></iframe>
+<script>window.__APP_HTML__ = ${appHtml};</script>
+<script type='module'>${bundle.outputFiles[0].text.replace(/<\/script/gi, '<\\/script')}</script>`,
+  );
+  return pathToFileURL(file).href;
+}
+
+// ---------------------------------------------------------------------------
+// Checks
+// ---------------------------------------------------------------------------
+
+const results = [];
+const replySizes = [];
+function check(name, ok, detail) {
+  results.push({ name, ok: Boolean(ok), ...(detail === undefined ? {} : { detail }) });
+}
+
+async function main() {
+  await serverRpc('initialize', {
+    protocolVersion: '2025-06-18',
+    capabilities: { extensions: { 'io.modelcontextprotocol/ui': { mimeTypes: ['text/html;profile=mcp-app'] } } },
+    clientInfo: { name: 'fk-view-e2e', version: '0' },
+  });
+  server.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' })}\n`);
+  await elsewhere('reset_workspace', { mode: 'empty' });
+  await elsewhere('runway_simulator', { cash: 1_000_000, monthlyPayroll: 60_000, monthlyOpex: 10_000, monthlyRevenue: 20_000 });
+  await elsewhere('saas_metrics_scorecard', { mrr: 20_000 });
+  await elsewhere('upsert_investor', { name: 'Ada Partner', firm: 'Ada Capital', stage: 'contacted' });
+
+  let wsUrl;
+  for (let i = 0; i < 100 && !wsUrl; i++) {
+    await sleep(100);
+    try {
+      wsUrl = (await (await fetch(`http://127.0.0.1:${PORT}/json/version`)).json()).webSocketDebuggerUrl;
+    } catch {
+      // not up yet
+    }
+  }
+  if (!wsUrl) throw new Error(`Chrome did not open CDP on port ${PORT}`);
+  const cdp = new Cdp(wsUrl);
+  await cdp.ready;
+  const { targetId } = await cdp.send('Target.createTarget', { url: 'about:blank' });
+  const { sessionId } = await cdp.send('Target.attachToTarget', { targetId, flatten: true });
+  const s = (method, params) => cdp.send(method, params, sessionId);
+  const errors = [];
+  cdp.listeners.push(async (msg) => {
+    if (msg.sessionId !== sessionId) return;
+    if (msg.method === 'Runtime.exceptionThrown') errors.push(msg.params.exceptionDetails?.exception?.description ?? 'exception');
+    if (msg.method === 'Runtime.bindingCalled' && msg.params.name === 'fkRelay') {
+      const { id, name, args: toolArgs } = JSON.parse(msg.params.payload);
+      try {
+        const { msg: reply, bytes } = await serverRpc('tools/call', { name, arguments: toolArgs });
+        replySizes.push({ tool: name, bytes, delta: Boolean(reply.result?.structuredContent?.delta), isError: Boolean(reply.result?.isError) });
+        const payload = reply.error ? `null, ${JSON.stringify(reply.error.message)}` : JSON.stringify(reply.result);
+        await s('Runtime.evaluate', { expression: `window.__fkReply(${id}, ${payload})` });
+      } catch (err) {
+        await s('Runtime.evaluate', { expression: `window.__fkReply(${id}, null, ${JSON.stringify(String(err))})` });
+      }
+    }
+  });
+  await s('Runtime.enable');
+  await s('Page.enable');
+  await s('Runtime.addBinding', { name: 'fkRelay' });
+  await s('Page.navigate', { url: await hostPage() });
+
+  const evaluate = async (expression) => {
+    const r = await s('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
+    if (r.exceptionDetails) throw new Error(`${r.exceptionDetails.exception?.description ?? r.exceptionDetails.text}\n in: ${expression.slice(0, 160)}`);
+    return r.result.value;
+  };
+  const inView = (body) => evaluate(`(() => { const d = document.getElementById('view').contentDocument; ${body} })()`);
+  const waitFor = async (label, body, timeout = 6000) => {
+    const end = Date.now() + timeout;
+    let last;
+    while (Date.now() < end) {
+      last = await inView(body).catch((e) => String(e));
+      if (last) return last;
+      await sleep(50);
+    }
+    throw new Error(`timed out waiting for ${label} (last: ${JSON.stringify(last)})`);
+  };
+  const status = () => inView(`return d.querySelector('[data-status]')?.textContent ?? ''`);
+  const fieldValue = (sel) => inView(`return d.querySelector(${JSON.stringify(sel)})?.value ?? null`);
+  const change = (sel, value) =>
+    inView(`const el = d.querySelector(${JSON.stringify(sel)}); if (!el) throw new Error('missing ${sel.replace(/'/g, '')}');
+      el.value = ${JSON.stringify(String(value))}; el.dispatchEvent(new Event('change', { bubbles: true })); return true;`);
+  const click = (sel) => inView(`const el = d.querySelector(${JSON.stringify(sel)}); if (!el) throw new Error('missing'); el.click(); return true;`);
+  const calls = () => evaluate('window.fkCalls');
+  const settled = () => waitFor('status settled', `const t = d.querySelector('[data-status]')?.textContent ?? ''; return t && t !== 'Saving...' ? t : ''`);
+  const CASH = "input[data-s='runway'][data-k='cash']";
+  const OPEX = "input[data-s='runway'][data-k='monthlyOpex']";
+  const PAYROLL = "input[data-s='runway'][data-k='monthlyPayroll']";
+  const fieldMsg = (sel) => inView(`const el = d.querySelector(${JSON.stringify(sel)}); const id = el?.getAttribute('aria-describedby');
+    return id ? (d.getElementById(id.split(' ').pop())?.textContent ?? '') : ''`);
+
+  for (let i = 0; i < 200 && !(await evaluate("typeof window.fkModelTool === 'function'")); i++) await sleep(50);
+  await evaluate('window.fkInitialized');
+  await evaluate("window.fkModelTool('runway_simulator', {})");
+  await waitFor('runway view', `return d.querySelector(${JSON.stringify(CASH)}) ? true : false`);
+  check('view renders the model tool result', Number(await fieldValue(CASH)) === 1_000_000, await fieldValue(CASH));
+
+  // 1. A normal save: compact reply with the section's revision.
+  await change(CASH, 900_000);
+  await waitFor('save sent', `return true`);
+  await settled();
+  let c = (await calls()).at(-1);
+  check('a field save asks for a compact reply and sends the runway revision', c.name === 'fk_save_section' && c.args.delta === true && typeof c.args.expectedRevision === 'string', c.args);
+  check('the save landed and the view shows it', onDisk().runway.cash === 900_000 && Number(await fieldValue(CASH)) === 900_000 && (await status()) === 'Saved', await status());
+
+  // 2. Two edits of one section in quick succession: queued, so they do not refuse each other.
+  await change(CASH, 850_000);
+  await change(PAYROLL, 61_000);
+  await sleep(100);
+  await settled();
+  await sleep(300);
+  check('rapid edits of one section both save (no self-conflict)', onDisk().runway.cash === 850_000 && onDisk().runway.monthlyPayroll === 61_000 && (await status()) === 'Saved', {
+    disk: { cash: onDisk().runway.cash, payroll: onDisk().runway.monthlyPayroll },
+    status: await status(),
+  });
+
+  // 3. Lost update: another chat saves a new cash figure; the view's cash edit, made on the old one, is refused, then the saved numbers load.
+  await elsewhere('runway_simulator', { cash: 860_000 });
+  await change(CASH, 1);
+  const refusedText = await waitFor('conflict status', `const t = d.querySelector('[data-status]')?.textContent ?? ''; return /changed somewhere else|saved numbers/.test(t) ? t : ''`);
+  await waitFor('reload after conflict', `return d.querySelector(${JSON.stringify(CASH)})?.value === '860000' ? true : ''`);
+  const afterRefusal = { disk: onDisk().runway, cash: await fieldValue(CASH), status: await status(), inline: await fieldMsg(CASH) };
+  check('a stale edit is refused, not saved over the other chat', afterRefusal.disk.cash === 860_000, afterRefusal.disk);
+  check('the refusal names the field under it and the saved numbers are loaded', /Not saved: The cash in bank was changed somewhere else/.test(afterRefusal.inline) && afterRefusal.cash === '860000', { ...afterRefusal, disk: undefined, firstStatus: refusedText });
+  // 3b. Field-level merge: another chat changes opex; the view's cash edit lands and the view shows both.
+  await elsewhere('runway_simulator', { monthlyOpex: 22_222 });
+  await change(CASH, 840_000);
+  await settled();
+  check(
+    'a cash edit merges with an opex change made elsewhere, and the view shows both',
+    onDisk().runway.cash === 840_000 && onDisk().runway.monthlyOpex === 22_222 && (await fieldValue(OPEX)) === '22222' && /Also showing changes made elsewhere/.test(await status()),
+    { disk: onDisk().runway, status: await status() },
+  );
+
+  // 4. Another section changed elsewhere: the runway save lands, and the stale metrics are reloaded.
+  await elsewhere('saas_metrics_scorecard', { mrr: 33_333 });
+  await change(CASH, 830_000);
+  const staleNote = await waitFor('stale note', `const t = d.querySelector('[data-status]')?.textContent ?? ''; return /changed elsewhere/.test(t) ? t : ''`);
+  await click("[data-nav] [data-view='metrics']");
+  await waitFor('metrics view', `return d.querySelector("input[data-s='metrics'][data-k='mrr']") ? true : ''`);
+  check('a section changed elsewhere is reloaded after a save to another one', onDisk().runway.cash === 830_000 && (await fieldValue("input[data-s='metrics'][data-k='mrr']")) === '33333', { staleNote });
+
+  // 5. Pipeline stage change: one investor comes back, not the whole pipeline.
+  await click("[data-nav] [data-view='pipeline']");
+  const invId = onDisk().pipeline.investors.find((i) => i.name === 'Ada Partner').id;
+  await waitFor('pipeline view', `return d.querySelector("select[data-inv='${invId}']") ? true : ''`);
+  await change(`select[data-inv='${invId}']`, 'meeting');
+  await settled();
+  c = (await calls()).at(-1);
+  const stageReply = replySizes.at(-1);
+  check('a stage change sends the pipeline revision and gets one investor back', c.name === 'fk_save_investor' && typeof c.args.expectedRevision === 'string' && stageReply.delta, { args: c.args, reply: stageReply });
+  check('the stage change landed', onDisk().pipeline.investors.find((i) => i.id === invId).stage === 'meeting' && (await fieldValue(`select[data-inv='${invId}']`)) === 'meeting');
+
+  // 6. What-if Keep after the runway was saved elsewhere: refused, the what-if stays on screen.
+  await evaluate("window.fkModelTool('runway_simulator', { monthlyOpex: 1234, save: false })");
+  await waitFor('what-if banner', `return d.querySelector("[data-act='whatif-keep']") ? true : ''`);
+  await elsewhere('runway_simulator', { cash: 777_000 });
+  await click("[data-act='whatif-keep']");
+  const keepRefused = await waitFor('keep refused', `const t = d.querySelector('[data-status]')?.textContent ?? ''; return /Discard the what-if/.test(t) ? t : ''`);
+  const bannerStill = await inView(`return Boolean(d.querySelector("[data-act='whatif-keep']"))`);
+  check('Keep is refused when the runway was saved elsewhere after the what-if', onDisk().runway.cash === 777_000 && onDisk().runway.monthlyOpex !== 1234 && bannerStill, { keepRefused });
+  await click("[data-act='whatif-discard']");
+  await waitFor('discarded', `return d.querySelector("[data-act='whatif-keep']") ? '' : true`);
+  check('Discard shows the saved numbers', (await fieldValue(CASH)) === '777000');
+
+  // 7. What-if Keep with nothing in between: saved, scenario ends.
+  await evaluate("window.fkModelTool('runway_simulator', { monthlyOpex: 4321, save: false })");
+  await waitFor('what-if banner', `return d.querySelector("[data-act='whatif-keep']") ? true : ''`);
+  await click("[data-act='whatif-keep']");
+  await waitFor('kept', `return d.querySelector("[data-act='whatif-keep']") ? '' : true`);
+  await settled();
+  check('Keep saves the what-if when nothing changed in between', onDisk().runway.monthlyOpex === 4321 && onDisk().runway.cash === 777_000 && /Kept the what-if/.test(await status()), await status());
+
+  check('no page errors', errors.length === 0, errors);
+}
+
+let fatal;
+try {
+  await main();
+} catch (err) {
+  fatal = String(err?.stack ?? err);
+} finally {
+  server.kill();
+  chrome.kill('SIGTERM');
+  await sleep(300);
+  for (const dir of [home, chromeDir]) {
+    try {
+      rmSync(dir, { recursive: true, force: true });
+    } catch {
+      // best effort
+    }
+  }
+}
+const failed = results.filter((r) => !r.ok).length + (fatal ? 1 : 0);
+console.log(JSON.stringify({ passed: results.filter((r) => r.ok).length, failed, ...(fatal ? { fatal } : {}), results, replySizes }, null, 1));
+process.exit(failed ? 1 : 0);

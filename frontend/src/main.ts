@@ -1,0 +1,1162 @@
+/**
+ * FounderKit view: the composition root.
+ *
+ * All rendering lives in `./ui`: views register themselves in
+ * `ui/views/index.ts`, layouts in `ui/profiles.ts`. This file owns state,
+ * the MCP App connection, events and configuration.
+ */
+import { App } from '@modelcontextprotocol/ext-apps';
+import {
+  fmtMoney,
+  parseHoldersCsv,
+  pipelineStats,
+  simulateRunway,
+  type Investor,
+  type PricedRound,
+  type Stage,
+} from '@founderkit/core';
+import sample from '../../data/sample-workspace.json';
+import { RESERVED_ACTIONS, runAction, type ActionApi, type StatusTone } from './ui/actions';
+import { clampTo, SHARES } from './ui/bounds';
+import { adoptedStatus, esc, localIso } from './ui/components';
+import { persistUiConfig, resolveUiConfig } from './ui/config';
+import { isEventList, LIST_KEYS, type EventList } from './ui/event-lists';
+import { paintFieldMessages, type FieldMessage } from './ui/field-errors';
+import './ui/profiles'; // registers the built-in layouts
+import { profileRegistry, viewRegistry } from './ui/registry';
+import type { State, UiConfig, UiContext, View, Workspace } from './ui/types';
+import './ui/views'; // registers the built-in views
+import {
+  absorbRevisions,
+  changedSections,
+  clearField,
+  fieldBases,
+  guardedSection,
+  isSelfChecked,
+  mergeDelta,
+  newRowId,
+  rowChanges,
+  SECTION_LABELS,
+  SectionEpochs,
+  touchedSections,
+  withSyncArgs,
+  type Delta,
+  type Revisions,
+  type Section,
+} from './ui/sync';
+import { draftSectionFor } from './ui/whatif'; // also registers the what-if Keep / Discard actions
+
+const root = document.getElementById('app')!;
+const live = document.getElementById('live');
+const app = new App({ name: 'FounderKit', version: '0.1.0' }, {}, { autoResize: true });
+/** Opened directly in a browser (no MCP host): run on sample data, save nothing. */
+const demo = window.parent === window || new URLSearchParams(location.search).has('demo');
+
+type RowList = 'holders' | 'safes' | EventList;
+type Row = Record<string, unknown>;
+
+let state: State | null = null;
+let status = '';
+let statusTone: StatusTone = 'info';
+let exitValue = 100_000_000;
+let contextTimer: ReturnType<typeof setTimeout> | undefined;
+/** Half-typed CSV survives tab switches and re-renders. */
+let csvDraft = '';
+/** Import mode and a second-click confirmation for replacing an existing cap table. */
+let csvMode: 'replace' | 'append' = 'replace';
+let pendingReplace: string | null = null;
+/** "Start empty" wipes the workspace, so it takes a second click. */
+let pendingReset = false;
+/** Half-typed investor survives saves elsewhere, view switches and layout changes. */
+let investorDraft = { name: '', firm: '', check: '' };
+/** Field committed by a change event; used only when focus has left the view entirely. */
+let pendingFocus: string | null = null;
+/** A focus target chosen by an action (new row, row after a delete, invalid field). Wins over the captured one. */
+let forceFocus: { selector: string; select?: boolean } | null = null;
+/** Open/closed state of `details[data-keep]` panels, by id, across re-renders and view switches. */
+const panels = new Map<string, boolean>();
+/** The last row deletion, undoable from the footer. */
+let undo: { label: string; restore: () => void } | null = null;
+/** Monotonic save id: only the latest response is applied, so an older one cannot flash stale numbers. */
+let requestSeq = 0;
+/**
+ * Server calls go out one at a time, so each save carries the revision the previous one
+ * produced (two saves of one section in flight would otherwise refuse each other).
+ */
+let callChain: Promise<unknown> = Promise.resolve();
+/** Bumped per section when its copy is replaced from outside; see `ui/sync.ts`. */
+const epochs = new SectionEpochs();
+/** A reload of the saved workspace is already queued. */
+let refreshQueued = false;
+let uiConfig: UiConfig = resolveUiConfig(location.search);
+/**
+ * Inline messages under fields (refused, clamped or rejected input), keyed by the
+ * field's selector. Painted after every render; see `ui/field-errors.ts`.
+ */
+const fieldMessages = new Map<string, FieldMessage>();
+
+function setFieldMessage(selector: string | null, message: FieldMessage | null): void {
+  if (!selector) return;
+  if (message) fieldMessages.set(selector, message);
+  else if (!fieldMessages.delete(selector)) return;
+  paintFieldMessages(root, fieldMessages);
+}
+
+/** Drops messages whose selector contains `part` (all of them without it). Painted on the next render. */
+function dropFieldMessages(part?: string): void {
+  for (const key of [...fieldMessages.keys()]) if (!part || key.includes(part)) fieldMessages.delete(key);
+}
+
+// ---------------------------------------------------------------------------
+// Status and announcements
+// ---------------------------------------------------------------------------
+
+let liveTimer: ReturnType<typeof setTimeout> | undefined;
+
+/**
+ * Speaks through the persistent `#live` region (outside the re-rendered tree). The
+ * region is cleared first and filled on the next task, so a message identical to the
+ * previous one ("Saved", then "Saved") is still announced.
+ */
+function announce(text: string): void {
+  if (!live || !text) return;
+  clearTimeout(liveTimer);
+  live.textContent = '';
+  liveTimer = setTimeout(() => {
+    live.textContent = text;
+  }, 60);
+}
+
+function paintStatus(): void {
+  const line = root.querySelector<HTMLElement>('[data-status]');
+  if (!line) return;
+  line.textContent = status;
+  line.dataset.tone = statusTone;
+}
+
+/** Updates the visual status line and announces it, without a re-render. "Saving..." is shown, not spoken. */
+function setStatus(text: string, tone: StatusTone = 'info'): void {
+  status = text;
+  statusTone = tone;
+  paintStatus();
+  if (tone !== 'busy') announce(text);
+}
+
+// ---------------------------------------------------------------------------
+// Render scheduling
+// ---------------------------------------------------------------------------
+
+/**
+ * A committed edit fires `change` while the pointer press or the Tab that caused it is
+ * still in flight. Replacing the DOM at that moment swallows the click (mouseup lands
+ * on a new node) or the Tab (focus moves from a detached node). So renders caused by
+ * a change wait for the next task, and never run while a pointer button is down.
+ */
+let pointerDown = false;
+let pointerSafety: ReturnType<typeof setTimeout> | undefined;
+let renderPending = false;
+let renderTimer: ReturnType<typeof setTimeout> | undefined;
+
+function scheduleRender(): void {
+  clearTimeout(renderTimer);
+  renderTimer = setTimeout(() => {
+    if (renderPending) render();
+  }, 0);
+}
+
+function requestRender(): void {
+  renderPending = true;
+  if (!pointerDown) scheduleRender();
+}
+
+const releasePointer = (): void => {
+  pointerDown = false;
+  clearTimeout(pointerSafety);
+  // The click that belongs to this press is dispatched in the current task; render after it.
+  if (renderPending) scheduleRender();
+};
+document.addEventListener(
+  'pointerdown',
+  () => {
+    pointerDown = true;
+    clearTimeout(pointerSafety);
+    // A press released outside the frame never reports pointerup; do not hold renders forever.
+    pointerSafety = setTimeout(releasePointer, 1500);
+  },
+  true,
+);
+document.addEventListener('pointerup', releasePointer, true);
+document.addEventListener('pointercancel', releasePointer, true);
+
+// ---------------------------------------------------------------------------
+// State and the server
+// ---------------------------------------------------------------------------
+
+/** What a tool result can carry: the whole workspace, or (the view's own saves) a compact delta. */
+type Reply = Partial<State> & {
+  workspace?: Workspace;
+  delta?: Delta;
+  revisions?: Revisions;
+  conflict?: { section?: string };
+  /** A row-level save landed on a section that had changed elsewhere; the reply carries the merged section. */
+  merged?: boolean;
+  /** This save adopted the sample in place: the workspace is the founder's now. */
+  adopted?: boolean;
+};
+
+/**
+ * Applies a tool result. `fromView`: the view asked for it, so the founder's current tab wins.
+ * A whole workspace replaces the copy; a delta (the view's own saves) is merged into it.
+ */
+function accept(payload: unknown, fromView = false): string | null {
+  const p = payload as Reply | null | undefined;
+  if (!p) return null;
+  let workspace: Workspace;
+  let revisions: Revisions | undefined;
+  let stale: Section[] = [];
+  if (p.workspace) {
+    workspace = p.workspace;
+    revisions = p.revisions;
+    // Sections whose copy was just replaced: edits queued against the old copy must not be sent.
+    epochs.bump(changedSections(state?.revisions, revisions));
+  } else if (p.delta && state) {
+    workspace = mergeDelta(state.workspace, p.delta);
+    ({ revisions, stale } = absorbRevisions(state.revisions, p.revisions, touchedSections(p.delta)));
+  } else {
+    return null;
+  }
+  const now = new Date();
+  const requested = typeof p.view === 'string' && viewRegistry.has(p.view) ? p.view : undefined;
+  const draft = p.draft === true;
+  state = {
+    view: fromView && state ? state.view : (requested ?? state?.view ?? 'overview'),
+    today: p.today ?? state?.today ?? localIso(now),
+    month: p.month ?? state?.month ?? localIso(now).slice(0, 7),
+    workspace,
+    draft,
+    draftSection: draft ? draftSectionFor(p.view) : undefined,
+    revisions,
+  };
+  // Another section changed elsewhere since this view loaded it: show the saved numbers.
+  if (stale.length) refreshSaved(`Saved. The ${stale.map((s) => SECTION_LABELS[s]).join(' and ')} changed elsewhere and ${stale.length === 1 ? 'was' : 'were'} reloaded.`, 'ok');
+  // New numbers from the conversation: messages about the old ones no longer apply.
+  if (!fromView) dropFieldMessages();
+  let message: string | null = null;
+  const meta = p as { import?: { warnings?: string[]; errors?: string[] } };
+  if (meta.import) {
+    const skipped = meta.import.errors?.length ?? 0;
+    const notes = meta.import.warnings?.length ?? 0;
+    const total = state.workspace.capTable.holders?.length ?? 0;
+    message = `Imported: ${total} shareholder${total === 1 ? '' : 's'} now${skipped ? `, ${skipped} row(s) skipped` : ''}${notes ? `, ${notes} note(s)` : ''}.`;
+  }
+  render();
+  return message;
+}
+
+interface CallOptions {
+  /** Status to show and announce on success, instead of "Saved". */
+  ok?: string;
+  /** Runs on success before the response is rendered (e.g. clear a draft). */
+  onSuccess?: () => void;
+  /** Selector of the field that caused the call: a server refusal is shown under it too. */
+  field?: string | null;
+  /** Tone of the `ok` status (default `ok`). */
+  okTone?: StatusTone;
+}
+
+async function call(name: string, args: Record<string, unknown>, opts: CallOptions = {}): Promise<boolean> {
+  if (demo) {
+    // Demo callers apply their change locally; nothing to confirm here.
+    setStatus(opts.ok ? `${opts.ok} (demo, not saved)` : 'Demo mode: changes are not saved');
+    return false;
+  }
+  const id = ++requestSeq;
+  // Do not re-render just to say "Saving": that would drop focus and caret mid-edit.
+  setStatus('Saving...', 'busy');
+  // The edit was made on the current copy of this section; remember which copy.
+  const section = guardedSection(name, args);
+  const epoch = section ? epochs.get(section) : 0;
+  const job = callChain.then(() => send(id, name, args, opts, section, epoch));
+  callChain = job.catch(() => undefined);
+  return job;
+}
+
+async function send(id: number, name: string, args: Record<string, unknown>, opts: CallOptions, section: Section | undefined, epoch: number): Promise<boolean> {
+  const replaced = section !== undefined && epochs.get(section) !== epoch;
+  if (replaced && !isSelfChecked(name, args)) {
+    // Sending it now would overwrite the numbers that replaced the copy it was made on.
+    const text = `Not saved: the ${SECTION_LABELS[section]} was replaced by newer saved numbers before this edit was sent. Make the change again if it still applies.`;
+    setFieldMessage(opts.field ?? null, { text, kind: 'error' });
+    setStatus(text, 'error');
+    return false;
+  }
+  try {
+    // A row- or field-level save made on a replaced copy still goes out, without the
+    // revision: the server then checks each row or field it touches against the value the
+    // edit was made on.
+    const res = await app.callServerTool({ name, arguments: withSyncArgs(name, args, state?.revisions, { unverified: replaced }) });
+    const reply = res.structuredContent as Reply | undefined;
+    // The reply may carry rows saved elsewhere (merged, or checked without a revision):
+    // edits queued on the copy before it must be checked against them (row-level) or
+    // dropped (whole fields), as after a reload.
+    if (!res.isError && (reply?.merged || replaced) && section) epochs.bump([section]);
+    // A newer call is queued; its response carries this change too. Keep this save's
+    // revisions, so the next one is checked against it and not against the one before.
+    if (id !== requestSeq) {
+      if (!res.isError && reply?.delta && state) {
+        state.revisions = absorbRevisions(state.revisions, reply.revisions, touchedSections(reply.delta)).revisions;
+      }
+      return !res.isError;
+    }
+    if (res.isError) {
+      const first = (res.content as Array<{ type: string; text?: string }> | undefined)?.[0];
+      const text = first?.text ?? 'Save failed';
+      setFieldMessage(opts.field ?? null, { text: `Not saved: ${text}`, kind: 'error' });
+      if (reply?.conflict && state?.draft) {
+        // Keep the what-if on screen; Discard shows the saved numbers.
+        setStatus(`${text} Discard the what-if to see the saved numbers.`, 'error');
+      } else if (reply?.conflict) {
+        setStatus(`${text} Loading the saved numbers.`, 'error');
+        refreshSaved('Showing the saved numbers. Your last edit was not saved; make it again if it still applies.', 'warn');
+      } else {
+        setStatus(text, 'error');
+      }
+      return false;
+    }
+    opts.onSuccess?.();
+    if (name === 'fk_import_holders') csvDraft = '';
+    const merged = reply?.merged && section ? `${opts.ok ?? 'Saved'}. Also showing changes made elsewhere to the ${SECTION_LABELS[section]}.` : opts.ok;
+    const ok = reply?.adopted ? adoptedStatus(merged) : merged;
+    status = ok ?? 'Saved';
+    statusTone = opts.okTone ?? 'ok';
+    const message = accept(res.structuredContent, true);
+    // accept() may have queued a reload (another section changed elsewhere); its note says what happened.
+    if (!refreshQueued) setStatus(message ?? ok ?? 'Saved', opts.okTone ?? 'ok');
+    scheduleContext();
+    return true;
+  } catch (err) {
+    if (id === requestSeq) setStatus(`Could not reach the server: ${err instanceof Error ? err.message : String(err)}`, 'error');
+    return false;
+  }
+}
+
+/** Queues one reload of the saved workspace (keeping the current view); `note` is the status once it lands. */
+function refreshSaved(note: string, tone: StatusTone): void {
+  if (refreshQueued || demo || !state) return;
+  refreshQueued = true;
+  const known = ['overview', 'runway', 'captable', 'metrics', 'pipeline'].includes(state.view);
+  void call('fk_get_state', known ? { view: state.view } : {}, { ok: note, okTone: tone }).finally(() => {
+    refreshQueued = false;
+  });
+}
+
+/**
+ * Saves fields of one section. `base`: the value each field had before the edit
+ * (`fieldBases()`), so the save merges with changes made elsewhere to other fields or
+ * rows of the section instead of being refused. Without it the section must be unchanged.
+ */
+function save(section: string, data: Record<string, unknown>, note?: string, field?: string | null, base?: Record<string, unknown>): void {
+  if (!state) return;
+  if (state.draft) {
+    setStatus('What-if scenario: edits are not saved', 'warn');
+    requestRender();
+    return;
+  }
+  void call('fk_save_section', { section, data, ...(base ? { base } : {}), view: state.view }, { ...(note ? { ok: note } : {}), field });
+}
+
+/** Keep the model aware of what the founder changed, without triggering a reply. */
+function scheduleContext(): void {
+  if (demo || !state) return;
+  clearTimeout(contextTimer);
+  contextTimer = setTimeout(() => {
+    if (!state) return;
+    const ws = state.workspace;
+    const c = ws.company.currency;
+    const r = simulateRunway({ ...ws.runway, startMonth: state.month, currency: c });
+    const p = pipelineStats(ws.pipeline.investors, { target: ws.pipeline.target, today: state.today, currency: c });
+    const sampleNote = ws.isSample ? ', SAMPLE data' : '';
+    const text = [
+      `FounderKit (${ws.company.name}${sampleNote}), founder is on the ${state.view} view${state.draft ? ' (a what-if scenario that was not saved)' : ''}.`,
+      `Runway: ${r.runwayMonths === null ? 'beyond horizon' : `${r.runwayMonths.toFixed(1)} months`} (${r.status}), net burn ${fmtMoney(r.currentNetBurn, c)}/month.`,
+      `Pipeline: ${fmtMoney(p.committed, c)} committed, ${p.active} active conversations.`,
+    ].join(' ');
+    app.updateModelContext({ content: [{ type: 'text', text }] }).catch(() => undefined);
+  }, 800);
+}
+
+// ---------------------------------------------------------------------------
+// Rendering
+// ---------------------------------------------------------------------------
+
+const quote = (v: string): string => v.replace(/['\\]/g, '\\$&');
+
+/** A stable selector for the elements main.ts wires events to (id, else every data hook it carries). */
+function selectorOf(el: HTMLElement): string | null {
+  if (el.id) return `#${CSS.escape(el.id)}`;
+  const d = el.dataset;
+  const parts = (['act', 'tool', 'inv', 'l', 'i', 'k', 's', 'view'] as const)
+    .filter((k) => d[k] !== undefined)
+    .map((k) => `[data-${k}='${quote(d[k]!)}']`);
+  return parts.length ? parts.join('') : null;
+}
+
+/** Reads caret bounds without throwing on input types that do not support them. */
+function safeSelection(el: HTMLInputElement | HTMLTextAreaElement): [number, number] | null {
+  try {
+    return el.selectionStart === null || el.selectionEnd === null ? null : [el.selectionStart, el.selectionEnd];
+  } catch {
+    return null;
+  }
+}
+
+function uiContext(): UiContext {
+  return { config: uiConfig, exitValue, demo, undoLabel: undo?.label };
+}
+
+function render(): void {
+  if (pointerDown && state) {
+    renderPending = true;
+    return;
+  }
+  renderPending = false;
+  clearTimeout(renderTimer);
+  if (!state) {
+    root.innerHTML = `<p class='muted'>${esc(status || 'Loading FounderKit...')}</p>`;
+    return;
+  }
+  const profile = profileRegistry.get(uiConfig.profile) ?? profileRegistry.get('classic') ?? profileRegistry.list()[0];
+  const views = viewRegistry.list();
+  if (!profile || views.length === 0) {
+    root.innerHTML = `<p class='muted'>${esc(status || 'This build has no UI profiles registered.')}</p>`;
+    return;
+  }
+  // An unknown ?ui= or stored id falls back; keep the config honest so the layout menu shows what is on screen.
+  if (profile.id !== uiConfig.profile) uiConfig = { ...uiConfig, profile: profile.id };
+  if (!viewRegistry.has(state.view)) state.view = views[0]!.id;
+  document.body.dataset.ui = profile.id;
+  document.body.dataset.density = uiConfig.density;
+  document.title = `${viewRegistry.get(state.view)?.label ?? 'Dashboard'} · FounderKit`;
+  // Keep the caret and focus across the wholesale re-render.
+  const active = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  const focusHere = active && root.contains(active) ? selectorOf(active) : null;
+  const selection =
+    active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement ? safeSelection(active) : null;
+  const forced = forceFocus;
+  const restoreTo = forced?.selector ?? focusHere ?? pendingFocus;
+  forceFocus = null;
+  pendingFocus = null;
+  const scrolls = [...root.querySelectorAll<HTMLElement>('[role=region][aria-label]')].map((el) => [el.getAttribute('aria-label'), el.scrollLeft] as const);
+  root.innerHTML = profile.shell({
+    state,
+    ctx: uiContext(),
+    views,
+    profiles: profileRegistry.list(),
+    status,
+  });
+  paintStatus();
+  for (const panel of root.querySelectorAll<HTMLDetailsElement>('details[data-keep]')) {
+    const open = panels.get(panel.dataset.keep ?? '');
+    if (open !== undefined && panel.open !== open) panel.open = open;
+  }
+  for (const [label, left] of scrolls) {
+    if (!left || !label) continue;
+    const el = [...root.querySelectorAll<HTMLElement>('[role=region][aria-label]')].find((x) => x.getAttribute('aria-label') === label);
+    if (el) el.scrollLeft = left;
+  }
+  const area = root.querySelector<HTMLTextAreaElement>('#csv-text');
+  if (area && csvDraft) area.value = csvDraft;
+  const csvSelect = root.querySelector<HTMLSelectElement>('#csv-mode');
+  if (csvSelect) csvSelect.value = csvMode;
+  for (const [id, value] of [
+    ['nv-name', investorDraft.name],
+    ['nv-firm', investorDraft.firm],
+    ['nv-check', investorDraft.check],
+  ] as const) {
+    const input = root.querySelector<HTMLInputElement>(`#${id}`);
+    if (input && value) input.value = value;
+  }
+  // Before focus is restored, so the field is announced with its message.
+  paintFieldMessages(root, fieldMessages);
+  // Never pull focus into the frame when the founder is typing somewhere else (the chat box).
+  if (restoreTo && document.hasFocus()) {
+    const el = root.querySelector<HTMLElement>(restoreTo);
+    if (el && el !== document.activeElement) {
+      el.focus({ preventScroll: !forced });
+      try {
+        if (forced?.select) (el as HTMLInputElement).select();
+        else if (selection) (el as HTMLInputElement | HTMLTextAreaElement).setSelectionRange(selection[0], selection[1]);
+      } catch {
+        // Number inputs do not support a selection range.
+      }
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Actions
+// ---------------------------------------------------------------------------
+
+function dropUrlParam(name: string): void {
+  // An explicit choice must stick: a ?ui= or ?density= left in the URL would override it on reload.
+  try {
+    const url = new URL(location.href);
+    if (!url.searchParams.has(name)) return;
+    url.searchParams.delete(name);
+    history.replaceState(history.state, '', url);
+  } catch {
+    // Opaque-origin sandboxes can refuse replaceState; the stored preference still applies.
+  }
+}
+
+function setProfile(id: string): void {
+  uiConfig = { ...uiConfig, profile: id };
+  persistUiConfig(uiConfig);
+  dropUrlParam('ui');
+}
+
+/** Switch view (and optionally layout, for `data-ui` links), announce it and start at the top. */
+function navigate(view: View, ui?: string): void {
+  if (!state || !viewRegistry.has(view)) return;
+  if (ui && ui !== uiConfig.profile && profileRegistry.has(ui)) setProfile(ui);
+  state.view = view;
+  status = '';
+  dropFieldMessages();
+  render();
+  window.scrollTo?.({ top: 0 });
+  announce(`${viewRegistry.get(view)?.label ?? view} view`);
+  scheduleContext();
+}
+
+function rowsOf(list: RowList): Row[] {
+  if (!state) return [];
+  const ws = state.workspace;
+  const src = list === 'holders' || list === 'safes' ? ws.capTable[list] : ws.runway[list];
+  return [...((src ?? []) as unknown as Row[])];
+}
+
+/**
+ * Replaces a row list locally and saves it. `field`: the edited input, for an inline server error.
+ * Sends only the rows that changed, each with the row it was based on, so an edit made
+ * while another window changed a different row of the list is merged, not refused.
+ * Rows without ids (an older server) fall back to saving the whole list.
+ */
+function commitRows(list: RowList, rows: Row[], note?: string, field?: string | null): void {
+  if (!state) return;
+  const section = list === 'holders' || list === 'safes' ? 'capTable' : 'runway';
+  const changes = rowChanges(list, rowsOf(list), rows);
+  (state.workspace[section] as unknown as Record<string, unknown>)[list] = rows;
+  requestRender();
+  if (!changes || changes.length === 0) {
+    save(section, { [list]: rows }, note, field);
+    return;
+  }
+  if (state.draft) {
+    setStatus('What-if scenario: edits are not saved', 'warn');
+    return;
+  }
+  void call('fk_save_section', { section, rows: changes, view: state.view }, { ...(note ? { ok: note } : {}), field });
+}
+
+/** The input that names a row: where focus goes after adding or deleting. */
+const labelKeyOf = (list: RowList): string =>
+  list === 'holders' ? 'name' : list === 'safes' ? 'investor' : LIST_KEYS[list].labelKey;
+
+function describeRow(list: RowList, row: Row): string {
+  const name = String(row[labelKeyOf(list)] ?? '').trim();
+  const noun = { holders: 'shareholder', safes: 'SAFE', hires: 'hire', raises: 'raise', oneOffs: 'one-off cost' }[list];
+  return name ? `${noun} ${name}` : noun;
+}
+
+function addOrDeleteRow(el: HTMLElement): void {
+  if (!state) return;
+  if (state.draft) {
+    setStatus('What-if scenario: changes are not saved.', 'warn');
+    return;
+  }
+  const list = el.dataset.l;
+  if (list !== 'holders' && list !== 'safes' && !isEventList(list)) return;
+  const rows = rowsOf(list);
+  const key = labelKeyOf(list);
+  // Row indexes shift: messages about this list's rows would land on the wrong row.
+  dropFieldMessages(`[data-l='${list}']`);
+  if (el.dataset.act === 'del-row') {
+    const index = Number(el.dataset.i);
+    const [removed] = rows.splice(index, 1);
+    if (!removed) return;
+    const label = `Removed ${describeRow(list, removed)}`;
+    undo = {
+      label,
+      restore: () => {
+        const now = rowsOf(list);
+        now.splice(Math.min(index, now.length), 0, removed);
+        forceFocus = { selector: `[data-l='${list}'][data-i='${Math.min(index, now.length - 1)}'][data-k='${key}']` };
+        commitRows(list, now, `Restored ${describeRow(list, removed)}`);
+      },
+    };
+    // Focus the row that moved into this slot, or the Add button when the list is now shorter.
+    forceFocus = {
+      selector: index < rows.length ? `[data-l='${list}'][data-i='${index}'][data-k='${key}']` : `[data-act='add-row'][data-l='${list}']`,
+    };
+    commitRows(list, rows, label);
+    return;
+  }
+  undo = null;
+  const id = newRowId(list);
+  if (list === 'holders') rows.push({ id, name: 'New shareholder', kind: 'other', shares: 0 });
+  else if (list === 'safes') rows.push({ id, investor: 'New SAFE', amount: 0, kind: 'post-money', cap: 0, discountPct: 0 });
+  else if (list === 'hires') rows.push({ id, month: 1, title: '', monthlyCost: 0 });
+  else rows.push({ id, month: 1, label: '', amount: 0 });
+  // Land in the new row's name, selected, so typing replaces the placeholder.
+  forceFocus = { selector: `[data-l='${list}'][data-i='${rows.length - 1}'][data-k='${key}']`, select: true };
+  commitRows(list, rows);
+}
+
+function addInvestor(): void {
+  if (!state) return;
+  const value = (id: string): string => (document.getElementById(id) as HTMLInputElement | null)?.value ?? '';
+  const name = value('nv-name').trim();
+  const firm = value('nv-firm').trim();
+  const check = Number(value('nv-check'));
+  if (!name) {
+    setFieldMessage('#nv-name', { text: "Enter the investor's name.", kind: 'error' });
+    document.getElementById('nv-name')?.focus();
+    setStatus("Enter the investor's name first.", 'error');
+    return;
+  }
+  if (state.draft) {
+    setStatus('What-if scenario: changes are not saved.', 'warn');
+    return;
+  }
+  // Adding a name that already exists would move that investor back to Target.
+  if (state.workspace.pipeline.investors.some((i) => i.name.trim().toLowerCase() === name.toLowerCase())) {
+    setFieldMessage('#nv-name', { text: 'Already in the pipeline. Change their stage on their card instead.', kind: 'error' });
+    document.getElementById('nv-name')?.focus();
+    setStatus(`${name} is already in the pipeline. Change their stage on their card instead.`, 'warn');
+    return;
+  }
+  // `base: null`: a new investor. If one with this name was added elsewhere meanwhile, the server refuses.
+  const args: Record<string, unknown> = { name, stage: 'target', base: null };
+  if (firm) args.firm = firm;
+  if (check > 0) args.checkSize = check;
+  const clearDraft = (): void => {
+    investorDraft = { name: '', firm: '', check: '' };
+    forceFocus = { selector: '#nv-name' };
+    fieldMessages.delete('#nv-name');
+  };
+  if (demo) {
+    state.workspace.pipeline.investors.push({ id: `demo-${Date.now()}`, name, firm: firm || undefined, stage: 'target', checkSize: check > 0 ? check : undefined });
+    clearDraft();
+    render();
+  }
+  void call('fk_save_investor', args, { ok: `Added ${name} to Target.`, onSuccess: clearDraft, field: '#nv-name' });
+}
+
+function importCsv(): void {
+  if (!state) return;
+  const csv = (document.getElementById('csv-text') as HTMLTextAreaElement | null)?.value ?? '';
+  const mode = ((document.getElementById('csv-mode') as HTMLSelectElement | null)?.value as 'replace' | 'append' | undefined) ?? csvMode;
+  csvMode = mode;
+  csvDraft = csv;
+  if (!csv.trim()) {
+    setFieldMessage('#csv-text', { text: 'Paste a CSV here or choose a file first.', kind: 'error' });
+    setStatus('Paste a CSV or choose a file first.', 'error');
+    return;
+  }
+  setFieldMessage('#csv-text', null);
+  if (state.draft) {
+    setStatus('What-if scenario: changes are not saved.', 'warn');
+    return;
+  }
+  if (mode === 'replace') {
+    const existing = state.workspace.capTable.holders ?? [];
+    if (existing.length > 0 && pendingReplace !== csv) {
+      pendingReplace = csv;
+      setStatus(`This replaces all ${existing.length} shareholders. Click Import CSV again to confirm.`, 'warn');
+      return;
+    }
+  }
+  pendingReplace = null;
+  undo = null;
+  if (demo) {
+    const result = parseHoldersCsv(csv);
+    if (result.holders.length === 0) {
+      const why = result.errors[0] ?? 'Could not read that CSV.';
+      setFieldMessage('#csv-text', { text: why, kind: 'error' });
+      setStatus(why, 'error');
+      return;
+    }
+    const current = state.workspace.capTable.holders ?? [];
+    state.workspace.capTable.holders = mode === 'append' ? [...current, ...result.holders] : result.holders;
+    csvDraft = '';
+    render();
+    setStatus(`Imported ${result.holders.length} shareholders (demo, not saved)${result.errors.length ? `; ${result.errors.length} row(s) skipped` : ''}.`, 'ok');
+    return;
+  }
+  void call('fk_import_holders', { csv, mode }, { field: '#csv-text' });
+}
+
+// ---------------------------------------------------------------------------
+// Registered actions (ui/actions.ts): what a view may do without editing this file
+// ---------------------------------------------------------------------------
+
+function actionApi(el: HTMLElement, trigger: ActionApi['trigger']): ActionApi {
+  const s = state!;
+  // A server refusal is shown under the control that caused it, when that is a form field.
+  const field = el instanceof HTMLInputElement || el instanceof HTMLSelectElement || el instanceof HTMLTextAreaElement ? selectorOf(el) : null;
+  return {
+    state: s,
+    ctx: uiContext(),
+    el,
+    trigger,
+    save: (section, data, note) => save(section, data, note, field),
+    callTool: (name, args, opts) => call(name, args, { ...opts, field }),
+    async reload(note) {
+      if (demo) {
+        accept({ view: s.view, workspace: demoWorkspace() }, true);
+        setStatus(`${note ?? 'Reloaded the sample company.'} (demo)`, 'ok');
+        return true;
+      }
+      const known = ['overview', 'runway', 'captable', 'metrics', 'pipeline'].includes(s.view);
+      return call('fk_get_state', known ? { view: s.view } : {}, { ok: note ?? 'Reloaded.' });
+    },
+    render: requestRender,
+    navigate: (view, layout) => navigate(view, layout),
+    setStatus,
+    focusAfterRender: (selector, select) => {
+      forceFocus = { selector, select };
+    },
+    fieldError: (target, message) =>
+      setFieldMessage(typeof target === 'string' ? target : selectorOf(target), message ? { text: message, kind: 'error' } : null),
+    ask: (text) => {
+      if (!demo) app.sendMessage({ role: 'user', content: [{ type: 'text', text }] }).catch(() => undefined);
+    },
+  };
+}
+
+/** Runs a registered (non-shell) action for `el`; false when `act` is not one. */
+function dispatchRegistered(act: string | undefined, el: HTMLElement, trigger: ActionApi['trigger']): boolean {
+  if (!act || !state || RESERVED_ACTIONS.has(act)) return false;
+  return runAction(act, actionApi(el, trigger));
+}
+
+// ---------------------------------------------------------------------------
+// Events
+// ---------------------------------------------------------------------------
+
+root.addEventListener('click', (ev) => {
+  const el = (ev.target as HTMLElement).closest<HTMLElement>('[data-view],[data-act]');
+  // closest() walks past #app; only hooks inside the view count.
+  if (!el || !state || !root.contains(el)) return;
+  // Form controls (the layout menu, registered inputs) act on change, not on the click that focuses them.
+  if (el instanceof HTMLSelectElement || el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) return;
+  const act = el.dataset.act;
+  if (act !== 'fresh') pendingReset = false;
+  if (el.dataset.view !== undefined) {
+    if (el.tagName === 'A') ev.preventDefault();
+    navigate(el.dataset.view, el.dataset.ui);
+    return;
+  }
+  if (act === 'ui-density') {
+    uiConfig = { ...uiConfig, density: uiConfig.density === 'compact' ? 'comfortable' : 'compact' };
+    persistUiConfig(uiConfig);
+    dropUrlParam('density');
+    render();
+    announce(uiConfig.density === 'compact' ? 'Compact spacing' : 'Comfortable spacing');
+    return;
+  }
+  if (act === 'ask') {
+    const text = `Look at my ${state.view === 'captable' ? 'cap table' : state.view} in FounderKit and tell me the three most important things to do next.`;
+    app.sendMessage({ role: 'user', content: [{ type: 'text', text }] }).catch(() => undefined);
+    return;
+  }
+  if (act === 'sample') {
+    if (demo) {
+      // No server in demo mode: load the bundled sample locally instead of a dead-end message.
+      accept({ view: 'overview', workspace: demoWorkspace() });
+      setStatus('Loaded the sample company (demo, not saved).', 'ok');
+      return;
+    }
+    void call('reset_workspace', { mode: 'sample' });
+    return;
+  }
+  if (act === 'fresh') {
+    if (!pendingReset) {
+      pendingReset = true;
+      setStatus('Start empty clears every number in this workspace, including edits made here. Click Start empty again to confirm.', 'warn');
+      return;
+    }
+    pendingReset = false;
+    undo = null;
+    void call('reset_workspace', { mode: 'empty' }, { ok: 'Started an empty workspace.' });
+    return;
+  }
+  if (act === 'import-csv') return importCsv();
+  if (act === 'add-row' || act === 'del-row') return addOrDeleteRow(el);
+  if (act === 'add') return addInvestor();
+  if (act === 'undo' && undo) {
+    const { restore } = undo;
+    undo = null;
+    restore();
+    return;
+  }
+  dispatchRegistered(act, el, 'click');
+});
+
+root.addEventListener('keydown', (ev) => {
+  if (!state) return;
+  const target = ev.target as HTMLElement;
+  // Enter in any add-investor field adds the investor.
+  if (ev.key === 'Enter' && target.id.startsWith('nv-')) {
+    ev.preventDefault();
+    addInvestor();
+    return;
+  }
+  // Overview cards are links: Enter (and Space, as for buttons) opens them.
+  const card = target.closest<HTMLElement>("[data-view][role='link']");
+  if (card && (ev.key === 'Enter' || ev.key === ' ')) {
+    ev.preventDefault();
+    navigate(card.dataset.view!);
+    return;
+  }
+  // Tabs: arrows move between them, Home/End jump to the ends. Modified keys belong to the host.
+  const nav = target.closest<HTMLElement>('[data-nav]');
+  if (!nav || ev.altKey || ev.metaKey || ev.ctrlKey || ev.shiftKey) return;
+  if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(ev.key)) return;
+  const buttons = [...nav.querySelectorAll<HTMLElement>('[data-view]')];
+  if (buttons.length === 0) return;
+  const current = buttons.findIndex((b) => b.dataset.view === state!.view);
+  const next =
+    ev.key === 'Home' ? 0
+    : ev.key === 'End' ? buttons.length - 1
+    : ev.key === 'ArrowRight' ? (current + 1) % buttons.length
+    : (current + buttons.length - 1) % buttons.length;
+  ev.preventDefault();
+  const view = buttons[next]!.dataset.view!;
+  forceFocus = { selector: `[data-nav] [data-view='${quote(view)}']` };
+  navigate(view);
+});
+
+root.addEventListener('input', (ev) => {
+  const el = ev.target as HTMLInputElement | HTMLTextAreaElement;
+  if (el.id === 'csv-text') {
+    csvDraft = el.value;
+    pendingReplace = null;
+    if (el.value.trim()) setFieldMessage('#csv-text', null);
+  } else if (el.id === 'nv-name' || el.id === 'nv-firm' || el.id === 'nv-check') {
+    investorDraft = { ...investorDraft, [el.id.slice(3)]: el.value };
+    // The message said what was wrong with the name; editing it is the fix.
+    if (el.id === 'nv-name') setFieldMessage('#nv-name', null);
+  }
+});
+
+/** Panels remember being opened or closed, even across view switches. (`toggle` does not bubble.) */
+root.addEventListener(
+  'toggle',
+  (ev) => {
+    const d = ev.target;
+    if (d instanceof HTMLDetailsElement && d.dataset.keep) panels.set(d.dataset.keep, d.open);
+  },
+  true,
+);
+
+/** A committed number, or null when the field is empty or unreadable (the browser reports both as ''). */
+function numberFrom(el: HTMLInputElement | HTMLSelectElement): number | null {
+  if (el instanceof HTMLInputElement && el.type === 'number' && (el.value.trim() === '' || el.validity.badInput)) return null;
+  const n = Number(el.value);
+  return Number.isFinite(n) ? n : null;
+}
+
+/** An `optionalField` left empty on purpose (not a half-typed number, which the browser also reports as ''). */
+const isEmptied = (el: HTMLInputElement | HTMLSelectElement): boolean =>
+  el instanceof HTMLInputElement && el.dataset.clear !== undefined && el.value.trim() === '' && !el.validity.badInput;
+
+/** Refuse an edit: keep the old value (the re-render restores it), say why next to the field and in the status, and return to it. */
+function refuse(el: HTMLElement, message: string, inline: string): void {
+  const sel = selectorOf(el);
+  if (sel) forceFocus = { selector: sel, select: true };
+  if (sel) fieldMessages.set(sel, { text: inline, kind: 'error' });
+  setStatus(message, 'error');
+  requestRender();
+}
+
+/** A committed value was accepted: clear the field's message, or replace it with a note (clamped). */
+function accepted(sel: string | null, note?: string): void {
+  if (!sel) return;
+  if (note) fieldMessages.set(sel, { text: note, kind: 'note' });
+  else fieldMessages.delete(sel);
+}
+
+const fieldLabel = (el: HTMLElement): string =>
+  el.closest('label')?.querySelector('span')?.textContent?.trim() || el.getAttribute('aria-label') || 'That value';
+
+const NOT_A_NUMBER = 'Enter a number (0 is fine). The previous value is kept.';
+
+root.addEventListener('change', (ev) => {
+  const el = ev.target as HTMLInputElement | HTMLSelectElement;
+  if (!state) return;
+  if (el.dataset.act === 'ui-profile' && el instanceof HTMLSelectElement) {
+    const next = profileRegistry.get(el.value);
+    if (!next) return;
+    setProfile(next.id);
+    render();
+    window.scrollTo?.({ top: 0 });
+    setStatus(`Layout: ${next.label}`);
+    return;
+  }
+  // An input or select a view wired to a registered action (`data-act='kpis:goal'`).
+  if (dispatchRegistered(el.dataset.act, el, 'change')) return;
+  // Remember what was committed so the re-render can put the caret back.
+  if (!(el instanceof HTMLInputElement && el.type === 'file')) {
+    const sel = selectorOf(el);
+    if (sel) pendingFocus = sel;
+  }
+  if (el.id === 'csv-mode' && el instanceof HTMLSelectElement) {
+    csvMode = el.value === 'append' ? 'append' : 'replace';
+    pendingReplace = null;
+    pendingFocus = null;
+    return;
+  }
+  if (el.id === 'csv-file' && el instanceof HTMLInputElement && el.files?.[0]) {
+    const file = el.files[0];
+    if (file.size > 1_000_000) {
+      setFieldMessage('#csv-file', { text: 'That file is larger than 1 MB. Choose a smaller CSV.', kind: 'error' });
+      setStatus('That CSV is larger than 1 MB.', 'error');
+      return;
+    }
+    setFieldMessage('#csv-file', null);
+    void file.text().then((text) => {
+      csvDraft = text;
+      pendingReplace = null;
+      const area = document.getElementById('csv-text') as HTMLTextAreaElement | null;
+      if (area) area.value = text;
+      if (text.trim()) setFieldMessage('#csv-text', null);
+      const rows = text.split(/\r?\n/).filter((l) => l.trim()).length;
+      setStatus(`Loaded ${file.name} (${rows} line${rows === 1 ? '' : 's'}). Check it, then Import CSV.`);
+    });
+    return;
+  }
+  if (el.id.startsWith('nv-')) return;
+  const ws = state.workspace;
+  if (el.dataset.inv) {
+    if (state.draft) {
+      setStatus('What-if scenario: changes are not saved.', 'warn');
+      requestRender();
+      return;
+    }
+    const inv = ws.pipeline.investors.find((i) => i.id === el.dataset.inv);
+    if (!inv) return;
+    // The investor as it was: lets the save merge with changes to other investors made elsewhere.
+    const base = { ...inv };
+    inv.stage = el.value as Stage;
+    void call('fk_save_investor', { id: inv.id, name: inv.name, stage: inv.stage, base });
+    return;
+  }
+  const section = el.dataset.s;
+  const key = el.dataset.k;
+  const list = el.dataset.l;
+  // A what-if workspace is read-only: block the mutation itself, not just the save.
+  // (`exit` is a view-only number and stays editable.)
+  if (state.draft && (list !== undefined || (section !== undefined && section !== 'exit'))) {
+    setStatus('What-if scenario: changes are not saved.', 'warn');
+    requestRender();
+    return;
+  }
+  const isNumber = el instanceof HTMLInputElement && el.type === 'number';
+  const sel = selectorOf(el);
+  if ((list === 'holders' || list === 'safes' || isEventList(list)) && key) {
+    const rows = rowsOf(list);
+    const index = Number(el.dataset.i);
+    let value: string | number = el.value;
+    let inline: string | undefined;
+    if (isNumber) {
+      const n = numberFrom(el);
+      if (n === null) return refuse(el, `${fieldLabel(el)}: enter a number (0 is fine).`, NOT_A_NUMBER);
+      value =
+        key === 'discountPct' ? Math.min(90, Math.max(0, n))
+        : key === 'month' ? Math.min(120, Math.max(1, Math.round(n)))
+        : key === 'shares' ? Math.min(SHARES.max, Math.max(0, Math.round(n)))
+        : Math.max(0, n);
+      if (value !== n) {
+        inline =
+          key === 'discountPct' ? `Discounts are limited to 0 to 90%; saved ${value}.`
+          : key === 'month' ? `Months run from 1 to 120 (whole months); saved ${value}.`
+          : key === 'shares' && n > SHARES.max ? `Shares are limited to 0 to ${SHARES.max}; saved ${value}.`
+          : key === 'shares' && n >= 0 ? `Shares are whole numbers; saved ${value}.`
+          : `Can't be negative; saved ${value}.`;
+      }
+    } else if ((key === 'name' || key === 'investor') && value.trim() === '') {
+      return refuse(el, "A name can't be empty.", "A name can't be empty. The previous name is kept.");
+    }
+    accepted(sel, inline);
+    rows[index] = { ...rows[index], [key]: value };
+    commitRows(list, rows, inline ? `${fieldLabel(el)}: ${inline}` : undefined, sel);
+    return;
+  }
+  if (!section || !key) return;
+  let value: string | number = el.value;
+  let note: string | undefined;
+  let inline: string | undefined;
+  if (!(el instanceof HTMLInputElement && el.type === 'text')) {
+    const n = numberFrom(el);
+    if (n === null && section === 'metrics' && isEmptied(el)) {
+      // An optional metric input emptied: back to "Not entered" (not refused, not 0).
+      accepted(sel);
+      const clear = clearField(ws.metrics, key);
+      requestRender();
+      if (clear) save('metrics', clear.data, `${fieldLabel(el)} cleared: not entered.`, sel, clear.base);
+      return;
+    }
+    if (n === null) return refuse(el, `${fieldLabel(el)}: enter a number (0 is fine).`, NOT_A_NUMBER);
+    const c = clampTo(section, key, n);
+    value = c.value;
+    if (c.clamped) {
+      note = `${fieldLabel(el)} is limited to ${c.bound.min} to ${c.bound.max}; saved ${c.value}.`;
+      inline = `Limited to ${c.bound.min} to ${c.bound.max}; saved ${c.value}.`;
+    } else if (c.rounded) {
+      note = `${fieldLabel(el)}: shares are whole numbers; saved ${c.value}.`;
+      inline = `Shares are whole numbers; saved ${c.value}.`;
+    }
+  }
+  accepted(sel, inline);
+  if (section === 'exit') {
+    exitValue = value as number;
+    requestRender();
+    if (note) setStatus(note, 'warn');
+  } else if (section === 'round') {
+    // The round is saved as one value; its base is the whole round before this edit.
+    const base = fieldBases(ws.capTable, { round: true });
+    const round = { preMoney: 0, investment: 0, ...(ws.capTable.round ?? {}), [key]: value } as PricedRound;
+    ws.capTable.round = round;
+    requestRender();
+    save('capTable', { round }, note, sel, base);
+  } else if (section === 'pipeline') {
+    const base = fieldBases(ws.pipeline, { target: true });
+    ws.pipeline.target = (value as number) > 0 ? (value as number) : null;
+    requestRender();
+    save('pipeline', { target: ws.pipeline.target }, note, sel, base);
+  } else if (section === 'runway' || section === 'metrics' || section === 'capTable') {
+    const base = fieldBases(ws[section], { [key]: true });
+    (ws[section] as unknown as Record<string, number>)[key] = value as number;
+    requestRender();
+    save(section, { [key]: value }, note, sel, base);
+  }
+});
+
+function applyTheme(): void {
+  const theme = app.getHostContext()?.theme;
+  if (theme) document.documentElement.dataset.theme = String(theme);
+}
+
+app.addEventListener('toolresult', (params) => {
+  accept((params as { structuredContent?: unknown }).structuredContent);
+});
+app.addEventListener('hostcontextchanged', () => applyTheme());
+
+render();
+
+// ---------------------------------------------------------------------------
+// Demo mode (no host) and the recording autoplay
+// ---------------------------------------------------------------------------
+
+const AUTOPLAY_PROMPT =
+  'We have $900K in the bank and burn $75K a month on $30K MRR growing 8%. How long is our runway?';
+
+/** `?autoplay`: types a question, reveals the dashboard, then walks the views. For recording the demo. */
+function startAutoplay(): void {
+  const bar = document.createElement('div');
+  bar.className = 'autoplay';
+  bar.innerHTML = `<div class='autoplay-card'><span class='autoplay-dot' aria-hidden='true'></span><span class='autoplay-text'></span><i class='autoplay-cursor' aria-hidden='true'></i></div>`;
+  document.body.appendChild(bar);
+  document.body.classList.add('autoplay-on');
+  const text = bar.querySelector('.autoplay-text') as HTMLElement;
+  // Reduced motion: show the whole question at once instead of typing it out.
+  const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
+  let typed = reduced ? AUTOPLAY_PROMPT.length - 1 : 0;
+  const timer = window.setInterval(() => {
+    typed += 1;
+    text.textContent = AUTOPLAY_PROMPT.slice(0, typed);
+    if (typed < AUTOPLAY_PROMPT.length) return;
+    window.clearInterval(timer);
+    document.body.classList.remove('autoplay-waiting');
+    const show = (view: View): void => {
+      if (!state) return;
+      state.view = view;
+      render();
+    };
+    window.setTimeout(() => show('runway'), 1000);
+    window.setTimeout(() => show('captable'), 4500);
+    window.setTimeout(() => show('metrics'), 8000);
+    window.setTimeout(() => show('pipeline'), 11_500);
+  }, 30);
+}
+
+/** The bundled sample with pipeline dates made relative to today, as the server does. */
+function demoWorkspace(): Workspace {
+  const now = Date.now();
+  type SampleInvestor = Investor & { lastContactDaysAgo?: number; nextStepDaysFromNow?: number };
+  const raw = structuredClone(sample) as unknown as Omit<Workspace, 'pipeline'> & {
+    pipeline: { roundName?: string; target: number | null; investors: SampleInvestor[] };
+  };
+  raw.pipeline.investors = raw.pipeline.investors.map((inv) => {
+    const { lastContactDaysAgo, nextStepDaysFromNow, ...rest } = inv;
+    return {
+      ...rest,
+      lastContact:
+        typeof lastContactDaysAgo === 'number' ? localIso(new Date(now - lastContactDaysAgo * 86_400_000)) : rest.lastContact,
+      nextStepBy:
+        typeof nextStepDaysFromNow === 'number' ? localIso(new Date(now + nextStepDaysFromNow * 86_400_000)) : rest.nextStepBy,
+    };
+  });
+  return { ...raw, isSample: true };
+}
+
+if (demo) {
+  // In demo mode the URL hash picks the tab (app.html#runway); ?ui=briefing picks a layout,
+  // ?theme=dark forces a theme, ?empty shows the workspace a founder sees after "Start empty"
+  // and ?whatif shows an unsaved what-if scenario.
+  const hash = location.hash.slice(1);
+  const params = new URLSearchParams(location.search);
+  const theme = params.get('theme');
+  if (theme === 'dark' || theme === 'light') document.documentElement.dataset.theme = theme;
+  const autoplay = params.has('autoplay');
+  if (autoplay) document.body.classList.add('autoplay-waiting');
+  const emptyWs: Workspace = {
+    isSample: false,
+    company: { name: 'My company', currency: 'USD' },
+    runway: { cash: 0, monthlyRevenue: 0, revenueGrowthPct: 0, grossMarginPct: 80, monthlyPayroll: 0, monthlyOpex: 0, hires: [], raises: [], oneOffs: [], horizonMonths: 36 },
+    capTable: { holders: [], optionsGranted: 0, optionPoolAvailable: 0, safes: [], round: null },
+    metrics: { mrr: 0 },
+    pipeline: { target: null, investors: [] },
+  };
+  if (params.has('whatif')) {
+    // ?whatif: the result of a `runway_simulator` call with save=false, to try Keep / Discard without a host.
+    const whatIf = demoWorkspace();
+    whatIf.runway.hires = [...(whatIf.runway.hires ?? []), { month: 2, title: 'Two engineers (what-if)', monthlyCost: 36_000 }];
+    accept({ view: 'runway', workspace: whatIf, draft: true });
+  } else {
+    accept({
+      view: viewRegistry.has(hash) ? hash : 'overview',
+      workspace: params.has('empty') ? emptyWs : demoWorkspace(),
+    });
+  }
+  if (autoplay) window.setTimeout(startAutoplay, 500);
+} else {
+  app
+    .connect()
+    .then(() => {
+      applyTheme();
+      // Some hosts re-mount a view without replaying the tool result; fetch the state ourselves.
+      setTimeout(() => {
+        if (state) return;
+        app
+          .callServerTool({ name: 'fk_get_state', arguments: {} })
+          .then((res) => accept(res.structuredContent))
+          .catch(() => undefined);
+      }, 1500);
+    })
+    .catch((err) => {
+      status = `Could not connect to the host: ${err instanceof Error ? err.message : String(err)}`;
+      render();
+    });
+}

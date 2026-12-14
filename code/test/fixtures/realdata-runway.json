@@ -1,0 +1,24 @@
+{
+  "$comment": "Fictional seed-stage SaaS company, 18-month plan with four hires, two one-offs and a seed extension. Inputs only: expected numbers are derived independently in code/test/fixtures/reference.ts.",
+  "currency": "USD",
+  "startMonth": "2027-01",
+  "horizonMonths": 18,
+  "cash": 1850000,
+  "monthlyRevenue": 42000,
+  "revenueGrowthPct": 7,
+  "grossMarginPct": 78,
+  "monthlyPayroll": 128000,
+  "monthlyOpex": 31000,
+  "opexGrowthPct": 1.5,
+  "hires": [
+    { "month": 2, "title": "Senior engineer", "monthlyCost": 17500 },
+    { "month": 4, "title": "Account executive", "monthlyCost": 14000 },
+    { "month": 7, "title": "Engineer", "monthlyCost": 15500 },
+    { "month": 10, "title": "Customer success", "monthlyCost": 9500 }
+  ],
+  "raises": [{ "month": 11, "amount": 2500000, "label": "Seed extension" }],
+  "oneOffs": [
+    { "month": 3, "amount": 38000, "label": "SOC 2 audit" },
+    { "month": 12, "amount": 24000, "label": "Team offsite" }
+  ]
+}

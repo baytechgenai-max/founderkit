@@ -1,0 +1,352 @@
+/**
+ * Runway and burn simulation. Pure functions, no I/O, deterministic.
+ * Month 1 is the first projected month (the current month).
+ */
+import { fmtMoney } from './format';
+
+export interface Hire {
+  /** Stable row id (the store fills it in); lets two windows edit different rows. */
+  id?: string;
+  /** Month (1-based) in which the hire starts costing money. */
+  month: number;
+  title?: string;
+  /** Fully loaded monthly cost. */
+  monthlyCost: number;
+}
+
+export interface CashEvent {
+  /** Stable row id (the store fills it in). */
+  id?: string;
+  /** Month (1-based) in which the cash moves. */
+  month: number;
+  amount: number;
+  label?: string;
+}
+
+export interface RunwayInput {
+  /** Cash in the bank today. */
+  cash: number;
+  /** Revenue in month 1. */
+  monthlyRevenue?: number;
+  /** Month-over-month revenue growth, in percent. */
+  revenueGrowthPct?: number;
+  /** Gross margin in percent (0-100). Defaults to 100. */
+  grossMarginPct?: number;
+  /** Current fully loaded monthly payroll. */
+  monthlyPayroll?: number;
+  /** Current monthly non-payroll operating expenses. */
+  monthlyOpex?: number;
+  /** Month-over-month growth of non-payroll opex, in percent. */
+  opexGrowthPct?: number;
+  hires?: Hire[];
+  /** Planned fundraises (cash in). */
+  raises?: CashEvent[];
+  /** One-off expenses (cash out). */
+  oneOffs?: CashEvent[];
+  /** How many months to project. Defaults to 36, max 120. */
+  horizonMonths?: number;
+  /** Calendar month of month 1 as YYYY-MM. Used only for labels. */
+  startMonth?: string;
+  currency?: string;
+}
+
+export interface NormalizedRunwayInput {
+  cash: number;
+  monthlyRevenue: number;
+  revenueGrowthPct: number;
+  grossMarginPct: number;
+  monthlyPayroll: number;
+  monthlyOpex: number;
+  opexGrowthPct: number;
+  hires: Hire[];
+  raises: CashEvent[];
+  oneOffs: CashEvent[];
+  horizonMonths: number;
+  startMonth?: string;
+  currency: string;
+}
+
+export interface RunwayMonth {
+  month: number;
+  label: string;
+  revenue: number;
+  grossProfit: number;
+  payroll: number;
+  opex: number;
+  oneOffs: number;
+  raised: number;
+  /** Cash out minus gross profit, excluding fundraises. Negative means profitable. */
+  netBurn: number;
+  cashEnd: number;
+}
+
+export type RunwayStatus = 'not-started' | 'no-burn' | 'profitable' | 'default-alive' | 'default-dead' | 'beyond-horizon';
+
+export interface RunwayResult {
+  input: NormalizedRunwayInput;
+  months: RunwayMonth[];
+  status: RunwayStatus;
+  /** Fractional months until cash hits zero, or null if it never does inside the horizon. */
+  runwayMonths: number | null;
+  cashOutMonth: number | null;
+  cashOutLabel: string | null;
+  /** First month where operating burn (excluding one-offs) is zero or negative. */
+  breakevenMonth: number | null;
+  breakevenLabel: string | null;
+  currentNetBurn: number;
+  peakNetBurn: number;
+  minCash: number;
+  minCashMonth: number;
+  endCash: number;
+  totalRaised: number;
+  insights: string[];
+}
+
+const num = (v: unknown, fallback = 0): number =>
+  typeof v === 'number' && Number.isFinite(v) ? v : fallback;
+const clamp = (v: number, lo: number, hi: number): number => Math.min(hi, Math.max(lo, v));
+const r2 = (v: number): number => Math.round(v * 100) / 100;
+
+export function monthLabel(startMonth: string | undefined, month: number): string {
+  if (!startMonth || startMonth.length !== 7 || startMonth[4] !== '-') return `M${month}`;
+  const y = Number(startMonth.slice(0, 4));
+  const m = Number(startMonth.slice(5, 7));
+  if (!Number.isInteger(y) || !Number.isInteger(m) || m < 1 || m > 12) return `M${month}`;
+  const idx = m - 1 + (month - 1);
+  return `${y + Math.floor(idx / 12)}-${String((idx % 12) + 1).padStart(2, '0')}`;
+}
+
+export function normalizeRunwayInput(raw: RunwayInput): NormalizedRunwayInput {
+  const events = (list: CashEvent[] | undefined): CashEvent[] =>
+    (list ?? [])
+      .filter((e) => e && Number.isFinite(e.month) && Number.isFinite(e.amount) && e.amount !== 0)
+      .map((e) => ({ month: Math.max(1, Math.round(e.month)), amount: Math.abs(e.amount), label: e.label }));
+  const hires = (raw.hires ?? [])
+    .filter((h) => h && Number.isFinite(h.month) && Number.isFinite(h.monthlyCost) && h.monthlyCost > 0)
+    .map((h) => ({ month: Math.max(1, Math.round(h.month)), monthlyCost: h.monthlyCost, title: h.title }));
+  return {
+    cash: num(raw.cash),
+    monthlyRevenue: Math.max(0, num(raw.monthlyRevenue)),
+    revenueGrowthPct: clamp(num(raw.revenueGrowthPct), -100, 500),
+    grossMarginPct: clamp(num(raw.grossMarginPct, 100), 0, 100),
+    monthlyPayroll: Math.max(0, num(raw.monthlyPayroll)),
+    monthlyOpex: Math.max(0, num(raw.monthlyOpex)),
+    opexGrowthPct: clamp(num(raw.opexGrowthPct), -100, 500),
+    hires,
+    raises: events(raw.raises),
+    oneOffs: events(raw.oneOffs),
+    horizonMonths: clamp(Math.round(num(raw.horizonMonths, 36)), 1, 120),
+    startMonth: raw.startMonth,
+    currency: raw.currency || 'USD',
+  };
+}
+
+export function simulateRunway(raw: RunwayInput): RunwayResult {
+  const input = normalizeRunwayInput(raw);
+  const g = input.revenueGrowthPct / 100;
+  const og = input.opexGrowthPct / 100;
+  const gm = input.grossMarginPct / 100;
+
+  const months: RunwayMonth[] = [];
+  let cash = input.cash;
+  let payroll = input.monthlyPayroll;
+  let cashOutMonth: number | null = null;
+  let runwayMonths: number | null = null;
+  let breakevenMonth: number | null = null;
+  let peakNetBurn = -Infinity;
+  let minCash = input.cash;
+  let minCashMonth = 0;
+  let totalRaised = 0;
+
+  for (let m = 1; m <= input.horizonMonths; m++) {
+    for (const h of input.hires) if (h.month === m) payroll += h.monthlyCost;
+    const revenue = input.monthlyRevenue * Math.pow(1 + g, m - 1);
+    const grossProfit = revenue * gm;
+    const opex = input.monthlyOpex * Math.pow(1 + og, m - 1);
+    let oneOffs = 0;
+    for (const e of input.oneOffs) if (e.month === m) oneOffs += e.amount;
+    let raised = 0;
+    for (const e of input.raises) if (e.month === m) raised += e.amount;
+
+    const operatingBurn = payroll + opex - grossProfit;
+    const netBurn = operatingBurn + oneOffs;
+    const cashStart = cash;
+    cash = cashStart + raised - netBurn;
+    totalRaised += raised;
+
+    // Cash runs out when the balance is below zero to the cent, the precision every reported
+    // figure (cashEnd, minCash) and requiredRaise() use. Against the raw float, a low point of
+    // -100.004 asked for a 100 raise that still "ran out" by 0.004.
+    if (cashOutMonth === null && r2(cash) < 0) {
+      cashOutMonth = m;
+      const available = cashStart + raised;
+      runwayMonths = m - 1 + (netBurn > 0 ? clamp(available / netBurn, 0, 1) : 0);
+    }
+    // Breakeven is judged to the cent too: revenue of 47,531.49 against costs of 47,128.05 +
+    // 403.44 leaves a float burn of 7e-12, which shows as 0 but was "not breakeven".
+    if (breakevenMonth === null && revenue > 0 && r2(operatingBurn) <= 0) breakevenMonth = m;
+    if (netBurn > peakNetBurn) peakNetBurn = netBurn;
+    if (cash < minCash) {
+      minCash = cash;
+      minCashMonth = m;
+    }
+
+    months.push({
+      month: m,
+      label: monthLabel(input.startMonth, m),
+      revenue: r2(revenue),
+      grossProfit: r2(grossProfit),
+      payroll: r2(payroll),
+      opex: r2(opex),
+      oneOffs: r2(oneOffs),
+      raised: r2(raised),
+      netBurn: r2(netBurn),
+      cashEnd: r2(cash),
+    });
+  }
+
+  // Recurring activity is what makes a runway meaningful; one-off events still move cash and can empty it.
+  const hasRecurring =
+    input.monthlyRevenue > 0 || input.monthlyPayroll > 0 || input.monthlyOpex > 0 || input.hires.length > 0;
+  const hasEvents = input.raises.length > 0 || input.oneOffs.length > 0;
+
+  let status: RunwayStatus;
+  if (cashOutMonth !== null) status = 'default-dead';
+  else if (!hasRecurring) status = input.cash === 0 && !hasEvents ? 'not-started' : 'no-burn';
+  else if (breakevenMonth === 1) status = 'profitable';
+  else if (breakevenMonth !== null) status = 'default-alive';
+  else status = 'beyond-horizon';
+
+  const first = months[0]!;
+  const currentNetBurn = r2(first.netBurn - first.oneOffs);
+  const result: RunwayResult = {
+    input,
+    months,
+    status,
+    runwayMonths: runwayMonths === null ? null : r2(runwayMonths),
+    cashOutMonth,
+    cashOutLabel: cashOutMonth === null ? null : monthLabel(input.startMonth, cashOutMonth),
+    breakevenMonth,
+    breakevenLabel: breakevenMonth === null ? null : monthLabel(input.startMonth, breakevenMonth),
+    currentNetBurn,
+    peakNetBurn: r2(peakNetBurn),
+    minCash: r2(minCash),
+    minCashMonth,
+    endCash: r2(cash),
+    totalRaised: r2(totalRaised),
+    insights: [],
+  };
+  result.insights = runwayInsights(result);
+  return result;
+}
+
+export function runwayInsights(r: RunwayResult): string[] {
+  const c = r.input.currency;
+  const out: string[] = [];
+  if (r.status === 'not-started') {
+    out.push('No numbers yet. Add cash in the bank, monthly burn and revenue to get a runway.');
+    return out;
+  }
+  const recurringCosts = r.input.monthlyPayroll + r.input.monthlyOpex + r.input.hires.reduce((a, h) => a + h.monthlyCost, 0);
+  if (recurringCosts <= 0 && r.input.monthlyRevenue <= 0) {
+    out.push('No recurring revenue or costs entered, so only one-off cash events affect this projection.');
+  }
+  if (r.status === 'no-burn') return out;
+  if (r.status === 'default-dead') {
+    out.push(
+      `Cash runs out in ${r.cashOutLabel} (${(r.runwayMonths ?? 0).toFixed(1)} months of runway on this plan).`,
+    );
+    if ((r.runwayMonths ?? 0) < 6) {
+      out.push('Under 6 months of runway. A raise usually takes 3 to 6 months, so start now or cut burn.');
+    } else if ((r.runwayMonths ?? 0) < 12) {
+      out.push('Under 12 months of runway. Start fundraising conversations now, or plan a path to breakeven.');
+    }
+    if (r.breakevenMonth !== null && r.cashOutMonth !== null && r.breakevenMonth > r.cashOutMonth) {
+      out.push(`Breakeven would arrive in ${r.breakevenLabel}, after the cash is gone.`);
+    }
+  } else if (r.status === 'profitable') {
+    out.push('Already profitable on an operating basis. Runway is not the constraint.');
+  } else if (r.status === 'default-alive') {
+    out.push(
+      `Default alive: breakeven arrives in ${r.breakevenLabel} with ${fmtMoney(r.minCash, c)} left at the low point.`,
+    );
+  } else {
+    out.push(
+      `Cash lasts past the ${r.input.horizonMonths}-month horizon, but the plan never reaches breakeven inside it.`,
+    );
+  }
+  // Profitable or default alive, but planned costs (hires, opex growth) bring the burn back
+  // later: say so, or the summary reads as if burn were solved for the whole plan.
+  if ((r.status === 'profitable' || r.status === 'default-alive') && r.breakevenMonth !== null) {
+    // Months are rounded to cents; ignore sub-unit noise from subtracting rounded one-offs.
+    const later = r.months.filter((m) => m.month > r.breakevenMonth! && m.netBurn - m.oneOffs > 0.5);
+    if (later.length > 0) {
+      const peak = Math.max(...later.map((m) => m.netBurn - m.oneOffs));
+      out.push(
+        `Operating burn returns in ${later[0]!.label} and reaches ${fmtMoney(peak, c)}/month; ${fmtMoney(r.endCash, c)} is left at the end of the ${r.input.horizonMonths}-month horizon.`,
+      );
+    }
+  }
+  if (r.currentNetBurn > 0) {
+    // "peaks at" the same number reads like a typo; say the burn is flat instead.
+    const grows = r.peakNetBurn - r.currentNetBurn >= Math.max(1, r.currentNetBurn * 0.005);
+    out.push(
+      grows
+        ? `Net burn is ${fmtMoney(r.currentNetBurn, c)}/month now and peaks at ${fmtMoney(r.peakNetBurn, c)}/month.`
+        : `Net burn is ${fmtMoney(r.currentNetBurn, c)}/month and stays about flat on this plan.`,
+    );
+  }
+  if (r.totalRaised > 0) out.push(`The plan assumes ${fmtMoney(r.totalRaised, c)} of new funding.`);
+  return out;
+}
+
+/**
+ * Smallest amount of cash, added today, that keeps the bank balance at or above zero
+ * for the next `targetMonths` months on the given plan.
+ */
+export function requiredRaise(raw: RunwayInput, targetMonths: number): number {
+  const horizon = clamp(Math.round(targetMonths), 1, 120);
+  const r = simulateRunway({ ...raw, horizonMonths: horizon });
+  return r.minCash < 0 ? Math.ceil(-r.minCash) : 0;
+}
+
+export interface RunwayScenario {
+  key: 'base' | 'optimistic' | 'pessimistic' | 'lean';
+  label: string;
+  description: string;
+  result: RunwayResult;
+}
+
+/** Base case plus three quick what-ifs, for side-by-side comparison. */
+export function runwayScenarios(raw: RunwayInput): RunwayScenario[] {
+  const base = normalizeRunwayInput(raw);
+  const g = base.revenueGrowthPct;
+  const optimistic = g > 0 ? Math.min(500, g * 1.5) : g * 0.5;
+  const pessimistic = g > 0 ? g * 0.5 : Math.max(-100, g * 1.5);
+  return [
+    { key: 'base', label: 'Base', description: 'The plan as entered.', result: simulateRunway(base) },
+    {
+      key: 'optimistic',
+      label: 'Optimistic',
+      description: g > 0 ? 'Revenue grows 50% faster than plan.' : g < 0 ? 'Revenue declines at half the planned rate.' : 'Revenue stays flat.',
+      result: simulateRunway({ ...base, revenueGrowthPct: optimistic }),
+    },
+    {
+      key: 'pessimistic',
+      label: 'Pessimistic',
+      description: g > 0 ? 'Revenue grows at half the planned rate.' : g < 0 ? 'Revenue declines 50% faster than plan.' : 'Revenue stays flat.',
+      result: simulateRunway({ ...base, revenueGrowthPct: pessimistic }),
+    },
+    {
+      key: 'lean',
+      label: 'Lean',
+      description: 'Hiring freeze and 20% lower payroll and opex.',
+      result: simulateRunway({
+        ...base,
+        hires: [],
+        monthlyPayroll: base.monthlyPayroll * 0.8,
+        monthlyOpex: base.monthlyOpex * 0.8,
+      }),
+    },
+  ];
+}

@@ -1,0 +1,218 @@
+import { fmtMoney, requiredRaise, runwayScenarios, simulateRunway } from '@founderkit/core';
+import { esc, field, list, tile } from '../components';
+import { LIST_KEYS, type EventList } from '../event-lists';
+import type { Brief, State, ViewDefinition } from '../types';
+
+const plural = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`;
+
+/** Founder-facing wording for the simulation status; the enum names are jargon. */
+function statusHint(r: ReturnType<typeof simulateRunway>): string {
+  switch (r.status) {
+    case 'not-started':
+      return 'no numbers yet';
+    case 'no-burn':
+      return 'no recurring burn yet';
+    case 'profitable':
+      return 'already profitable';
+    case 'default-alive':
+      return 'breakeven before cash runs out';
+    case 'beyond-horizon':
+      return `no breakeven in ${r.input.horizonMonths} months`;
+    case 'default-dead':
+      return r.cashOutLabel === null ? 'cash runs out' : `cash runs out ${r.cashOutLabel}`;
+  }
+}
+
+function cashChart(months: Array<{ cashEnd: number; label: string }>, cashOutMonth: number | null): string {
+  const W = 640;
+  const H = 160;
+  const P = 8;
+  const vals = months.map((m) => m.cashEnd);
+  const max = Math.max(...vals, 1);
+  const min = Math.min(...vals, 0);
+  const x = (i: number): number => P + (i / Math.max(1, vals.length - 1)) * (W - 2 * P);
+  const y = (v: number): number => P + (1 - (v - min) / (max - min)) * (H - 2 * P);
+  const pts = vals.map((v, i) => `${x(i).toFixed(1)},${y(v).toFixed(1)}`);
+  // Past the cash-out month the projection only holds if the gap gets funded, so draw it dashed.
+  const alive = cashOutMonth === null ? pts : pts.slice(0, cashOutMonth);
+  const after = cashOutMonth === null ? [] : pts.slice(cashOutMonth - 1);
+  const zero = y(0).toFixed(1);
+  return `<svg viewBox='0 0 ${W} ${H}' preserveAspectRatio='none' class='chart' role='img' aria-label='Projected cash balance'>
+    <line x1='0' x2='${W}' y1='${zero}' y2='${zero}' class='zero'/>
+    ${after.length > 1 ? `<polyline points='${after.join(' ')}' class='line ghost'/>` : ''}
+    <polyline points='${alive.join(' ')}' class='line ${cashOutMonth === null ? 'good' : 'bad'}'/>
+  </svg>
+  <div class='axis'><span>${esc(months[0]?.label)}</span><span>Projected cash balance${cashOutMonth === null ? '' : ' · dashed: only if the gap is funded'}</span><span>${esc(months[months.length - 1]?.label)}</span></div>`;
+}
+
+function monthlyDetail(r: ReturnType<typeof simulateRunway>): string {
+  if (r.status === 'not-started' || r.status === 'no-burn') return '';
+  const c = r.input.currency;
+  const rows = r.months
+    .map(
+      (m) => `<tr><th scope='row'>${esc(m.label)}</th><td>${fmtMoney(m.revenue, c)}</td><td>${fmtMoney(m.payroll, c)}</td>
+        <td>${fmtMoney(m.opex + m.oneOffs, c)}</td><td>${fmtMoney(m.netBurn, c)}</td>
+        <td>${m.raised > 0 ? `<span class='g-great'>+${fmtMoney(m.raised, c)}</span> ` : ''}${fmtMoney(m.cashEnd, c)}</td></tr>`,
+    )
+    .join('');
+  return `<details class='detail' data-keep='runway-monthly'><summary>Monthly detail (${r.months.length} months)</summary>
+    <div class='scroll' tabindex='0' role='region' aria-label='Monthly detail, scrollable'><table><caption class='sr-only'>Monthly cash projection</caption><tr><th scope='col'>Month</th><th scope='col'>Revenue</th><th scope='col'>Payroll</th>
+      <th scope='col'>Opex</th><th scope='col'>Net burn</th><th scope='col'>Cash</th></tr>${rows}</table></div></details>`;
+}
+
+/**
+ * One editable event list. The heading is the <summary> of the disclosure that
+ * wraps this, so the list itself starts with the column headers.
+ */
+function eventEditor(
+  title: string,
+  listName: EventList,
+  rows: Array<{ month: number; label: string; amount: number }>,
+  labelHeader: string,
+  amountHeader: string,
+  addLabel: string,
+  emptyText: string,
+  rowNoun: string,
+): string {
+  const { labelKey, amountKey } = LIST_KEYS[listName];
+  const body =
+    rows
+      .map(
+        (r, i) => {
+          // Row context in every name, so "Month" is not read out N times with no way to tell rows apart.
+          const which = `${rowNoun} ${i + 1}${r.label ? ` (${r.label})` : ''}`;
+          return `<div class='row' role='group' aria-label='${esc(which)}'>
+          <input type='number' min='1' max='120' step='1' data-l='${listName}' data-i='${i}' data-k='month' value='${esc(r.month)}' aria-label='Month, ${esc(rowNoun)} ${i + 1}'>
+          <input type='text' maxlength='80' data-l='${listName}' data-i='${i}' data-k='${labelKey}' value='${esc(r.label)}' aria-label='${esc(labelHeader)}, ${esc(rowNoun)} ${i + 1}'>
+          <input type='number' min='0' step='any' data-l='${listName}' data-i='${i}' data-k='${amountKey}' value='${esc(r.amount)}' aria-label='${esc(amountHeader)}, ${esc(rowNoun)} ${i + 1}'>
+          <button data-act='del-row' data-l='${listName}' data-i='${i}' aria-label='Remove ${esc(which)}'>×</button>
+        </div>`;
+        },
+      )
+      .join('') || `<div class='row empty'>${esc(emptyText)}</div>`;
+  return `<div class='list'>
+      <div class='row row-h' aria-hidden='true'><span>Month</span><span>${esc(labelHeader)}</span><span>${esc(amountHeader)}</span><span></span></div>
+      ${body}
+      <button data-act='add-row' data-l='${listName}'>+ ${esc(addLabel)}</button>
+    </div>`;
+}
+
+function runwayLabel(r: ReturnType<typeof simulateRunway>): string {
+  if (r.status === 'not-started') return 'Not set up';
+  if (r.status === 'no-burn') return 'No burn yet';
+  return r.runwayMonths === null ? `${r.input.horizonMonths}+ months` : `${r.runwayMonths.toFixed(1)} months`;
+}
+
+const runway: ViewDefinition = {
+  id: 'runway',
+  label: 'Runway',
+  render(s: State): string {
+    const ws = s.workspace;
+    const c = ws.company.currency;
+    const input = { ...ws.runway, startMonth: s.month, currency: c };
+    const r = simulateRunway(input);
+    const need = requiredRaise(input, 18);
+    const unfinished = r.status === 'not-started' || r.status === 'no-burn';
+    const tone =
+      unfinished ? ''
+      : r.status === 'default-dead' ? ((r.runwayMonths ?? 0) < 12 ? 'g-poor' : 'g-ok')
+      : 'g-great';
+    const breakevenAfterCashOut =
+      r.breakevenMonth !== null && r.cashOutMonth !== null && r.breakevenMonth > r.cashOutMonth;
+    const scenarioRows = runwayScenarios(input).filter(
+      (sc) => sc.result.status !== 'not-started' && sc.result.status !== 'no-burn',
+    );
+    const scenarioHtml = scenarioRows
+      .map(
+        (sc) => `<tr><th scope='row'>${esc(sc.label)}<small class='muted cell-note'>${esc(sc.description)}</small></th>
+        <td>${sc.result.runwayMonths === null ? `${r.input.horizonMonths}+ mo` : `${sc.result.runwayMonths.toFixed(1)} mo`}</td>
+        <td>${esc(sc.result.cashOutLabel ?? 'never')}</td><td>${esc(sc.result.breakevenLabel ?? 'none')}</td>
+        <td>${fmtMoney(sc.result.minCash, c)}</td></tr>`,
+      )
+      .join('');
+    // One-line summaries for the plan disclosures, so a closed panel still says what is planned.
+    const hires = ws.runway.hires ?? [];
+    const raises = ws.runway.raises ?? [];
+    const oneOffs = ws.runway.oneOffs ?? [];
+    const hireCost = hires.reduce((sum, h) => sum + (Number(h.monthlyCost) || 0), 0);
+    const raiseTotal = raises.reduce((sum, e) => sum + (Number(e.amount) || 0), 0);
+    const oneOffTotal = oneOffs.reduce((sum, e) => sum + (Number(e.amount) || 0), 0);
+    const hiringSummary =
+      hires.length === 0 ? 'no roles yet' : `${plural(hires.length, 'role', 'roles')}${hireCost > 0 ? ` · ${fmtMoney(hireCost, c)}/mo` : ''}`;
+    const raisesSummary =
+      raises.length === 0 ? 'none yet' : `${plural(raises.length, 'raise', 'raises')}${raiseTotal > 0 ? ` · ${fmtMoney(raiseTotal, c)}` : ''}`;
+    const oneOffsSummary =
+      oneOffs.length === 0 ? 'none yet' : `${oneOffs.length} planned${oneOffTotal > 0 ? ` · ${fmtMoney(oneOffTotal, c)}` : ''}`;
+    const emptyNote =
+      r.status === 'not-started'
+        ? `<div class='banner'>No numbers yet. Tell the assistant, for example: “I have $400K in the bank, burn $60K a month, and revenue is $8K a month growing 10%.”</div>`
+        : '';
+    return `${emptyNote}
+    <div class='tiles'>
+      ${tile('Runway', runwayLabel(r), statusHint(r), tone)}
+      ${tile('Net burn', `${fmtMoney(r.currentNetBurn, c)}/mo`, unfinished ? '' : `peaks at ${fmtMoney(r.peakNetBurn, c)}`)}
+      ${tile('Out of cash', unfinished ? '–' : (r.cashOutLabel ?? 'Not in horizon'), unfinished ? '' : `cash today ${fmtMoney(r.input.cash, c)}`)}
+      ${tile(
+        'Breakeven',
+        unfinished ? '–' : (r.breakevenLabel ?? 'Not in horizon'),
+        unfinished || r.breakevenLabel === null ? '' : breakevenAfterCashOut ? 'after the cash runs out' : 'before the cash runs out',
+        !unfinished && breakevenAfterCashOut ? 'g-poor' : '',
+      )}
+      ${tile('Raise for 18 months', unfinished ? '–' : (need > 0 ? fmtMoney(need, c) : 'Covered'), unfinished ? '' : (need > 0 ? 'extra cash covers 18 months' : '18 months covered on this plan'))}
+    </div>
+    ${unfinished ? '' : cashChart(r.months, r.cashOutMonth)}
+    ${r.status === 'not-started' ? '' : list(r.insights)}
+    <h2>Assumptions</h2>
+    <div class='fields'>
+      ${field('runway', 'cash', 'Cash in bank today', ws.runway.cash, c)}
+      ${field('runway', 'monthlyRevenue', 'Monthly revenue', ws.runway.monthlyRevenue, c)}
+      ${field('runway', 'revenueGrowthPct', 'Revenue growth', ws.runway.revenueGrowthPct, '% per month')}
+      ${field('runway', 'grossMarginPct', 'Gross margin', ws.runway.grossMarginPct ?? 100, '%')}
+      ${field('runway', 'monthlyPayroll', 'Fully loaded monthly payroll', ws.runway.monthlyPayroll, c)}
+      ${field('runway', 'monthlyOpex', 'Other monthly costs', ws.runway.monthlyOpex, c)}
+    </div>
+    <h2>Plans</h2>
+    <p class='muted'>Applied month by month. Month 1 is the first projected month.</p>
+    <details class='detail' data-keep='runway-plans-hiring'>
+      <summary>Hiring plan: ${esc(hiringSummary)}</summary>
+      ${eventEditor('Hiring plan', 'hires', hires.map((h) => ({ month: h.month, label: h.title ?? '', amount: h.monthlyCost })), 'Role', `Monthly cost (${c})`, 'Add hire', 'No roles planned yet.', 'hire')}
+    </details>
+    <details class='detail' data-keep='runway-plans-raises'>
+      <summary>Fundraises: ${esc(raisesSummary)}</summary>
+      ${eventEditor('Fundraises', 'raises', raises.map((e) => ({ month: e.month, label: e.label ?? '', amount: e.amount })), 'Source', `Amount (${c})`, 'Add raise', 'No fundraises planned yet.', 'raise')}
+    </details>
+    <details class='detail' data-keep='runway-plans-oneoffs'>
+      <summary>One-off costs: ${esc(oneOffsSummary)}</summary>
+      ${eventEditor('One-off costs', 'oneOffs', oneOffs.map((e) => ({ month: e.month, label: e.label ?? '', amount: e.amount })), 'What for', `Amount (${c})`, 'Add one-off', 'No one-off costs planned yet.', 'one-off cost')}
+    </details>
+    ${scenarioRows.length > 1 ? `<details class='detail' data-keep='runway-plans-scenarios'>
+      <summary>Scenarios: ${scenarioRows.length} cases side by side</summary>
+      <div class='scroll' tabindex='0' role='region' aria-label='Scenarios, scrollable'><table><caption class='sr-only'>Runway scenarios</caption><tr><th scope='col'>Scenario</th><th scope='col'>Runway</th><th scope='col'>Cash out</th><th scope='col'>Breakeven</th><th scope='col'>Lowest cash</th></tr>${scenarioHtml}</table></div>
+    </details>` : ''}
+    ${monthlyDetail(r)}`;
+  },
+  brief(s: State): Brief | null {
+    const ws = s.workspace;
+    const c = ws.company.currency;
+    const input = { ...ws.runway, startMonth: s.month, currency: c };
+    const r = simulateRunway(input);
+    const unfinished = r.status === 'not-started' || r.status === 'no-burn';
+    if (unfinished) return { headline: 'Runway not set up', sub: 'Add cash and monthly costs in the full view to see how long it lasts.', stats: [] };
+    const need = requiredRaise(input, 18);
+    return {
+      headline: runwayLabel(r),
+      sub: statusHint(r),
+      stats: [
+        { label: 'Net burn', value: `${fmtMoney(r.currentNetBurn, c)}/mo`, sub: `peaks at ${fmtMoney(r.peakNetBurn, c)}` },
+        { label: 'Out of cash', value: r.cashOutLabel ?? 'Not in horizon', sub: `cash today ${fmtMoney(r.input.cash, c)}` },
+        {
+          label: 'Breakeven',
+          value: r.breakevenLabel ?? 'Not in horizon',
+          sub: need > 0 ? `${fmtMoney(need, c)} more covers 18 months` : '18 months covered',
+        },
+      ],
+    };
+  },
+};
+
+export default runway;

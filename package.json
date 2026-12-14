@@ -1,0 +1,32 @@
+{
+  "name": "founderkit",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "FounderKit: interactive founder tools (runway, cap table, fundraising pipeline, SaaS metrics) as an MCP App for Claude, ChatGPT, VS Code and other MCP hosts.",
+  "license": "MIT",
+  "engines": {
+    "node": ">=20"
+  },
+  "workspaces": [
+    "code",
+    "backend",
+    "frontend"
+  ],
+  "scripts": {
+    "build": "npm run build -w frontend && npm run build -w backend",
+    "typecheck": "tsc -p code/tsconfig.json && tsc -p backend/tsconfig.json && tsc -p frontend/tsconfig.json",
+    "dev": "npm run build -w frontend && npm run dev -w backend",
+    "start": "node backend/dist/index.js",
+    "dev:host": "node infra/dev-host/serve.mjs",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "verify": "npm run typecheck && npm test && npm run build"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2",
+    "vitest": "^4.1.12"
+  }
+}

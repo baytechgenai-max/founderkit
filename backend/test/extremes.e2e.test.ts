@@ -1,0 +1,193 @@
+/**
+ * The text fallback, end to end over stdio: every model-facing tool, plus the view's reload,
+ * run on seeded extreme workspaces (`fixtures/extreme-workspaces.ts`), and the text must be
+ * free of garbage tokens (NaN, Infinity, undefined, null, "[object", exponents, "-0"). This is
+ * what a host without MCP Apps support shows the model, and so what the founder hears back.
+ */
+import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { EDGE_DATES, extremeWorkspace, GARBAGE, mulberry32 } from './fixtures/extreme-workspaces';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const repoRoot = path.join(here, '..', '..');
+const entry = path.join(here, '..', 'src', 'index.ts');
+const home = mkdtempSync(path.join(os.tmpdir(), 'fk-extremes-'));
+const workspaceFile = path.join(home, 'workspace.json');
+
+let child: ChildProcessWithoutNullStreams;
+let buffer = '';
+let nextId = 1;
+const pending = new Map<number, (msg: { result?: any; error?: { message: string } }) => void>();
+
+// Starting the server from source (tsx) took over 10 s at load averages of 30 to 40 (review 2026-12-13).
+const INIT_TIMEOUT_MS = 28_000;
+
+function rpc(method: string, params?: unknown): Promise<any> {
+  const id = nextId++;
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(`timeout waiting for ${method}`)), method === 'initialize' ? INIT_TIMEOUT_MS : 10_000);
+    pending.set(id, (msg) => {
+      clearTimeout(timer);
+      if (msg.error) reject(new Error(msg.error.message));
+      else resolve(msg.result);
+    });
+    child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id, method, params })}\n`);
+  });
+}
+const tool = (name: string, args: Record<string, unknown> = {}): Promise<any> => rpc('tools/call', { name, arguments: args });
+
+/** The reply's text without the workspace path (a temp folder name can spell "NaN"). */
+const textOf = (res: any): string =>
+  (res.content as Array<{ type: string; text?: string }>)
+    .filter((c) => c.type === 'text')
+    .map((c) => c.text ?? '')
+    .join('\n')
+    .split(workspaceFile)
+    .join('<file>');
+
+function garbageLines(label: string, text: string): string[] {
+  return text
+    .split('\n')
+    .filter((line) => GARBAGE.test(line))
+    .map((line) => `${label}: ${line.slice(0, 240)}`);
+}
+
+beforeAll(async () => {
+  child = spawn(process.execPath, ['--import', 'tsx', entry], { cwd: repoRoot, env: { ...process.env, FOUNDERKIT_HOME: home } });
+  child.stdout.on('data', (chunk: Buffer) => {
+    buffer += chunk.toString('utf8');
+    let nl = buffer.indexOf('\n');
+    while (nl >= 0) {
+      const line = buffer.slice(0, nl).trim();
+      buffer = buffer.slice(nl + 1);
+      nl = buffer.indexOf('\n');
+      if (!line) continue;
+      const msg = JSON.parse(line);
+      if (typeof msg.id === 'number') {
+        pending.get(msg.id)?.(msg);
+        pending.delete(msg.id);
+      }
+    }
+  });
+  await rpc('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'e2e-extremes', version: '0' } });
+  child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' })}\n`);
+}, 30_000);
+
+afterAll(() => {
+  child?.kill();
+});
+
+describe('text fallback on extreme workspaces (stdio)', () => {
+  it('has a garbage detector that fires on each garbage token and not on honest text', () => {
+    for (const s of ['NaN%', 'Infinity', 'undefined', 'null', '[object Object]', '$4.6e+40', '1e21', '-0%', '-$0', 'net burn -0.0']) {
+      expect(GARBAGE.test(`x ${s} y`), s).toBe(true);
+    }
+    for (const s of ['2026-02-01', '-$1.2M', '-0.5%', 'over 10¹⁸%', 'Seed-0 round', '10,000', 'node-0']) {
+      expect(GARBAGE.test(`x ${s} y`), s).toBe(false);
+    }
+  });
+
+  it('prints no garbage from any model tool or the view reload, over 30 seeded extreme workspaces', async () => {
+    const rng = mulberry32(0x0e_2e04);
+    const bad: string[] = [];
+    let calls = 0;
+    for (let i = 0; i < 30; i++) {
+      writeFileSync(workspaceFile, JSON.stringify(extremeWorkspace(rng)));
+      const runs: Array<[string, Record<string, unknown>]> = [
+        ['founder_dashboard', {}],
+        ['runway_simulator', {}],
+        ['cap_table_modeler', {}],
+        ['saas_metrics_scorecard', {}],
+        ['fundraising_pipeline', {}],
+        ['fk_get_state', { view: 'captable' }],
+        // What-ifs at the edges: one holder and an exit-sized round; a target of a few cents.
+        ['cap_table_modeler', { holders: [{ name: 'Solo', kind: 'founder', shares: 1 }], round: { preMoney: 0.01, investment: 1e12, targetPoolPct: 0 }, save: false }],
+        ['fundraising_pipeline', { target: 0.004 }],
+      ];
+      for (const [name, args] of runs) {
+        const res = await tool(name, args);
+        calls++;
+        // The generated file was read, not replaced by the sample after a repair failure.
+        expect(textOf(res), name).toContain('FounderKit: Edgeco');
+        bad.push(...garbageLines(`workspace ${i} ${name}`, textOf(res)));
+        // Round 5: a target below one unit is not "$0" (call 10).
+        if (/target \$0(?![.\d])|\$0 target/.test(textOf(res))) bad.push(`workspace ${i} ${name}: a $0 target`);
+      }
+    }
+    expect(calls).toBe(240);
+    expect(bad.slice(0, 8)).toEqual([]);
+  }, 120_000);
+
+  it('refuses a fractional share count from the model, naming the field (round 5, call 9)', async () => {
+    writeFileSync(workspaceFile, JSON.stringify(extremeWorkspace(mulberry32(5))));
+    const res = await tool('cap_table_modeler', { holders: [{ name: 'Dust', shares: 0.001 }], round: { preMoney: 1e12, investment: 1 }, save: false });
+    expect(res.isError).toBe(true);
+    expect(textOf(res)).toContain('holders.0.shares: Use a whole number of shares (0 or more).');
+    expect(textOf(res)).not.toMatch(/over USD/);
+  });
+
+  it('prints no garbage from any of the 13 tools with seeded arguments at the bounds (round 5 sweep)', async () => {
+    // Every tool, the view-only ones included, on 20 extreme workspaces, with arguments drawn
+    // at the schema bounds. A scratch run of the same sweep covered 1,000 workspaces (18,000+
+    // calls, 4 seeds) with nothing found; this keeps a deterministic slice of it.
+    const rng = mulberry32(0x5_0e2e);
+    const pick = <T>(xs: readonly T[]): T => xs[Math.floor(rng() * xs.length)]!;
+    const opt = <T>(v: T): T | undefined => (rng() < 0.5 ? v : undefined);
+    const clean = (o: Record<string, unknown>) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined));
+    const MONEY = [-1e12, -0.004, 0, 0.004, 0.4, 1, 9_999.6, 999_500, 1e12];
+    const POS = [0, 0.004, 0.4, 1, 9_999.6, 1e6, 1e12];
+    const GROW = [-100, -0.001, 0, 0.001, 8, 500];
+    const SHARES = [0, 1, 7, 4_500_000, 1e13];
+    const tools = new Set<string>();
+    const bad: string[] = [];
+    for (let i = 0; i < 20; i++) {
+      writeFileSync(workspaceFile, JSON.stringify(extremeWorkspace(rng)));
+      const who = pick(['Ada', 'Zoë, Inc.', 'Lin; Ltd', 'O"Brien']);
+      const runs: Array<[string, Record<string, unknown>]> = [
+        ['founder_dashboard', {}],
+        ['runway_simulator', clean({ cash: opt(pick(MONEY)), monthlyRevenue: opt(pick(POS)), revenueGrowthPct: opt(pick(GROW)), monthlyPayroll: opt(pick(POS)), monthlyOpex: opt(pick(POS)), opexGrowthPct: opt(pick(GROW)), hires: opt([{ month: pick([1, 120]), monthlyCost: pick(POS) }]), raises: opt([{ month: pick([1, 120]), amount: pick(POS) }]), horizonMonths: opt(pick([1, 36, 120])), save: rng() < 0.3 })],
+        ['cap_table_modeler', clean({ holders: opt([{ name: 'Solo', kind: 'founder', shares: pick(SHARES) }, { name: who, shares: pick(SHARES) }]), optionsGranted: opt(pick(SHARES)), optionPoolAvailable: opt(pick(SHARES)), safes: opt([{ investor: 'S', amount: pick(POS), cap: opt(pick(POS)), discountPct: opt(pick([0, 20, 90])), kind: pick(['post-money', 'pre-money']) }]), round: opt(pick([null, { preMoney: pick(POS), investment: pick(POS), targetPoolPct: pick([0, 10, 50]) }])), save: rng() < 0.3 })],
+        ['saas_metrics_scorecard', clean({ mrr: opt(pick(POS)), newMrr: opt(pick([null, ...POS])), churnedMrr: opt(pick([null, ...POS])), customers: opt(pick([null, 0, 1, 1e9])), newCustomers: opt(pick([null, 0, 1e9])), salesMarketingSpend: opt(pick([null, ...POS])), netBurn: opt(pick([null, ...MONEY])), save: rng() < 0.3 })],
+        ['fundraising_pipeline', clean({ target: opt(pick([null, 0, 0.004, 0.4, 1, 1e12])) })],
+        ['upsert_investor', clean({ name: who, stage: opt(pick(['target', 'committed', 'passed', 'term-sheet'])), checkSize: opt(pick(POS)), lastContact: opt(pick(EDGE_DATES)), nextStepBy: opt(pick(EDGE_DATES)) })],
+        ['set_company_profile', clean({ currency: opt(pick(['USD', ' eur', 'JPY', 'XYZ12', 'inr'])) })],
+        ['fk_save_section', { section: 'capTable', data: { optionsGranted: pick(SHARES), optionPoolAvailable: pick(SHARES) } }],
+        ['fk_save_section', { section: 'pipeline', data: { target: pick([null, 0.004, 0.4, 1e12]) } }],
+        ['fk_save_investor', { name: `${who} 2`, stage: pick(['committed', 'meeting']), checkSize: pick(POS) }],
+        ['fk_import_holders', { csv: pick(['Name;Shares\nAda;1.234.567\nBo;0,3\n', 'Ada\t1,000\nBo\t2,500\n', 'Lin; Ltd,100\nBo; Co,200\n', 'Name,Shares\nDust,0.3\nAda,7\n']), mode: pick(['replace', 'append']) }],
+        ['remove_investor', { name: `${who} 2` }],
+        ...(['overview', 'runway', 'captable', 'metrics', 'pipeline'] as const).map((view): [string, Record<string, unknown>] => ['fk_get_state', { view }]),
+      ];
+      if (i % 10 === 9) runs.push(['reset_workspace', { mode: pick(['empty', 'sample']) }]);
+      runs.push(['founder_dashboard', {}]);
+      for (const [name, args] of runs) {
+        const text = textOf(await tool(name, args));
+        tools.add(name);
+        bad.push(...garbageLines(`workspace ${i} ${name}`, text));
+        if (/target \$0(?![.\d])|\$0 target|of \$0(?![.\d])/.test(text)) bad.push(`workspace ${i} ${name}: a $0 target`);
+      }
+    }
+    expect(tools.size).toBe(13);
+    expect(bad.slice(0, 8)).toEqual([]);
+  }, 120_000);
+
+  it('imports a semicolon CSV with European numbers: exact shares, or a line-numbered error', async () => {
+    const csv = '﻿Name;Shares;Role\r\nAda;1.234.567;founder\r\nGrace;12.500;founder\r\n\r\n"Lin; Ltd";7,175,132;investor\r\nBo;1,500;employee\r\n';
+    const res = await tool('fk_import_holders', { csv, mode: 'replace' });
+    expect(res.isError).toBeFalsy();
+    const text = textOf(res);
+    expect(text).toContain('Imported 2 shareholders.');
+    expect(text).toContain('Line 3: "Grace" has an ambiguous share count ("12.500")');
+    expect(text).toContain('Line 6: "Bo" has an ambiguous share count ("1,500")');
+    const holders = JSON.parse(readFileSync(workspaceFile, 'utf8')).capTable.holders.map((h: any) => [h.name, h.shares, h.kind]);
+    expect(holders).toEqual([
+      ['Ada', 1_234_567, 'founder'],
+      ['Lin; Ltd', 7_175_132, 'investor'],
+    ]);
+    expect(garbageLines('import', text)).toEqual([]);
+  });
+});

@@ -1,0 +1,194 @@
+/**
+ * Input schemas shared by the model-facing tools and the view-only save tool.
+ * Descriptions are part of the tool contract the model sees: keep them stable.
+ *
+ * Model-facing schemas are strict: an unknown field (say `valuationCap` instead of `cap`)
+ * is an error that names the valid fields, instead of being dropped silently and saving an
+ * uncapped SAFE. The view's save tool stays lenient, because the view is our own code and
+ * a field added there must not break saving.
+ */
+import { z } from 'zod';
+import { STAGES } from '@founderkit/core';
+
+type Shape = Record<string, z.ZodType>;
+
+/** A strict object whose unknown-key error lists the fields the model may use. */
+function strictWithHint<S extends Shape>(shape: S) {
+  const valid = Object.keys(shape).join(', ');
+  return z.strictObject(shape, {
+    error: (iss) =>
+      iss.code === 'unrecognized_keys'
+        ? `Unknown field${iss.keys.length === 1 ? '' : 's'} ${iss.keys.join(', ')}. Valid fields: ${valid}.`
+        : undefined,
+  });
+}
+
+/** Top-level input schema for a tool the model calls. */
+export const modelInput = <S extends Shape>(shape: S) => strictWithHint(shape);
+
+/** Nested objects are strict for the model and lenient for the view. */
+const obj = <S extends Shape>(shape: S, strict: boolean) => (strict ? strictWithHint(shape) : z.object(shape));
+
+const money = z.number().min(-1e12).max(1e12);
+const posMoney = z.number().min(0).max(1e12);
+const growth = z.number().min(-100).max(500);
+const monthNo = z.number().int().min(1).max(120);
+const label = z.string().max(80);
+/**
+ * A share count: a whole number from 0 (a listed holder with nothing issued yet) to 10^13.
+ * Fractions were accepted, and a cap table of 0.001 shares priced its round at "over USD 10¹⁸"
+ * a share (optimize call 9).
+ */
+const shareCount = z.number().int('Use a whole number of shares (0 or more).').min(0).max(1e13);
+
+const rowId = z.string().max(60).optional().describe('Row id; keep it when you resend a row. Omit for a new row.');
+
+/** Row shapes of the five editable lists (`strict` for the model, lenient for the view). */
+const hireRow = (strict: boolean) => obj({ id: rowId, month: monthNo, title: label.optional(), monthlyCost: posMoney }, strict);
+const cashEventRow = (strict: boolean) => obj({ id: rowId, month: monthNo, amount: posMoney, label: label.optional() }, strict);
+const holderRow = (strict: boolean) =>
+  obj(
+    {
+      id: rowId,
+      name: z.string().min(1).max(80),
+      kind: z.enum(['founder', 'investor', 'employee', 'advisor', 'other']).optional(),
+      shares: shareCount,
+    },
+    strict,
+  );
+const safeRow = (strict: boolean) =>
+  obj(
+    {
+      id: rowId,
+      investor: z.string().min(1).max(80),
+      amount: posMoney,
+      kind: z.enum(['post-money', 'pre-money']).optional().describe('Default post-money (YC standard).'),
+      cap: posMoney.optional().describe('Valuation cap. Omit for an uncapped SAFE.'),
+      discountPct: z.number().min(0).max(90).optional().describe('Discount to the round price in percent (20 means 20%).'),
+    },
+    strict,
+  );
+
+const runwayShapeFor = (strict: boolean) => ({
+  cash: money.optional().describe('Cash in the bank today.'),
+  monthlyRevenue: posMoney.optional().describe('Revenue this month.'),
+  revenueGrowthPct: growth.optional().describe('Month-over-month revenue growth in percent (8 means 8%).'),
+  grossMarginPct: z.number().min(0).max(100).optional().describe('Gross margin in percent.'),
+  monthlyPayroll: posMoney.optional().describe('Fully loaded monthly payroll today.'),
+  monthlyOpex: posMoney.optional().describe('Monthly non-payroll operating expenses.'),
+  opexGrowthPct: growth.optional().describe('Month-over-month growth of non-payroll opex in percent.'),
+  hires: z
+    .array(hireRow(strict))
+    .max(200)
+    .optional()
+    .describe('Planned hires. month is 1-based, where 1 is the current month. monthlyCost is fully loaded.'),
+  raises: z.array(cashEventRow(strict)).max(50).optional().describe('Planned fundraises (cash in).'),
+  oneOffs: z.array(cashEventRow(strict)).max(100).optional().describe('One-off expenses (cash out).'),
+  horizonMonths: z.number().int().min(1).max(120).optional().describe('Months to project. Default 36.'),
+});
+
+const capTableShapeFor = (strict: boolean) => ({
+  holders: z.array(holderRow(strict)).max(1000).optional().describe('Current shareholders with issued shares.'),
+  optionsGranted: shareCount.optional().describe('Options already granted, in shares.'),
+  optionPoolAvailable: shareCount.optional().describe('Unissued option pool, in shares.'),
+  safes: z.array(safeRow(strict)).max(100).optional().describe('Outstanding SAFEs.'),
+  round: obj(
+    {
+      name: label.optional(),
+      investor: label.optional(),
+      preMoney: posMoney,
+      investment: posMoney,
+      targetPoolPct: z.number().min(0).max(50).optional().describe('Unissued pool as a percent of the post-round cap table.'),
+    },
+    strict,
+  )
+    .nullable()
+    .optional()
+    .describe('A priced round to model. Pass null to remove it.'),
+});
+
+export const runwayShape = runwayShapeFor(true);
+export const capTableShape = capTableShapeFor(true);
+
+/** `null` clears an entered metric input back to "not entered" (`patchMetrics`). */
+const CLEARS = 'null clears it back to not entered.';
+
+export const metricsShape = {
+  mrr: posMoney.optional().describe('MRR at the end of the month.'),
+  newMrr: posMoney.nullable().optional().describe(CLEARS),
+  expansionMrr: posMoney.nullable().optional().describe(CLEARS),
+  churnedMrr: posMoney.nullable().optional().describe(CLEARS),
+  contractionMrr: posMoney.nullable().optional().describe(CLEARS),
+  customers: z.number().min(0).max(1e9).nullable().optional().describe(`Paying customers at the end of the month; ${CLEARS}`),
+  newCustomers: z.number().min(0).max(1e9).nullable().optional().describe(CLEARS),
+  salesMarketingSpend: posMoney.nullable().optional().describe(`Sales and marketing spend in the month; ${CLEARS}`),
+  grossMarginPct: z.number().min(0).max(100).nullable().optional().describe(`Default 80; ${CLEARS}`),
+  netBurn: money.nullable().optional().describe(`Net cash burned in the month (positive means burning); ${CLEARS}`),
+};
+
+export const companyShape = {
+  name: z.string().min(1).max(80).optional(),
+  currency: z.string().min(1).max(5).optional().describe('ISO currency code, e.g. USD, EUR, GBP.'),
+  stage: z.string().max(40).optional(),
+};
+
+export const pipelineMetaShape = {
+  target: posMoney.nullable().optional().describe('How much the round aims to raise.'),
+  roundName: label.optional(),
+};
+
+export const investorShape = {
+  id: z.string().max(60).optional().describe('Existing investor id. Omit to match by name or create a new one.'),
+  name: z.string().min(1).max(80).describe('Person or firm you are talking to.'),
+  firm: label.optional(),
+  stage: z.enum(STAGES).optional().describe('target, contacted, meeting, diligence, term-sheet, committed or passed.'),
+  checkSize: posMoney.optional().describe('Expected cheque size.'),
+  lastContact: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/, 'Use YYYY-MM-DD')
+    .optional()
+    .describe('Date of the last touch, YYYY-MM-DD. Defaults to today when the stage changes.'),
+  nextStep: z.string().max(200).optional(),
+  nextStepBy: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/, 'Use YYYY-MM-DD')
+    .optional()
+    .describe('Date by which the next step should happen, YYYY-MM-DD. Used to flag overdue follow-ups.'),
+  notes: z.string().max(2000).optional(),
+  intro: z.string().max(120).optional().describe('Who can make the warm intro.'),
+};
+
+/** Lenient validators for the view's fk_save_section (unknown keys are dropped, not rejected). */
+export const sectionSchemas = {
+  company: z.object(companyShape),
+  runway: z.object(runwayShapeFor(false)),
+  capTable: z.object(capTableShapeFor(false)),
+  metrics: z.object(metricsShape),
+  pipeline: z.object(pipelineMetaShape),
+};
+export type SaveSection = keyof typeof sectionSchemas;
+
+/** Lenient validators for one row of each editable list, used by row-level saves. */
+export const rowSchemas = {
+  holders: holderRow(false),
+  safes: safeRow(false),
+  hires: hireRow(false),
+  raises: cashEventRow(false),
+  oneOffs: cashEventRow(false),
+};
+
+/** "holders.0.shares: Invalid input: expected number, received undefined" */
+export function describeIssue(issue: { path: PropertyKey[]; message: string } | undefined): string {
+  if (!issue) return 'validation failed';
+  const where = issue.path.map(String).join('.');
+  return where ? `${where}: ${issue.message}` : issue.message;
+}
+
+/** Drop undefined keys so a partial patch never erases saved values. */
+export function defined<T extends object>(obj: T): Partial<T> {
+  const out: Partial<T> = {};
+  for (const key of Object.keys(obj) as Array<keyof T>) {
+    if (obj[key] !== undefined) out[key] = obj[key];
+  }
+  return out;
+}

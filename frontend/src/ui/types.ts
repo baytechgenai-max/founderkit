@@ -1,0 +1,108 @@
+/** Contracts for the pluggable UI layer: views, profiles, config and shell input. */
+import type { CapTableInput, Investor, MetricsInput, RunwayInput } from '@founderkit/core';
+
+/** The built-in views. */
+export type KnownView = 'overview' | 'runway' | 'captable' | 'metrics' | 'pipeline';
+
+/**
+ * A view id. Open-ended so a new view is one module plus one registration, with no
+ * edit to this file; the `KnownView` members still autocomplete.
+ */
+export type View = KnownView | (string & {});
+
+export type Density = 'comfortable' | 'compact';
+
+export interface Workspace {
+  isSample: boolean;
+  company: { name: string; currency: string; stage?: string };
+  runway: RunwayInput;
+  capTable: CapTableInput;
+  metrics: MetricsInput;
+  pipeline: { roundName?: string; target: number | null; investors: Investor[] };
+}
+
+/** Workspace sections a what-if scenario (a model tool called with `save: false`) can change. */
+export type DraftSection = 'runway' | 'capTable' | 'metrics';
+
+export interface State {
+  view: View;
+  today: string;
+  month: string;
+  workspace: Workspace;
+  /** A what-if scenario: the workspace on screen is not the saved one. */
+  draft: boolean;
+  /** The section the what-if changed, when known; "Keep" saves exactly this section. */
+  draftSection?: DraftSection;
+  /**
+   * The server's revision of each section this copy is based on (see `ui/sync.ts`).
+   * During a what-if these are the saved workspace's, so Keep is refused if the
+   * section was saved elsewhere after the what-if was made. Absent from older servers.
+   */
+  revisions?: Partial<Record<'company' | 'runway' | 'capTable' | 'metrics' | 'pipeline', string>>;
+}
+
+/** Presentation preferences. Resolved from the URL, then local storage, then defaults. */
+export interface UiConfig {
+  /** Profile id from `profileRegistry`, e.g. `classic` or `briefing`. */
+  profile: string;
+  density: Density;
+}
+
+export interface UiContext {
+  config: UiConfig;
+  /** Exit value entered on the cap table view; kept outside the workspace on purpose. */
+  exitValue: number;
+  demo: boolean;
+  /** Label of an undoable change ("Removed Maya (CEO)"); the footer offers Undo when set. */
+  undoLabel?: string;
+}
+
+export interface BriefStat {
+  label: string;
+  value: string;
+  sub?: string;
+  /** A `g-*` tone class (`g-great`, `g-good`, `g-ok`, `g-poor`); anything else is dropped. */
+  tone?: string;
+}
+
+/** A one-screen summary a profile such as `briefing` can render above the full view. */
+export interface Brief {
+  headline: string;
+  sub?: string;
+  stats: BriefStat[];
+}
+
+/**
+ * One tab/section of the product. A view owns everything it draws; the shell
+ * (profile) decides where it goes and what chrome surrounds it.
+ */
+export interface ViewDefinition {
+  id: View;
+  label: string;
+  render(state: State, ctx: UiContext): string;
+  /** Optional summary; profiles that do not want it simply ignore it. */
+  brief?(state: State, ctx: UiContext): Brief | null;
+}
+
+/** Everything a layout needs to draw a full screen. */
+export interface ShellInput {
+  state: State;
+  ctx: UiContext;
+  views: readonly ViewDefinition[];
+  /** Registered profiles, so the shell can offer a layout switch. */
+  profiles: readonly UiProfile[];
+  status: string;
+}
+
+/**
+ * A layout. Profiles are the switchable outer layer: they arrange views and
+ * shared chrome, and may use `ViewDefinition.brief`. Adding a profile means
+ * registering one object; no view code changes.
+ */
+export interface UiProfile {
+  id: string;
+  label: string;
+  /** One line shown in the layout switch's tooltip. */
+  description: string;
+  shell(input: ShellInput): string;
+}

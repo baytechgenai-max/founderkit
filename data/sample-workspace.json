@@ -1,0 +1,65 @@
+{
+  "company": {
+    "name": "Lumen Labs (sample)",
+    "currency": "USD",
+    "stage": "Seed"
+  },
+  "runway": {
+    "cash": 1450000,
+    "monthlyRevenue": 42000,
+    "revenueGrowthPct": 9,
+    "grossMarginPct": 82,
+    "monthlyPayroll": 118000,
+    "monthlyOpex": 27000,
+    "opexGrowthPct": 1,
+    "hires": [
+      { "month": 3, "title": "Senior engineer", "monthlyCost": 16000 },
+      { "month": 5, "title": "Account executive", "monthlyCost": 13000 }
+    ],
+    "raises": [],
+    "oneOffs": [{ "month": 2, "amount": 18000, "label": "SOC 2 audit" }],
+    "horizonMonths": 36
+  },
+  "capTable": {
+    "holders": [
+      { "id": "founder-1", "name": "Maya (CEO)", "kind": "founder", "shares": 4500000 },
+      { "id": "founder-2", "name": "Jonas (CTO)", "kind": "founder", "shares": 3500000 },
+      { "id": "advisor-1", "name": "Advisors", "kind": "advisor", "shares": 100000 }
+    ],
+    "optionsGranted": 600000,
+    "optionPoolAvailable": 400000,
+    "safes": [
+      { "id": "safe-1", "investor": "Cedar Angels", "amount": 500000, "kind": "post-money", "cap": 8000000 },
+      { "id": "safe-2", "investor": "Harbor Capital", "amount": 1000000, "kind": "post-money", "cap": 12000000, "discountPct": 20 }
+    ],
+    "round": { "name": "Series A", "investor": "Lead investor", "preMoney": 24000000, "investment": 6000000, "targetPoolPct": 10 }
+  },
+  "metrics": {
+    "mrr": 42000,
+    "newMrr": 5200,
+    "expansionMrr": 1100,
+    "churnedMrr": 1500,
+    "contractionMrr": 400,
+    "customers": 84,
+    "newCustomers": 9,
+    "salesMarketingSpend": 31000,
+    "grossMarginPct": 82,
+    "netBurn": 110000
+  },
+  "pipeline": {
+    "roundName": "Series A",
+    "target": 6000000,
+    "investors": [
+      { "id": "inv-1", "name": "Priya Raman", "firm": "Northwind Ventures", "stage": "term-sheet", "checkSize": 3000000, "lastContactDaysAgo": 1, "nextStep": "Review term sheet with counsel", "nextStepDaysFromNow": 2, "intro": "Harbor Capital" },
+      { "id": "inv-2", "name": "Tom Okafor", "firm": "Harbor Capital", "stage": "committed", "checkSize": 750000, "lastContactDaysAgo": 3, "nextStep": "Pro rata confirmed", "notes": "Existing investor" },
+      { "id": "inv-3", "name": "Elena Sato", "firm": "Brightline Partners", "stage": "diligence", "checkSize": 2000000, "lastContactDaysAgo": 4, "nextStep": "Send customer references", "nextStepDaysFromNow": 1 },
+      { "id": "inv-4", "name": "Marcus Lind", "firm": "Quarry Fund", "stage": "meeting", "checkSize": 1500000, "lastContactDaysAgo": 13, "nextStep": "Partner meeting follow-up" },
+      { "id": "inv-5", "name": "Aisha Bello", "firm": "Tidewater Seed", "stage": "meeting", "checkSize": 500000, "lastContactDaysAgo": 6, "nextStep": "Share data room", "nextStepDaysFromNow": 5 },
+      { "id": "inv-6", "name": "Dev Kapoor", "firm": "Granite Ridge", "stage": "contacted", "checkSize": 2000000, "lastContactDaysAgo": 16, "nextStep": "Nudge with metrics update", "nextStepDaysFromNow": -3 },
+      { "id": "inv-7", "name": "Sofia Marin", "firm": "Cedar Angels", "stage": "committed", "checkSize": 250000, "lastContactDaysAgo": 8 },
+      { "id": "inv-8", "name": "Henrik Voss", "firm": "Polar Ventures", "stage": "passed", "checkSize": 2500000, "lastContactDaysAgo": 21, "notes": "Too early for their fund; revisit at $2M ARR" },
+      { "id": "inv-9", "name": "Lena Park", "firm": "Openfield Capital", "stage": "target", "checkSize": 1000000, "intro": "Ask Tom at Harbor" },
+      { "id": "inv-10", "name": "Omar Haddad", "firm": "Signal Peak", "stage": "target", "checkSize": 1500000 }
+    ]
+  }
+}

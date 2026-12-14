@@ -1,0 +1,230 @@
+/**
+ * FounderKit MCP server: composition root.
+ *
+ * Creates the server, builds the helpers every tool shares (payload, fail, fromModel),
+ * hands them to the per-concern tool modules under ./tools/, then registers the
+ * prompts and the UI resource the host renders.
+ */
+import { McpServer } from '@modelcontextprotocol/server';
+import { RESOURCE_MIME_TYPE, getUiCapability, registerAppResource } from '@modelcontextprotocol/ext-apps/server';
+import { z } from 'zod';
+import {
+  SAMPLE_COMPANY_NAME,
+  SAMPLE_INVESTOR_IDS,
+  Store,
+  currentMonth,
+  emptyWorkspace,
+  isoDate,
+  sectionRevisions,
+  type Section,
+  type Workspace,
+} from './store';
+import { summarize, type UiSupport, type View } from './summaries';
+import type { Changes, Fail, Payload, ToolDeps } from './tools/deps';
+import { sectionSchemas } from './tools/schemas';
+import { registerDashboardTools } from './tools/dashboard';
+import { registerRunwayTools } from './tools/runway';
+import { registerCapTableTools } from './tools/captable';
+import { registerMetricsTools } from './tools/metrics';
+import { registerPipelineTools } from './tools/pipeline';
+import { registerCompanyTools } from './tools/company';
+import { registerViewTools } from './tools/view';
+
+export type { View };
+
+export const VERSION = '0.1.0';
+export const UI_URI = 'ui://founderkit/app.html';
+
+// ---------------------------------------------------------------------------
+// Server
+// ---------------------------------------------------------------------------
+
+export interface ServerDeps {
+  store: Store;
+  /** Returns the bundled single-file HTML view. */
+  html: () => Promise<string>;
+}
+
+const REPLACED = 'Sample data was replaced with the numbers provided.';
+
+export function createFounderKitServer({ store, html }: ServerDeps): McpServer {
+  const server = new McpServer({ name: 'founderkit', version: VERSION });
+
+  /** Known only after an initialize on this server instance (stdio, stateful HTTP). */
+  const uiSupport = (): UiSupport => {
+    const caps = server.server.getClientCapabilities();
+    if (!caps) return 'unknown';
+    return getUiCapability(caps) ? 'yes' : 'no';
+  };
+
+  const text = (view: View, ws: Workspace, today: string, note?: string) => [
+    { type: 'text' as const, text: `${note ? `${note}\n\n` : ''}${summarize(view, ws, today, store.file, uiSupport())}` },
+  ];
+
+  /**
+   * The full result: the whole workspace for the view, plus a revision per section.
+   * `extra.revisions` overrides them (a what-if passes the saved workspace's revisions).
+   */
+  const payload: Payload = (view, ws, note, extra = {}) => {
+    const today = isoDate();
+    return {
+      content: text(view, ws, today, note),
+      structuredContent: {
+        view,
+        today,
+        month: currentMonth(),
+        workspace: ws,
+        file: store.file,
+        // A what-if passes the saved workspace's revisions; hashing the draft would be wasted work.
+        revisions: extra.revisions ?? sectionRevisions(ws),
+        ...extra,
+      },
+    };
+  };
+
+  /**
+   * The compact result the view asks for after its own saves (`delta: true`): only the
+   * sections the save touched, plus every section's revision so the view can tell when
+   * something else changed and reload. The text for the model is the same as `payload`.
+   */
+  const changes: Changes = (view, ws, touched, note, extra = {}) => {
+    const today = isoDate();
+    const sections: Partial<Pick<Workspace, Section>> = {};
+    for (const s of touched.sections) (sections as Record<Section, unknown>)[s] = ws[s];
+    return {
+      content: text(view, ws, today, note),
+      structuredContent: {
+        view,
+        today,
+        month: currentMonth(),
+        file: store.file,
+        revisions: sectionRevisions(ws),
+        delta: {
+          isSample: ws.isSample,
+          updatedAt: ws.updatedAt,
+          sections,
+          ...(touched.patches ? { patches: touched.patches } : {}),
+          ...(touched.investors ? { investors: touched.investors } : {}),
+        },
+        ...extra,
+      },
+    };
+  };
+
+  const fail: Fail = (message, structured) => ({
+    content: [{ type: 'text' as const, text: message }],
+    isError: true,
+    ...(structured ? { structuredContent: structured } : {}),
+  });
+
+  /** Apply data that came from the conversation. Real numbers evict the sample workspace. */
+  const fromModel = async (mutate: (ws: Workspace) => void): Promise<{ ws: Workspace; note: string }> => {
+    let replaced = false;
+    const ws = await store.update((w) => {
+      if (w.isSample) {
+        const fresh = emptyWorkspace();
+        // Keep what the founder added or named themselves; drop the bundled sample scaffolding.
+        fresh.pipeline.investors = w.pipeline.investors.filter((i) => !SAMPLE_INVESTOR_IDS.has(i.id));
+        fresh.pipeline.target = w.pipeline.target;
+        fresh.pipeline.roundName = w.pipeline.roundName;
+        if (w.company.name && w.company.name !== SAMPLE_COMPANY_NAME) fresh.company.name = w.company.name;
+        if (w.company.currency) fresh.company.currency = w.company.currency;
+        if (w.company.stage) fresh.company.stage = w.company.stage;
+        Object.assign(w, fresh);
+        replaced = true;
+      }
+      mutate(w);
+    });
+    return { ws, note: replaced ? REPLACED : 'Saved.' };
+  };
+
+  const ui = { resourceUri: UI_URI };
+  const appOnly = { resourceUri: UI_URI, visibility: ['app' as const] };
+
+  registerAppResource(
+    server,
+    'FounderKit',
+    UI_URI,
+    { description: 'Interactive founder dashboard: runway, cap table, SaaS metrics and fundraising pipeline.' },
+    async () => ({ contents: [{ uri: UI_URI, mimeType: RESOURCE_MIME_TYPE, text: await html() }] }),
+  );
+
+  // ---- Tools the model calls, and tools only the view calls -----------------
+
+  const deps: ToolDeps = { store, payload, changes, fail, fromModel, sectionSchemas, ui, appOnly };
+  registerDashboardTools(server, deps);
+  registerRunwayTools(server, deps);
+  registerCapTableTools(server, deps);
+  registerMetricsTools(server, deps);
+  registerPipelineTools(server, deps);
+  registerCompanyTools(server, deps);
+  registerViewTools(server, deps);
+
+  // ---- Prompts (shown in the host's prompt menu) ----------------------------
+
+  const userPrompt = (text: string) => ({ messages: [{ role: 'user' as const, content: { type: 'text' as const, text } }] });
+
+  server.registerPrompt(
+    'startup-review',
+    {
+      title: 'Review my startup',
+      description: 'A structured review of runway, cap table, SaaS metrics and fundraising, ending in three actions.',
+    },
+    async () =>
+      userPrompt(
+        [
+          'Review my startup with FounderKit. Call founder_dashboard first so the interactive view is open, then assess:',
+          '1. Runway: months left, burn trend, whether breakeven arrives before cash runs out, and the raise needed for 18 months.',
+          '2. Cap table: founders after the current round, what the SAFEs convert into, and what the option pool top-up costs existing holders.',
+          '3. SaaS metrics: which graded metrics are poor, and the one fix that would move the most.',
+          '4. Fundraising: committed versus target, weighted coverage, stale conversations and overdue next steps.',
+          'Finish with the three actions that would improve the company most this month. Use only the numbers in the workspace; if something important is missing, ask for it instead of guessing.',
+        ].join('\n'),
+      ),
+  );
+
+  server.registerPrompt(
+    'raise-readiness',
+    {
+      title: 'Am I ready to raise?',
+      description: 'Check whether the numbers and the pipeline support the next round, and what to fix first.',
+    },
+    async () =>
+      userPrompt(
+        [
+          'Assess whether this startup is ready to raise. Call founder_dashboard, saas_metrics_scorecard and fundraising_pipeline.',
+          'Judge: (a) do growth and efficiency metrics support the stage, (b) does runway give at least six months of room to raise, (c) is the pipeline wide enough (most rounds take 50 to 100 conversations) and is committed capital growing, (d) is the cap table clean enough for a new lead.',
+          'Then give a short verdict, the three biggest gaps, and a 30-day plan to close them. Mark anything that is a judgment call, and do not invent benchmarks beyond the ones the scorecard shows.',
+        ].join('\n'),
+      ),
+  );
+
+  server.registerPrompt(
+    'term-sheet-what-if',
+    {
+      title: 'Model a term sheet',
+      description: 'Compare a term sheet with the saved round without overwriting it.',
+      argsSchema: z.object({
+        preMoney: z.string().max(20).optional().describe('Pre-money valuation, e.g. 24000000'),
+        investment: z.string().max(20).optional().describe('New investment, e.g. 6000000'),
+        poolPct: z.string().max(6).optional().describe('Post-round unissued option pool, in percent'),
+      }),
+    },
+    async ({ preMoney, investment, poolPct }) => {
+      const terms = [
+        preMoney ? `pre-money ${preMoney}` : 'the saved pre-money',
+        investment ? `an investment of ${investment}` : 'the saved investment',
+        poolPct ? `a post-round option pool of ${poolPct}%` : 'no pool change',
+      ].join(', ');
+      return userPrompt(
+        [
+          `Model a term sheet with ${terms}. Call cap_table_modeler with those terms and save=false so the saved round is not overwritten.`,
+          'Then compare founder ownership, founder dilution and the new investor percentage with the saved round, and say what the pool top-up costs existing holders.',
+          'If a number is missing from both the term sheet and the workspace, ask for it. Do not change any saved data.',
+        ].join('\n'),
+      );
+    },
+  );
+
+  return server;
+}
