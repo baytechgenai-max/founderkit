@@ -196,7 +196,8 @@ One agent (fix-founder), branch `docs/claims-fix`. Input: the claims audit's Fou
 - **Placeholders**: `GITHUB-ORG-TBD` → `baytechgenai-max` (decision N4).
 - Gate (from a /tmp copy: esbuild still hangs on files under `~/Documents` on this machine): `npm run verify` green,
   **485 tests / 38 files**; view 342.87 kB / 96.88 kB gzip; web demo check **16/16**; tarball 5 files, 402.1 kB,
-  offline install and 13 tools over stdio. Demo rebuilt, not deployed.
+  offline install and 13 tools over stdio. CI on the branch (draft PR #4, run 49378027840): Node 20 and 22
+  484 passed + 1 skipped, quick-start job green. Demo rebuilt, not deployed.
 
 ### 2026-12-15, render scaling on Node 20 (CI)
 

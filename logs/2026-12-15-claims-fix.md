@@ -41,6 +41,9 @@ The esbuild hang on files under `~/Documents` is still there (backend build: "Th
 - CI on main before this branch (run 49370966210): verify Node 20 and 22 (483 passed, 1 skipped), the Linux lock
   and store step (40 passed, 1 skipped) and the quick-start job, all green.
 
+- CI on this branch (draft PR #4, commit c000c2e, run 49378027840): verify Node 20 and 22 (**484 passed, 1 skipped**,
+  485), the Linux lock and store step and the quick-start job, all green.
+
 ## Built, not deployed
 
 The rebuilt demo is at `/tmp/founderkit-claims-fix-demo` (6 files). The live https://founderkit-a48.pages.dev/
