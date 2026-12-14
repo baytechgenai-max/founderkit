@@ -136,6 +136,8 @@ try {
   await exitField.fill('20000000');
   await exitField.press('Tab');
   const leadRow = view().locator('table:has(caption:text("Exit payouts")) tr', { hasText: 'Lead investor' });
+  // Wait for the re-render after the edit; under load the old $100M row is still shown for a moment.
+  await leadRow.filter({ hasText: /\$6M/ }).waitFor({ timeout: 20000 }).catch(() => {});
   const leadBefore = await leadRow.innerText();
   check('the exit waterfall shows the Series A taking its preference in a small exit', /Preference\s+\$6M/.test(leadBefore), leadBefore);
   await view().locator("select[data-s='round'][data-k='liquidation.participating']").selectOption('1');
