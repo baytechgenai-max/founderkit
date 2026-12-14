@@ -8,29 +8,48 @@
  * table that grows without bound — not to police microseconds on a given machine,
  * so a failure here is worth looking at before it is worth tuning.
  *
- * Determinism: no wall clock and no Math.random. The sample workspace and the
- * "today" date are fixed, the iteration count is fixed, and the order renderers
- * are timed in is shuffled with a fixed-seed mulberry32 PRNG so that no renderer
- * permanently pays the cold-start cost of going first. Measured durations are of
- * course machine-dependent; the budgets are loose enough that this is fine.
+ * Determinism: no Date.now() and no Math.random. The sample workspace and the
+ * "today" date are fixed, the iteration count is fixed (never a time-based loop), and
+ * the order renderers are timed in is shuffled with a fixed-seed mulberry32 PRNG so that
+ * no renderer permanently pays the cold-start cost of going first. Measured durations
+ * are of course machine-dependent; the budgets are loose enough that this is fine.
  *
- * What is timed: the budgets are checked against the CPU time this process spends
- * rendering (`process.cpuUsage()`), not wall-clock time. On a machine with a load
- * average far above its core count, a 1 ms render can wait 30 ms for a core, and the
- * wall-clock p95 failed for exactly that reason (28–43 ms against 25 ms at load
- * 200–400 on 18 cores, 2026-12-11) while the render itself had not changed. CPU time
- * does not count that wait, so the same budgets now measure the renderer, not the
- * scheduler. Vitest's default `forks` pool runs each test file in its own process; under
- * a thread pool the figure would also include other files' work, which can only make the
- * check stricter. Wall-clock figures are still logged for comparison.
+ * What is timed: the time the rendering thread is busy, taken per render as the smaller
+ * of two clocks, the CPU time of this process (`process.cpuUsage()`) and the wall-clock
+ * time (`performance.now()`). Each overstates the render in its own way, and neither can
+ * be less than the rendering thread's own CPU time, so the smaller is the tighter bound:
+ *
+ * - Wall-clock time includes waiting for a core. On a machine with a load average far
+ *   above its core count, a 1 ms render can wait 30 ms, and the wall-clock p95 failed for
+ *   exactly that reason (28–43 ms against 25 ms at load 200–400 on 18 cores, 2026-12-11)
+ *   while the render itself had not changed. CPU time does not count that wait.
+ * - Process CPU time includes V8's helper threads, which run beside the render. On Node 20
+ *   (ubuntu CI, 2026-12-15) the scaling check failed at 10.0–10.4x for the cap table on
+ *   process CPU because of them: fifteen 256x renders took 223–275 ms of process CPU but
+ *   138–160 ms on the rendering thread (in-process profile), against 55–63 and 51–54 ms
+ *   for fifteen 64x renders. The render work itself grows about 3x: Node 22 2.3–3.5x, and
+ *   Node 20 3.1x with `--no-parallel-scavenge` or `--no-concurrent-recompilation` (3 of 3
+ *   runs each; turning off concurrent marking or sweeping did not help). The exit
+ *   waterfall alone grows 1.1x. Per process it was all or nothing: either every 256x
+ *   render paid the helper threads or none did. Linux thread clocks
+ *   (`process.threadCpuUsage()`, /proc/thread-self/schedstat) were tried and are
+ *   tick-granular there: sub-millisecond renders read 0.
+ *
+ * With this bound, CI (13 runs per Node) measured the cap table at 3.4–5.4x on Node 20
+ * (process CPU up to 10.9x for the same samples) and 2.6–3.6x on Node 22. Diagnostic runs
+ * and data: logs/2026-12-15-render-scaling.md. The bound still counts what the render makes
+ * the rendering thread do, garbage collection included. Vitest's default `forks` pool runs
+ * each test file in its own process. All three figures are logged.
  *
  * The sample company is small, so it cannot show a render that grows faster than its
  * input. The scaling test renders the list-heavy views at 1x and 4x the rows and bounds
- * both the output growth (exact) and the CPU-time growth: linear work grows about 4x,
- * a quadratic join 16x.
+ * both the output growth (exact) and the rendering-time growth: linear work grows about 4x,
+ * a quadratic join 16x. A canary with a deliberate quadratic join is timed the same way
+ * and must exceed the bound (14.0–15.2x on CI), so the check is shown to still see one.
  */
 import { describe, expect, it } from 'vitest';
 import sample from '../../data/sample-workspace.json';
+import { esc } from '../src/ui/components';
 import { briefingProfile, classicProfile, onePagerProfile } from '../src/ui/profiles';
 import { profileRegistry, viewRegistry } from '../src/ui/registry';
 import type { ShellInput, State, UiContext, Workspace } from '../src/ui/types';
@@ -54,7 +73,7 @@ const SHUFFLE_SEED = 0x5eed_1234;
 const SCALE_BASE = 64;
 const SCALE = 4;
 /** Linear work grows about SCALE x (less, with fixed costs); quadratic work SCALE² = 16x. */
-const MAX_CPU_GROWTH = 10;
+const MAX_GROWTH = 10;
 /** Output is deterministic: every row renders once, so it cannot grow faster than the rows. */
 const MAX_OUTPUT_GROWTH = SCALE + 0.5;
 const SCALE_ROUNDS = 3;
@@ -116,7 +135,7 @@ const perfNow: (() => number) | undefined =
     ? () => performance.now()
     : undefined;
 
-/** CPU time (user + system) of this process, in ms. Microsecond resolution. */
+/** CPU time (user + system) of this process, all threads, in ms. Microsecond resolution. */
 const cpuNow: (() => number) | undefined =
   typeof process !== 'undefined' && typeof process.cpuUsage === 'function'
     ? () => {
@@ -161,6 +180,8 @@ interface Measurement extends Stats {
   name: string;
   /** Wall-clock figures for the same renders, logged only. */
   wall: Stats;
+  /** Process CPU figures (helper threads included) for the same renders, logged only. */
+  cpu: Stats;
   chars: number;
 }
 
@@ -178,20 +199,28 @@ function stats(samples: readonly number[]): Stats {
   };
 }
 
+/**
+ * Times `render`: the checked figures (`avgMs`, `p95Ms`, ...) are, per render, the smaller of
+ * process CPU time and wall-clock time (see the header); both are also kept for the log.
+ */
 function measure(name: string, render: () => string, cpu: () => number, wall: () => number, iterations = ITERATIONS): Measurement {
   // One untimed render pays module-level lazy work (compiled regexes, formatters)
   // that the first timed iteration would otherwise absorb.
   const warm = render();
+  const busySamples: number[] = [];
   const cpuSamples: number[] = [];
   const wallSamples: number[] = [];
   for (let i = 0; i < iterations; i++) {
     const w0 = wall();
     const c0 = cpu();
     render();
-    cpuSamples.push(cpu() - c0);
-    wallSamples.push(wall() - w0);
+    const c = cpu() - c0;
+    const w = wall() - w0;
+    cpuSamples.push(c);
+    wallSamples.push(w);
+    busySamples.push(Math.min(c, w));
   }
-  return { name, ...stats(cpuSamples), wall: stats(wallSamples), chars: warm.length };
+  return { name, ...stats(busySamples), cpu: stats(cpuSamples), wall: stats(wallSamples), chars: warm.length };
 }
 
 /**
@@ -210,6 +239,42 @@ function scaled(times: number): Workspace {
   return ws;
 }
 
+interface Growth {
+  /** Growth of the median rendering time (the checked figure). */
+  busy: number;
+  output: number;
+}
+
+/**
+ * Times `small` and `large` in alternating rounds and keeps each side's best median, so a slow
+ * patch on a loaded machine lands on both sides or on neither. Logs all three clocks.
+ */
+function scaling(name: string, small: () => string, large: () => string, cpu: () => number, wall: () => number): Growth {
+  const best = { s: Infinity, l: Infinity, sCpu: Infinity, lCpu: Infinity, sWall: Infinity, lWall: Infinity };
+  let smallChars = 0;
+  let largeChars = 0;
+  for (let round = 0; round < SCALE_ROUNDS; round++) {
+    const s = measure(name, small, cpu, wall, SCALE_ITERATIONS);
+    const l = measure(name, large, cpu, wall, SCALE_ITERATIONS);
+    best.s = Math.min(best.s, s.medianMs);
+    best.l = Math.min(best.l, l.medianMs);
+    best.sCpu = Math.min(best.sCpu, s.cpu.medianMs);
+    best.lCpu = Math.min(best.lCpu, l.cpu.medianMs);
+    best.sWall = Math.min(best.sWall, s.wall.medianMs);
+    best.lWall = Math.min(best.lWall, l.wall.medianMs);
+    smallChars = s.chars;
+    largeChars = l.chars;
+  }
+  // Sub-microsecond medians are below the clock's resolution; floor them so the ratio means something.
+  const growth = (lo: number, hi: number): number => hi / Math.max(lo, 0.05);
+  const busy = growth(best.s, best.l);
+  const output = largeChars / smallChars;
+  console.log(
+    `render scaling: ${name.padEnd(10)} ${SCALE_BASE}x ${best.s.toFixed(3)} ms / ${smallChars} chars → ${SCALE_BASE * SCALE}x ${best.l.toFixed(3)} ms / ${largeChars} chars (busy ${busy.toFixed(2)}x, output ${output.toFixed(2)}x; logged only: cpu ${growth(best.sCpu, best.lCpu).toFixed(2)}x, wall ${growth(best.sWall, best.lWall).toFixed(2)}x)`,
+  );
+  return { busy, output };
+}
+
 describe('render budget', () => {
   it('can measure at all: performance.now() is available', () => {
     expect(perfNow, 'performance.now() is unavailable, so render budgets cannot be measured').toBeTypeOf('function');
@@ -219,7 +284,7 @@ describe('render budget', () => {
     expect(cpuNow, 'process.cpuUsage() is unavailable, so render budgets cannot be measured').toBeTypeOf('function');
   });
 
-  it(`renders every view and all three shells under ${AVG_BUDGET_MS} ms average and ${P95_BUDGET_MS} ms p95 of CPU time`, () => {
+  it(`renders every view and all three shells under ${AVG_BUDGET_MS} ms average and ${P95_BUDGET_MS} ms p95 of rendering time`, () => {
     // Fail loudly rather than silently pass if a clock vanished between tests.
     if (!perfNow || !cpuNow) throw new Error('a clock is unavailable; refusing to report unmeasured render budgets');
 
@@ -227,21 +292,21 @@ describe('render budget', () => {
 
     for (const r of results) {
       console.log(
-        `render budget: ${r.name.padEnd(26)} cpu avg ${r.avgMs.toFixed(3)} ms · p95 ${r.p95Ms.toFixed(3)} ms · max ${r.maxMs.toFixed(3)} ms | wall avg ${r.wall.avgMs.toFixed(3)} · p95 ${r.wall.p95Ms.toFixed(3)} · ${r.chars} chars`,
+        `render budget: ${r.name.padEnd(26)} busy avg ${r.avgMs.toFixed(3)} ms · p95 ${r.p95Ms.toFixed(3)} ms · max ${r.maxMs.toFixed(3)} ms | cpu avg ${r.cpu.avgMs.toFixed(3)} · p95 ${r.cpu.p95Ms.toFixed(3)} | wall avg ${r.wall.avgMs.toFixed(3)} · p95 ${r.wall.p95Ms.toFixed(3)} · ${r.chars} chars`,
       );
     }
     const slowest = [...results].sort((a, b) => b.avgMs - a.avgMs)[0]!;
-    console.log(`render budget: slowest is ${slowest.name} at ${slowest.avgMs.toFixed(3)} ms CPU average over ${ITERATIONS} renders`);
+    console.log(`render budget: slowest is ${slowest.name} at ${slowest.avgMs.toFixed(3)} ms average over ${ITERATIONS} renders`);
 
     expect(results).toHaveLength(renderers.length);
     for (const r of results) {
       expect(r.chars, `${r.name} produced no output`).toBeGreaterThan(100);
-      expect(r.avgMs, `${r.name} average render CPU time (${r.avgMs.toFixed(3)} ms; wall ${r.wall.avgMs.toFixed(3)} ms)`).toBeLessThan(AVG_BUDGET_MS);
-      expect(r.p95Ms, `${r.name} p95 render CPU time (${r.p95Ms.toFixed(3)} ms; wall ${r.wall.p95Ms.toFixed(3)} ms)`).toBeLessThan(P95_BUDGET_MS);
+      expect(r.avgMs, `${r.name} average rendering time (${r.avgMs.toFixed(3)} ms; cpu ${r.cpu.avgMs.toFixed(3)} ms, wall ${r.wall.avgMs.toFixed(3)} ms)`).toBeLessThan(AVG_BUDGET_MS);
+      expect(r.p95Ms, `${r.name} p95 rendering time (${r.p95Ms.toFixed(3)} ms; cpu ${r.cpu.p95Ms.toFixed(3)} ms, wall ${r.wall.p95Ms.toFixed(3)} ms)`).toBeLessThan(P95_BUDGET_MS);
     }
   });
 
-  it(`grows at most linearly: ${SCALE}x the rows costs under ${MAX_CPU_GROWTH}x the CPU time and ${MAX_OUTPUT_GROWTH}x the output`, () => {
+  it(`grows at most linearly: ${SCALE}x the rows costs under ${MAX_GROWTH}x the rendering time and ${MAX_OUTPUT_GROWTH}x the output`, () => {
     if (!perfNow || !cpuNow) throw new Error('a clock is unavailable; refusing to report unmeasured render budgets');
     const small = scaled(SCALE_BASE);
     const large = scaled(SCALE_BASE * SCALE);
@@ -253,30 +318,36 @@ describe('render budget', () => {
       { name: 'one-pager', render: (ws) => onePagerProfile.shell({ ...shellInput, state: at(ws, 'overview') }) },
     ];
     for (const c of cases) {
-      // Alternate small and large rounds and keep each side's best median, so a slow
-      // patch on a loaded machine lands on both sides or on neither.
-      let smallMs = Infinity;
-      let largeMs = Infinity;
-      let smallChars = 0;
-      let largeChars = 0;
-      for (let round = 0; round < SCALE_ROUNDS; round++) {
-        const s = measure(c.name, () => c.render(small), cpuNow, perfNow, SCALE_ITERATIONS);
-        const l = measure(c.name, () => c.render(large), cpuNow, perfNow, SCALE_ITERATIONS);
-        smallMs = Math.min(smallMs, s.medianMs);
-        largeMs = Math.min(largeMs, l.medianMs);
-        smallChars = s.chars;
-        largeChars = l.chars;
-      }
-      // Sub-microsecond medians are below the clock's resolution; floor them so the ratio means something.
-      const cpuGrowth = largeMs / Math.max(smallMs, 0.05);
-      const outputGrowth = largeChars / smallChars;
-      console.log(
-        `render scaling: ${c.name.padEnd(10)} ${SCALE_BASE}x ${smallMs.toFixed(3)} ms / ${smallChars} chars → ${SCALE_BASE * SCALE}x ${largeMs.toFixed(3)} ms / ${largeChars} chars (cpu ${cpuGrowth.toFixed(2)}x, output ${outputGrowth.toFixed(2)}x)`,
-      );
-      expect(outputGrowth, `${c.name} output growth for ${SCALE}x the rows`).toBeLessThan(MAX_OUTPUT_GROWTH);
-      expect(cpuGrowth, `${c.name} CPU-time growth for ${SCALE}x the rows`).toBeLessThan(MAX_CPU_GROWTH);
+      const g = scaling(c.name, () => c.render(small), () => c.render(large), cpuNow, perfNow);
+      expect(g.output, `${c.name} output growth for ${SCALE}x the rows`).toBeLessThan(MAX_OUTPUT_GROWTH);
+      expect(g.busy, `${c.name} rendering-time growth for ${SCALE}x the rows`).toBeLessThan(MAX_GROWTH);
     }
-  }, 60_000); // The budget is CPU time; wall time under load (review 2026-12-13) only needs a generous cap.
+  }, 60_000); // The check is on rendering time; wall time under load (review 2026-12-13) only needs a generous cap.
+
+  it(`would catch a quadratic join: the same measurement of one grows over ${MAX_GROWTH}x`, () => {
+    if (!perfNow || !cpuNow) throw new Error('a clock is unavailable; refusing to report unmeasured render budgets');
+    // A shareholder table where every row looks up its kind's head count by scanning all the
+    // rows: the slip the scaling check exists for. If the bound or the clock stopped seeing
+    // superlinear work, this canary would pass the check above, so it must fail it.
+    const rowsOf = (ws: Workspace) => (ws.capTable.holders ?? []) as Array<{ name: string; kind?: string }>;
+    const quadratic = (ws: Workspace): string => {
+      const holders = rowsOf(ws);
+      return holders
+        .map((h) => {
+          // Several checks per pair keep the quadratic part far above the per-row output, so
+          // the canary grows close to 16x rather than being diluted toward 4x.
+          let same = 0;
+          for (const o of holders) if (o.kind === h.kind && o.name !== h.name && o.name.length >= h.name.length - 40) same++;
+          for (const o of holders) if (o.kind !== h.kind && o.name.length > 0) same--;
+          return `<tr><th>${esc(h.name)}</th><td>${same}</td></tr>`;
+        })
+        .join('');
+    };
+    const small = scaled(SCALE_BASE);
+    const large = scaled(SCALE_BASE * SCALE);
+    const g = scaling('canary', () => quadratic(small), () => quadratic(large), cpuNow, perfNow);
+    expect(g.busy, 'a quadratic join must fail the scaling bound').toBeGreaterThan(MAX_GROWTH);
+  }, 60_000);
 
   it('keeps cap table HTML under 200 KB on sample data', () => {
     const html = captable.render(states.captable, ctx);

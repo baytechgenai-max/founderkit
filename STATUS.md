@@ -1,6 +1,6 @@
 # FounderKit — status
 
-Last updated: **2026-12-15** (demo and verification pass, agent founder-demo, branch `launch/demo`). This is the single progress/status file for the product.
+Last updated: **2026-12-15** (render scaling fix, agent founder-perf, branch `fix/render-scaling`). This is the single progress/status file for the product.
 Keep it current after each work loop; dated detail lives in `logs/`.
 
 ## What this is
@@ -15,7 +15,7 @@ no telemetry. MIT.
 | | |
 |---|---|
 | Version | 0.1.0, the first published version (decided 2026-12-11), not yet published to npm or GitHub; repository fields are the placeholder `GITHUB-ORG-TBD` |
-| Tests | **482 passing, 38 files** (2026-12-15, branch `review/waterfall`: +30 from the waterfall review: an independent calculator against the engine on hand-picked and 800 random cap tables, YC Example 2, regressions for the review's fixes, text/view agreement of the exit split; 452 / 35 on branch `fix/liquidation-prefs`: +36 for the exit waterfall: hand-computed waterfalls, YC's Liquidity Event examples, a brute-force property check, the 0.1 file migration, the view and an e2e tool call; 416 / 31 earlier on 2026-12-15: +6 YC user-guide examples, +5 web demo, the metric tile wording; 405 / 29 on 2026-12-13, after the review; 395 / 26 after optimize round 5): core math, money and edge-case property suites (formatting, runway, cap table, metrics, pipeline dates, CSV, amounts in cents; round 4: exit and ownership sums, CSV delimiters and locales, pipeline coverage; round 5: CSV delimiter from several rows with a seeded fuzz, whole share counts, targets below one unit; review: lock ages under clock skew and a taken-over holder, view/text ownership agreement over seeded workspaces, zero-decimal currencies, CSV exponent messages), a stdio e2e of every model tool over 30 seeded extreme workspaces with a garbage-token check plus a seeded sweep of all 13 tools at the schema bounds, real-data references, CSV import, seeded fuzz (runway/metrics/pipeline), cap-table properties, SAFE edge-case properties, runway edge cases, workspace store (incl. revisions, the cross-process lock and its boot identity, first-run race, a real crash while holding the lock with and without a host name change, read-only folders, clearing a metric, and repair as a fixed point), row ids, row and field merge, store fuzz/atomicity, text summaries (snapshot-style), stdio e2e (incl. stale-save refusal, compact replies, row and field merge, sample adoption, clearing a metric), HTTP e2e, view layer, view actions, view sync, pluggability, render budget (CPU time, plus a 64x-to-256x scaling check) |
+| Tests | **483 passing, 38 files** (2026-12-15, branch `fix/render-scaling`: +1, a quadratic canary for the render scaling check; 482 / 38 on branch `review/waterfall`: +30 from the waterfall review: an independent calculator against the engine on hand-picked and 800 random cap tables, YC Example 2, regressions for the review's fixes, text/view agreement of the exit split; 452 / 35 on branch `fix/liquidation-prefs`: +36 for the exit waterfall: hand-computed waterfalls, YC's Liquidity Event examples, a brute-force property check, the 0.1 file migration, the view and an e2e tool call; 416 / 31 earlier on 2026-12-15: +6 YC user-guide examples, +5 web demo, the metric tile wording; 405 / 29 on 2026-12-13, after the review; 395 / 26 after optimize round 5): core math, money and edge-case property suites (formatting, runway, cap table, metrics, pipeline dates, CSV, amounts in cents; round 4: exit and ownership sums, CSV delimiters and locales, pipeline coverage; round 5: CSV delimiter from several rows with a seeded fuzz, whole share counts, targets below one unit; review: lock ages under clock skew and a taken-over holder, view/text ownership agreement over seeded workspaces, zero-decimal currencies, CSV exponent messages), a stdio e2e of every model tool over 30 seeded extreme workspaces with a garbage-token check plus a seeded sweep of all 13 tools at the schema bounds, real-data references, CSV import, seeded fuzz (runway/metrics/pipeline), cap-table properties, SAFE edge-case properties, runway edge cases, workspace store (incl. revisions, the cross-process lock and its boot identity, first-run race, a real crash while holding the lock with and without a host name change, read-only folders, clearing a metric, and repair as a fixed point), row ids, row and field merge, store fuzz/atomicity, text summaries (snapshot-style), stdio e2e (incl. stale-save refusal, compact replies, row and field merge, sample adoption, clearing a metric), HTTP e2e, view layer, view actions, view sync, pluggability, render budget (rendering-thread time, the smaller of process CPU and wall per render, plus a 64x-to-256x scaling check and a quadratic canary that must fail it) |
 | Typecheck | clean across `code/`, `backend/`, `frontend/` (strict) |
 | Build | view **341.75 kB / 96.50 kB gzip** on branch `fix/liquidation-prefs` (+9.1 kB / +3.1 kB gzip for the exit waterfall engine and fields), **332.64 kB / 93.40 kB gzip** before (single file; −7.2 kB from build settings, then +1.4 kB for "no data" metrics, +0.6 kB for clearing and number display, +2.1 kB for CSV delimiters and display formatters, and +2.3 kB for delimiter detection from several rows and whole share counts, on 2026-12-12; +0.7 kB for zero-decimal currencies and Total rows on 2026-12-13); server bundle (1.5 MB, unminified by decision for 0.1) has zero runtime dependencies |
 | Packaging | `npm pack -w backend` (loop 4): 5 files, 385.5 kB packed; **installs offline** into an empty directory (1 package, after moving the never-loaded SDK/zod `dependencies` to `devDependencies`); stdio initialize, 13 tools and a real tool call pass from the installed bin. Publishing needs the owner (name, repository, version): [review](reviews/2026-12-11-release-readiness.md) |
@@ -169,6 +169,28 @@ Recorded in `key_decisions/2026-12-12-optimize-calls.md`:
   forward to the model, and which hosts declare MCP Apps support.
 
 ## Test / optimize loop
+
+### 2026-12-15, render scaling on Node 20 (CI)
+
+One agent (founder-perf, 01:11 onwards), branch `fix/render-scaling`, draft PR #2. Details and run ids:
+`logs/2026-12-15-render-scaling.md`.
+
+- **Symptom**: main's CI failed on Node 20 only. The scaling check measured the cap table growing 10.0–10.4x
+  from 64x to 256x the rows (limit 10x).
+- **Cause: the clock, not the render.** `process.cpuUsage()` counts V8's helper threads. On Node 20, every
+  256x render in an affected process also burned 6–8 ms of CPU on them. Fifteen 256x renders took 223–275 ms of
+  process CPU but 138–160 ms on the rendering thread. The render itself grows about 3x: Node 22 2.3–3.5x, Node 20
+  3.1x with `--no-parallel-scavenge` or `--no-concurrent-recompilation`, the exit waterfall alone 1.1x.
+- **Fix**: each sample is now the smaller of process CPU and wall time. Neither can be below the rendering
+  thread's own time. Wall time does not count helper threads, and CPU time does not count waiting for a core.
+  Linux thread clocks were tried and are too coarse (sub-ms renders read 0). A deliberately quadratic renderer
+  is timed the same way and must exceed the 10x bound.
+- **CI after the fix** (13 runs per Node): cap table 3.4–5.4x on Node 20 (process CPU up to 10.9x for the same
+  samples), 2.6–3.6x on Node 22; canary 14.0–15.2x. Both Node 20 and 22 green.
+- **Local gate**: typecheck clean; 478 of 478 tests outside `web-demo.test.ts`; frontend build ok. The backend
+  build and the web demo bundle did not finish: esbuild's `open()` hangs on every file under `~/Documents` on this
+  machine tonight, in the main checkout too (a file in /tmp bundles in 33 ms). Not caused by this change; CI
+  runs both.
 
 ### 2026-12-15, liquidation preferences (bug fix under the D7 freeze)
 
