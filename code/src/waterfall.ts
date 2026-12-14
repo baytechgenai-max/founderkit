@@ -103,6 +103,14 @@ const popcount = (m: number): number => {
 };
 /** Fixed iterations of the breakpoint bisection: 2^-60 of the bracket. */
 const BISECT_STEPS = 60;
+/**
+ * Work allowed for all breakpoints of one waterfall, in series evaluated (one split of the exit
+ * costs one per series). Each breakpoint is a bisection of full solves, so a cap table with
+ * hundreds of separate preferred holders took minutes (review 2026-12-15, R1). Past the budget the
+ * remaining breakpoints are left out (null), as for series beyond the first 12. Counted work, not
+ * time, so the result does not depend on the machine's load.
+ */
+const BREAKPOINT_WORK = 3_000_000;
 
 interface Unit {
   key: string;
@@ -131,6 +139,8 @@ class Model {
   readonly commonShares: number;
   readonly totalPreference: number;
   private readonly order: number[];
+  /** Series evaluated so far (see BREAKPOINT_WORK). */
+  work = 0;
 
   constructor(readonly classes: ExitClass[]) {
     const byKey = new Map<string, Unit>();
@@ -212,6 +222,7 @@ class Model {
   /** Splits `exit` with the units in `conv` converted to common. */
   evaluate(exit: number, conv: boolean[]): Evaluation {
     const units = this.units;
+    this.work += units.length + 1;
     const shares = this.sharesFor(conv);
     const pay = units.map(() => 0);
     const prefPaid = units.map(() => 0);
@@ -280,6 +291,17 @@ class Model {
   decide(exit: number): { conv: boolean[]; ev: Evaluation; stable: boolean } {
     const conv = this.units.map(() => false);
     let ev = this.evaluate(exit, conv);
+    // Warm start: one pass in threshold order, converting each series that gains given the ones
+    // before it. For pari passu non-participating series this is exactly where the walk below
+    // ends; elsewhere the walk goes on from here. Without it the walk re-checked every converted
+    // series before each flip: cubic in the number of series (300 series took seconds; review R1).
+    const tol = 1e-9 * Math.max(1, exit);
+    for (const i of this.order) {
+      conv[i] = true;
+      const alt = this.evaluate(exit, conv);
+      if (alt.pay[i]! > ev.pay[i]! + tol) ev = alt;
+      else conv[i] = false;
+    }
     const seen = new Set<string>();
     const maxFlips = 4 * this.order.length + 8;
     for (let flips = 0; flips < maxFlips; flips++) {
@@ -312,11 +334,12 @@ class Model {
   }
 
   /** The lowest exit value at which unit `i` converts, by bisection (null if it never does). */
-  breakpoint(i: number): number | null {
+  breakpoint(i: number, budget = Infinity): number | null {
     if (!this.units[i]!.canConvert) return null;
     let hi = Math.max(1, this.totalPreference, this.units[i]!.capTotal === Infinity ? 0 : this.units[i]!.capTotal);
     let found = false;
     for (let k = 0; k < 80; k++) {
+      if (this.work > budget) return null;
       if (this.decide(hi).conv[i]) {
         found = true;
         break;
@@ -326,6 +349,7 @@ class Model {
     if (!found) return null;
     let lo = 0;
     for (let k = 0; k < BISECT_STEPS && hi - lo > 1e-9 * hi; k++) {
+      if (this.work > budget) return null;
       const mid = (lo + hi) / 2;
       if (this.decide(mid).conv[i]) hi = mid;
       else lo = mid;
@@ -376,7 +400,10 @@ export function exitWaterfall(result: CapTableResult, exitValue: number, opts: {
     .sort((a, b) => b.u.preference - a.u.preference)
     .slice(0, MAX_BREAKPOINTS)
     .map(({ i }) => i);
-  const wanted = new Set(opts.breakpoints === false ? [] : ranked);
+  // Largest preferences first, so a spent budget leaves out the smallest series.
+  const breakpoints = new Map<number, number | null>();
+  const budget = model.work + BREAKPOINT_WORK;
+  if (opts.breakpoints !== false) for (const i of ranked) breakpoints.set(i, model.breakpoint(i, budget));
   const series: ExitSeries[] = model.units.map((u, i) => ({
     key: u.key,
     names: u.members.map((m) => classes[m]!.name),
@@ -387,7 +414,7 @@ export function exitWaterfall(result: CapTableResult, exitValue: number, opts: {
     seniority: u.seniority,
     converts: conv[i]!,
     payout: ev.pay[i]!,
-    breakpoint: wanted.has(i) ? model.breakpoint(i) : null,
+    breakpoint: breakpoints.get(i) ?? null,
   }));
 
   return {

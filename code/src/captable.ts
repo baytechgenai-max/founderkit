@@ -458,6 +458,19 @@ export function computeCapTable(raw: CapTableInput): CapTableResult {
 
   // Claims in a sale, in the order of the rows (the unissued pool is never paid).
   const common = normalizeTerms({ multiple: 0 });
+  // Terms that are read a particular way get said out loud (review 2026-12-15, R8).
+  const termsNote = (who: string, t: LiquidationTerms | undefined): void => {
+    const cap = num(t?.participationCap);
+    if (!(cap > 0)) return;
+    const multiple = clamp(num(t?.multiple, 1), 0, 10);
+    if (t?.participating !== true) {
+      warnings.push(`${who}: a participation cap of ${cap}x has no effect on non-participating preferred.`);
+    } else if (cap <= multiple) {
+      warnings.push(`${who}: a participation cap of ${cap}x is not above the ${multiple}x preference (the cap includes it), so it takes its preference and no share of the rest.`);
+    }
+  };
+  for (const h of holders) if (h.preferred) termsNote(h.name, h.preferred);
+  if (round) termsNote(round.name, raw.round?.liquidation);
   const exit: ExitClass[] = [];
   for (const h of holders) {
     const p = h.preferred;
@@ -480,6 +493,13 @@ export function computeCapTable(raw: CapTableInput): CapTableResult {
   if (granted > 0) {
     exit.push({ id: 'options-granted', name: 'Options granted', kind: 'options', shares: granted, invested: 0, terms: common, series: null });
   }
+  // A SAFE's Cash-Out Amount is "on par with payments for other Safes and/or Preferred Stock" (YC
+  // safe, Liquidation Priority). Seniority only orders the preferred series among themselves, so
+  // the SAFEs sit with the most junior preferred: with one level of preferred (any number) that is
+  // on par with all of it. Before review R2 they sat at 0, below a lone series entered as
+  // seniority 1. Where preferred is stacked the safe does not say which level; see ACCURACY.md.
+  const preferredLevels = exit.filter((c) => c.series !== null).map((c) => c.terms.seniority);
+  const safeLevel = preferredLevels.length ? Math.min(...preferredLevels) : 0;
   safes.forEach((s, i) => {
     const shares = safeShares[i]!;
     if (round) {
@@ -492,13 +512,21 @@ export function computeCapTable(raw: CapTableInput): CapTableResult {
       // A sale before a priced round (YC safe, Liquidity Event): the greater of the Purchase Amount
       // or the as-converted amount; on par with preferred, senior to common. An uncapped SAFE has no
       // conversion price before a round, so it takes its Purchase Amount.
+      if (s.cap === 0 && s.discountPct > 0) {
+        // YC discount-only safe: Liquidity Price = the sale's common price x the Discount Rate, so in a
+        // large sale it takes more than its money back. How that price is read (before or after the
+        // safe's own shares) changes the number; not modelled (review R3, ACCURACY.md limits).
+        warnings.push(
+          `${s.investor}: in a sale before a priced round this discount-only SAFE can take more than its ${fmtMoney(s.amount, currency)} (up to ${fmtMoney(s.amount / (1 - s.discountPct / 100), currency)}, the amount over its discount rate); the exit split shows only its money back, so other holders are shown too much.`,
+        );
+      }
       exit.push({
         id: s.id,
         name: s.investor,
         kind: 'safe',
         shares: 0,
         invested: s.amount,
-        terms: normalizeTerms(null),
+        terms: normalizeTerms({ seniority: safeLevel }),
         series: `liquidity:${s.id}`,
         ...(s.cap > 0 ? { liquidity: { kind: s.kind, fraction: s.amount / s.cap } } : {}),
       });

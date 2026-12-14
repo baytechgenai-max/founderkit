@@ -84,9 +84,11 @@ every series pari passu.
 | Who decides | One decision per series ("had all shares of the series been converted"); holders of one series with the same terms and price are one series; SAFEs that convert at the same price are one series, and a SAFE that converts at the round price joins the round's series; before any round each SAFE decides on its own (it is a contract, not stock) | The EDGAR charter wording; YC user guide B.1 (each safe price is its own series, Series A-1, A-2) | Checked |
 | Several series converting | Start with none converting; walk the series from the lowest conversion threshold (preference per share, or cap per share) up and flip the first that gains by changing its choice; repeat until none gains | FounderKit's method. For pari passu non-participating series it converts them in order of threshold and never undoes a conversion | Own method, checked against a brute force over every combination (below) |
 | SAFE converted in the round | Safe Preferred Stock with the round's multiple, participation and seniority, on the SAFE's purchase amount (its per-share preference is the Safe Price) | YC safe "Safe Preferred Stock"; user guide B.1, B.2 and the version 1.2 note | Checked |
-| SAFE in a sale before any priced round | The greater of its Purchase Amount or its Conversion Amount: shares = amount / (cap / Liquidity Capitalization), where the Liquidity Capitalization counts common, granted options, converting preferred and converting safes, and leaves out the unissued pool; on par with preferred, senior to common | YC post-money safe, "Liquidity Event", "Liquidation Priority", "Liquidity Capitalization"; user guide Example 1 questions 3 and 4 | Checked for post-money safes. Pre-money safes use the same rule with a capitalization that leaves out every safe (FounderKit's extension: the original pre-money safe form was not read) |
-| Uncapped SAFE before a round | Takes its Purchase Amount (the Cash-Out Amount) | YC safe, "Cash-Out Amount" | Checked for an MFN-only or plain safe; a discount-only safe can convert at a discount to the sale price, which is not modelled (see limits) |
-| Breakpoint | The exit value above which a series converts, found by bisection on the exit value (60 steps) for the 12 series with the largest preferences | Own method | Checked by a property test (the choice changes across each breakpoint) |
+| SAFE in a sale before any priced round | The greater of its Purchase Amount or its Conversion Amount: shares = amount / (cap / Liquidity Capitalization), where the Liquidity Capitalization counts common, granted options, converting preferred, participating preferred and converting safes, and leaves out the unissued pool and preferred that takes only its preference; senior to common | YC post-money safe, "Liquidity Event", "Liquidation Priority", "Liquidity Capitalization"; user guide Example 1 and Example 2 questions 3 and 4 | Checked for post-money safes, and for a pre-money safe next to a post-money one against Example 2 (review 2026-12-15). Pre-money safes leave every safe out of their capitalization (the guide's Example 2 does this; the original pre-money safe form itself was not read) |
+| Participating preferred in the Liquidity Capitalization | Counted: it takes its preference *and* an as-converted share, and the safe leaves out only securities paid a preference "in lieu of" the as-converted payment | YC post-money safe, "Liquidity Capitalization" third bullet | Reading, not settled by an example (review 2026-12-15, R4) |
+| Where the safe's Cash-Out Amount sits | On par with the most junior preferred series. With one level of preferred (any seniority number) that is on par with all preferred, as the safe says. Until review R2 (2026-12-15) safes sat at seniority 0, so a lone preferred series entered as seniority 1 was paid ahead of them | YC post-money safe 1(d)(ii): "On par with payments for other Safes and/or Preferred Stock" | Checked for one level of preferred. With stacked preferred the safe does not say which level: see limits |
+| Uncapped SAFE before a round | Takes its Purchase Amount (the Cash-Out Amount) | YC safe, "Cash-Out Amount" | Checked for an MFN-only safe (its Liquidity Price is the sale price, so converting pays the same). A discount-only safe can take more: the cap table shows a warning with the range (see limits) |
+| Breakpoint | The exit value above which a series converts, found by bisection on the exit value (60 steps) for the 12 series with the largest preferences, within a fixed amount of work (3 million series evaluations per waterfall; past it the rest are left out) | Own method | Checked by a property test (the choice changes across each breakpoint). Not always a single switch: see limits |
 
 ### Independent checks
 
@@ -102,6 +104,17 @@ every series pari passu.
   $500,000 and $1,000,000 against YC's $500,026 and $1,000,053 (YC multiplies 561,764 and 1,123,529 shares by a
   price rounded to $0.8901; FounderKit gives the same share counts and $0.89005). At $3M neither converts: $200,000 and
   $800,000, and the $2M left is shared by the 9,550,000 common and option shares, as the guide says.
+- **Independent review, 2026-12-15** (`code/test/waterfall.review.test.ts`, `reviews/2026-12-15-waterfall-review.md`):
+  a third calculator written from the terms before reading the engine (`code/test/review/indep-waterfall.ts`: every
+  combination of choices, keep those where no series gains alone, water-filling for caps). It agrees with the engine
+  to a few cents on 11 hand-picked cap tables (several series at different prices and multiples, a series exactly at
+  its breakpoint, a binding participation cap, two caps binding in turn, exits below the total preference, a stacked
+  junior series wiped out, SAFEs of every kind converting in a 1x and in a 2x participating round, sales before a
+  round with post-money, pre-money, mixed and uncapped safes), on YC Example 2 questions 3 and 4, and on a seeded
+  sweep of 800 random cap tables with 6 exits each, including every reported breakpoint plus and minus $1. The
+  review's first draft disagreed on one reading (participating preferred in the Liquidity Capitalization, R4); the
+  engine's reading is the one the safe's wording supports. The text the assistant gets and the view's table agree
+  holder by holder on 120 random cap tables (`frontend/test/waterfall.review.agreement.test.ts`).
 - **Brute force** (`code/test/waterfall.prop.test.ts`, seeded, 200 random cap tables with preferred holders, SAFEs of
   every kind, rounds with random terms, about 2,000 exit values): a second implementation written separately in the
   test (it finds the common price by bisection instead of water-filling) tries every combination of series
@@ -130,11 +143,26 @@ every series pari passu.
   split where each series converts if it gains, in order, and the view and the assistant say that no choice is stable
   and a lawyer's waterfall may differ. In a 48,000-exit random run during development this happened 4 times, all of
   this kind.
-- **Safes in a sale before a round are on par with preferred at seniority 0.** The safe says "on par with ... Preferred
-  Stock"; if preferred series are stacked, a lawyer has to decide where the safes sit.
-- **A discount-only safe in a sale before a round** takes its Purchase Amount; its Conversion Amount (shares at the
-  sale price times the discount rate) is not modelled, so it is understated when the sale is large.
-- **Breakpoints** are computed for the 12 series with the largest preferences; others show none.
+- **Safes in a sale before a round sit with the most junior preferred series.** The safe says "on par with ... Preferred
+  Stock"; when preferred series are stacked (different seniority numbers) it does not say which level, and a lawyer
+  has to decide. FounderKit's choice puts the safes last among the preferred, so it never pays them ahead of a
+  senior series. The choice moves money among the preferred and the safes; common is touched only when it changes
+  who converts.
+- **A discount-only safe in a sale before a round** is shown taking its Purchase Amount, and the cap table warns that
+  it can take up to the amount divided by its discount rate ($400K at 20% off: up to $500K). Its Conversion Amount is
+  shares at "the fair market value of the Common Stock ... determined by reference to the purchase price" times the
+  discount rate. If that value is the per-share price after the safe's own shares, the safe takes exactly amount /
+  discount rate in any sale large enough, and the formula has no answer in smaller ones; if it is the price before
+  them, it takes less. The safe does not say which, so FounderKit does not pick one (review 2026-12-15, R3).
+- **Breakpoints** are computed for the 12 series with the largest preferences, within a fixed amount of work; others
+  show none. A cap table with hundreds of separately entered preferred holders gets few or none (the split itself is
+  still computed in full).
+- **A breakpoint is usually, not always, a single switch.** With capped safes next to earlier preferred stock and no
+  new round, a series can convert just above its breakpoint and go back to its preference higher up (2 of 60,900
+  checks in the review's random run, both of this kind). The text says "converts above $X" for the lowest switch.
+- **Exact ties.** At an exit where a series gets the same either way, FounderKit keeps its preference. Before a round
+  this can matter to others: in the user guide's Example 1 at exactly $8M, Investor B is indifferent, and Investor A
+  gets $360,000 if B takes its money back or $400,000 if B converts. Only at that exact value.
 
 ## Runway (`code/src/runway.ts`)
 
