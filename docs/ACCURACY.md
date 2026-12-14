@@ -13,11 +13,16 @@ Last reviewed: 2026-12-15. Code: `code/src/` (pure functions, no dependencies).
 |---|---|---|
 | Y Combinator, post-money safe forms ("Valuation Cap only" and "Discount only", US), linked from ycombinator.com/documents | Definitions of Company Capitalization, Safe Price, Discount Price, Converting Securities, Unissued Option Pool, Promised Options | Downloaded 2026-12-15, definitions read in the text |
 | Y Combinator, "Post-Money Safe User Guide" (SAFE User Guide PDF on the same page) | How the original (pre-money) safe differs (its comparison table), and two worked examples with full cap tables (Appendix II) | Downloaded 2026-12-15; both examples are now tests (`code/test/yc-guide.test.ts`) |
+| Y Combinator, post-money safe forms, re-read for the exit waterfall | "Liquidity Event" (the greater of the Cash-Out Amount or the Conversion Amount), "Liquidation Priority" (works like standard non-participating preferred: on par with other safes and preferred, senior to common), "Liquidity Capitalization" (only securities taking the as-converted payout, no unissued pool), "Safe Preferred Stock" (the round's preferences, seniority and liquidation multiple, priced at the Safe Price) | Downloaded again 2026-12-15 from the same page and read in the text |
+| Y Combinator, "Post-Money Safe User Guide", re-read for the exit waterfall | Q&A A.3 and A.6 (a safe in a sale), B.1 and B.2 (Safe Preferred Stock's liquidation amount is the Purchase Amount), Appendix II Example 1 questions 3 and 4 (a $10M and a $3M sale before a priced round, with numbers), and the version 1.2 note (a 2x Standard Preferred makes the Safe Preferred 2x too) | Downloaded again 2026-12-15; questions 3 and 4 are now tests (`code/test/waterfall.test.ts`) |
+| Brad Feld and Jason Mendelson, "Term Sheet: Liquidation Preference", Feld Thoughts, January 4, 2005 | The preference multiple; full, capped and no participation (a 3x cap includes the 1x preference); stacked versus pari passu series; holders take the preference or the as-converted amount, at their election, not both | Read 2026-12-15 |
+| Amended certificate of incorporation, Exhibit 3.2 to an S-1 filed on SEC EDGAR, November 2021 (accession 0001104659-21-133777) | Charter wording for one series: the greater of the preference or "such amount per share as would have been payable had all shares of Series A Preferred Stock been converted into Common Stock" (the choice is made for the whole series), and ratable sharing when the money does not cover the preference | Read 2026-12-15 (one company's charter, used as an example of the standard wording) |
 | Paul Graham, "Default Alive or Default Dead?", October 2015 | The default alive / default dead question | Read 2026-12-15 |
 | David Sacks, "The Burn Multiple", April 23, 2020 | Burn multiple = net burn / net new ARR | Read 2026-12-15 (the formula is in the text; the grading table is an image and was not read) |
 
 Not checked (pages refused automated access or moved): David Skok's SaaS metrics articles (LTV : CAC, CAC payback),
-the Social Capital quick ratio article, Scale Venture Partners' magic number page. Those rows say "not checked" below.
+the Social Capital quick ratio article, Scale Venture Partners' magic number page, and the NVCA model certificate of
+incorporation (nvca.org answered with a Cloudflare challenge on 2026-12-15). Those rows say "not checked" below.
 
 ## Cap table (`code/src/captable.ts`)
 
@@ -33,7 +38,7 @@ Shares before the round: `S = issued shares + granted options + unissued pool`.
 | Pool increase | Shares added so the unissued pool is the target % of the post-round fully diluted count: `target x post-round total - unissued pool` | YC user guide, Examples 1 and 2 (target available pool of 10% post-closing) | Checked |
 | New investor shares | `investment / round price` | Same examples | Checked |
 | Ownership % | `shares / total`, before and after the round, each row rounded on its own; the Total row is exact | FounderKit display rule (`key_decisions/2026-12-12-optimize-calls.md`, call 12) | Own convention |
-| Exit payouts | Each holder's share of the exit, pro rata over all shares after the round except the unissued pool | FounderKit simplification | See limits |
+| Exit payouts | The liquidation waterfall below | See "Exit waterfall" | Checked; see that section |
 
 The solve is a fixed-point iteration, because SAFE shares, the pool increase and the round price depend on each
 other. It stops when a step is under one part in 10^12 of the capitalization with an error bound, and refuses terms
@@ -52,20 +57,84 @@ that cannot be priced (SAFEs that would need more than the round gives them).
   from the engine. It matches to the share and the cent. This check found the pre-money pool bug on 2026-12-11.
 - **Properties** (`captable.prop.test.ts`, `captable.safes.prop.test.ts`, `extremes.prop.test.ts`, seeded): ownership
   sums to 100%, exit payouts sum to the exit, mixed pre/post-money SAFEs, cap 0, discount-only and uncapped SAFEs.
+  The exit waterfall has its own checks below.
 
 ### Limits
 
-- **Exit payouts ignore liquidation preferences.** The YC guide says a safe, and so the preferred it converts into,
-  works like standard non-participating preferred stock in a sale: the holder takes the greater of its money back or
-  its as-converted share. FounderKit splits every exit pro rata, which is right only when the exit is large enough
-  that every preferred holder converts. For a small exit it overstates what common holders (founders, employees)
-  get. Option strike prices and taxes are also ignored. The view says so under the table.
 - **Promised Options** (post-money safe) have no separate field: enter them as granted options.
 - **No rounding to closing documents.** Shares and the price are exact; the view shows whole shares and a 4-decimal
   price and says the math is not rounded. A lawyer's pro forma can differ by a share per row.
 - **Not modelled**: convertible notes (interest, maturity), MFN-only safes, pro rata side letters (enter the pro rata
   money as part of the round), a pre-money that excludes the SAFEs or the pool by negotiation (the YC guide's footnote
   1 case), more than one priced round at a time, and the Liquidity Event and Dissolution Event cases of a safe.
+
+## Exit waterfall (`code/src/waterfall.ts`)
+
+Until 2026-12-15 FounderKit split every exit pro rata, which overstated what founders and employees get in a small
+exit. The split now follows the liquidation preferences. Defaults are the standard terms: 1x, non-participating,
+every series pari passu.
+
+| Rule | In FounderKit | Source | Status |
+|---|---|---|---|
+| Preference | `multiple x money invested`, per series; multiple default 1 (0 to 10) | Feld and Mendelson (multiple of the original purchase price) | Checked |
+| Order of payment | Higher `seniority` is paid in full first; equal seniority shares pro rata to the preferences (pari passu); default all 0 | Feld and Mendelson (stacked or pari passu); the EDGAR charter (ratable sharing when short) | Checked |
+| Non-participating | The series takes the greater of its preference or what it gets as converted to common | YC safe ("greater of", "standard non-participating Preferred Stock"); Feld and Mendelson; the EDGAR charter | Checked |
+| Participating | Preference, then a pro rata share of the rest with common, as converted | Feld and Mendelson (full participation) | Checked |
+| Participation cap | Stops at `cap x money invested` in total, preference included; above that the series converts when converting pays more | Feld and Mendelson (a 3x cap is the 1x preference plus 2x more; converting is at the holder's election) | Checked |
+| Who decides | One decision per series ("had all shares of the series been converted"); holders of one series with the same terms and price are one series; SAFEs that convert at the same price are one series, and a SAFE that converts at the round price joins the round's series; before any round each SAFE decides on its own (it is a contract, not stock) | The EDGAR charter wording; YC user guide B.1 (each safe price is its own series, Series A-1, A-2) | Checked |
+| Several series converting | Start with none converting; walk the series from the lowest conversion threshold (preference per share, or cap per share) up and flip the first that gains by changing its choice; repeat until none gains | FounderKit's method. For pari passu non-participating series it converts them in order of threshold and never undoes a conversion | Own method, checked against a brute force over every combination (below) |
+| SAFE converted in the round | Safe Preferred Stock with the round's multiple, participation and seniority, on the SAFE's purchase amount (its per-share preference is the Safe Price) | YC safe "Safe Preferred Stock"; user guide B.1, B.2 and the version 1.2 note | Checked |
+| SAFE in a sale before any priced round | The greater of its Purchase Amount or its Conversion Amount: shares = amount / (cap / Liquidity Capitalization), where the Liquidity Capitalization counts common, granted options, converting preferred and converting safes, and leaves out the unissued pool; on par with preferred, senior to common | YC post-money safe, "Liquidity Event", "Liquidation Priority", "Liquidity Capitalization"; user guide Example 1 questions 3 and 4 | Checked for post-money safes. Pre-money safes use the same rule with a capitalization that leaves out every safe (FounderKit's extension: the original pre-money safe form was not read) |
+| Uncapped SAFE before a round | Takes its Purchase Amount (the Cash-Out Amount) | YC safe, "Cash-Out Amount" | Checked for an MFN-only or plain safe; a discount-only safe can convert at a discount to the sale price, which is not modelled (see limits) |
+| Breakpoint | The exit value above which a series converts, found by bisection on the exit value (60 steps) for the 12 series with the largest preferences | Own method | Checked by a property test (the choice changes across each breakpoint) |
+
+### Independent checks
+
+- **Hand-computed waterfalls** (`code/test/waterfall.test.ts`, 23 tests): one 1x non-participating series below its
+  preference, between the preference and the breakpoint, at it and above it; two series at different prices (the
+  cheaper one converts first at $14M, the other at $32M), pari passu and stacked; 2x non-participating; 1x
+  participating with a 3x cap (cap binds at $27M, converts above $36M); uncapped participating; SAFE preferred in a
+  round at its purchase amount, also with a 2x round. Every expected number is worked out in a comment from the
+  terms alone. Run against the 0.1 engine (commit 3c1cb0d), 20 of the 23 fail: 16 on the numbers (founders get $4M
+  instead of $2.67M at a $6M sale, for example) and 4 because the waterfall function did not exist. The 3 that pass
+  are the large exits where everyone converts, where the old split was already right.
+- **YC's own numbers**: Example 1 questions 3 and 4 of the user guide. At $10M both safes convert: FounderKit pays
+  $500,000 and $1,000,000 against YC's $500,026 and $1,000,053 (YC multiplies 561,764 and 1,123,529 shares by a
+  price rounded to $0.8901; FounderKit gives the same share counts and $0.89005). At $3M neither converts: $200,000 and
+  $800,000, and the $2M left is shared by the 9,550,000 common and option shares, as the guide says.
+- **Brute force** (`code/test/waterfall.prop.test.ts`, seeded, 200 random cap tables with preferred holders, SAFEs of
+  every kind, rounds with random terms, about 2,000 exit values): a second implementation written separately in the
+  test (it finds the common price by bisection instead of water-filling) tries every combination of series
+  converting or not and keeps those where no series gains by changing its choice alone. FounderKit's split must be one
+  of them. Also: payouts sum to the exit, are never negative, never fall as the exit grows (one exception, below), are
+  pro rata once every series has converted, and each breakpoint is where the choice changes.
+- **Migration** (`backend/test/migration.liquidation.test.ts`): a workspace file written by 0.1 loads to the same cap
+  table and the same section revisions that 0.1 computes, and gets the standard terms.
+
+### Limits
+
+- **Option strike prices, taxes, debt, deal costs, escrow and earn-outs are ignored.** Granted options are paid as
+  common shares.
+- **Declared but unpaid dividends, anti-dilution adjustments and other conversion-ratio changes are not modelled.**
+  Preferred converts one to one.
+- **One choice per series.** Charters word it per series; FounderKit groups holders into a series by name, terms and
+  price per share. Two holders entered with slightly different prices are two series.
+- **Before a priced round, a safe's Liquidity Capitalization can make common step down** as the exit grows: when a
+  second capped safe (or a preferred holder) switches from its preference to converting, the safes already converting
+  keep their fixed fraction of a larger pool, and common pays for it. Example: in the user guide's cap table, just
+  below an $8M sale common gets $6.84M, just above it $6.80M. This follows the safe's definitions; FounderKit shows
+  it rather than smoothing it.
+- **No stable choice in rare cases.** With safes outstanding next to earlier preferred stock and no new priced round,
+  the series' choices can depend on each other in a circle (a safe's conversion lowers the preferred holder's share
+  and the other way round). FounderKit then tries every combination for a stable one; if there is none, it shows the
+  split where each series converts if it gains, in order, and the view and the assistant say that no choice is stable
+  and a lawyer's waterfall may differ. In a 48,000-exit random run during development this happened 4 times, all of
+  this kind.
+- **Safes in a sale before a round are on par with preferred at seniority 0.** The safe says "on par with ... Preferred
+  Stock"; if preferred series are stacked, a lawyer has to decide where the safes sit.
+- **A discount-only safe in a sale before a round** takes its Purchase Amount; its Conversion Amount (shares at the
+  sale price times the discount rate) is not modelled, so it is understated when the sale is large.
+- **Breakpoints** are computed for the 12 series with the largest preferences; others show none.
 
 ## Runway (`code/src/runway.ts`)
 
@@ -162,4 +231,5 @@ and the display suites.
 
 - A founder's real cap table and a lawyer's closing pro forma for the same round, compared line by line.
 - Reading the primary sources marked "not checked" above, and the original pre-money safe form text.
-- Modelling liquidation preferences in the exit split (a feature, frozen for 0.1 by decision D7).
+- Comparing the exit waterfall with a lawyer's or Carta's waterfall for a real cap table with several series.
+- Reading the NVCA model certificate of incorporation (not reachable by script on 2026-12-15).

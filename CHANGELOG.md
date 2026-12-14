@@ -80,6 +80,18 @@ of it.
 
 ### Fixed before release
 
+- **Exit payouts follow liquidation preferences** (2026-12-15): the exit split was pro rata, which overstated what
+  founders and employees get in a small exit (a $6M sale of a company with a $3M 1x Series A showed founders $4M;
+  they get $2.67M). It is now a liquidation waterfall: per series a preference multiple (default 1x),
+  non-participating (default) or participating with an optional cap, and seniority (default pari passu); each series
+  takes the greater of its preference or its as-converted share, decided series by series until no series would
+  change its choice. SAFEs converting in a round get the round's terms on their purchase amount (YC Safe Preferred
+  Stock); SAFEs in a sale before any round follow the YC Liquidity Event rules (YC's Example 1 questions 3 and 4
+  are tests). The view's exit table shows how each holder is paid and the exit value above which each series
+  converts; the round has fields for the terms; `cap_table_modeler` takes `exitValue` (not saved) and earlier
+  preferred on a shareholder (`preferred: { invested, multiple, participating, participationCap, seniority, series }`).
+  Workspace files without these terms load unchanged and get the standard terms. Sources in `docs/ACCURACY.md`.
+
 - **Text answers on hosts without MCP Apps**: runway status reads "default dead" instead of "(default-dead)", a
   profitable plan says "cash-flow positive by $14K/month" instead of "net burn -$14K/month", a flat burn no
   longer "peaks at" the same number, a cap table with no round or SAFEs says "Founders hold 100%" instead of

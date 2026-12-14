@@ -15,9 +15,9 @@ no telemetry. MIT.
 | | |
 |---|---|
 | Version | 0.1.0, the first published version (decided 2026-12-11), not yet published to npm or GitHub; repository fields are the placeholder `GITHUB-ORG-TBD` |
-| Tests | **416 passing, 31 files** (2026-12-15: +6 YC user-guide examples, +5 web demo, the metric tile wording; 405 / 29 on 2026-12-13, after the review; 395 / 26 after optimize round 5): core math, money and edge-case property suites (formatting, runway, cap table, metrics, pipeline dates, CSV, amounts in cents; round 4: exit and ownership sums, CSV delimiters and locales, pipeline coverage; round 5: CSV delimiter from several rows with a seeded fuzz, whole share counts, targets below one unit; review: lock ages under clock skew and a taken-over holder, view/text ownership agreement over seeded workspaces, zero-decimal currencies, CSV exponent messages), a stdio e2e of every model tool over 30 seeded extreme workspaces with a garbage-token check plus a seeded sweep of all 13 tools at the schema bounds, real-data references, CSV import, seeded fuzz (runway/metrics/pipeline), cap-table properties, SAFE edge-case properties, runway edge cases, workspace store (incl. revisions, the cross-process lock and its boot identity, first-run race, a real crash while holding the lock with and without a host name change, read-only folders, clearing a metric, and repair as a fixed point), row ids, row and field merge, store fuzz/atomicity, text summaries (snapshot-style), stdio e2e (incl. stale-save refusal, compact replies, row and field merge, sample adoption, clearing a metric), HTTP e2e, view layer, view actions, view sync, pluggability, render budget (CPU time, plus a 64x-to-256x scaling check) |
+| Tests | **452 passing, 35 files** (2026-12-15, branch `fix/liquidation-prefs`: +36 for the exit waterfall: hand-computed waterfalls, YC's Liquidity Event examples, a brute-force property check, the 0.1 file migration, the view and an e2e tool call; 416 / 31 earlier on 2026-12-15: +6 YC user-guide examples, +5 web demo, the metric tile wording; 405 / 29 on 2026-12-13, after the review; 395 / 26 after optimize round 5): core math, money and edge-case property suites (formatting, runway, cap table, metrics, pipeline dates, CSV, amounts in cents; round 4: exit and ownership sums, CSV delimiters and locales, pipeline coverage; round 5: CSV delimiter from several rows with a seeded fuzz, whole share counts, targets below one unit; review: lock ages under clock skew and a taken-over holder, view/text ownership agreement over seeded workspaces, zero-decimal currencies, CSV exponent messages), a stdio e2e of every model tool over 30 seeded extreme workspaces with a garbage-token check plus a seeded sweep of all 13 tools at the schema bounds, real-data references, CSV import, seeded fuzz (runway/metrics/pipeline), cap-table properties, SAFE edge-case properties, runway edge cases, workspace store (incl. revisions, the cross-process lock and its boot identity, first-run race, a real crash while holding the lock with and without a host name change, read-only folders, clearing a metric, and repair as a fixed point), row ids, row and field merge, store fuzz/atomicity, text summaries (snapshot-style), stdio e2e (incl. stale-save refusal, compact replies, row and field merge, sample adoption, clearing a metric), HTTP e2e, view layer, view actions, view sync, pluggability, render budget (CPU time, plus a 64x-to-256x scaling check) |
 | Typecheck | clean across `code/`, `backend/`, `frontend/` (strict) |
-| Build | view **332.64 kB / 93.40 kB gzip** (single file; −7.2 kB from build settings, then +1.4 kB for "no data" metrics, +0.6 kB for clearing and number display, +2.1 kB for CSV delimiters and display formatters, and +2.3 kB for delimiter detection from several rows and whole share counts, on 2026-12-12; +0.7 kB for zero-decimal currencies and Total rows on 2026-12-13); server bundle (1.5 MB, unminified by decision for 0.1) has zero runtime dependencies |
+| Build | view **341.75 kB / 96.50 kB gzip** on branch `fix/liquidation-prefs` (+9.1 kB / +3.1 kB gzip for the exit waterfall engine and fields), **332.64 kB / 93.40 kB gzip** before (single file; −7.2 kB from build settings, then +1.4 kB for "no data" metrics, +0.6 kB for clearing and number display, +2.1 kB for CSV delimiters and display formatters, and +2.3 kB for delimiter detection from several rows and whole share counts, on 2026-12-12; +0.7 kB for zero-decimal currencies and Total rows on 2026-12-13); server bundle (1.5 MB, unminified by decision for 0.1) has zero runtime dependencies |
 | Packaging | `npm pack -w backend` (loop 4): 5 files, 385.5 kB packed; **installs offline** into an empty directory (1 package, after moving the never-loaded SDK/zod `dependencies` to `devDependencies`); stdio initialize, 13 tools and a real tool call pass from the installed bin. Publishing needs the owner (name, repository, version): [review](reviews/2026-12-11-release-readiness.md) |
 | Environments | macOS; **Node 20.19 and 24.22** (loop 4 tarball smoke on both; full suite **275/275 on 24.22**); Node 22.23 and 18.17 tarball smoke on an earlier loop 4 build; on the **2026-12-15 build**: headless Chrome harness **45/45**, real save path `view-e2e.mjs` **14/14**, dev-host `?selftest` **ok** (what-if leg passes), `browser-check --host` **8/8**, web demo check **14/14** locally and on the live URL. CI (ubuntu, Node 20 and 22) is written but has not run: the GitHub repository does not exist yet |
 | Performance | tool calls over stdio **1–2 ms** median (p95 ≤ 5.5 ms) on 200 shareholders, 12 SAFEs, 300 investors (2026-12-11); **3.7–6.2 ms** median at load about 35 on 2026-12-12, about 2.8 ms of it CPU, nothing dominant. Saves hold a lock file: about +0.3–1 ms each; under stress (4 processes saving back to back) p50 1.7 ms, p95 3–13 ms, max about 0.25 s, nothing lost. Section revisions add **0.24 ms** mean (0.32 ms p95) per call. The view's own saves now get compact replies: **1.2–16 KB instead of about 166 KB** on that workspace. Model tools and `fk_get_state` still return the whole workspace (about 166 KB there) |
@@ -27,8 +27,15 @@ no telemetry. MIT.
 ## Working now
 
 - **Five views**: overview, runway (scenarios, hiring/fundraise/one-off plans), cap table
-  (post- and pre-money SAFEs, priced round, pool top-up, exit split), SaaS scorecard,
+  (post- and pre-money SAFEs, priced round, pool top-up, exit waterfall), SaaS scorecard,
   fundraising board with stale/overdue nudges.
+- **Exit waterfall with liquidation preferences** (2026-12-15, branch `fix/liquidation-prefs`): per series a
+  multiple (default 1x), non-participating (default) or participating with an optional cap, and seniority (default
+  pari passu). The round's terms apply to the SAFEs converting in it, on their purchase amounts (YC Safe Preferred
+  Stock); earlier preferred is set on a shareholder (`preferred: { invested, ... }`); SAFEs in a sale before a round
+  follow the YC Liquidity Event rules. The view shows who takes what and how, and the exit value above which each
+  series converts; `cap_table_modeler` takes `exitValue`. Old workspace files load unchanged.
+  [record](key_decisions/2026-12-15-liquidation-preferences.md), rules and sources in `docs/ACCURACY.md`.
 - **Blank metric inputs are not 0** (2026-12-12): a metric whose inputs were never entered
   shows "No data", gets no grade and names the input it needs, in the view and the text.
   [record](key_decisions/2026-12-12-optimize-calls.md) Emptying an entered input (view) or passing `null`
@@ -158,6 +165,24 @@ Recorded in `key_decisions/2026-12-12-optimize-calls.md`:
   forward to the model, and which hosts declare MCP Apps support.
 
 ## Test / optimize loop
+
+### 2026-12-15, liquidation preferences (bug fix under the D7 freeze)
+
+One agent (founder-prefs), branch `fix/liquidation-prefs`. Details: `logs/2026-12-15-liquidation-prefs.md`.
+
+- **Bug**: exits were split pro rata, which overstated founders' and employees' payouts in a small exit (at a $6M
+  sale of a company with a $3M 1x Series A, founders were shown $4M instead of $2.67M).
+- **Fix**: `code/src/waterfall.ts`; terms in the workspace schema (optional, old files load to the same revisions);
+  tool input `exitValue`; one summary line on preferences; the view's exit table gains a "Takes" column, a note with
+  the breakpoints, and four round fields (multiple, participation, cap, seniority).
+- **Checks**: 23 hand-computed waterfall tests (20 fail on the 0.1 engine, 16 of them on the numbers); YC user
+  guide Example 1 questions 3 and 4 reproduced; a brute-force reference over every combination of conversions on 200
+  random cap tables; migration test against revisions computed by the 0.1 code; display and e2e tests; web demo check
+  **16/16** (2 new waterfall checks) and browser harness **45/45** on the new build.
+- **Found by the property test**: before a priced round, the YC Liquidity Capitalization makes common step down when
+  a second safe starts converting, and with safes next to earlier preferred there can be no stable choice at all
+  (4 in 48,000 random exits). Both are documented; the second is flagged in the view and the text.
+- Gate: `npm run verify` green, **452 tests / 35 files**; demo bundle rebuilt (`infra/web-demo/dist/`), not deployed.
 
 ### 2026-12-15, demo and verification pass
 
@@ -568,7 +593,7 @@ Details: `logs/2026-12-11-engine-stream.md`, `logs/2026-12-11-ui-stream.md`.
 ## Verify it
 
 ```bash
-npm run verify     # typecheck, all 416 tests, both builds, the web demo build
+npm run verify     # typecheck, all 452 tests, both builds, the web demo build
 npm test           # tests only
 npm run dev        # HTTP server from source on http://127.0.0.1:3333/mcp
 ```

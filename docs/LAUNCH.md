@@ -88,10 +88,10 @@ Body:
 > It's a planning tool, not your system of record — Carta and your lawyer keep the official books.
 > `npx -y founderkit-mcp`.
 >
-> Happy to answer anything about the SAFE and option-pool fixed-point solve, or why the exit math ignores
-> liquidation preferences.
+> Happy to answer anything about the SAFE and option-pool fixed-point solve, or how the exit waterfall decides
+> which preferred converts.
 
-First comment: the honest limits (one priced round at a time, exit payouts ignore preferences and strike prices,
+First comment: the honest limits (one priced round at a time, exit payouts ignore option strike prices and taxes,
 benchmarks are rules of thumb), plus a short explanation of how post-money SAFEs are modeled.
 
 ## X thread

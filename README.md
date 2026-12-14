@@ -123,7 +123,11 @@ Carta-class tooling keep the official records.
 - **The pre-money valuation covers** converted SAFEs and the pool top-up, so both dilute existing holders and
   not the new investor.
 - **One priced round at a time.** Model an earlier closed round by entering the resulting share counts as holders.
-- **Exit payouts** are pro rata and ignore liquidation preferences, option strike prices and taxes.
+- **Exit payouts** follow the liquidation waterfall: each preferred series (the round's, the SAFEs converting in
+  it, and earlier preferred you mark on a shareholder) takes its preference first, by seniority, then the greater
+  of that or its as-converted share; participating preferred, with or without a cap, is supported. Defaults are
+  1x non-participating, pari passu. The view and the assistant give the exit value above which each series
+  converts. Option strike prices, taxes and debt are ignored. Rules and sources: [docs/ACCURACY.md](docs/ACCURACY.md).
 - **Share precision**: the cap-table solver stops when a step is under one part in 10^12 of the capitalization,
   with an error bound. Terms that cannot be priced at all (SAFEs that would need more than the round gives them)
   are refused with a sentence saying what to change, not priced wrong. Shares are shown as whole shares and the

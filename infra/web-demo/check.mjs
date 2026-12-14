@@ -129,6 +129,21 @@ try {
   const cashReset = await view().locator("input[data-s='runway'][data-k='cash']").inputValue();
   check('Reset brings back the sample numbers', cashReset === '1450000', { cashReset, afterReset });
 
+  // The exit waterfall: at a $20M sale the Series A keeps its 1x preference; switching the round to
+  // participating saves and shows it taking its preference plus a share.
+  await view().locator("[data-nav] [data-view='captable']").click();
+  const exitField = view().locator("input[data-s='exit'][data-k='value']");
+  await exitField.fill('20000000');
+  await exitField.press('Tab');
+  const leadRow = view().locator('table:has(caption:text("Exit payouts")) tr', { hasText: 'Lead investor' });
+  const leadBefore = await leadRow.innerText();
+  check('the exit waterfall shows the Series A taking its preference in a small exit', /Preference\s+\$6M/.test(leadBefore), leadBefore);
+  await view().locator("select[data-s='round'][data-k='liquidation.participating']").selectOption('1');
+  await view().locator('[data-status]').filter({ hasText: /Saved/ }).waitFor({ timeout: 20000 });
+  const leadAfter = await leadRow.innerText();
+  check('participating preferred saves and shows preference plus a share', /Preference \+ share/.test(leadAfter), leadAfter);
+  await page.screenshot({ path: path.join(SHOTS, 'waterfall-1280.png'), fullPage: true });
+
   // Phone width: no horizontal page scroll.
   await page.setViewportSize({ width: 390, height: 860 });
   await page.waitForTimeout(300);

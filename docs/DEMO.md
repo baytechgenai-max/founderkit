@@ -16,8 +16,9 @@ the views in about 15 seconds by itself.
    status reads Saved, and the assistant now knows the new number for your next question. Click **+ Add hire**,
    set month 1 and a large monthly cost, and watch the runway tile drop; the hiring plan is saved too.
 4. **Model a term sheet.** "Model a $6M Series A at $24M pre-money with a 10% post-round option pool." The cap
-   table shows the pool top-up diluting founders, not the new investor, and the exit sanity check shows what
-   everyone would take home at a $100M exit. Open **Edit shareholders, SAFEs and option pool** to change any
+   table shows the pool top-up diluting founders, not the new investor, and the exit waterfall shows what
+   everyone would take home at a $100M exit. Set the exit to $20M: the Series A takes its $6M preference instead
+   of its 22% share, and the note says it converts above $27M. Open **Edit shareholders, SAFEs and option pool** to change any
    number by hand.
 5. **Work the pipeline.** "I met Priya from Northwind today, she wants the data room, cheque about $500K." The
    pipeline board moves her to Meeting with today's date. Ask "who do I need to follow up with?" and two stale
@@ -37,7 +38,7 @@ in for the assistant. Node's `fs`, `os`, `path`, `crypto` and `process` are repl
 
 ```bash
 npm run build && npm run demo:build      # writes infra/web-demo/dist/ (npm run verify does both)
-PLAYWRIGHT_CORE=/path/to/playwright-core npm run demo:check   # 14 checks in headless Chrome
+PLAYWRIGHT_CORE=/path/to/playwright-core npm run demo:check   # 16 checks in headless Chrome
 ```
 
 The build refuses to write if the output contains a local path, a personal email address or anything that looks
