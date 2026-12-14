@@ -80,3 +80,13 @@ conversion down."
   `frontend/test/ui.test.ts` pins it. README "How the model works" says the same.
 - Still open before launch: confirm the clause against the YC pre-money safe text (it was
   checked from memory, offline). `docs/LAUNCH.md` lists it, and the README says so.
+
+## Check against YC's text (2026-12-15)
+
+The pre-money rule was checked against YC's "Post-Money Safe User Guide" (the SAFE User Guide PDF linked from
+ycombinator.com/documents). Its table comparing the original safe with the post-money safe lists the option pool
+increase as included and safes and notes as excluded from the original safe's Company Capitalization, and its
+Example 2 prices a pre-money safe at "Pre-Money Valuation Cap / (Pre-Financing Fully Diluted Shares + Option Pool
+Increase)". That is the implemented rule. Both of the guide's worked examples are tests (`code/test/yc-guide.test.ts`);
+the old rule fails 3 of the 6. The original pre-money safe form is no longer on YC's documents page and was not read.
+

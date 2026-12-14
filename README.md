@@ -112,9 +112,9 @@ Carta-class tooling keep the official records.
   capitalization, which includes every converting SAFE and the existing pool but not the new round.
 - **Pre-money SAFEs** follow the YC pre-money definition: the cap price is cap / (the capitalization before any
   SAFE converts, plus any option pool top-up made for the round). Other SAFEs are left out, so pre-money SAFEs
-  do not dilute each other; the top-up is included, so pre-money SAFE holders are not diluted by it. This reading
-  was checked from the safe's definitions, not yet line by line against the published text: confirming it
-  against the YC pre-money safe text is a launch-checklist item (`docs/LAUNCH.md`).
+  do not dilute each other; the top-up is included, so pre-money SAFE holders are not diluted by it. This is the
+  rule in YC's Post-Money Safe User Guide (its comparison with the original safe, and its Example 2), and both of
+  the guide's worked examples are tests. Every formula, its source and its limits: [docs/ACCURACY.md](docs/ACCURACY.md).
 - **A SAFE converts** at the lowest of its cap price, its discount price and the round price.
 - **The pre-money valuation covers** converted SAFEs and the pool top-up, so both dilute existing holders and
   not the new investor.

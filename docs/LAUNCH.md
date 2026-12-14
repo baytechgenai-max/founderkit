@@ -42,9 +42,10 @@ For HTTP hosts: `npx -y founderkit-mcp --http`, then point the host at `http://1
 Publish checklist:
 
 - [ ] `npm run verify` green
-- [ ] Confirm the pre-money SAFE formula against the YC pre-money safe text before launch: the pool top-up counts
-      in the pre-money Company Capitalization and the SAFEs themselves do not
-      (`key_decisions/2026-12-11-cap-table-formulas.md`; approved by the owner on 2026-12-11, checked from memory so far)
+- [x] Confirm the pre-money SAFE formula against YC's text: the pool top-up counts in the pre-money Company
+      Capitalization and the SAFEs themselves do not. Done 2026-12-15 against YC's Post-Money Safe User Guide (its
+      comparison table and Example 2), and both of its worked examples are now tests (`code/test/yc-guide.test.ts`;
+      `docs/ACCURACY.md`). YC no longer posts the original pre-money safe form, so that text itself was not read
 - [ ] Set the GitHub organization: replace every `GITHUB-ORG-TBD` in `backend/package.json` (`repository`,
       `homepage`, `bugs`, `mcpName`). `npm publish` refuses to run while the placeholder is there (`prepublishOnly`)
 - [ ] Check that the npm name `founderkit-mcp` is free (or pick the final name) before the first publish
