@@ -32,3 +32,19 @@ jobs:
       # macOS dev machines never reach. Name it so a failure there is easy to spot.
       - name: lock and store tests (Linux branch)
         run: npx vitest run backend/test/store.test.ts backend/test/lock.clock.test.ts
+
+  quickstart:
+    # The README quick start, followed literally on a fresh runner as a new user would from a clone
+    # (D4 launch gate). infra/quickstart-check.mjs runs the README code blocks marked
+    # <!-- quickstart --> in order (install, build, the HTTP server), then checks the stdio server as
+    # the README's host config starts it (tools/list, the dashboard on the sample company) and MCP
+    # over HTTP. Oldest supported Node, plain `npm install` as the README says.
+    name: quickstart (README, fresh runner)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - run: node infra/quickstart-check.mjs

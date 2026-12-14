@@ -37,6 +37,7 @@ cloud, no telemetry. Current test results, the next queue and the work log live 
 
 Requires Node.js 20 or newer. FounderKit is not on npm yet, so run it from a clone:
 
+<!-- quickstart -->
 ```bash
 git clone <this repository> founderkit && cd founderkit
 npm install
@@ -57,7 +58,12 @@ stdio servers, add this to the host's MCP config, with your real path:
 }
 ```
 
-For hosts that connect over HTTP, run `npm start -- --http` and point them at `http://127.0.0.1:3333/mcp`.
+For hosts that connect over HTTP, start the server and point them at `http://127.0.0.1:3333/mcp`:
+
+<!-- quickstart -->
+```bash
+npm start -- --http
+```
 
 Hosts that do not support MCP Apps still work: every tool returns a short text summary (runway status, the
 largest holders, graded metrics, follow-ups due), and the assistant is told to put the numbers in its reply, so
