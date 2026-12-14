@@ -90,16 +90,17 @@ function start(command) {
   const child = spawn("bash", ["-c", command], { cwd: root, detached: true, stdio: ["pipe", "pipe", "pipe"] });
   children.push(child);
   let output = "";
+  let stdout = "";
   const listeners = new Set();
   const take = (chunk) => {
     output += chunk;
     process.stdout.write(chunk);
     for (const listener of listeners) listener();
   };
-  child.stdout.on("data", take);
+  child.stdout.on("data", (chunk) => { stdout += chunk; take(chunk); });
   child.stderr.on("data", take);
   const exited = new Promise((resolve) => child.on("exit", (code, signal) => resolve(code ?? signal)));
-  return { child, exited, output: () => output, onOutput: (listener) => listeners.add(listener) };
+  return { child, exited, output: () => output, stdout: () => stdout, onOutput: (listener) => listeners.add(listener) };
 }
 
 async function run(command) {
@@ -110,7 +111,7 @@ async function run(command) {
   });
   const code = await Promise.race([proc.exited, timeout]).finally(() => clearTimeout(timer));
   if (code !== 0) throw new Error(`\`${command}\` exited with ${code}`);
-  return proc.output();
+  return proc.stdout();
 }
 
 async function serve(command, ready) {
@@ -191,18 +192,18 @@ async function main() {
     for (const command of commands) console.log(`${SERVERS[command] ? "[server] " : ""}${command}`);
     return;
   }
-  const started = {};
+  // What each command left for CHECKS: a server's ready match, another command's stdout.
+  const results = {};
   // For a local run on a machine that is already set up: QUICKSTART_SKIP="^bun install$" skips matches.
   const skip = process.env.QUICKSTART_SKIP ? new RegExp(process.env.QUICKSTART_SKIP) : null;
   for (const command of commands) {
     console.log(`\n$ ${command}`);
     if (skip?.test(command)) { console.log("(skipped: QUICKSTART_SKIP)"); continue; }
-    if (SERVERS[command]) started[command] = await serve(command, SERVERS[command]);
-    else await run(command);
+    results[command] = SERVERS[command] ? await serve(command, SERVERS[command]) : await run(command);
   }
   for (const [name, check] of Object.entries(CHECKS)) {
     console.log(`\ncheck: ${name}`);
-    await check(started);
+    await check(results);
   }
   console.log(`\nquickstart: ${commands.length} README commands and ${Object.keys(CHECKS).length} checks passed`);
 }
