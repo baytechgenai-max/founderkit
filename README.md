@@ -8,6 +8,10 @@ month" and get a runway simulator you can click on, not a paragraph of arithmeti
 
 ![FounderKit runway simulator on the bundled sample company](docs/screenshots/runway.png)
 
+**Try it in your browser:** [founderkit-a48.pages.dev](https://founderkit-a48.pages.dev/) runs the real view and
+server in the page, on a fictional sample company; your edits stay in your browser. Real use runs locally in your AI
+chat. How the numbers are worked out, with sources and limits: [docs/ACCURACY.md](docs/ACCURACY.md).
+
 | View | What you get |
 |---|---|
 | **Runway** | Months of cash, cash-out date, default alive or dead, breakeven, hiring and fundraising what-ifs, four scenarios side by side |

@@ -1,6 +1,6 @@
 # FounderKit — status
 
-Last updated: **2026-12-13** (after the review of the 2026-12-12 optimize rounds). This is the single progress/status file for the product.
+Last updated: **2026-12-15** (demo and verification pass, agent founder-demo, branch `launch/demo`). This is the single progress/status file for the product.
 Keep it current after each work loop; dated detail lives in `logs/`.
 
 ## What this is
@@ -15,13 +15,14 @@ no telemetry. MIT.
 | | |
 |---|---|
 | Version | 0.1.0, the first published version (decided 2026-12-11), not yet published to npm or GitHub; repository fields are the placeholder `GITHUB-ORG-TBD` |
-| Tests | **405 passing, 29 files** (2026-12-13, after the review; 395 / 26 after optimize round 5): core math, money and edge-case property suites (formatting, runway, cap table, metrics, pipeline dates, CSV, amounts in cents; round 4: exit and ownership sums, CSV delimiters and locales, pipeline coverage; round 5: CSV delimiter from several rows with a seeded fuzz, whole share counts, targets below one unit; review: lock ages under clock skew and a taken-over holder, view/text ownership agreement over seeded workspaces, zero-decimal currencies, CSV exponent messages), a stdio e2e of every model tool over 30 seeded extreme workspaces with a garbage-token check plus a seeded sweep of all 13 tools at the schema bounds, real-data references, CSV import, seeded fuzz (runway/metrics/pipeline), cap-table properties, SAFE edge-case properties, runway edge cases, workspace store (incl. revisions, the cross-process lock and its boot identity, first-run race, a real crash while holding the lock with and without a host name change, read-only folders, clearing a metric, and repair as a fixed point), row ids, row and field merge, store fuzz/atomicity, text summaries (snapshot-style), stdio e2e (incl. stale-save refusal, compact replies, row and field merge, sample adoption, clearing a metric), HTTP e2e, view layer, view actions, view sync, pluggability, render budget (CPU time, plus a 64x-to-256x scaling check) |
+| Tests | **416 passing, 31 files** (2026-12-15: +6 YC user-guide examples, +5 web demo, the metric tile wording; 405 / 29 on 2026-12-13, after the review; 395 / 26 after optimize round 5): core math, money and edge-case property suites (formatting, runway, cap table, metrics, pipeline dates, CSV, amounts in cents; round 4: exit and ownership sums, CSV delimiters and locales, pipeline coverage; round 5: CSV delimiter from several rows with a seeded fuzz, whole share counts, targets below one unit; review: lock ages under clock skew and a taken-over holder, view/text ownership agreement over seeded workspaces, zero-decimal currencies, CSV exponent messages), a stdio e2e of every model tool over 30 seeded extreme workspaces with a garbage-token check plus a seeded sweep of all 13 tools at the schema bounds, real-data references, CSV import, seeded fuzz (runway/metrics/pipeline), cap-table properties, SAFE edge-case properties, runway edge cases, workspace store (incl. revisions, the cross-process lock and its boot identity, first-run race, a real crash while holding the lock with and without a host name change, read-only folders, clearing a metric, and repair as a fixed point), row ids, row and field merge, store fuzz/atomicity, text summaries (snapshot-style), stdio e2e (incl. stale-save refusal, compact replies, row and field merge, sample adoption, clearing a metric), HTTP e2e, view layer, view actions, view sync, pluggability, render budget (CPU time, plus a 64x-to-256x scaling check) |
 | Typecheck | clean across `code/`, `backend/`, `frontend/` (strict) |
 | Build | view **332.64 kB / 93.40 kB gzip** (single file; −7.2 kB from build settings, then +1.4 kB for "no data" metrics, +0.6 kB for clearing and number display, +2.1 kB for CSV delimiters and display formatters, and +2.3 kB for delimiter detection from several rows and whole share counts, on 2026-12-12; +0.7 kB for zero-decimal currencies and Total rows on 2026-12-13); server bundle (1.5 MB, unminified by decision for 0.1) has zero runtime dependencies |
 | Packaging | `npm pack -w backend` (loop 4): 5 files, 385.5 kB packed; **installs offline** into an empty directory (1 package, after moving the never-loaded SDK/zod `dependencies` to `devDependencies`); stdio initialize, 13 tools and a real tool call pass from the installed bin. Publishing needs the owner (name, repository, version): [review](reviews/2026-12-11-release-readiness.md) |
-| Environments | macOS; **Node 20.19 and 24.22** (loop 4 tarball smoke on both; full suite **275/275 on 24.22**); Node 22.23 and 18.17 tarball smoke on an earlier loop 4 build; headless Chrome harness **42/42** checks on the loop 2 demo build (**not rerun on the loop 3 or 4 builds**) |
+| Environments | macOS; **Node 20.19 and 24.22** (loop 4 tarball smoke on both; full suite **275/275 on 24.22**); Node 22.23 and 18.17 tarball smoke on an earlier loop 4 build; on the **2026-12-15 build**: headless Chrome harness **45/45**, real save path `view-e2e.mjs` **14/14**, dev-host `?selftest` **ok** (what-if leg passes), `browser-check --host` **8/8**, web demo check **14/14** locally and on the live URL. CI (ubuntu, Node 20 and 22) is written but has not run: the GitHub repository does not exist yet |
 | Performance | tool calls over stdio **1–2 ms** median (p95 ≤ 5.5 ms) on 200 shareholders, 12 SAFEs, 300 investors (2026-12-11); **3.7–6.2 ms** median at load about 35 on 2026-12-12, about 2.8 ms of it CPU, nothing dominant. Saves hold a lock file: about +0.3–1 ms each; under stress (4 processes saving back to back) p50 1.7 ms, p95 3–13 ms, max about 0.25 s, nothing lost. Section revisions add **0.24 ms** mean (0.32 ms p95) per call. The view's own saves now get compact replies: **1.2–16 KB instead of about 166 KB** on that workspace. Model tools and `fk_get_state` still return the whole workspace (about 166 KB there) |
-| Not verified | any browser run of the 2026-12-12 and 2026-12-13 view builds (2026-12-13 cap table Total rows; round 1 tree-shaking setting; round 2 "No data" tiles and blank metric fields; round 3 clearing a field by emptying it; the SDK handshake is checked in Node by `frontend/scripts/sdk-treeshake-smoke.mjs`); the headless Chrome check on the loop 3 and 4 builds (skipped on the owner's instruction in loop 4); the real save path through the built view (`backend/scripts/view-e2e.mjs` written, run blocked by permissions, **unrun**; the `call()` chain, merge and conflict handling are covered only by unit tests and the server e2e); the what-if step of the dev-host `?selftest` and the harness `--host` suite (server start blocked); axe-core; a Docker rebuild since 12-11; a live Claude/ChatGPT/VS Code host; a screen reader; Windows; the lock's Linux `/proc` branch on a real Linux machine or container; a founder's own data |
+| Web demo | **https://founderkit-a48.pages.dev/** (Cloudflare Pages project `founderkit`; deployed 2026-12-15 from commit a34b753's build, verified with curl: 200, title "FounderKit demo: runway, cap table, SaaS metrics and fundraising in your AI chat", and 14/14 checks in headless Chrome). The real view, server and store in the page; fictional sample data in the visitor's localStorage; no request leaves the site |
+| Not verified | axe-core; a Docker rebuild since 12-11; a live Claude/ChatGPT/VS Code host; a screen reader; Windows; the lock's Linux `/proc` branch on a real Linux machine or container (the CI workflow runs it on ubuntu once the repository exists); the CI workflow itself; a founder's own data; the YC sources marked "not checked" in `docs/ACCURACY.md` |
 
 ## Working now
 
@@ -86,6 +87,12 @@ no telemetry. MIT.
   2026-12-13 lock ages never come from file times (a network drive or VM clock could break live locks), and a save
   whose lock was taken over is refused instead of overwriting the newer save.
 - **Backend** split into `backend/src/tools/*` modules behind one composition root.
+- **Web demo** (2026-12-15): `infra/web-demo/` builds a static site with the real view, server and store running in
+  the page; edits stay in the visitor's browser. Live at https://founderkit-a48.pages.dev/.
+  [record](key_decisions/2026-12-15-web-demo.md)
+- **Accuracy page** (2026-12-15): [docs/ACCURACY.md](docs/ACCURACY.md) lists every formula, its source (checked or
+  marked not checked), the independent checks and the limits. The cap table matches both worked examples in YC's
+  safe user guide.
 
 ## Owner decisions (2026-12-11)
 
@@ -145,12 +152,38 @@ Recorded in `key_decisions/2026-12-12-optimize-calls.md`:
 
 - **GitHub organization name**: replace `GITHUB-ORG-TBD` in `backend/package.json`.
 - **npm name availability** for `founderkit-mcp` (needs the network).
-- **YC text check**: confirm the pre-money SAFE formula against the YC pre-money safe text
-  before launch (launch checklist in `docs/LAUNCH.md`).
+- ~~**YC text check**~~: done 2026-12-15 against YC's Post-Money Safe User Guide (comparison table and Example 2);
+  both of its worked examples are tests. The original pre-money safe form is no longer on YC's site and was not read.
 - **Live-host check** for model-tool reply size (decision 6): what Claude, ChatGPT and VS Code
   forward to the model, and which hosts declare MCP Apps support.
 
 ## Test / optimize loop
+
+### 2026-12-15, demo and verification pass
+
+One agent (founder-demo, 23:15 onwards), branch `launch/demo`. D7 freeze: fixes, checks, docs and release work only.
+Details: `logs/2026-12-15-demo-and-verify.md`.
+
+- **The unrun browser checks, run** on the current build (load average 50 to 235):
+  - headless Chrome harness: **45/45** (42 old checks plus 3 new ones for the 12-12 and 12-13 view changes: cap
+    table Total rows, "No data" tiles, clearing an input);
+  - the real save path, `backend/scripts/view-e2e.mjs`: **14/14** after a harness fix;
+  - the dev-host `?selftest`: `ok: true`, what-if leg `pass: true`, Start empty and the sample reload exercised;
+  - `browser-check.mjs --host` against the dev host and the real HTTP server: **8/8**.
+- **Harness bugs found and fixed**: `view-e2e` and the dev host called `setHostContext()` before `connect()`, which
+  rejects with "Not connected" (an uncaught page error; the host context now goes to the AppBridge constructor).
+  The selftest and the `--host` suite clicked "Start empty" after the first edit had adopted the sample, where the
+  button no longer exists (the model reloads the sample first); one assertion ruled out the word "sample" that the
+  empty banner uses.
+- **Product fix**: metric tiles listed missing inputs as "customers and new MRR and churned MRR and new customers and
+  sales and marketing spend"; now commas ("customers, new MRR, ... and sales and marketing spend"). 1 test, fails on
+  the old code.
+- **Web demo**: built, deployed and checked (see Snapshot). Leak scan in the build and in the gate.
+- **Accuracy**: `docs/ACCURACY.md`; YC's two worked examples as tests (`code/test/yc-guide.test.ts`, 6 tests, the
+  old pre-money rule fails 3). Closes the YC text check.
+- **CI**: `.github/workflows/ci.yml` runs `npm run verify` on ubuntu with Node 20 and 22, then the store and lock
+  tests by name (the lock's Linux branch). Not run yet: no repository.
+- Gate: `npm run verify` green, **416 tests / 31 files**; view **332.65 kB / 93.40 kB gzip**; demo host script 906 kB.
 
 ### 2026-12-13, review of the 2026-12-12 optimize rounds
 
@@ -490,7 +523,7 @@ Details: `logs/2026-12-11-engine-stream.md`, `logs/2026-12-11-ui-stream.md`.
 
 1. **Owner decisions**: done 2026-12-11, and implemented. Still pending: the four items
    under "Still pending" above.
-2. **Run the blocked real-save-path checks** with permission to start processes:
+2. ~~**Run the blocked real-save-path checks**~~ (done 2026-12-15, see the demo and verification pass) with permission to start processes:
    `npm run build`, then `node --experimental-websocket backend/scripts/view-e2e.mjs --port 9541`
    (compact replies, rapid edits, refusal plus reload, Keep refused/allowed, Discard); the
    dev-host `?selftest` what-if leg and `browser-check.mjs --host` against `infra/dev-host`
@@ -500,7 +533,7 @@ Details: `logs/2026-12-11-engine-stream.md`, `logs/2026-12-11-ui-stream.md`.
 4. **Live-host verification**: Claude, ChatGPT, VS Code and one non–MCP-Apps host, plus
    VoiceOver or NVDA. Record which hosts declare MCP Apps support and what they forward to
    the model; that settles decision 6.
-5. **Browser runs of the merge paths**: rerun `browser-check.mjs --port 9551` on the
+5. ~~**Browser runs of the merge paths**~~ (done 2026-12-15): rerun `browser-check.mjs --port 9551` on the
    current build, and `view-e2e.mjs` (its step 3 now covers a same-field refusal and a
    field-level merge). Optionally give `ActionApi.save()` an optional `base` so registered
    actions' field saves merge too.
@@ -521,7 +554,7 @@ Details: `logs/2026-12-11-engine-stream.md`, `logs/2026-12-11-ui-stream.md`.
 11. **From the 2026-12-12 optimize loop**:
     - **Owner review** of the fourteen calls in `key_decisions/2026-12-12-optimize-calls.md` (decided by Claude;
       12 to 14 from the 2026-12-13 review, 12 supersedes 6).
-    - **Browser run**: load the current view build in a browser once (tree-shaking setting; "No data" tiles and
+    - ~~**Browser run**~~ (done 2026-12-15, 3 new harness checks): load the current view build in a browser once (tree-shaking setting; "No data" tiles and
       blank metric fields with a placeholder; emptying a field clears it; the cap table Total rows).
     - **Linux**: run `backend/test/store.test.ts` and `backend/test/lock.clock.test.ts` on a Linux machine and in two
       containers sharing a volume (the lock's `/proc` identity branch and the shared monotonic clock are untested
@@ -535,7 +568,7 @@ Details: `logs/2026-12-11-engine-stream.md`, `logs/2026-12-11-ui-stream.md`.
 ## Verify it
 
 ```bash
-npm run verify     # typecheck, all 405 tests, both builds
+npm run verify     # typecheck, all 416 tests, both builds, the web demo build
 npm test           # tests only
 npm run dev        # HTTP server from source on http://127.0.0.1:3333/mcp
 ```
@@ -543,7 +576,9 @@ npm run dev        # HTTP server from source on http://127.0.0.1:3333/mcp
 Demo without a host: open `frontend/dist/app.html` (add `?theme=dark`, `?ui=briefing`,
 `?ui=one-pager`, `?whatif`, `?autoplay`). Build the frontend first with `npm run build`.
 Browser checks: `node --experimental-websocket frontend/scripts/browser-check.mjs`; real
-save path: `node --experimental-websocket backend/scripts/view-e2e.mjs` (not yet run).
+save path: `node --experimental-websocket backend/scripts/view-e2e.mjs` (14/14 on 2026-12-15). Web demo:
+`npm run demo:build`, then `PLAYWRIGHT_CORE=<path> npm run demo:check` (`--url https://founderkit-a48.pages.dev/` for
+the live site).
 
 ## Artifacts
 
@@ -551,6 +586,8 @@ save path: `node --experimental-websocket backend/scripts/view-e2e.mjs` (not yet
 - `CHANGELOG.md` — user-visible changes.
 - `docs/UI_LAYER.md` — how to add a view, an action or a layout; how the view stays in sync.
 - `docs/ARCHITECTURE.md` — layers, transports, data flow.
+- `docs/ACCURACY.md` — every formula, its source, the independent checks and the limits.
+- `docs/DEMO.md` — the 90-second demo and the static web demo (`infra/web-demo/`).
 - `key_decisions/` — dated decision records with options and open questions.
 - `reviews/` — independent architecture, accessibility and interaction reviews.
 - `logs/` — dated work logs with verification evidence.

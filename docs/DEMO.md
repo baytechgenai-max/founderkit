@@ -26,3 +26,22 @@ the views in about 15 seconds by itself.
    each, and the two that need work called out.
 
 **Close:** everything lives in one JSON file on your machine. No account, no cloud, no telemetry.
+
+## Web demo (static, no server)
+
+`infra/web-demo/` builds a static site that plays the chat host: the built view in a sandboxed iframe, the real
+FounderKit server and store running in the page over an in-memory MCP transport, and a few canned questions standing
+in for the assistant. Node's `fs`, `os`, `path`, `crypto` and `process` are replaced by small browser stand-ins
+(`infra/web-demo/shims/`); the workspace is kept in the visitor's localStorage. No request leaves the site
+(`connect-src 'none'` in `_headers`).
+
+```bash
+npm run build && npm run demo:build      # writes infra/web-demo/dist/ (npm run verify does both)
+PLAYWRIGHT_CORE=/path/to/playwright-core npm run demo:check   # 14 checks in headless Chrome
+```
+
+The build refuses to write if the output contains a local path, a personal email address or anything that looks
+like a key (`scanForLeaks` in `build.mjs`, tested in `backend/test/web-demo.test.ts`). Live:
+https://founderkit-a48.pages.dev/ (Cloudflare Pages project `founderkit`; the `.pages.dev` name got a suffix because
+`founderkit.pages.dev` was taken).
+
