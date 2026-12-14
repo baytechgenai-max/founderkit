@@ -123,7 +123,7 @@ const capTableShapeFor = (strict: boolean) => ({
       targetPoolPct: z.number().min(0).max(50).optional().describe('Unissued pool as a percent of the post-round cap table.'),
       liquidation: termsObj(strict)
         .optional()
-        .describe("Liquidation terms of the round's preferred; omit for the standard 1x non-participating. SAFEs converting in the round get the same terms."),
+        .describe("Liquidation terms of the round's preferred; omitted means the standard 1x non-participating, so resend them with the round. SAFEs converting in the round get the same terms."),
     },
     strict,
   )

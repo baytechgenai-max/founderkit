@@ -258,7 +258,7 @@ class Model {
     return { pay, shares, price, unallocated: Math.max(0, left) };
   }
 
-  /** The unit (index into `order`) that gains by flipping its choice, or -1. */
+  /** The first unit, in threshold order, that gains by flipping its choice (and the split if it does), or null. */
   private firstGainer(exit: number, conv: boolean[], ev: Evaluation, onlyConvert: boolean): { at: number; ev: Evaluation } | null {
     const tol = 1e-9 * Math.max(1, exit);
     for (const i of this.order) {
