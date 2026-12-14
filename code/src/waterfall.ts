@@ -27,6 +27,11 @@
  * cap / Liquidity Capitalization, which counts only the securities taking the as-converted payout
  * and leaves out the unissued pool.
  *
+ * When the walk goes round in a circle (series whose choices depend on each other: seen only
+ * with SAFEs outstanding next to preferred stock and no new priced round, because a post-money
+ * safe owns a fixed fraction of whatever converts), every combination is tried for a stable one;
+ * if none is stable the result says so (`stable: false`) and uses the convert-only walk.
+ *
  * Planning model only: ignores option strike prices, taxes, debt, fees and escrow.
  */
 import type { CapRowKind, CapTableResult, ExitClass } from './captable';
@@ -76,6 +81,12 @@ export interface ExitWaterfall {
   commonPricePerShare: number;
   /** Money nobody can claim (only when no one holds as-converted shares; should not happen). */
   unallocated: number;
+  /**
+   * False when no combination of choices is stable for every series at this exit: series whose
+   * choices depend on each other in a circle (seen with SAFEs outstanding next to preferred stock
+   * and no new priced round). The split shown is then the convert-only walk; a lawyer's may differ.
+   */
+  stable: boolean;
 }
 
 const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
@@ -83,6 +94,13 @@ const sum = (xs: number[]): number => xs.reduce((a, b) => a + b, 0);
 
 /** Most series a breakpoint is computed for (largest preferences first); each costs a search. */
 const MAX_BREAKPOINTS = 12;
+/** Most convertible series for which every combination is tried when the walk does not settle. */
+const MAX_SEARCH = 12;
+const popcount = (m: number): number => {
+  let c = 0;
+  for (let x = m; x; x &= x - 1) c++;
+  return c;
+};
 /** Fixed iterations of the breakpoint bisection: 2^-60 of the bracket. */
 const BISECT_STEPS = 60;
 
@@ -240,27 +258,57 @@ class Model {
     return { pay, shares, price, unallocated: Math.max(0, left) };
   }
 
-  /** Which units convert at `exit` (rule 3 in the header). */
-  decide(exit: number): { conv: boolean[]; ev: Evaluation } {
+  /** The unit (index into `order`) that gains by flipping its choice, or -1. */
+  private firstGainer(exit: number, conv: boolean[], ev: Evaluation, onlyConvert: boolean): { at: number; ev: Evaluation } | null {
+    const tol = 1e-9 * Math.max(1, exit);
+    for (const i of this.order) {
+      if (onlyConvert && conv[i]) continue;
+      conv[i] = !conv[i];
+      const alt = this.evaluate(exit, conv);
+      conv[i] = !conv[i];
+      if (alt.pay[i]! > ev.pay[i]! + tol) return { at: i, ev: alt };
+    }
+    return null;
+  }
+
+  /**
+   * Which units convert at `exit` (rule 3 in the header). `stable` is false when no choice is
+   * stable for every series (see the header's last paragraph); the answer is then the
+   * convert-only walk: each series that gains by converting converts, in threshold order, and
+   * none goes back.
+   */
+  decide(exit: number): { conv: boolean[]; ev: Evaluation; stable: boolean } {
     const conv = this.units.map(() => false);
     let ev = this.evaluate(exit, conv);
-    const tol = 1e-9 * Math.max(1, exit);
+    const seen = new Set<string>();
     const maxFlips = 4 * this.order.length + 8;
     for (let flips = 0; flips < maxFlips; flips++) {
-      let flipped = false;
-      for (const i of this.order) {
-        conv[i] = !conv[i];
-        const alt = this.evaluate(exit, conv);
-        if (alt.pay[i]! > ev.pay[i]! + tol) {
-          ev = alt;
-          flipped = true;
-          break;
-        }
-        conv[i] = !conv[i];
-      }
-      if (!flipped) break;
+      const state = conv.map((c) => (c ? '1' : '0')).join('');
+      if (seen.has(state)) break;
+      seen.add(state);
+      const g = this.firstGainer(exit, conv, ev, false);
+      if (!g) return { conv, ev, stable: true };
+      conv[g.at] = !conv[g.at];
+      ev = g.ev;
     }
-    return { conv, ev };
+    // The walk went round in a circle. Look for a stable choice among all of them (few series).
+    if (this.order.length <= MAX_SEARCH) {
+      const n = this.order.length;
+      const masks = Array.from({ length: 1 << n }, (_, m) => m).sort((a, b) => popcount(a) - popcount(b) || a - b);
+      for (const mask of masks) {
+        const trial = this.units.map(() => false);
+        this.order.forEach((u, k) => (trial[u] = ((mask >> k) & 1) === 1));
+        const tev = this.evaluate(exit, trial);
+        if (!this.firstGainer(exit, trial, tev, false)) return { conv: trial, ev: tev, stable: true };
+      }
+    }
+    const walk = this.units.map(() => false);
+    let wev = this.evaluate(exit, walk);
+    for (let g = this.firstGainer(exit, walk, wev, true); g; g = this.firstGainer(exit, walk, wev, true)) {
+      walk[g.at] = true;
+      wev = g.ev;
+    }
+    return { conv: walk, ev: wev, stable: false };
   }
 
   /** The lowest exit value at which unit `i` converts, by bisection (null if it never does). */
@@ -295,7 +343,7 @@ export function exitWaterfall(result: CapTableResult, exitValue: number, opts: {
   const exit = Math.max(0, num(exitValue));
   const classes = result.exit;
   const model = new Model(classes);
-  const { conv, ev } = model.decide(exit);
+  const { conv, ev, stable } = model.decide(exit);
   const unitOf = new Map<number, number>();
   model.units.forEach((u, ui) => u.members.forEach((m) => unitOf.set(m, ui)));
 
@@ -349,6 +397,7 @@ export function exitWaterfall(result: CapTableResult, exitValue: number, opts: {
     totalPreference: model.totalPreference,
     commonPricePerShare: ev.price,
     unallocated: ev.unallocated,
+    stable,
   };
 }
 

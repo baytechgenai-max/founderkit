@@ -212,7 +212,11 @@ const captable: ViewDefinition = {
     const exitNote =
       prefSeries.length === 0
         ? 'No liquidation preferences: everyone is paid by ownership.'
-        : `Liquidation preferences total ${fmtMoney(w.totalPreference, c)} (${joinWords([...new Set(prefSeries.map(termsText))])}). Preferred is paid first, by seniority; each series then takes the greater of its preference or its as-converted share.${breaks.length ? ` ${breaks.join('; ')}.` : ''}`;
+        : `Liquidation preferences total ${fmtMoney(w.totalPreference, c)} (${joinWords([...new Set(prefSeries.map(termsText))])}). Preferred is paid first, by seniority; each series then takes the greater of its preference or its as-converted share.${breaks.length ? ` ${breaks.join('; ')}.` : ''}${
+            w.stable
+              ? ''
+              : ' At this exit no choice is stable for every series (SAFEs next to earlier preferred stock, before a new round): the split shown converts each series that gains by converting, in order. A lawyer’s waterfall may differ.'
+          }`;
     return `<div class='tiles'>
       ${tile('Founders', fmtStakePct(r.founderPctAfter), `from ${fmtStakePct(r.founderPctBefore)}`, r.founderPctAfter < 50 && r.hasRound ? 'g-ok' : '')}
       ${tile('Founder dilution', fmtPct(r.founderDilutionPct), r.hasRound ? `through ${roundLabel}` : 'from SAFEs')}

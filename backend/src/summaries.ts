@@ -104,6 +104,9 @@ export function exitLines(ws: Workspace, exitValue: number): string[] {
     const lines = [`Exit at ${fmtMoney(w.exitValue, c)} through the liquidation waterfall: ${shown.join(', ')}.`];
     const waiting = w.series.filter((s) => !s.converts && s.breakpoint !== null).slice(0, 4);
     if (waiting.length) lines.push(`- ${waiting.map((s) => `${seriesName(s)} converts above ${fmtMoney(s.breakpoint!, c)}`).join('; ')}.`);
+    if (!w.stable) {
+      lines.push('- No conversion choice is stable for every series at this exit (SAFEs next to earlier preferred, before a new round); shown: each series converts if it gains, in order. Say a lawyer may split it differently.');
+    }
     return lines;
   } catch (err) {
     return [`Exit: cannot be computed (${err instanceof Error ? err.message : String(err)}).`];

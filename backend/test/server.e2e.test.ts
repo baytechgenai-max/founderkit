@@ -951,4 +951,40 @@ describe('field-level saves: a stale field edit lands when that field is unchang
     }
     expect(readFileSync(workspaceFile, 'utf8')).toBe(before);
   });
+  it('splits an exit through the liquidation waterfall and keeps preferred terms through view saves', async () => {
+    const set = await tool('cap_table_modeler', {
+      holders: [
+        { name: 'Ada', kind: 'founder', shares: 8_000_000 },
+        { name: 'Seed fund', kind: 'investor', shares: 2_000_000, preferred: { invested: 1_000_000, series: 'Seed' } },
+      ],
+      optionsGranted: 0,
+      optionPoolAvailable: 0,
+      safes: [],
+      round: { name: 'Series A', investor: 'Lead', preMoney: 20_000_000, investment: 5_000_000, liquidation: { multiple: 1, seniority: 1 } },
+      exitValue: 4_000_000,
+    });
+    expect(set.isError).toBeFalsy();
+    const text = set.content[0].text as string;
+    // Series A is senior: the whole $4M goes to it; Seed and common get nothing.
+    expect(text).toContain('Exit at $4M through the liquidation waterfall: Lead (Series A) $4M (preference), Ada $0 (common), Seed fund $0 (preference).');
+    expect(text).toContain('- Liquidation preferences $6M (');
+    expect(set.structuredContent.exitValue).toBe(4_000_000);
+    expect(onDisk().capTable.round.liquidation).toEqual({ multiple: 1, seniority: 1 });
+    expect(onDisk().capTable).not.toHaveProperty('exitValue');
+    // A misspelled term is refused, not saved as the default.
+    const typo = await tool('cap_table_modeler', { round: { preMoney: 20_000_000, investment: 5_000_000, liquidation: { multiplier: 2 } } });
+    expect(typo.isError).toBe(true);
+    expect(typo.content[0].text).toContain('Unknown field multiplier');
+    // The view renames the Seed holder: its preferred terms stay.
+    const seed = onDisk().capTable.holders[1];
+    const rev = (await tool('fk_get_state')).structuredContent.revisions.capTable;
+    const renamed = await tool('fk_save_section', {
+      section: 'capTable',
+      rows: [{ op: 'update', list: 'holders', id: seed.id, base: seed, row: { ...seed, name: 'Seed fund I' } }],
+      expectedRevision: rev,
+    });
+    expect(renamed.isError).toBeFalsy();
+    expect(onDisk().capTable.holders[1]).toEqual({ ...seed, name: 'Seed fund I' });
+    expect(onDisk().capTable.holders[1].preferred).toEqual({ invested: 1_000_000, series: 'Seed' });
+  });
 });

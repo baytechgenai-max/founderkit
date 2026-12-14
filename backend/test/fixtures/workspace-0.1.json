@@ -1,0 +1,34 @@
+{
+  "version": 1,
+  "isSample": false,
+  "company": { "name": "Acme Robotics", "currency": "USD", "stage": "Seed" },
+  "runway": {
+    "cash": 2000000,
+    "monthlyRevenue": 30000,
+    "revenueGrowthPct": 6,
+    "grossMarginPct": 75,
+    "monthlyPayroll": 90000,
+    "monthlyOpex": 20000,
+    "opexGrowthPct": 1,
+    "hires": [],
+    "raises": [],
+    "oneOffs": [],
+    "horizonMonths": 36
+  },
+  "capTable": {
+    "holders": [
+      { "id": "holder-a1", "name": "Ada", "kind": "founder", "shares": 5000000 },
+      { "id": "holder-g1", "name": "Grace", "kind": "founder", "shares": 3000000 },
+      { "id": "holder-n1", "name": "Northwind Seed", "kind": "investor", "shares": 1000000 }
+    ],
+    "optionsGranted": 500000,
+    "optionPoolAvailable": 500000,
+    "safes": [
+      { "id": "safe-c1", "investor": "Cedar Angels", "amount": 500000, "kind": "post-money", "cap": 10000000, "discountPct": 0 }
+    ],
+    "round": { "name": "Series A", "investor": "Lead", "preMoney": 20000000, "investment": 5000000, "targetPoolPct": 10 }
+  },
+  "metrics": { "mrr": 30000 },
+  "pipeline": { "target": null, "investors": [] },
+  "updatedAt": "2026-12-10T12:00:00.000Z"
+}
