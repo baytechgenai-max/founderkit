@@ -1,0 +1,165 @@
+/**
+ * FounderKit web demo: a static page that plays the part of an AI chat host.
+ *
+ * Everything runs in the visitor's browser. The real FounderKit MCP server
+ * (backend/src/server.ts, with the real Store from backend/src/store.ts) runs in this page
+ * over an in-memory MCP transport; Node's fs / os / path / crypto / process are replaced by
+ * the small stand-ins in ./shims (see build.mjs). The workspace file is kept in the visitor's
+ * localStorage. The real built view (frontend/dist/app.html) runs in a sandboxed iframe and
+ * talks to this page through the MCP Apps AppBridge, exactly as it does inside a chat.
+ *
+ * What is simulated: the assistant. The "Try asking" buttons map a canned question to the tool
+ * call an assistant would make; nothing calls a language model.
+ */
+import { Client, InMemoryTransport } from '@modelcontextprotocol/client';
+import { AppBridge, PostMessageTransport } from '@modelcontextprotocol/ext-apps/app-bridge';
+import { RESOURCE_MIME_TYPE } from '@modelcontextprotocol/ext-apps/server';
+import { createFounderKitServer } from '../../backend/src/server';
+import { Store } from '../../backend/src/store';
+import { resetDemoFiles } from './shims/fs.js';
+
+/** Shown to the model as "Workspace file: ..."; it is the localStorage key prefix too. */
+const STORE_DIR = 'browser-localStorage';
+
+const $ = (id) => document.getElementById(id);
+const iframe = $('view');
+const chat = $('chat');
+const ctxBox = $('model-context');
+
+function bubble(kind, text, detail) {
+  const el = document.createElement('div');
+  el.className = `msg ${kind}`;
+  const p = document.createElement('p');
+  p.textContent = text;
+  el.appendChild(p);
+  if (detail) {
+    const d = document.createElement('details');
+    const s = document.createElement('summary');
+    s.textContent = detail.summary;
+    const pre = document.createElement('pre');
+    pre.textContent = detail.body;
+    d.append(s, pre);
+    el.appendChild(d);
+  }
+  chat.appendChild(el);
+  chat.scrollTop = chat.scrollHeight;
+}
+
+// --- The real server, in this page -----------------------------------------------------
+
+const store = new Store(STORE_DIR);
+const server = createFounderKitServer({ store, html: async () => '' });
+const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
+await server.connect(serverSide);
+const client = new Client(
+  { name: 'founderkit-web-demo', version: '0.1.0' },
+  // Declares MCP Apps support, as Claude, ChatGPT or VS Code do, so the server's text tells
+  // the model the founder is looking at the interactive view.
+  { capabilities: { extensions: { 'io.modelcontextprotocol/ui': { mimeTypes: [RESOURCE_MIME_TYPE] } } } },
+);
+await client.connect(clientSide);
+
+// --- The view, through the MCP Apps bridge ----------------------------------------------
+
+const dark = window.matchMedia?.('(prefers-color-scheme: dark)').matches;
+// With a client, the bridge forwards the view's own tool calls (saves, reloads) to the server.
+const bridge = new AppBridge(
+  client,
+  { name: 'founderkit-web-demo', version: '0.1.0' },
+  { openLinks: {}, serverTools: {}, logging: {}, updateModelContext: { text: {} }, message: { text: {} } },
+  { hostContext: { theme: dark ? 'dark' : 'light', platform: 'web', displayMode: 'inline' } },
+);
+bridge.onsizechange = (params) => {
+  if (params && params.height) iframe.style.height = `${Math.max(420, Math.ceil(params.height))}px`;
+};
+bridge.onupdatemodelcontext = async (params) => {
+  const text = (params.content ?? []).map((c) => (c.type === 'text' ? c.text : '')).join('\n').trim();
+  if (text) ctxBox.textContent = text;
+  return {};
+};
+bridge.onmessage = async (params) => {
+  const text = (params.content ?? []).map((c) => (c.type === 'text' ? c.text : '')).join('\n').trim();
+  bubble('user', text);
+  bubble('assistant', 'In a real chat your assistant would answer this from the numbers above. This demo has no assistant, so try one of the questions below.');
+  return {};
+};
+bridge.onopenlink = async ({ url }) => {
+  if (/^https:\/\//.test(url)) window.open(url, '_blank', 'noopener');
+  return {};
+};
+const initialized = new Promise((resolve) => {
+  bridge.oninitialized = resolve;
+});
+await bridge.connect(new PostMessageTransport(iframe.contentWindow, iframe.contentWindow));
+iframe.src = 'app.html';
+
+/** Plays the assistant's part: call a model tool, then hand the result to the view. */
+async function runTool(name, args = {}) {
+  const result = await client.callTool({ name, arguments: args });
+  await bridge.sendToolInput({ arguments: args });
+  await bridge.sendToolResult(result);
+  return result;
+}
+const toolText = (result) => (result.content ?? []).map((c) => (c.type === 'text' ? c.text : '')).join('\n').trim();
+
+// --- "Try asking": canned questions and the tool call an assistant would make ------------
+
+async function currentHires() {
+  const state = await client.callTool({ name: 'fk_get_state', arguments: {} });
+  return state.structuredContent?.workspace?.runway?.hires ?? [];
+}
+
+const PROMPTS = [
+  { q: 'Show my founder dashboard.', run: () => ['founder_dashboard', {}] },
+  {
+    q: "What if we hire two engineers in month 3 at $16K a month each? Don't save it.",
+    run: async () => {
+      const hires = (await currentHires()).map(({ month, title, monthlyCost }) => ({ month, title, monthlyCost }));
+      hires.push({ month: 3, title: 'Engineer', monthlyCost: 16000 }, { month: 3, title: 'Engineer', monthlyCost: 16000 });
+      return ['runway_simulator', { hires, save: false }];
+    },
+  },
+  {
+    q: 'Model a $6M Series A at $24M pre-money with a 10% option pool after the round, as a what-if.',
+    run: () => ['cap_table_modeler', { round: { name: 'Series A', preMoney: 24000000, investment: 6000000, targetPoolPct: 10 }, save: false }],
+  },
+  { q: 'Grade my SaaS metrics.', run: () => ['saas_metrics_scorecard', {}] },
+  { q: 'Who do I need to follow up with?', run: () => ['fundraising_pipeline', {}] },
+];
+
+let busy = false;
+async function ask(prompt) {
+  if (busy) return;
+  busy = true;
+  try {
+    bubble('user', prompt.q);
+    const [name, args] = await prompt.run();
+    const result = await runTool(name, args);
+    bubble('assistant', `Called ${name}. The view above shows the result; this is the text the model reads:`, {
+      summary: 'Tool result text',
+      body: toolText(result),
+    });
+  } catch (err) {
+    bubble('assistant', `That did not work: ${err?.message ?? err}`);
+  } finally {
+    busy = false;
+  }
+}
+
+const promptBar = $('prompts');
+for (const p of PROMPTS) {
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.textContent = p.q;
+  b.addEventListener('click', () => void ask(p));
+  promptBar.appendChild(b);
+}
+
+$('reset').addEventListener('click', () => {
+  resetDemoFiles();
+  location.reload();
+});
+
+await initialized;
+await runTool('founder_dashboard', {});
+document.body.dataset.ready = '1';

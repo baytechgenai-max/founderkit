@@ -1,0 +1,176 @@
+#!/usr/bin/env node
+/**
+ * Builds the static web demo (infra/web-demo/dist/ by default) for Cloudflare Pages or any
+ * static host. No server, no secrets: the real FounderKit server and store run in the
+ * visitor's browser (see host.js), and the numbers are kept in their own localStorage.
+ *
+ * Usage (build the view first: npm run build):
+ *   node infra/web-demo/build.mjs [outDir]
+ *
+ * The output is scanned before it is written (scanForLeaks): a local path, a personal
+ * address or anything that looks like a key fails the build.
+ */
+import { build } from 'esbuild';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const repo = path.resolve(here, '..', '..');
+const shim = (name) => path.join(here, 'shims', `${name}.js`);
+
+/** Things that must never ship in a public static site. Each entry: [name, pattern]. */
+export const LEAK_PATTERNS = [
+  ['macOS home path', /\/Users\/[A-Za-z0-9._-]+/],
+  ['Linux home path', /\/home\/[A-Za-z0-9._-]+\//],
+  ['Windows user path', /[A-Za-z]:\\\\?Users\\\\?[A-Za-z0-9._-]+/],
+  ['temp folder path', /\/(?:private\/)?(?:var\/folders|tmp)\/[A-Za-z0-9._-]+\//],
+  ['file URL', /file:\/\/\/[A-Za-z]/],
+  ['email address', /[A-Za-z0-9._%+-]+@(?:gmail|outlook|hotmail|yahoo|icloud|qq|163)\.com/i],
+  ['Stripe key', /\b(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{8,}/],
+  ['OpenAI-style key', /\bsk-[A-Za-z0-9_-]{20,}/],
+  ['Anthropic key', /\bsk-ant-[A-Za-z0-9_-]{10,}/],
+  ['GitHub token', /\bgh[pousr]_[A-Za-z0-9]{20,}/],
+  ['AWS access key', /\bAKIA[0-9A-Z]{16}\b/],
+  ['Cloudflare API token name', /CLOUDFLARE_API_TOKEN\s*[:=]\s*['"][^'"]+/],
+  ['private key block', /-----BEGIN [A-Z ]*PRIVATE KEY-----/],
+];
+
+/** Returns one finding per leak: { file, name, sample }. */
+export function scanForLeaks(files) {
+  const found = [];
+  for (const [file, text] of Object.entries(files)) {
+    for (const [name, re] of LEAK_PATTERNS) {
+      const m = text.match(re);
+      if (m) found.push({ file, name, sample: m[0].slice(0, 40) });
+    }
+  }
+  return found;
+}
+
+/** The host page script, bundled for the browser with Node's built-ins replaced by ./shims. */
+export async function bundleHost() {
+  const out = await build({
+    entryPoints: [path.join(here, 'host.js')],
+    bundle: true,
+    format: 'esm',
+    platform: 'browser',
+    target: 'es2022',
+    minify: true,
+    legalComments: 'none',
+    write: false,
+    absWorkingDir: repo,
+    alias: { 'node:fs': shim('fs'), 'node:os': shim('os'), 'node:path': shim('path'), 'node:crypto': shim('crypto') },
+    inject: [shim('process')],
+    logLevel: 'warning',
+  });
+  return out.outputFiles[0].text;
+}
+
+const PAGE = `<!doctype html>
+<html lang='en'>
+<head>
+<meta charset='utf-8'>
+<meta name='viewport' content='width=device-width, initial-scale=1'>
+<title>FounderKit demo: runway, cap table, SaaS metrics and fundraising in your AI chat</title>
+<meta name='description' content='Try FounderKit in your browser on a fictional sample company: runway, cap table with SAFE conversion, SaaS metrics and a fundraising pipeline. Real use runs locally inside your AI chat.'>
+<meta name='color-scheme' content='light dark'>
+<link rel='stylesheet' href='demo.css'>
+<link rel='icon' href='favicon.svg' type='image/svg+xml'>
+</head>
+<body>
+<header class='top'>
+  <h1>FounderKit <span>live demo</span></h1>
+  <p class='lede'>Runway, cap table, SaaS metrics and a fundraising pipeline as an interactive view inside your AI chat.</p>
+</header>
+<aside class='notice' role='note' aria-label='About this demo'>
+  <p><strong>This is a demo; real use runs locally in your AI chat.</strong> FounderKit is an MCP App: in Claude, ChatGPT, VS Code or another MCP host the assistant opens this view and reads the same numbers. Here, this page plays the host and the assistant is simulated.</p>
+  <p><strong>Sample data:</strong> Lumen Labs and everyone in it are fictional. Your edits are stored only in this browser (localStorage) and nothing is sent anywhere. <button type='button' id='reset'>Reset the demo</button> <a class='jump' href='#try'>Try asking the simulated assistant</a></p>
+</aside>
+<main class='grid'>
+  <section class='stage' aria-label='FounderKit view, as your chat would show it'>
+    <iframe id='view' title='FounderKit view' sandbox='allow-scripts allow-forms allow-downloads'></iframe>
+  </section>
+  <section class='side' id='try' aria-label='Simulated chat'>
+    <h2>Try asking</h2>
+    <p class='muted'>Each question runs the tool call an assistant would make, on the real FounderKit server running in this page.</p>
+    <div id='prompts' class='prompts'></div>
+    <div id='chat' class='chat' aria-live='polite'></div>
+    <h2>What the assistant knows</h2>
+    <p class='muted'>The view keeps the assistant up to date. After you edit a number, the latest note it sent appears here.</p>
+    <pre id='model-context' class='ctx'>Nothing yet. Edit a number in the view.</pre>
+  </section>
+</main>
+<footer class='foot'>
+  <p>MIT licensed. Local-first: in real use the workspace is one JSON file on your machine. No account, no cloud, no telemetry.</p>
+</footer>
+<script type='module' src='host.js'></script>
+</body>
+</html>
+`;
+
+const FAVICON = `<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><rect width='64' height='64' rx='14' fill='#2457d6'/><path d='M18 46V18h26v7H26v6h15v7H26v8z' fill='#fff'/></svg>
+`;
+
+const CSS = `:root { --bg: #f4f5f7; --fg: #16181d; --muted: #5b616e; --card: #fff; --line: #d5d8de; --accent: #2457d6; --note: #fff6dd; --note-line: #e6c65c; }
+@media (prefers-color-scheme: dark) { :root { --bg: #111317; --fg: #e8eaee; --muted: #a2a8b4; --card: #1b1e24; --line: #2e333c; --accent: #8fb0ff; --note: #2a2414; --note-line: #7a6420; } }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--fg); font: 15px/1.5 system-ui, -apple-system, Segoe UI, Roboto, sans-serif; }
+.top { max-width: 1280px; margin: 0 auto; padding: 20px 16px 4px; }
+.top h1 { margin: 0; font-size: 24px; }
+.top h1 span { font-weight: 500; color: var(--muted); font-size: 16px; margin-left: 6px; }
+.lede { margin: 4px 0 0; color: var(--muted); }
+.notice { max-width: 1280px; margin: 12px auto; padding: 10px 14px; background: var(--note); border: 1px solid var(--note-line); border-radius: 10px; }
+.notice { margin-left: max(16px, calc((100% - 1280px) / 2)); margin-right: max(16px, calc((100% - 1280px) / 2)); }
+.notice p { margin: 4px 0; }
+.notice button, .prompts button { font: inherit; cursor: pointer; border-radius: 8px; border: 1px solid var(--line); background: var(--card); color: var(--fg); padding: 4px 10px; }
+.notice button:focus-visible, .prompts button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.grid { max-width: 1280px; margin: 0 auto; padding: 0 16px 16px; display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 16px; align-items: start; }
+@media (max-width: 960px) { .grid { grid-template-columns: minmax(0, 1fr); } }
+.jump { color: var(--accent); white-space: nowrap; }
+@media (min-width: 961px) { .jump { display: none; } }
+#view { width: 100%; height: 640px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); display: block; }
+.side { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; }
+.side h2 { font-size: 15px; margin: 6px 0 2px; }
+.muted { color: var(--muted); font-size: 13px; margin: 2px 0 8px; }
+.prompts { display: flex; flex-direction: column; gap: 6px; }
+.prompts button { text-align: left; }
+.prompts button:hover { border-color: var(--accent); }
+.chat { margin: 10px 0; max-height: 360px; overflow: auto; display: flex; flex-direction: column; gap: 6px; }
+.chat:empty { display: none; }
+.msg { border-radius: 10px; padding: 6px 10px; font-size: 13px; }
+.msg p { margin: 0; }
+.msg.user { background: var(--accent); color: var(--card); align-self: flex-end; max-width: 90%; }
+.msg.assistant { border: 1px solid var(--line); }
+.msg pre, .ctx { white-space: pre-wrap; word-break: break-word; font: 12px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; margin: 6px 0 0; }
+.ctx { background: var(--bg); border-radius: 8px; padding: 8px; max-height: 220px; overflow: auto; }
+.foot { max-width: 1280px; margin: 0 auto; padding: 0 16px 24px; color: var(--muted); font-size: 13px; }
+`;
+
+// Cloudflare Pages response headers. Nothing on this site talks to the network: the view and
+// the host script make no requests (connect-src 'none').
+const HEADERS = `/*
+  Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'none'; frame-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: no-referrer
+  Permissions-Policy: camera=(), microphone=(), geolocation=()
+`;
+
+/** Builds the demo into outDir and returns { files, leaks }. Throws on a leak. */
+export async function buildWebDemo(outDir = path.join(here, 'dist')) {
+  const appHtml = await readFile(path.join(repo, 'frontend', 'dist', 'app.html'), 'utf8').catch(() => {
+    throw new Error('frontend/dist/app.html is missing: run npm run build first.');
+  });
+  const files = { 'index.html': PAGE, 'demo.css': CSS, 'favicon.svg': FAVICON, 'host.js': await bundleHost(), 'app.html': appHtml, _headers: HEADERS };
+  const leaks = scanForLeaks(files);
+  if (leaks.length) throw new Error(`Refusing to write the demo, it would leak: ${JSON.stringify(leaks)}`);
+  await rm(outDir, { recursive: true, force: true });
+  await mkdir(outDir, { recursive: true });
+  for (const [name, text] of Object.entries(files)) await writeFile(path.join(outDir, name), text);
+  return { outDir, files: Object.keys(files), bytes: Object.fromEntries(Object.entries(files).map(([k, v]) => [k, Buffer.byteLength(v)])) };
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const result = await buildWebDemo(process.argv[2] ? path.resolve(process.argv[2]) : undefined);
+  console.log(JSON.stringify({ ...result, outDir: path.relative(repo, result.outDir) }, null, 1));
+}

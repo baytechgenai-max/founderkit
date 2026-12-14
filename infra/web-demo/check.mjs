@@ -1,0 +1,158 @@
+#!/usr/bin/env node
+/**
+ * Checks the built web demo in headless Chrome (playwright-core, channel 'chrome'):
+ * it loads, the demo note is on screen, the real server answers inside the page, an edit
+ * saves and survives a reload (localStorage), a canned question runs a what-if, the page
+ * makes no request to another origin, and nothing throws. Screenshots go to --shots.
+ *
+ * Usage:
+ *   node infra/web-demo/check.mjs [--url https://...] [--dir infra/web-demo/dist] [--shots dir]
+ * Without --url it serves --dir on 127.0.0.1 itself. playwright-core is not a dependency of
+ * this repo: it is loaded from node_modules or from $PLAYWRIGHT_CORE (a path to the package).
+ */
+import { createReadStream, existsSync, mkdirSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { createRequire } from 'node:module';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const args = process.argv.slice(2);
+const flag = (name, fallback) => {
+  const i = args.indexOf(name);
+  return i >= 0 ? args[i + 1] : fallback;
+};
+const DIR = path.resolve(flag('--dir', path.join(here, 'dist')));
+const SHOTS = path.resolve(flag('--shots', path.join(os.tmpdir(), 'fk-web-demo-shots')));
+
+async function loadPlaywright() {
+  try {
+    return (await import('playwright-core')).default;
+  } catch {
+    const where = process.env.PLAYWRIGHT_CORE;
+    if (!where) throw new Error('playwright-core not found: npm i -D playwright-core, or set PLAYWRIGHT_CORE to its folder');
+    return createRequire(path.join(path.resolve(where), 'package.json'))(path.resolve(where));
+  }
+}
+
+const TYPES = { '.svg': 'image/svg+xml', '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8' };
+function serve(dir) {
+  return new Promise((resolve) => {
+    const server = createServer((req, res) => {
+      const rel = decodeURIComponent(new URL(req.url ?? '/', 'http://x').pathname).replace(/^\/+/, '') || 'index.html';
+      const file = path.join(dir, rel);
+      if (!file.startsWith(dir) || !existsSync(file)) return res.writeHead(404).end('not found');
+      res.writeHead(200, { 'content-type': TYPES[path.extname(file)] ?? 'application/octet-stream' });
+      createReadStream(file).pipe(res);
+    });
+    server.listen(0, '127.0.0.1', () => resolve(server));
+  });
+}
+
+const results = [];
+const check = (name, pass, detail) => results.push({ name, pass: !!pass, ...(pass ? {} : { detail }) });
+
+const { chromium } = await loadPlaywright();
+let server = null;
+let url = flag('--url');
+if (!url) {
+  server = await serve(DIR);
+  url = `http://127.0.0.1:${server.address().port}/`;
+}
+const origin = new URL(url).origin;
+const browser = await chromium.launch({ channel: 'chrome', headless: true });
+try {
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  const page = await context.newPage();
+  const errors = [];
+  const foreign = [];
+  page.on('pageerror', (e) => errors.push(String(e)));
+  page.on('console', (m) => m.type() === 'error' && errors.push(`console: ${m.text()}`));
+  page.on('request', (r) => {
+    const u = r.url();
+    if (!u.startsWith(origin) && !u.startsWith('data:') && !u.startsWith('about:')) foreign.push(u);
+  });
+  const view = () => page.frameLocator('#view');
+  const ready = async () => {
+    await page.waitForSelector('body[data-ready="1"]', { timeout: 60000 });
+    await view().locator('#app header h1').waitFor({ timeout: 30000 });
+  };
+
+  const res = await page.goto(url);
+  check('the page loads (200)', res && res.status() === 200, res?.status());
+  await ready();
+  check('the title names FounderKit', /FounderKit/.test(await page.title()), await page.title());
+  const note = await page.locator('.notice').innerText();
+  check('the demo note is on screen', /This is a demo; real use runs locally in your AI chat/.test(note) && /fictional/.test(note) && /only in this browser/.test(note), note);
+  const h1 = await view().locator('#app header h1').innerText();
+  check('the view shows the fictional sample company', /Lumen Labs/.test(h1), h1);
+  mkdirSync(SHOTS, { recursive: true });
+  await page.screenshot({ path: path.join(SHOTS, 'overview-1280.png'), fullPage: true });
+
+  // An edit goes through the real server and store, into localStorage.
+  await view().locator("[data-nav] [data-view='runway']").click();
+  const cash = view().locator("input[data-s='runway'][data-k='cash']");
+  await cash.fill('2500000');
+  await cash.press('Tab');
+  await view().locator('[data-status]').filter({ hasText: /Saved/ }).waitFor({ timeout: 20000 });
+  const stored = await page.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith('founderkit-demo:')));
+  check('an edit is saved into this browser only (localStorage)', stored.length === 1, stored);
+  // The view sends its note to the model 800 ms after the last change (main.ts).
+  await page.waitForFunction(() => !/Nothing yet/.test(document.getElementById('model-context').textContent), null, { timeout: 15000 }).catch(() => undefined);
+  const ctx = await page.locator('#model-context').innerText();
+  check('the assistant panel shows what the view told the model', /runway/i.test(ctx) && !/Nothing yet/.test(ctx), ctx);
+
+  await page.reload();
+  await ready();
+  await view().locator("[data-nav] [data-view='runway']").click();
+  const after = await view().locator("input[data-s='runway'][data-k='cash']").inputValue();
+  check('the edit survives a reload', after === '2500000', after);
+
+  // A canned question runs a what-if through a model tool.
+  await page.locator('#prompts button', { hasText: 'hire two engineers' }).click();
+  await view().locator('.banner', { hasText: /What-if/ }).waitFor({ timeout: 20000 });
+  const reply = await page.locator('#chat .msg.assistant').last().innerText();
+  check('a canned question runs the tool and shows the what-if', /runway_simulator/.test(reply), reply);
+  await page.screenshot({ path: path.join(SHOTS, 'whatif-1280.png'), fullPage: true });
+
+  await page.locator('#prompts button', { hasText: 'Series A' }).click();
+  await view().locator('.banner', { hasText: /What-if/ }).waitFor({ timeout: 20000 });
+  const capH = await view().locator('h2', { hasText: /Ownership/ }).first().innerText();
+  check('the cap table what-if shows the Series A', /Series A/i.test(capH), capH);
+
+  // Reset clears the visitor's copy and brings the sample back.
+  await page.locator('#reset').click();
+  await ready();
+  const afterReset = await page.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith('founderkit-demo:')).length);
+  await view().locator("[data-nav] [data-view='runway']").click();
+  const cashReset = await view().locator("input[data-s='runway'][data-k='cash']").inputValue();
+  check('Reset brings back the sample numbers', cashReset === '1450000', { cashReset, afterReset });
+
+  // Phone width: no horizontal page scroll.
+  await page.setViewportSize({ width: 390, height: 860 });
+  await page.waitForTimeout(300);
+  const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+  check('no horizontal scroll at 390 px', overflow <= 0, overflow);
+  await page.screenshot({ path: path.join(SHOTS, 'phone-390.png'), fullPage: true });
+
+  // Dark mode.
+  const dark = await browser.newContext({ viewport: { width: 1280, height: 900 }, colorScheme: 'dark' });
+  const dp = await dark.newPage();
+  dp.on('pageerror', (e) => errors.push(String(e)));
+  await dp.goto(url);
+  await dp.waitForSelector('body[data-ready="1"]', { timeout: 60000 });
+  const theme = await dp.frameLocator('#view').locator('html').getAttribute('data-theme');
+  check('dark mode reaches the view', theme === 'dark', theme);
+  await dp.screenshot({ path: path.join(SHOTS, 'overview-dark-1280.png'), fullPage: true });
+
+  check('no request leaves the site', foreign.length === 0, foreign);
+  check('no page errors', errors.length === 0, errors.slice(0, 5));
+} finally {
+  await browser.close();
+  server?.close();
+}
+
+const failed = results.filter((r) => !r.pass);
+console.log(JSON.stringify({ url, shots: SHOTS, passed: results.length - failed.length, failed: failed.length, results }, null, 1));
+process.exit(failed.length ? 1 : 0);

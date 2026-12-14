@@ -21,7 +21,9 @@
     "dev:host": "node infra/dev-host/serve.mjs",
     "test": "vitest run",
     "test:watch": "vitest",
-    "verify": "npm run typecheck && npm test && npm run build"
+    "verify": "npm run typecheck && npm test && npm run build && npm run demo:build",
+    "demo:build": "node infra/web-demo/build.mjs",
+    "demo:check": "node infra/web-demo/check.mjs"
   },
   "devDependencies": {
     "@types/node": "^26.6.11",

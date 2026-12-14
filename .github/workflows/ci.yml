@@ -4,11 +4,20 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
-  test:
+  verify:
+    # The gate is `npm run verify`: typecheck, every test, both builds and the web demo build
+    # (which refuses to write if its output would leak a local path or a key).
+    name: verify (Node ${{ matrix.node }}, ubuntu)
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     strategy:
+      fail-fast: false
       matrix:
         node: [20, 22]
     steps:
@@ -18,6 +27,8 @@ jobs:
           node-version: ${{ matrix.node }}
           cache: npm
       - run: npm ci
-      - run: npm run typecheck
-      - run: npm run build
-      - run: npm test
+      - run: npm run verify
+      # Ubuntu runs the store lock's Linux branch (/proc boot id and pid namespace), which the
+      # macOS dev machines never reach. Name it so a failure there is easy to spot.
+      - name: lock and store tests (Linux branch)
+        run: npx vitest run backend/test/store.test.ts backend/test/lock.clock.test.ts
