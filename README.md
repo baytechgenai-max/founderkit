@@ -40,7 +40,7 @@ Requires Node.js 20 or newer. FounderKit is not on npm yet, so run it from a clo
 
 <!-- quickstart -->
 ```bash
-git clone <this repository> founderkit && cd founderkit
+git clone https://github.com/baytechgenai-max/founderkit.git && cd founderkit
 npm install
 npm run build
 ```
