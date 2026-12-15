@@ -27,6 +27,11 @@ no telemetry. MIT.
 
 ## Working now
 
+- **Host steps and interview kit** (2026-12-15, docs only, branch `docs/hosts-and-interviews`): README
+  "Use it in your chat app" (Claude Desktop, VS Code, Claude web and ChatGPT through a `cloudflared`
+  tunnel on a throwaway `FOUNDERKIT_HOME`, DeepSeek Harness); marked not yet run in those apps.
+  `docs/USER_INTERVIEWS.md` is the V3 interview kit with an empty results table.
+  [log](logs/2026-12-15-hosts-and-interviews.md)
 - **Five views**: overview, runway (scenarios, hiring/fundraise/one-off plans), cap table
   (post- and pre-money SAFEs, priced round, pool top-up, exit waterfall), SaaS scorecard,
   fundraising board with stale/overdue nudges.

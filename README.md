@@ -77,6 +77,74 @@ financial sections are discarded. If you start by editing in the view instead, y
 sample your workspace in place: every number on screen is kept (delete the sample rows that do not apply), and the
 assistant stops treating it as sample data.
 
+## Use it in your chat app
+
+**Not yet run in these apps; the owner's check is in progress.** The steps below follow each app's
+documented way to add an MCP server. Until the check is done, nothing here claims the dashboard
+renders in them. Build first (the quick start above).
+
+### Claude Desktop
+
+Open Claude > Settings > Developer > Edit Config (`claude_desktop_config.json`), merge the
+`mcpServers` entry from the quick start into it, then quit Claude fully and reopen it. Claude
+Desktop starts servers without your shell's `PATH`, so if `node` comes from nvm, fnm or Volta, put
+the full path from `which node` in `"command"`.
+
+### VS Code
+
+Save this as `.vscode/mcp.json` in a folder you open, press Start above the entry, then use the
+Chat view in Agent mode:
+
+```json
+{
+  "servers": {
+    "founderkit": {
+      "type": "stdio",
+      "command": "node",
+      "args": ["/ABSOLUTE/PATH/TO/founderkit/backend/dist/index.js"]
+    }
+  }
+}
+```
+
+### Claude on the web and ChatGPT (developer mode)
+
+These connect to a URL, so they need a public HTTPS address. FounderKit runs on your machine, so
+use a temporary tunnel ([`cloudflared`](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/do-more-with-tunnels/trycloudflare/),
+no account needed). Point it at a throwaway workspace, not your real one:
+
+```bash
+FOUNDERKIT_HOME="$HOME/.founderkit-try" npm start -- --http    # terminal 1: http://127.0.0.1:3333/mcp
+cloudflared tunnel --url http://127.0.0.1:3333 --http-host-header 127.0.0.1:3333   # terminal 2
+```
+
+Use the printed `https://<random>.trycloudflare.com/mcp` as the URL:
+
+- **Claude on the web:** Settings > Connectors > Add custom connector, paste the URL, no OAuth. In
+  a chat, "+" > Connectors > switch it on.
+- **ChatGPT:** Settings > Apps & Connectors > Advanced settings > Developer mode on. Then Create,
+  paste the URL, Authentication: No authentication. In a chat, "+" > Developer mode > pick it.
+
+**Security:** while the tunnel runs, anyone who has the URL can call every tool, which means they
+can read and change the workspace the server uses. There is no login. That is why the command
+above uses a separate `FOUNDERKIT_HOME` with the sample company: do not tunnel your real
+`~/.founderkit`. Your numbers also go to Anthropic or OpenAI as part of the chat. Stop both
+commands with Ctrl-C when you are done, remove the connector, and delete `~/.founderkit-try`.
+
+### DeepSeek Harness
+
+Core DeepSeek Harness (`dsh`) is an MCP client only: add FounderKit as a stdio MCP server with the
+same command and arguments as above (see DeepSeek Harness's docs for where the entry goes). The
+tools work and answer in text (the summaries described above). The dashboard does not render in
+core `dsh`.
+
+The community host plugin [`dsh-mcp-apps`](https://www.npmjs.com/package/dsh-mcp-apps) (0.3.1)
+renders MCP App views. From reading its code (not run with FounderKit): it drops a result's
+`_meta` but keeps `structuredContent`, which the dashboard draws from, so the first view should
+show. Saving an edit from the view, and loading the workspace when the view opens without a tool
+result, are calls from the view to the server, and the plugin denies those by default; set
+`allowAppToolCalls` to `'allow'` or `'approve'` for this server to use them.
+
 ## Things to say
 
 - "Show my founder dashboard."
