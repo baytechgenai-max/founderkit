@@ -1,0 +1,32 @@
+name: "My numbers didn't match"
+description: FounderKit's cap table, SAFE conversion, waterfall, runway or a metric disagreed with your lawyer, Carta, a spreadsheet or your own maths.
+title: "Numbers mismatch: "
+labels: ["accuracy"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        One wrong number is the worst bug FounderKit can have, so these reports come first.
+        Please don't paste your real cap table. A made-up example that shows the same difference is perfect
+        (starting from the built-in sample company is fine).
+  - type: dropdown
+    id: area
+    attributes:
+      label: Which part?
+      options: ["SAFE conversion (post-money)", "SAFE conversion (pre-money)", "Priced round / option pool", "Exit waterfall / liquidation preferences", "Runway", "SaaS metrics", "Something else"]
+    validations: { required: true }
+  - type: textarea
+    id: inputs
+    attributes:
+      label: The inputs (made-up numbers are fine)
+    validations: { required: true }
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected, and where that number comes from (lawyer, Carta, a spreadsheet, a formula)
+    validations: { required: true }
+  - type: textarea
+    id: actual
+    attributes:
+      label: What FounderKit showed
+    validations: { required: true }

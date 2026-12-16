@@ -1,0 +1,25 @@
+name: "I came back to FounderKit"
+description: An opt-in note. FounderKit has no telemetry; this tells us whether founders return before their next round.
+title: "Came back: "
+labels: ["came-back"]
+body:
+  - type: dropdown
+    id: when
+    attributes:
+      label: When did you first use it?
+      options: ["This week", "1–4 weeks ago", "1–3 months ago", "Longer"]
+    validations: { required: true }
+  - type: checkboxes
+    id: views
+    attributes:
+      label: What did you come back for?
+      options:
+        - label: Runway / hiring plan
+        - label: Cap table / SAFEs / next round
+        - label: Exit waterfall
+        - label: SaaS metrics
+        - label: Fundraising pipeline
+  - type: textarea
+    id: why
+    attributes:
+      label: What would you have used otherwise?
