@@ -35,7 +35,7 @@ no telemetry. MIT.
     later rounds (`code/test/ref-1984vc.test.ts`); not a dependency.
   - **Read-only links**: "Share a read-only link" puts runway, cap table and metrics (never the pipeline) after the `#`;
     the web demo opens it as an in-memory copy. Needs a demo redeploy from this branch before links work publicly.
-  - Gate: `npm run verify` green, 512 / 42; web demo check 19/19.
+  - Gate: `npm run verify` green, 512 / 42; web demo check 19/19; view-e2e 14/14; browser-check 45/45.
 - **README demo clip** (2026-12-17): `docs/screenshots/demo-clip.mp4` (12.4 s, 930 kB) and `.gif` (2.6 MB), recorded headless from the local web-demo build (payroll cut → runway 13.3 → 36+ months; $20M exit waterfall); remake with `infra/web-demo/record-clip.mjs` + `cut-clip.sh`. Not recorded in a real chat host.
 - **Host steps and interview kit** (2026-12-15, docs only, branch `docs/hosts-and-interviews`): README
   "Use it in your chat app" (Claude Desktop, VS Code, Claude web and ChatGPT through a `cloudflared`
