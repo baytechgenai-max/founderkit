@@ -417,13 +417,13 @@ function addOrDeleteLaterRound(el: HTMLElement): void {
       return;
     }
     rounds.push(next);
-    note = `Added ${next.name}: edit its valuation and investment.`;
+    note = `Added ${next.name}: edit its valuation and investment`;
     focus = `[data-s='later'][data-i='${rounds.length - 1}'][data-k='preMoney']`;
   } else {
     const index = Number(el.dataset.i);
     const [gone] = rounds.splice(index, 1);
     if (!gone) return;
-    note = `Removed ${gone.name || 'the round'}.`;
+    note = `Removed ${gone.name || 'the round'}`;
     focus = rounds.length ? `[data-act='del-later'][data-i='${Math.min(index, rounds.length - 1)}']` : `[data-act='add-later']`;
   }
   dropFieldMessages(`[data-s='later']`);

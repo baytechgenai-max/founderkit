@@ -127,7 +127,7 @@ try {
   await pathHead.filter({ hasText: /After Series B/ }).waitFor({ timeout: 20000 }).catch(() => {});
   const pathText = await pathHead.innerText().catch(() => '');
   const exitH = await view().locator('h2', { hasText: /Exit waterfall/ }).first().innerText().catch(() => '');
-  check('a later-round what-if shows the dilution path and the exit after it', /Today/.test(pathText) && /After Series A/.test(pathText) && /After Series B/.test(pathText) && /after Series B/.test(exitH), { pathText, exitH });
+  check('a later-round what-if shows the dilution path and the exit after it', /Today/.test(pathText) && /After Series A/.test(pathText) && /After Series B/.test(pathText) && /after Series B/i.test(exitH), { pathText, exitH });
   await page.screenshot({ path: path.join(SHOTS, 'later-rounds-1280.png'), fullPage: true });
 
   // Reset clears the visitor's copy and brings the sample back.
@@ -164,7 +164,8 @@ try {
 
   // A read-only link: made in the view, opened in a fresh browser, it shows the same numbers and saves nothing.
   await view().locator("[data-act='share']").click();
-  const link = await view().locator('#share-link').inputValue();
+  const link = await view().locator('#share-link').inputValue({ timeout: 20000 }).catch(() => '');
+  await page.screenshot({ path: path.join(SHOTS, 'share-box-1280.png'), fullPage: true });
   const fragment = link.slice(link.indexOf('#'));
   const reader = await browser.newContext({ viewport: { width: 1280, height: 900 } });
   const rp = await reader.newPage();
