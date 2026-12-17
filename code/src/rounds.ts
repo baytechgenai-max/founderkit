@@ -13,15 +13,13 @@
  * This is a planning model, not legal or tax advice.
  */
 import { computeCapTable, type CapRowKind, type CapTableInput, type CapTableResult, type Holder, type PricedRound } from './captable';
-import { fmtMoney, fmtPct } from './format';
+import { fmtMoney, fmtPct, fmtSharePrice } from './format';
 
 /** At most this many rounds after the priced round. */
 export const MAX_LATER_ROUNDS = 4;
 
-export interface RoundPathInput extends CapTableInput {
-  /** Priced rounds after `round`, in order. Ignored (with a warning) when `round` is not set. */
-  laterRounds?: PricedRound[] | null;
-}
+/** `laterRounds` are ignored (with a warning) when `round` is not set. */
+export type RoundPathInput = CapTableInput;
 
 export interface StageHolder {
   /** Stable across stages: a holder's id, a SAFE's id, `options-granted`, `option-pool`, `round-<n>`. */
@@ -174,7 +172,7 @@ export function computeRoundPath(raw: RoundPathInput): RoundPath {
     const prevPrice = results[i - 1]!.pricePerShare!;
     const step = r.pricePerShare! / prevPrice;
     insights.push(
-      `${r.roundName}: ${fmtMoney(stages[i + 1]!.investment!, currency)} at ${fmtMoney(r.preMoney!, currency)} pre-money, ${fmtMoney(r.pricePerShare!, currency)} a share (${step >= 1 ? `${step.toFixed(2)}x` : `down ${fmtPct((1 - step) * 100)}`} on ${results[i - 1]!.roundName}).`,
+      `${r.roundName}: ${fmtMoney(stages[i + 1]!.investment!, currency)} at ${fmtMoney(r.preMoney!, currency)} pre-money, ${fmtSharePrice(r.pricePerShare!, currency)} a share (${step >= 1 ? `${step.toFixed(2)}x` : `down ${fmtPct((1 - step) * 100)}`} on ${results[i - 1]!.roundName}).`,
     );
     if (step < 1) warnings.push(`${r.roundName} is priced below ${results[i - 1]!.roundName} (a down round). Anti-dilution protection, which would give earlier investors more shares, is not modelled.`);
   }

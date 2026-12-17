@@ -109,6 +109,19 @@ const runwayShapeFor = (strict: boolean) => ({
   horizonMonths: z.number().int().min(1).max(120).optional().describe('Months to project. Default 36.'),
 });
 
+const roundObj = (strict: boolean, what: string) =>
+  obj(
+    {
+      name: label.optional(),
+      investor: label.optional(),
+      preMoney: posMoney,
+      investment: posMoney,
+      targetPoolPct: z.number().min(0).max(50).optional().describe('Unissued pool as a percent of the post-round cap table.'),
+      liquidation: termsObj(strict).optional().describe(what),
+    },
+    strict,
+  );
+
 const capTableShapeFor = (strict: boolean) => ({
   holders: z.array(holderRow(strict)).max(1000).optional().describe('Current shareholders with issued shares.'),
   optionsGranted: shareCount.optional().describe('Options already granted, in shares.'),
@@ -130,6 +143,13 @@ const capTableShapeFor = (strict: boolean) => ({
     .nullable()
     .optional()
     .describe('A priced round to model. Pass null to remove it.'),
+  laterRounds: z
+    .array(roundObj(strict, "Liquidation terms of this round's preferred; omitted means the standard 1x non-participating."))
+    .max(4)
+    .optional()
+    .describe(
+      'Priced rounds after `round`, in order (e.g. a Series A after the seed), to answer "how much will we own after the next rounds". Each starts from the cap table the round before it leaves: SAFEs and earlier investors keep their shares and preferences, the pool is topped up again. Needs `round`. Pass [] to remove them.',
+    ),
 });
 
 export const runwayShape = runwayShapeFor(true);

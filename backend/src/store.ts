@@ -20,7 +20,7 @@ import type {
   RunwayInput,
   Safe,
 } from '@founderkit/core';
-import { isStage } from '@founderkit/core';
+import { isStage, MAX_LATER_ROUNDS } from '@founderkit/core';
 import sample from '../../data/sample-workspace.json';
 
 export interface Workspace {
@@ -324,6 +324,22 @@ function repairRunway(input: unknown, base: RunwayInput): RunwayInput {
   };
 }
 
+/** A priced round as stored, or null without a positive pre-money and investment. */
+function repairRound(input: unknown): PricedRound | null {
+  const round = dict(input);
+  if (!(numOr(round.preMoney) > 0 && numOr(round.investment) > 0)) return null;
+  const out: PricedRound = {
+    name: strOr(round.name) || undefined,
+    investor: strOr(round.investor) || undefined,
+    preMoney: numOr(round.preMoney),
+    investment: numOr(round.investment),
+    targetPoolPct: clamp(numOr(round.targetPoolPct), 0, 50),
+  };
+  const liquidation = repairTerms(round.liquidation);
+  if (liquidation) out.liquidation = liquidation;
+  return out;
+}
+
 function repairCapTable(input: unknown, base: CapTableInput): CapTableInput {
   const c = dict(input);
   const list = <T>(v: unknown, repair: (row: unknown) => T | null): T[] =>
@@ -343,12 +359,18 @@ function repairCapTable(input: unknown, base: CapTableInput): CapTableInput {
       : null;
   const liquidation = repairTerms(round.liquidation);
   if (repairedRound && liquidation) repairedRound.liquidation = liquidation;
+  // Later rounds (2026-12-17): only stored when there are some, so files without them keep their revisions.
+  const laterRounds = (Array.isArray(c.laterRounds) ? c.laterRounds : [])
+    .map(repairRound)
+    .filter((r): r is PricedRound => r !== null)
+    .slice(0, MAX_LATER_ROUNDS);
   return {
     holders,
     optionsGranted: shareCount(c.optionsGranted, base.optionsGranted ?? 0),
     optionPoolAvailable: shareCount(c.optionPoolAvailable, base.optionPoolAvailable ?? 0),
     safes,
     round: repairedRound,
+    ...(laterRounds.length ? { laterRounds } : {}),
   };
 }
 

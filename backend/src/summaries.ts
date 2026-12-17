@@ -5,6 +5,7 @@
 import {
   computeCapTable,
   computeMetrics,
+  computeRoundPath,
   exitWaterfall,
   type CapTableResult,
   type ExitSeries,
@@ -94,14 +95,17 @@ function preferenceLine(r: CapTableResult, c: string): string[] {
 export function exitLines(ws: Workspace, exitValue: number): string[] {
   const c = ws.company.currency;
   try {
-    const r = computeCapTable({ ...ws.capTable, currency: c });
+    // With later rounds, a sale is after the last one: every series keeps its own preference.
+    const path = computeRoundPath({ ...ws.capTable, currency: c });
+    const r = path.final;
     const w = exitWaterfall(r, exitValue);
     const how = { common: 'common', preference: 'preference', converted: 'converts', participating: 'preference + share' } as const;
     const sorted = [...w.payouts].sort((a, b) => b.payout - a.payout);
     const shown = sorted.slice(0, 8).map((p) => `${p.name} ${fmtMoney(p.payout, c)} (${how[p.takes]})`);
     const rest = sorted.slice(8);
     if (rest.length) shown.push(`${rest.length} more ${fmtMoney(rest.reduce((a, p) => a + p.payout, 0), c)}`);
-    const lines = [`Exit at ${fmtMoney(w.exitValue, c)} through the liquidation waterfall: ${shown.join(', ')}.`];
+    const after = path.results.length > 1 ? ` after ${path.finalRoundName}` : '';
+    const lines = [`Exit at ${fmtMoney(w.exitValue, c)}${after} through the liquidation waterfall: ${shown.join(', ')}.`];
     const waiting = w.series.filter((s) => !s.converts && s.breakpoint !== null).slice(0, 4);
     if (waiting.length) lines.push(`- ${waiting.map((s) => `${seriesName(s)} converts above ${fmtMoney(s.breakpoint!, c)}`).join('; ')}.`);
     if (!w.stable) {
@@ -110,6 +114,30 @@ export function exitLines(ws: Workspace, exitValue: number): string[] {
     return lines;
   } catch (err) {
     return [`Exit: cannot be computed (${err instanceof Error ? err.message : String(err)}).`];
+  }
+}
+
+/** The later rounds (empty without any): founders' ownership after each, prices, and their warnings. */
+function pathLines(ws: Workspace): string[] {
+  if (!ws.capTable.laterRounds?.length) return [];
+  try {
+    const path = computeRoundPath({ ...ws.capTable, currency: ws.company.currency });
+    if (path.results.length < 2) return path.warnings.map((w) => `- Warning: ${w}`);
+    const last = path.stages[path.stages.length - 1]!;
+    const top = [...last.holders]
+      .filter((h) => fmtPct(h.pct) !== '0%')
+      .sort((a, b) => b.pct - a.pct)
+      .slice(0, 6)
+      .map((h) => `${h.name} ${fmtPct(h.pct)}`)
+      .join(', ');
+    return [
+      `Dilution path to ${path.finalRoundName}: ${top}.`,
+      ...path.insights.map((i) => `- ${i}`),
+      ...preferenceLine(path.final, ws.company.currency).map((l) => l.replace('- Liquidation preferences', `- After ${path.finalRoundName}, liquidation preferences`)),
+      ...path.warnings.map((w) => `- Warning: ${w}`),
+    ];
+  } catch (err) {
+    return [`Later rounds: cannot be computed (${err instanceof Error ? err.message : String(err)}).`];
   }
 }
 
@@ -129,6 +157,7 @@ function capTableLines(ws: Workspace): string[] {
       ...r.insights.map((i) => `- ${i}`),
       ...preferenceLine(r, ws.company.currency),
       ...r.warnings.map((w) => `- Warning: ${w}`),
+      ...pathLines(ws),
     ];
   } catch (err) {
     return [`Cap table: cannot be computed (${err instanceof Error ? err.message : String(err)}).`];

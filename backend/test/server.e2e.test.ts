@@ -987,4 +987,43 @@ describe('field-level saves: a stale field edit lands when that field is unchang
     expect(onDisk().capTable.holders[1]).toEqual({ ...seed, name: 'Seed fund I' });
     expect(onDisk().capTable.holders[1].preferred).toEqual({ invested: 1_000_000, series: 'Seed' });
   });
+  it('models later rounds: the dilution path in the text, an exit after the last round, saved and removable', async () => {
+    // The hand-worked path of code/test/rounds.test.ts: Seed $2M at $8M pre (10% pool), Series A $10M at $30M pre (15%).
+    const base = {
+      holders: [{ name: 'Founders', kind: 'founder', shares: 8_000_000 }],
+      optionsGranted: 1_000_000,
+      optionPoolAvailable: 1_000_000,
+      safes: [],
+      round: { name: 'Seed', investor: 'Seed fund', preMoney: 8_000_000, investment: 2_000_000, targetPoolPct: 10 },
+    };
+    const laterRounds = [{ name: 'Series A', investor: 'A fund', preMoney: 30_000_000, investment: 10_000_000, targetPoolPct: 15 }];
+    const whatIf = await tool('cap_table_modeler', { ...base, laterRounds, save: false, exitValue: 30_000_000 });
+    expect(whatIf.isError).toBeFalsy();
+    const text = whatIf.content[0].text as string;
+    expect(text).toContain('Founders: 80% today → 62.2% after Seed → 41.5% after Series A.');
+    expect(text).toContain('Dilution path to Series A: Founders 41.5%, A fund (Series A) 25%, Option pool (unissued) 15%');
+    expect(text).toContain('Series A: $10M at $30M pre-money, USD 2.0741 a share (2.67x on Seed).');
+    // $30M after the A: the A keeps its $10M, the Seed converts, founders get 56/81 of $20M.
+    expect(text).toContain('Exit at $30M after Series A through the liquidation waterfall: Founders $13.8M (common), A fund (Series A) $10M (preference), Seed fund (Seed) $4.44M (converts)');
+    // The A converts once 29.4% of the exit (its as-converted share, pool excluded) beats $10M: $10M / (4,821,428.57 / 16,392,857.14).
+    expect(text).toContain('- A fund (Series A) converts above $34M.');
+    expect(onDisk().capTable).not.toHaveProperty('laterRounds');
+
+    const saved = await tool('cap_table_modeler', { ...base, laterRounds });
+    expect(saved.isError).toBeFalsy();
+    expect(onDisk().capTable.laterRounds).toEqual([{ ...laterRounds[0], targetPoolPct: 15 }]);
+    expect(saved.structuredContent.workspace.capTable.laterRounds).toHaveLength(1);
+    const revWith = (await tool('fk_get_state')).structuredContent.revisions.capTable;
+
+    // A misspelled field in a later round is refused.
+    const typo = await tool('cap_table_modeler', { laterRounds: [{ preMoney: 1e7, investment: 1e6, valuation: 2 }] });
+    expect(typo.isError).toBe(true);
+    expect(typo.content[0].text).toContain('Unknown field valuation');
+
+    const removed = await tool('cap_table_modeler', { laterRounds: [] });
+    expect(removed.isError).toBeFalsy();
+    expect(onDisk().capTable).not.toHaveProperty('laterRounds');
+    expect((removed.content[0].text as string)).not.toContain('Dilution path');
+    expect((await tool('fk_get_state')).structuredContent.revisions.capTable).not.toBe(revWith);
+  });
 });

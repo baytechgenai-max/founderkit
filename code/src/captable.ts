@@ -91,6 +91,11 @@ export interface CapTableInput {
   optionPoolAvailable?: number;
   safes?: Safe[];
   round?: PricedRound | null;
+  /**
+   * Priced rounds after `round`, in order (`computeRoundPath` in rounds.ts). `computeCapTable` ignores
+   * them: it is the cap table after `round`.
+   */
+  laterRounds?: PricedRound[];
   currency?: string;
 }
 

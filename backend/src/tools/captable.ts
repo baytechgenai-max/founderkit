@@ -8,6 +8,13 @@ import { OVERWRITE } from './annotations';
 import { capTableShape, defined, modelInput } from './schemas';
 import { exitLines } from '../summaries';
 
+/** `laterRounds: []` removes the key, so the file is the same as one that never had later rounds. */
+function withPatch<T extends { laterRounds?: unknown[] }>(saved: T, patch: Record<string, unknown>): T {
+  const next = { ...saved, ...patch } as T;
+  if (Array.isArray(next.laterRounds) && next.laterRounds.length === 0) delete next.laterRounds;
+  return next;
+}
+
 export function registerCapTableTools(server: McpServer, deps: ToolDeps): void {
   const { store, payload, fromModel, ui } = deps;
 
@@ -47,7 +54,7 @@ export function registerCapTableTools(server: McpServer, deps: ToolDeps): void {
       if (save === false) {
         const saved = await store.load();
         const draft = structuredClone(saved);
-        draft.capTable = { ...draft.capTable, ...patch };
+        draft.capTable = withPatch(draft.capTable, patch);
         // Revisions of the saved workspace: "Keep" is refused if the capTable changes before it.
         return payload('captable', draft, exit(draft, 'What-if scenario. Nothing was saved.'), {
           draft: true,
@@ -56,7 +63,7 @@ export function registerCapTableTools(server: McpServer, deps: ToolDeps): void {
         });
       }
       const { ws, note } = await fromModel((w) => {
-        w.capTable = { ...w.capTable, ...patch };
+        w.capTable = withPatch(w.capTable, patch);
       });
       return payload('captable', ws, exit(ws, note), extra);
     },
