@@ -194,6 +194,25 @@ try {
   check('no horizontal scroll at 390 px', overflow <= 0, overflow);
   await page.screenshot({ path: path.join(SHOTS, 'phone-390.png'), fullPage: true });
 
+  // The view itself at phone width, as a chat host shows it (no demo page around it). Every table
+  // scrolls inside its own box; nothing may push the page sideways. A visually hidden header label
+  // (position: absolute) once escaped the scroll box and made the cap table 30 px too wide.
+  const phone = await browser.newContext({ viewport: { width: 390, height: 844 } });
+  const vp = await phone.newPage();
+  vp.on('pageerror', (e) => errors.push(String(e)));
+  const viewWide = {};
+  for (const tab of ['overview', 'runway', 'captable', 'metrics', 'pipeline']) {
+    await vp.goto(new URL('app.html?demo', url).href);
+    await vp.locator(`[data-nav] [data-view='${tab}']`).click({ timeout: 30000 });
+    await vp.waitForTimeout(400);
+    await vp.evaluate(() => document.querySelectorAll('details').forEach((d) => (d.open = true)));
+    await vp.waitForTimeout(150);
+    viewWide[tab] = await vp.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+  }
+  const wideTabs = Object.entries(viewWide).filter(([, px]) => px > 0);
+  check('the view alone fits 390 px on every tab (tables scroll inside their box)', wideTabs.length === 0, viewWide);
+  await phone.close();
+
   // Dark mode.
   const dark = await browser.newContext({ viewport: { width: 1280, height: 900 }, colorScheme: 'dark' });
   const dp = await dark.newPage();

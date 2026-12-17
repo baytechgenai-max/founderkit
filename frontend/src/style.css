@@ -106,7 +106,9 @@ select[aria-invalid='true'] { border-color: var(--poor); }
 .chart .bad { stroke: var(--poor); }
 .chart .ghost { stroke: var(--muted); stroke-width: 1.5; stroke-dasharray: 3 5; }
 .axis { display: flex; justify-content: space-between; font-size: 11px; color: var(--muted); }
-.scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; overscroll-behavior-x: contain; }
+/* position: relative keeps absolutely positioned children (the .sr-only column labels) inside the scroll box;
+   without it they escape to the page and push it 30 px wider than a phone screen. */
+.scroll { position: relative; overflow-x: auto; -webkit-overflow-scrolling: touch; overscroll-behavior-x: contain; }
 table { width: 100%; border-collapse: collapse; font-size: 13px; }
 th, td { text-align: right; padding: 5px 8px; border-bottom: 1px solid var(--line); white-space: nowrap; }
 th:first-child, td:first-child { text-align: left; }
