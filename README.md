@@ -22,7 +22,7 @@ real host yet. [MP4](docs/screenshots/demo-clip.mp4); remake it with `infra/web-
 | View | What you get |
 |---|---|
 | **Runway** | Months of cash, cash-out date, default alive or dead, breakeven, hiring and fundraising what-ifs, four scenarios side by side |
-| **Cap table** | Ownership before and after, post-money and pre-money SAFE conversion (caps and discounts), a priced round with option pool top-up, later rounds ("how much will we own after the seed and the Series A?"), founder dilution, exit payouts, CSV import (comma, semicolon or tab) from a spreadsheet or a Carta-style stockholder export |
+| **Cap table** | Ownership before and after, post-money and pre-money SAFE conversion (caps and discounts), a priced round with option pool top-up, later rounds ("how much will we own after the seed and the Series A?"), founder dilution, exit payouts. **Import a whole cap table in one step from an Open Cap Table Format export** (`.ocf.zip` or its JSON files): shareholders with preferred terms, options, the pool and SAFEs, with a preview of what comes in and what is left out (warrants, notes) before anything is replaced. CSV import (comma, semicolon or tab) for a plain list of holders |
 | **Metrics** | A graded SaaS scorecard: MoM growth, burn multiple, LTV:CAC, CAC payback, quick ratio, churn, net revenue retention, magic number. A metric whose inputs were left blank shows "No data", never a grade; emptying an entered input sets it back to blank |
 | **Pipeline** | Investor board from target to committed, committed versus target, weighted coverage, follow-up nudges for stale conversations and overdue next steps |
 
@@ -161,6 +161,7 @@ result, are calls from the view to the server, and the plugin denies those by de
 - "Model a $6M Series A at $24M pre-money with a 10% post-round option pool."
 - "Our SAFEs convert in a $3M seed at $12M pre. Then a $10M Series A at $40M pre. How much will we own after each?"
 - "Import my shareholders from the Cap table tab's CSV box."
+- In the Cap table tab, "Import a whole cap table (Open Cap Table Format)": choose your system's OCF export.
 - "I met Priya from Northwind today, she wants the data room. Cheque is about $500K."
 - "Which investors do I need to follow up with?"
 
@@ -180,7 +181,8 @@ next question you ask is answered from current numbers.
 | `set_company_profile`, `reset_workspace` | Name, currency, stage; start over |
 
 Four more tools (`fk_get_state`, `fk_save_section`, `fk_save_investor`, `fk_import_holders`) are visible only to the
-view, not the model.
+view, not the model. `fk_import_holders` takes a CSV (`csv`) or the JSON files of an OCF package (`ocf`); what an OCF
+import maps, assumes, lists as not imported and refuses is in [docs/ACCURACY.md](docs/ACCURACY.md#import-from-the-open-cap-table-format-codesrcocfts).
 
 ## Prompts
 

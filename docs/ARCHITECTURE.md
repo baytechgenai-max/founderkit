@@ -58,7 +58,7 @@ section. See `key_decisions/2026-12-11-sample-semantics.md`.
 **View to server.** The view calls four tools that the model cannot see (`visibility: ["app"]`):
 `fk_get_state`, `fk_save_section`, `fk_save_investor`, `fk_import_holders`. A field edit is a patch of the
 fields it changed, a list edit is a set of row changes, and both are validated by the same field shapes the
-model's tools use (lenient for the view: unknown keys are dropped instead of refused). CSV import runs through `code/src/csv.ts`, a small
+model's tools use (lenient for the view: unknown keys are dropped instead of refused). OCF import runs through `code/src/ocf.ts` (and `zip.ts` for `.ocf.zip`) in both the view, for the preview, and the server, which saves. CSV import runs through `code/src/csv.ts`, a small
 forgiving parser (BOM, CRLF, quoted fields, Carta-style headers; comma, semicolon or tab, chosen from up to 50 rows by a recognised header, then by which delimiter splits every row with a steady field count; a file two delimiters read equally well is refused with its line)
 that reports unusable rows with line numbers instead of guessing, including share counts that read two ways
 ("12.500" is 12.5 or 12,500).

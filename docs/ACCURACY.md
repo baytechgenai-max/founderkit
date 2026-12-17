@@ -5,7 +5,7 @@ compare it with something written independently of the code, and what it leaves 
 read for this page; "not checked" means the formula is a common convention that was not compared with a primary
 source. Nothing here is legal, tax or investment advice.
 
-Last reviewed: 2026-12-17 (later rounds and the second-engine check added). Code: `code/src/` (pure functions, no dependencies).
+Last reviewed: 2026-12-17 (later rounds, the second-engine check and the OCF import added). Code: `code/src/` (pure functions, no dependencies).
 
 ## Sources read for this page
 
@@ -18,6 +18,8 @@ Last reviewed: 2026-12-17 (later rounds and the second-engine check added). Code
 | Brad Feld and Jason Mendelson, "Term Sheet: Liquidation Preference", Feld Thoughts, January 4, 2005 | The preference multiple; full, capped and no participation (a 3x cap includes the 1x preference); stacked versus pari passu series; holders take the preference or the as-converted amount, at their election, not both | Read 2026-12-15 |
 | Amended certificate of incorporation, Exhibit 3.2 to an S-1 filed on SEC EDGAR, November 2021 (accession 0001104659-21-133777) | Charter wording for one series: the greater of the preference or "such amount per share as would have been payable had all shares of Series A Preferred Stock been converted into Common Stock" (the choice is made for the whole series), and ratable sharing when the money does not cover the preference | Read 2026-12-15 (one company's charter, used as an example of the standard wording) |
 | @1984vc/cap-table 0.4.0 (npm, MIT), the engine behind 1984 Ventures' free cap table worksheet | A second, independently written implementation of the YC safe conversion and a priced round with a pool target; its README says to chain rounds by starting each from the shares the last one left | Run 2026-12-17 with its rounding turned off; 250 scenarios and 510 later rounds are now a test (`code/test/ref-1984vc.test.ts`) |
+| Open Cap Table Coalition, Open Cap Format (OCF), tag v1.2.1 (commit 44e46814), github.com/Open-Cap-Table-Coalition/Open-Cap-Format-OCF | The JSON schemas of an OCF package (manifest, stakeholders, stock classes, stock plans, transactions), the meaning of each field the import reads (seniority: a higher number is paid first; split, reissuance and balance-security conventions), the two tutorials | Downloaded 2026-12-17; the schemas are vendored unchanged and every fixture is validated against them (`code/test/ocf/schema.ts`) |
+| Open Cap Table Coalition, OCF-Tools (commit ac2dfef7), the coalition's rules project | How the records of a package fit together: transactions on the same day, balance and resulting securities, and how a stock plan's pool is counted (reserve, grants drawn once per security, explicit returns) | Read 2026-12-17 (README and docs/stock-plans.md); two of its sample packages are now tests |
 | Paul Graham, "Default Alive or Default Dead?", October 2015 | The default alive / default dead question | Read 2026-12-15 |
 | David Sacks, "The Burn Multiple", April 23, 2020 | Burn multiple = net burn / net new ARR | Read 2026-12-15 (the formula is in the text; the grading table is an image and was not read) |
 
@@ -300,9 +302,71 @@ Money is rounded for display only ("$1.45M", "<$0.01", "<¥1" for zero-decimal c
 "over ..." instead of an exponent. Stored and model-facing numbers are not rounded. Covered by `money.prop.test.ts`
 and the display suites.
 
+## Import from the Open Cap Table Format (`code/src/ocf.ts`)
+
+OCF is the open standard for cap table exports (Open Cap Table Coalition). A package does not store who owns what;
+it stores a transaction log. The import replays it and maps the result onto FounderKit's cap table, and refuses
+rather than guesses when the records do not fit together.
+
+| OCF | FounderKit | Rule |
+|---|---|---|
+| `TX_STOCK_ISSUANCE` net of later transactions | One shareholder row per stakeholder and stock class (the class name is added to the name when a stakeholder holds two) | Exact decimal arithmetic (OCF numbers have up to 10 decimals); a fractional holding is rounded to the nearest share, with a note |
+| Cancellation, repurchase (with or without a balance security), transfer, retraction, reissuance, consolidation, conversion, option exercise and RSU release | Applied | A balance or resulting security must hold exactly what the transaction leaves or moves, or the import is refused |
+| `TX_STOCK_CLASS_SPLIT` | Applied through the reissued certificates that name it (OCF's pattern) | Each reissue must be old x ratio; a pre-split certificate that was not reissued refuses the import. Options on a split class that were not reissued are imported as recorded, with a note giving the split-adjusted count |
+| Preferred class: `liquidation_preference_multiple` | `preferred.multiple` | Missing: 1x, with a note |
+| Preferred class: `participation_cap_multiple` | Above the multiple: participating, capped there (total, preference included). At or below it: non-participating, which pays the same. Missing: non-participating, with a note | OCF has no participation flag, so uncapped participation cannot be read |
+| Preferred class: `seniority` | Ranks 0, 1, 2... in the same order (higher is paid first, equal is pari passu) | |
+| Preferred class: ratio conversion right, and `TX_STOCK_CLASS_CONVERSION_RATIO_ADJUSTMENT` | Shares counted as converted (shares x ratio) | No conversion right: 1:1, with a note. A conversion that is not a share ratio (custom, valuation based...) refuses the import |
+| Money paid for preferred | `preferred.invested` = shares x the issuance's `share_price` | So SAFE shares carry their conversion price, as YC's Safe Preferred Stock does |
+| `TX_EQUITY_COMPENSATION_ISSUANCE` OPTION / OPTION_ISO / OPTION_NSO / RSU, net | `optionsGranted` | RSUs are counted with options (both fully diluted), with a note |
+| Stock plans | `optionPoolAvailable` = reserve (the last pool adjustment replaces it) - grants and plan stock issued, once per security - explicit `TX_STOCK_PLAN_RETURN_TO_POOL` | OCF-Tools' rule. A plan over its reserve counts 0, with a note; grants naming a plan the package lacks leave the pool unknown (saved as 0) |
+| `TX_CONVERTIBLE_ISSUANCE` with `convertible_type` SAFE and a SAFE conversion mechanism | A SAFE: outstanding amount, `conversion_valuation_cap`, `conversion_discount` (0.2 = 20%), `conversion_timing` PRE_MONEY / POST_MONEY | No timing: post-money, with a note. Triggers that disagree on the terms refuse the import. MFN: imported with its own terms, with a note |
+| Stakeholder `current_relationships` | Kind: FOUNDER first, then INVESTOR, employee types, advisor types, else other | |
+
+**Listed as not imported, with their size** (never dropped silently): warrants, convertible notes and other
+non-SAFE convertibles, stock appreciation rights, a "SAFE" whose conversion terms are a note's, and shares a
+transaction moves to a security the package does not contain (some exporters, and both OCF tutorials, do this).
+**Read and not used**: vesting (FounderKit counts granted and issued shares, as a fully diluted table does),
+authorized shares, legends, valuations, financings, documents.
+
+**Refused** (nothing is saved, every problem is listed): a file that is not JSON or not OCF, a manifest naming a file
+that was not chosen, OCF 2.x, a record pointing at a stakeholder, class or security that is not in the package, a
+security id issued twice, a transaction dated before its security or on one already removed, removing more than is
+left, quantities that do not add up, an unknown transaction type, more than one currency (or a currency other than
+the workspace's), a preferred conversion that is not a share ratio, bounds of the tools (1,000 rows, 100 SAFEs).
+
+### Independent checks
+
+- **The official schema.** The 188 OCF 1.2.1 schema files are vendored unchanged; a small draft-07 validator written
+  for the tests passes all 13 official sample files (as OCF's own CI does) and rejects broken ones. Every package the
+  import tests read is validated first. `code/test/ocf.test.ts`
+- **Official and coalition samples, expectations by hand.** The tutorial packages (Aperture Science, as JSON and as the
+  published `.ocf.zip`); OCF-Tools' "Acme Holdings Limited" (transfers, partial cancellations, repurchases, a
+  retraction, a preferred-to-ordinary conversion, reissuances, a 2-for-1 split, four exercises): every holder and class
+  reconciles to a ledger worked out in the test's comments. OCF-Tools' pool sample gives the pool its rules give.
+  The official `samples/` folder (one record of every type, pointing at ids that do not exist) is refused.
+- **SAFEs convert as before.** YC's safe user guide Example 2 written as OCF imports to the same SAFEs, and converts to
+  the guide's 615,763 and 1,179,529 shares and $1.1115, identical to the same SAFEs typed by hand.
+- **Round trip.** 200 seeded FounderKit cap tables (common and preferred with terms, options, pool, SAFEs) are
+  written as OCF by an independent writer in the test (with cancellations, balances and returns to pool, shuffled),
+  validated against the schema, imported, and come back equal.
+- **One test per refusal**, and each "listed, not imported" path. `fk_import_holders` with `ocf` over stdio, and the
+  web demo with the official `.ocf.zip` (preview, then replace).
+
+### Limits
+
+- No real export from Carta, Pulley or another system was available to test against; the samples are the coalition's
+  own and two written for the tests. Exporters differ in what they fill in; a package that uses fields the import does
+  not read (an anti-dilution formula, a valuation-based conversion) is refused or noted, not interpreted.
+- OCF cannot say "participating without a cap"; such stock imports as non-participating (said in a note). Fix it in
+  the cap table after the import.
+- Option split adjustments, vesting, exercise prices, pro rata rights and MFN side letters are not modelled.
+- Manifest checksums are not verified (the official samples carry placeholder values).
+
 ## What would raise confidence further
 
 - A founder's real cap table and a lawyer's closing pro forma for the same round, compared line by line.
+- A real OCF export from Carta, Pulley or another member system, imported and compared with that system's own cap table.
 - Reading the primary sources marked "not checked" above, and the original pre-money safe form text.
 - Comparing the exit waterfall with a lawyer's or Carta's waterfall for a real cap table with several series.
 - Reading the NVCA model certificate of incorporation (not reachable by script on 2026-12-15).

@@ -101,8 +101,10 @@ export interface OcfImport {
     pool: number | null;
     safes: number;
     safeAmount: number;
-    /** Shares of the excluded securities whose quantity is known. */
+    /** Shares of the outstanding securities FounderKit does not model (warrants, SARs), where known. */
     excludedShares: number;
+    /** Shares transactions moved to securities the package does not contain: to check by hand. */
+    missingShares: number;
     /** shares + options + pool: FounderKit's fully diluted count before any SAFE converts. */
     fullyDiluted: number;
   };
@@ -1101,7 +1103,10 @@ export function importOcf(files: OcfFileInput[]): OcfImport {
   // Bounds of the tools' schemas.
   if (holders.length > MAX_HOLDERS) ctx.error(`The package has ${holders.length} shareholder rows; FounderKit holds up to ${MAX_HOLDERS}.`);
   if (safes.length > MAX_SAFES) ctx.error(`The package has ${safes.length} SAFEs; FounderKit holds up to ${MAX_SAFES}.`);
-  for (const h of holders) if (h.shares > MAX_SHARES) ctx.error(`${h.name} holds ${h.shares.toLocaleString('en-US')} shares, above FounderKit's 10 trillion.`);
+  for (const h of holders) {
+    if (h.shares > MAX_SHARES) ctx.error(`${h.name} holds ${h.shares.toLocaleString('en-US')} shares, above FounderKit's 10 trillion.`);
+    if ((h.preferred?.invested ?? 0) > MAX_MONEY) ctx.error(`${h.name} paid more than 1 trillion for its preferred shares.`);
+  }
   for (const s of safes) if (s.amount > MAX_MONEY || (s.cap ?? 0) > MAX_MONEY) ctx.error(`SAFE of ${s.investor}: an amount above 1 trillion.`);
   const optionsWhole = Number(roundWhole(options));
   const poolWhole = pool === null ? 0 : Number(roundWhole(pool));
@@ -1123,7 +1128,8 @@ export function importOcf(files: OcfFileInput[]): OcfImport {
     : ctx.errors;
   const ok = ctx.errors.length === 0;
   const sharesTotal = holders.reduce((s, h) => s + h.shares, 0);
-  const excludedShares = ctx.excluded.reduce((s, e) => s + (e.shares ?? 0), 0);
+  const excludedShares = ctx.excluded.filter((e) => e.kind !== 'missing-security').reduce((s, e) => s + (e.shares ?? 0), 0);
+  const missingShares = ctx.excluded.filter((e) => e.kind === 'missing-security').reduce((s, e) => s + (e.shares ?? 0), 0);
   return {
     ok,
     errors,
@@ -1146,6 +1152,7 @@ export function importOcf(files: OcfFileInput[]): OcfImport {
       safes: safes.length,
       safeAmount,
       excludedShares,
+      missingShares,
       fullyDiluted: sharesTotal + optionsWhole + poolWhole,
     },
     holdings,
@@ -1176,8 +1183,13 @@ export function describeOcfImport(r: OcfImport): string {
       lines.push(`- ${c.name} (${c.type.toLowerCase()}): ${n(c.shares)} shares${conv}, ${c.holders} holder${c.holders === 1 ? '' : 's'}${paid}`);
     }
   }
-  if (r.excluded.length) {
-    lines.push('', `Not imported (${r.excluded.length}${t.excludedShares ? `, ${n(t.excludedShares)} shares` : ''}):`, ...r.excluded.map((e) => `- ${e.text}`));
+  const notModelled = r.excluded.filter((e) => e.kind !== 'missing-security');
+  const missing = r.excluded.filter((e) => e.kind === 'missing-security');
+  if (notModelled.length) {
+    lines.push('', `Not imported (${notModelled.length}${t.excludedShares ? `, ${n(t.excludedShares)} shares` : ''}):`, ...notModelled.map((e) => `- ${e.text}`));
+  }
+  if (missing.length) {
+    lines.push('', `Check by hand (${missing.length}${t.missingShares ? `, ${n(t.missingShares)} shares` : ''}): transactions name securities the package does not contain.`, ...missing.map((e) => `- ${e.text}`));
   }
   if (r.notes.length) lines.push('', 'Read this way:', ...r.notes.map((x) => `- ${x}`));
   lines.push('', 'Replaces the shareholders, options, pool and SAFEs. A priced round you model is kept.');

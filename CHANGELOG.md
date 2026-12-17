@@ -16,6 +16,11 @@ of it.
   round price consistent. Shareholders can be imported from a CSV (name / shares, optional role), including Carta
   stockholder exports ("Stockholder Name" or "Stakeholder Name"), with line-numbered errors for rows that cannot be
   read.
+- **Import from the Open Cap Table Format** (2026-12-17): the cap table view reads an OCF package (`.ocf.zip` or its
+  JSON files), replays its transaction log and shows what will be imported (shareholders with preferred terms,
+  options, pool, SAFEs), what is left out with its size (warrants, notes, SARs) and what was assumed, before it
+  replaces the cap table. Packages whose records do not add up are refused with every problem listed.
+  `fk_import_holders` takes `ocf` next to `csv`. Mapping and limits in `docs/ACCURACY.md`.
 - **Read-only links** (2026-12-17): "Share a read-only link" in the view puts the runway, cap table and metrics (never
   the investor pipeline) in a link's `#` part; the browser demo opens it as an in-memory copy that saves nothing and
   leaves the reader's own demo workspace alone. No server stores or sees the numbers.

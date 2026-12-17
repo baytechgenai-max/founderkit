@@ -42,8 +42,16 @@ export function ocfPreviewHtml(r: OcfImport, opts: { source: string; workspaceCu
       .join('');
     parts.push(`<div class='scroll' tabindex='0' role='region' aria-label='Imported stock classes, scrollable'><table><caption class='sr-only'>Stock classes in the package</caption><thead><tr><th scope='col'>Class</th><th scope='col'>Type</th><th scope='col'>Shares</th><th scope='col'>Holders</th><th scope='col'>Paid</th></tr></thead><tbody>${rows}</tbody></table></div>`);
   }
-  if (r.excluded.length) {
-    parts.push(`<p><strong>Not imported</strong> (${r.excluded.length}${t.excludedShares ? `, ${fmtNum(t.excludedShares)} shares` : ''}):</p>`, list(r.excluded.map((e) => e.text)));
+  const notModelled = r.excluded.filter((e) => e.kind !== 'missing-security');
+  const missing = r.excluded.filter((e) => e.kind === 'missing-security');
+  if (notModelled.length) {
+    parts.push(`<p><strong>Not imported</strong> (${notModelled.length}${t.excludedShares ? `, ${fmtNum(t.excludedShares)} shares` : ''}):</p>`, list(notModelled.map((e) => e.text)));
+  }
+  if (missing.length) {
+    parts.push(
+      `<p><strong>Check by hand</strong> (${missing.length}${t.missingShares ? `, ${fmtNum(t.missingShares)} shares` : ''}): transactions name securities the package does not contain.</p>`,
+      list(missing.map((e) => e.text)),
+    );
   }
   if (r.notes.length) parts.push(`<details class='detail'><summary>Read this way (${r.notes.length})</summary>${list(r.notes)}</details>`);
   if (blocker) {

@@ -187,6 +187,35 @@ try {
   await rp.screenshot({ path: path.join(SHOTS, 'shared-link-1280.png'), fullPage: true });
   await reader.close();
 
+  // Import a real cap table export: the OCF tutorial's published .ocf.zip (Open Cap Table Coalition).
+  // The view previews it (what comes in, what is left out), and replaces the cap table on a click.
+  await view().locator("[data-nav] [data-view='captable']").click();
+  const editors = view().locator("details[data-keep='cap-editors']");
+  if (!(await editors.evaluate((d) => d.open))) await editors.locator(':scope > summary').click();
+  await view().locator("details[data-keep='ocf'] > summary").click();
+  const ocfZip = path.join(here, '..', '..', 'code', 'test', 'fixtures', 'ocf', 'spec-1.2.1', 'tutorials', 'options', 'issuance_aperture_science_inc.ocf.zip');
+  await view().locator('#ocf-file').setInputFiles(ocfZip);
+  const replace = view().locator("[data-act='import-ocf']");
+  await replace.waitFor({ timeout: 20000 }).catch(() => {});
+  const preview = await view().locator('#ocf-preview').innerText().catch(() => '');
+  await view().locator('#ocf-preview').screenshot({ path: path.join(SHOTS, 'ocf-preview-1280.png') }).catch(() => {});
+  check(
+    'an OCF package (.ocf.zip) shows a preview with what is left out before anything is replaced',
+    /Aperture Science/.test(preview) && /Will import 2 shareholder rows \(30,000 shares\), 75,000 granted options, an unissued pool of 7,900,000/.test(preview) && /Check by hand/.test(preview) && /resultant-security-id-1/.test(preview),
+    preview.slice(0, 400),
+  );
+  await replace.click().catch(() => {});
+  await view().locator('[data-status]').filter({ hasText: /Imported the cap table from OCF/ }).waitFor({ timeout: 20000 }).catch(() => {});
+  const ocfStatus = await view().locator('[data-status]').innerText().catch(() => '');
+  const ocfNames = await view().locator("input[data-l='holders'][data-k='name']").evaluateAll((els) => els.map((e) => e.value)).catch(() => []);
+  const ocfSaved = await page.evaluate(() => Object.values(localStorage).some((v) => /Jim Jangles/.test(v) && /"optionPoolAvailable":\s*7900000/.test(v)));
+  check(
+    'Replace cap table saves the imported shareholders, options and pool',
+    /Imported the cap table from OCF/.test(ocfStatus) && ocfNames.join('|') === 'Jim Jangles (Preferred Shares)|Jim Jangles (Common Stock)' && ocfSaved,
+    { ocfStatus, ocfNames, ocfSaved },
+  );
+  await view().locator("details[data-keep='cap-editors']").screenshot({ path: path.join(SHOTS, 'ocf-imported-1280.png') }).catch(() => {});
+
   // Phone width: no horizontal page scroll.
   await page.setViewportSize({ width: 390, height: 860 });
   await page.waitForTimeout(300);

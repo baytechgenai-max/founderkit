@@ -204,7 +204,9 @@ describe('OCF-Tools sample "Acme Holdings Limited"', () => {
 
   it('lists the four exercises whose shares are not in the package (2,000 shares), and an unknown pool', () => {
     expect(r.excluded.map((e) => e.shares)).toEqual([500, 400, 750, 350]);
-    expect(r.totals.excludedShares).toBe(2000);
+    expect(r.totals.missingShares).toBe(2000);
+    expect(r.totals.excludedShares).toBe(0);
+    expect(describeOcfImport(r)).toContain('Check by hand (4, 2,000 shares)');
     expect(r.totals.pool).toBeNull();
     expect(r.capTable!.optionPoolAvailable).toBe(0);
     expect(r.notes.join('\n')).toContain('stock plan "stock_plan_01", which the package does not describe');
