@@ -121,6 +121,15 @@ try {
   const capH = await view().locator('h2', { hasText: /Ownership/ }).first().innerText();
   check('the cap table what-if shows the Series A', /Series A/i.test(capH), capH);
 
+  // Later rounds: a Series B what-if shows the dilution path and splits the sale after the B.
+  await page.locator('#prompts button', { hasText: 'Series B' }).click();
+  const pathHead = view().locator('table:has(caption:text("Fully diluted ownership after each round")) tr').first();
+  await pathHead.filter({ hasText: /After Series B/ }).waitFor({ timeout: 20000 }).catch(() => {});
+  const pathText = await pathHead.innerText().catch(() => '');
+  const exitH = await view().locator('h2', { hasText: /Exit waterfall/ }).first().innerText().catch(() => '');
+  check('a later-round what-if shows the dilution path and the exit after it', /Today/.test(pathText) && /After Series A/.test(pathText) && /After Series B/.test(pathText) && /after Series B/.test(exitH), { pathText, exitH });
+  await page.screenshot({ path: path.join(SHOTS, 'later-rounds-1280.png'), fullPage: true });
+
   // Reset clears the visitor's copy and brings the sample back.
   await page.locator('#reset').click();
   await ready();
@@ -145,6 +154,13 @@ try {
   const leadAfter = await leadRow.innerText();
   check('participating preferred saves and shows preference plus a share', /Preference \+ share/.test(leadAfter), leadAfter);
   await page.screenshot({ path: path.join(SHOTS, 'waterfall-1280.png'), fullPage: true });
+
+  // Adding a later round in the view saves it and shows the path.
+  await view().locator("[data-act='add-later']").click();
+  await view().locator('[data-status]').filter({ hasText: /Added Series B/ }).waitFor({ timeout: 20000 }).catch(() => {});
+  const addedHead = await view().locator('table:has(caption:text("Fully diluted ownership after each round")) tr').first().innerText().catch(() => '');
+  const savedLater = await page.evaluate(() => Object.values(localStorage).some((v) => /"laterRounds"/.test(v)));
+  check('adding a later round in the view saves it and shows the path', /After Series B/.test(addedHead) && savedLater, { addedHead, savedLater });
 
   // Phone width: no horizontal page scroll.
   await page.setViewportSize({ width: 390, height: 860 });

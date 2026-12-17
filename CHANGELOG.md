@@ -16,6 +16,10 @@ of it.
   round price consistent. Shareholders can be imported from a CSV (name / shares, optional role), including Carta
   stockholder exports ("Stockholder Name" or "Stakeholder Name"), with line-numbered errors for rows that cannot be
   read.
+- **Later rounds** (2026-12-17): up to four priced rounds after the first (`laterRounds` on `cap_table_modeler`, an
+  editor and a dilution path table in the view), each starting from the cap table the round before it left; the
+  exit waterfall is split after the last round, every series keeping its own preference. Checked by hand, against a
+  closed form, and against @1984vc/cap-table (an independent engine) on 510 later rounds.
 - **SaaS metrics scorecard**: eight graded metrics with formulas and benchmarks, plus ARR, CAC, ARPA and LTV as ungraded context.
 - **Fundraising pipeline**: seven-stage board, committed versus target, weighted coverage, follow-up nudges for
   stale conversations and overdue next-step deadlines, add and update investors from chat or the board.

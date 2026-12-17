@@ -5,7 +5,7 @@ compare it with something written independently of the code, and what it leaves 
 read for this page; "not checked" means the formula is a common convention that was not compared with a primary
 source. Nothing here is legal, tax or investment advice.
 
-Last reviewed: 2026-12-15. Code: `code/src/` (pure functions, no dependencies).
+Last reviewed: 2026-12-17 (later rounds and the second-engine check added). Code: `code/src/` (pure functions, no dependencies).
 
 ## Sources read for this page
 
@@ -17,6 +17,7 @@ Last reviewed: 2026-12-15. Code: `code/src/` (pure functions, no dependencies).
 | Y Combinator, "Post-Money Safe User Guide", re-read for the exit waterfall | Q&A A.3 and A.6 (a safe in a sale), B.1 and B.2 (Safe Preferred Stock's liquidation amount is the Purchase Amount), Appendix II Example 1 questions 3 and 4 (a $10M and a $3M sale before a priced round, with numbers), and the version 1.2 note (a 2x Standard Preferred makes the Safe Preferred 2x too) | Downloaded again 2026-12-15; questions 3 and 4 are now tests (`code/test/waterfall.test.ts`) |
 | Brad Feld and Jason Mendelson, "Term Sheet: Liquidation Preference", Feld Thoughts, January 4, 2005 | The preference multiple; full, capped and no participation (a 3x cap includes the 1x preference); stacked versus pari passu series; holders take the preference or the as-converted amount, at their election, not both | Read 2026-12-15 |
 | Amended certificate of incorporation, Exhibit 3.2 to an S-1 filed on SEC EDGAR, November 2021 (accession 0001104659-21-133777) | Charter wording for one series: the greater of the preference or "such amount per share as would have been payable had all shares of Series A Preferred Stock been converted into Common Stock" (the choice is made for the whole series), and ratable sharing when the money does not cover the preference | Read 2026-12-15 (one company's charter, used as an example of the standard wording) |
+| @1984vc/cap-table 0.4.0 (npm, MIT), the engine behind 1984 Ventures' free cap table worksheet | A second, independently written implementation of the YC safe conversion and a priced round with a pool target; its README says to chain rounds by starting each from the shares the last one left | Run 2026-12-17 with its rounding turned off; 250 scenarios and 510 later rounds are now a test (`code/test/ref-1984vc.test.ts`) |
 | Paul Graham, "Default Alive or Default Dead?", October 2015 | The default alive / default dead question | Read 2026-12-15 |
 | David Sacks, "The Burn Multiple", April 23, 2020 | Burn multiple = net burn / net new ARR | Read 2026-12-15 (the formula is in the text; the grading table is an image and was not read) |
 
@@ -55,6 +56,13 @@ that cannot be priced (SAFEs that would need more than the round gives them).
 - **Closed-form reference** (`code/test/realdata.test.ts` with `code/test/fixtures/reference.ts`): a Series A cap
   table with two post-money SAFEs and a pool top-up, computed by closed-form algebra in a file that imports nothing
   from the engine. It matches to the share and the cent. This check found the pre-money pool bug on 2026-12-11.
+- **A second engine** (`code/test/ref-1984vc.test.ts`, fixture `code/test/fixtures/ref-1984vc.json`): 250 seeded cap
+  tables (post-money and pre-money SAFEs with caps and discounts, uncapped discount SAFEs, a pool target from 0 to
+  15%) run through @1984vc/cap-table, written by other people with a different solver, with its closing rounding
+  turned off. FounderKit agrees to 1 part in 10^9 on the round price, every SAFE's shares and price, the new
+  investors' shares, the pool top-up, the total and founder ownership, and on which price each SAFE converts at.
+  Switching FounderKit back to the old pre-money rule fails it (scenario 6: a $2.4274 round price against $2.4231).
+  The library is not a dependency; `fixtures/gen-ref-1984vc.mjs` regenerates the file byte for byte.
 - **Properties** (`captable.prop.test.ts`, `captable.safes.prop.test.ts`, `extremes.prop.test.ts`, seeded): ownership
   sums to 100%, exit payouts sum to the exit, mixed pre/post-money SAFEs, cap 0, discount-only and uncapped SAFEs.
   The exit waterfall has its own checks below.
@@ -66,7 +74,44 @@ that cannot be priced (SAFEs that would need more than the round gives them).
   price and says the math is not rounded. A lawyer's pro forma can differ by a share per row.
 - **Not modelled**: convertible notes (interest, maturity), MFN-only safes, pro rata side letters (enter the pro rata
   money as part of the round), a pre-money that excludes the SAFEs or the pool by negotiation (the YC guide's footnote
-  1 case), more than one priced round at a time, and the Liquidity Event and Dissolution Event cases of a safe.
+  1 case), and the Liquidity Event and Dissolution Event cases of a safe. Rounds after the priced round are the
+  dilution path below.
+
+## Dilution path: later rounds (`code/src/rounds.ts`)
+
+"How much will we own after the seed and the Series A?" The priced round is the cap table above; each later round
+(up to four) is the same model applied to the cap table the round before it left.
+
+| Rule | In FounderKit | Source | Status |
+|---|---|---|---|
+| Starting point | Every holder keeps its shares; the SAFEs that converted and the round's investors become preferred holders (money invested, the round's liquidation terms, series named after the round); granted options stay granted; the unissued pool after the round is the next round's starting pool | Standard carry-forward of a closed round; @1984vc/cap-table's README ("use its final shares as the opening snapshot for a later round") | Checked against that engine |
+| Price, pool top-up, new shares | As in the priced round with no SAFEs: `price = pre-money / (shares before + pool increase)`, pool increase so the unissued pool is the target % after the round | Same as the priced round (YC user guide examples) | Checked: closed form and the second engine |
+| Exit after the last round | The waterfall over every series: each earlier round keeps its own preference and price per share, so a SAFE that converted at its cap is its own series | Same waterfall rules | Hand-computed for one path |
+| Down round | Priced below the round before: said in a warning | Definition | Definition |
+
+### Independent checks
+
+- **By hand** (`code/test/rounds.test.ts`): founders 8M, 1M options, 1M pool; Seed $2M at $8M pre (10% pool), Series A
+  $10M at $30M pre (15% pool). Pool top-ups 285,714.29 and 1,607,142.86 shares, prices $0.7778 and $2.0741, founders
+  80% → 62.22% → 41.48%, the Series A 25%. A sale after the A: at $10M the two 1x preferences share it 1:5 and common
+  gets nothing; at $30M the A keeps its $10M, the Seed converts and founders get $13.83M (56/81 of $20M); at $100M
+  everyone converts. The A converts above $34M.
+- **Closed form**: 300 random paths (SAFEs in the first round, one to four later rounds) against a reference that
+  imports nothing from the engine (`inc = (t k F - U) / (1 - t k)`), every stage and holder to 1 part in 10^9; every
+  stage's ownership adds to 100%.
+- **Second engine**: 510 later rounds after the 250 scenarios above, chained in @1984vc/cap-table: prices, pool
+  top-ups, new shares, totals and founder ownership agree to 1 part in 10^9.
+- **Text and view agree**: the assistant's "Dilution path" line and the view's table, holder by holder, on random
+  cap tables (`frontend/test/rounds.display.test.ts`).
+
+### Limits
+
+- **No pro rata rights, anti-dilution adjustments, secondary sales or new SAFEs between rounds.** Enter pro rata money
+  as part of a round's investment. A down round gets a warning; earlier investors' extra shares from anti-dilution
+  are not added.
+- **Later rounds start after the priced round.** With only SAFEs and no priced round, set the priced round first.
+- **Series names and terms**: each later round's terms apply to its own investors only. Holders entered by hand with
+  preferred terms keep them.
 
 ## Exit waterfall (`code/src/waterfall.ts`)
 

@@ -123,6 +123,13 @@ const PROMPTS = [
     q: 'Model a $6M Series A at $24M pre-money with a 10% option pool after the round, as a what-if.',
     run: () => ['cap_table_modeler', { round: { name: 'Series A', preMoney: 24000000, investment: 6000000, targetPoolPct: 10 }, save: false }],
   },
+  {
+    q: "After that round, what if we raise a $20M Series B at $80M pre with a 12% pool? How much would we each own, and what would a $60M sale pay? Don't save it.",
+    run: () => [
+      'cap_table_modeler',
+      { laterRounds: [{ name: 'Series B', investor: 'Series B lead', preMoney: 80000000, investment: 20000000, targetPoolPct: 12 }], exitValue: 60000000, save: false },
+    ],
+  },
   { q: 'Grade my SaaS metrics.', run: () => ['saas_metrics_scorecard', {}] },
   { q: 'Who do I need to follow up with?', run: () => ['fundraising_pipeline', {}] },
 ];

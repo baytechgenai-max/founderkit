@@ -22,7 +22,7 @@ real host yet. [MP4](docs/screenshots/demo-clip.mp4); remake it with `infra/web-
 | View | What you get |
 |---|---|
 | **Runway** | Months of cash, cash-out date, default alive or dead, breakeven, hiring and fundraising what-ifs, four scenarios side by side |
-| **Cap table** | Ownership before and after, post-money and pre-money SAFE conversion (caps and discounts), a priced round with option pool top-up, founder dilution, exit payouts, CSV import (comma, semicolon or tab) from a spreadsheet or a Carta-style stockholder export |
+| **Cap table** | Ownership before and after, post-money and pre-money SAFE conversion (caps and discounts), a priced round with option pool top-up, later rounds ("how much will we own after the seed and the Series A?"), founder dilution, exit payouts, CSV import (comma, semicolon or tab) from a spreadsheet or a Carta-style stockholder export |
 | **Metrics** | A graded SaaS scorecard: MoM growth, burn multiple, LTV:CAC, CAC payback, quick ratio, churn, net revenue retention, magic number. A metric whose inputs were left blank shows "No data", never a grade; emptying an entered input sets it back to blank |
 | **Pipeline** | Investor board from target to committed, committed versus target, weighted coverage, follow-up nudges for stale conversations and overdue next steps |
 
@@ -157,6 +157,7 @@ result, are calls from the view to the server, and the plugin denies those by de
 - "We have $900K in the bank, $75K payroll and $30K MRR growing 8% a month. How long is our runway?"
 - "What if we hire two engineers in March at $16K a month each? Don't save it."
 - "Model a $6M Series A at $24M pre-money with a 10% post-round option pool."
+- "Our SAFEs convert in a $3M seed at $12M pre. Then a $10M Series A at $40M pre. How much will we own after each?"
 - "Import my shareholders from the Cap table tab's CSV box."
 - "I met Priya from Northwind today, she wants the data room. Cheque is about $500K."
 - "Which investors do I need to follow up with?"
@@ -170,7 +171,7 @@ next question you ask is answered from current numbers.
 |---|---|
 | `founder_dashboard` | Overview of all four areas |
 | `runway_simulator` | Runway and burn; `save: false` for what-ifs |
-| `cap_table_modeler` | Cap table, SAFEs, priced round; `save: false` for hypothetical term sheets |
+| `cap_table_modeler` | Cap table, SAFEs, priced round and later rounds, exit split; `save: false` for hypothetical term sheets |
 | `saas_metrics_scorecard` | Graded SaaS metrics from one month of numbers |
 | `fundraising_pipeline` | Investor board; set the round target and name |
 | `upsert_investor`, `remove_investor` | Keep the pipeline current from chat |
@@ -204,7 +205,10 @@ Carta-class tooling keep the official records.
 - **A SAFE converts** at the lowest of its cap price, its discount price and the round price.
 - **The pre-money valuation covers** converted SAFEs and the pool top-up, so both dilute existing holders and
   not the new investor.
-- **One priced round at a time.** Model an earlier closed round by entering the resulting share counts as holders.
+- **The priced round, then up to four later rounds.** Each later round starts from the cap table the round before it
+  left: SAFEs and earlier investors keep their shares and preferences, and the pool is topped up again. An exit is
+  split after the last round. Pro rata rights, anti-dilution and new SAFEs between rounds are not modelled. Model an
+  earlier closed round by entering the resulting share counts as holders.
 - **Exit payouts** follow the liquidation waterfall: each preferred series (the round's, the SAFEs converting in
   it, and earlier preferred you mark on a shareholder) takes its preference first, by seniority, then the greater
   of that or its as-converted share; participating preferred, with or without a cap, is supported. Defaults are
@@ -223,7 +227,9 @@ Carta-class tooling keep the official records.
   save. An edit to a row or field that changed elsewhere since the view loaded it is refused, nothing is
   written, and the view reloads the saved numbers and names what changed. The priced round counts as one field.
 
-The math lives in `code/` with no dependencies and is covered by tests with hand-checked numbers.
+The math lives in `code/` with no dependencies and is covered by tests with hand-checked numbers, YC's worked
+examples, and a second, independently written engine (@1984vc/cap-table) that agrees to 1 part in 10^9 on 250 cap
+tables with SAFEs and 510 later rounds.
 
 ## Repository layout
 
