@@ -1,0 +1,44 @@
+{
+  "ocf_version": "1.2.1",
+  "file_type": "OCF_MANIFEST_FILE",
+  "issuer": {
+    "object_type": "ISSUER",
+    "id": "issuer",
+    "legal_name": "Analytical Engines, Inc.",
+    "formation_date": "2024-01-02",
+    "country_of_formation": "US",
+    "country_subdivision_of_formation": "DE"
+  },
+  "as_of": "2025-12-01",
+  "generated_at": "2025-12-01T12:00:00Z",
+  "stock_plans_files": [
+    {
+      "filepath": "./StockPlans.ocf.json",
+      "md5": "00000000000000000000000000000000"
+    }
+  ],
+  "stock_legend_templates_files": [],
+  "stock_classes_files": [
+    {
+      "filepath": "./StockClasses.ocf.json",
+      "md5": "00000000000000000000000000000000"
+    }
+  ],
+  "vesting_terms_files": [],
+  "valuations_files": [],
+  "transactions_files": [
+    {
+      "filepath": "./Transactions.ocf.json",
+      "md5": "00000000000000000000000000000000"
+    }
+  ],
+  "stakeholders_files": [
+    {
+      "filepath": "./Stakeholders.ocf.json",
+      "md5": "00000000000000000000000000000000"
+    }
+  ],
+  "comments": [
+    "Hand-written FounderKit test package; md5 values are placeholders, as in the OCF samples."
+  ]
+}

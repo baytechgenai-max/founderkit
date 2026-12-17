@@ -1,0 +1,82 @@
+{
+  "file_type": "OCF_STAKEHOLDERS_FILE",
+  "items": [
+    {
+      "object_type": "STAKEHOLDER",
+      "id": "ada",
+      "name": {
+        "legal_name": "Ada Founder"
+      },
+      "stakeholder_type": "INDIVIDUAL",
+      "current_relationships": [
+        "FOUNDER"
+      ]
+    },
+    {
+      "object_type": "STAKEHOLDER",
+      "id": "grace",
+      "name": {
+        "legal_name": "Grace Founder"
+      },
+      "stakeholder_type": "INDIVIDUAL",
+      "current_relationships": [
+        "FOUNDER"
+      ]
+    },
+    {
+      "object_type": "STAKEHOLDER",
+      "id": "e1",
+      "name": {
+        "legal_name": "Employee One"
+      },
+      "stakeholder_type": "INDIVIDUAL",
+      "current_relationships": [
+        "EMPLOYEE"
+      ]
+    },
+    {
+      "object_type": "STAKEHOLDER",
+      "id": "e2",
+      "name": {
+        "legal_name": "Employee Two"
+      },
+      "stakeholder_type": "INDIVIDUAL",
+      "current_relationships": [
+        "EMPLOYEE"
+      ]
+    },
+    {
+      "object_type": "STAKEHOLDER",
+      "id": "e3",
+      "name": {
+        "legal_name": "Promised Grants"
+      },
+      "stakeholder_type": "INDIVIDUAL",
+      "current_relationships": [
+        "EMPLOYEE"
+      ]
+    },
+    {
+      "object_type": "STAKEHOLDER",
+      "id": "inv-a",
+      "name": {
+        "legal_name": "Investor A"
+      },
+      "stakeholder_type": "INSTITUTION",
+      "current_relationships": [
+        "INVESTOR"
+      ]
+    },
+    {
+      "object_type": "STAKEHOLDER",
+      "id": "inv-b",
+      "name": {
+        "legal_name": "Investor B"
+      },
+      "stakeholder_type": "INSTITUTION",
+      "current_relationships": [
+        "INVESTOR"
+      ]
+    }
+  ]
+}

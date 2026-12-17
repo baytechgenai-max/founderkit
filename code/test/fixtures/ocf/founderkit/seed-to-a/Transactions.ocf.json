@@ -1,0 +1,583 @@
+{
+  "file_type": "OCF_TRANSACTIONS_FILE",
+  "items": [
+    {
+      "object_type": "TX_STOCK_ISSUANCE",
+      "id": "t-ada",
+      "security_id": "cs-1",
+      "custom_id": "CS-1",
+      "date": "2024-01-02",
+      "stakeholder_id": "ada",
+      "stock_class_id": "common",
+      "share_price": {
+        "amount": "0.0001",
+        "currency": "USD"
+      },
+      "quantity": "4000000",
+      "security_law_exemptions": [],
+      "stock_legend_ids": [],
+      "issuance_type": "FOUNDERS_STOCK"
+    },
+    {
+      "object_type": "TX_STOCK_ISSUANCE",
+      "id": "t-grace",
+      "security_id": "cs-2",
+      "custom_id": "CS-2",
+      "date": "2024-01-02",
+      "stakeholder_id": "grace",
+      "stock_class_id": "common",
+      "share_price": {
+        "amount": "0.0001",
+        "currency": "USD"
+      },
+      "quantity": "4000000",
+      "security_law_exemptions": [],
+      "stock_legend_ids": [],
+      "issuance_type": "FOUNDERS_STOCK"
+    },
+    {
+      "object_type": "TX_STOCK_TRANSFER",
+      "id": "t-transfer",
+      "security_id": "cs-2",
+      "date": "2024-08-01",
+      "quantity": "500000",
+      "resulting_security_ids": [
+        "cs-3"
+      ],
+      "balance_security_id": "cs-4"
+    },
+    {
+      "object_type": "TX_STOCK_ISSUANCE",
+      "id": "t-ada2",
+      "security_id": "cs-3",
+      "custom_id": "CS-3",
+      "date": "2024-08-01",
+      "stakeholder_id": "ada",
+      "stock_class_id": "common",
+      "share_price": {
+        "amount": "0.0001",
+        "currency": "USD"
+      },
+      "quantity": "500000",
+      "security_law_exemptions": [],
+      "stock_legend_ids": []
+    },
+    {
+      "object_type": "TX_STOCK_ISSUANCE",
+      "id": "t-grace2",
+      "security_id": "cs-4",
+      "custom_id": "CS-4",
+      "date": "2024-08-01",
+      "stakeholder_id": "grace",
+      "stock_class_id": "common",
+      "share_price": {
+        "amount": "0.0001",
+        "currency": "USD"
+      },
+      "quantity": "3500000",
+      "security_law_exemptions": [],
+      "stock_legend_ids": []
+    },
+    {
+      "object_type": "TX_STOCK_ISSUANCE",
+      "id": "t-oops",
+      "security_id": "cs-5",
+      "custom_id": "CS-5",
+      "date": "2024-02-01",
+      "stakeholder_id": "idle",
+      "stock_class_id": "common",
+      "share_price": {
+        "amount": "0.0001",
+        "currency": "USD"
+      },
+      "quantity": "1000",
+      "security_law_exemptions": [],
+      "stock_legend_ids": []
+    },
+    {
+      "object_type": "TX_STOCK_RETRACTION",
+      "id": "t-oops-r",
+      "security_id": "cs-5",
+      "date": "2024-02-02",
+      "reason_text": "Issued in error"
+    },
+    {
+      "object_type": "TX_STOCK_ISSUANCE",
+      "id": "t-rsa",
+      "security_id": "cs-6",
+      "custom_id": "CS-6",
+      "date": "2024-02-01",
+      "stakeholder_id": "kat",
+      "stock_class_id": "common",
+      "share_price": {
+        "amount": "0.10",
+        "currency": "USD"
+      },
+      "quantity": "100000",
+      "security_law_exemptions": [],
+      "stock_legend_ids": [],
+      "issuance_type": "RSA",
+      "stock_plan_id": "plan"
+    },
+    {
+      "object_type": "TX_STOCK_REPURCHASE",
+      "id": "t-rep",
+      "security_id": "cs-6",
+      "date": "2025-03-01",
+      "quantity": "60000",
+      "price": {
+        "amount": "0.10",
+        "currency": "USD"
+      },
+      "balance_security_id": "cs-7"
+    },
+    {
+      "object_type": "TX_STOCK_ISSUANCE",
+      "id": "t-rsa-bal",
+      "security_id": "cs-7",
+      "custom_id": "CS-7",
+      "date": "2025-03-01",
+      "stakeholder_id": "kat",
+      "stock_class_id": "common",
+      "share_price": {
+        "amount": "0.10",
+        "currency": "USD"
+      },
+      "quantity": "40000",
+      "security_law_exemptions": [],
+      "stock_legend_ids": [],
+      "issuance_type": "RSA",
+      "stock_plan_id": "plan"
+    },
+    {
+      "object_type": "TX_STOCK_PLAN_RETURN_TO_POOL",
+      "id": "t-ret1",
+      "security_id": "cs-6",
+      "stock_plan_id": "plan",
+      "date": "2025-03-02",
+      "quantity": "60000",
+      "reason_text": "Repurchased unvested shares"
+    },
+    {
+      "object_type": "TX_EQUITY_COMPENSATION_ISSUANCE",
+      "id": "t-op-alan",
+      "security_id": "op-1",
+      "custom_id": "OP-1",
+      "date": "2024-03-01",
+      "stakeholder_id": "alan",
+      "stock_plan_id": "plan",
+      "stock_class_id": "common",
+      "compensation_type": "OPTION_ISO",
+      "quantity": "300000",
+      "expiration_date": "2035-12-31",
+      "security_law_exemptions": [],
+      "termination_exercise_windows": [],
+      "exercise_price": {
+        "amount": "0.10",
+        "currency": "USD"
+      }
+    },
+    {
+      "object_type": "TX_VESTING_START",
+      "id": "t-vs",
+      "security_id": "op-1",
+      "date": "2024-03-01",
+      "vesting_condition_id": "start"
+    },
+    {
+      "object_type": "TX_EQUITY_COMPENSATION_EXERCISE",
+      "id": "t-ex",
+      "security_id": "op-1",
+      "date": "2025-04-01",
+      "quantity": "50000",
+      "resulting_security_ids": [
+        "cs-8"
+      ]
+    },
+    {
+      "object_type": "TX_STOCK_ISSUANCE",
+      "id": "t-ex-stock",
+      "security_id": "cs-8",
+      "custom_id": "CS-8",
+      "date": "2025-04-01",
+      "stakeholder_id": "alan",
+      "stock_class_id": "common",
+      "share_price": {
+        "amount": "0.10",
+        "currency": "USD"
+      },
+      "quantity": "50000",
+      "security_law_exemptions": [],
+      "stock_legend_ids": [],
+      "stock_plan_id": "plan"
+    },
+    {
+      "object_type": "TX_EQUITY_COMPENSATION_ISSUANCE",
+      "id": "t-rsu",
+      "security_id": "rsu-1",
+      "custom_id": "RSU-1",
+      "date": "2024-09-01",
+      "stakeholder_id": "alan",
+      "stock_plan_id": "plan",
+      "stock_class_id": "common",
+      "compensation_type": "RSU",
+      "quantity": "10000",
+      "expiration_date": "2035-12-31",
+      "security_law_exemptions": [],
+      "termination_exercise_windows": []
+    },
+    {
+      "object_type": "TX_EQUITY_COMPENSATION_ISSUANCE",
+      "id": "t-op-kat",
+      "security_id": "op-2",
+      "custom_id": "OP-2",
+      "date": "2024-03-01",
+      "stakeholder_id": "kat",
+      "stock_plan_id": "plan",
+      "stock_class_id": "common",
+      "compensation_type": "OPTION_NSO",
+      "quantity": "200000",
+      "expiration_date": "2035-12-31",
+      "security_law_exemptions": [],
+      "termination_exercise_windows": [],
+      "exercise_price": {
+        "amount": "0.10",
+        "currency": "USD"
+      }
+    },
+    {
+      "object_type": "TX_EQUITY_COMPENSATION_CANCELLATION",
+      "id": "t-op-kat-c",
+      "security_id": "op-2",
+      "date": "2025-03-01",
+      "quantity": "80000",
+      "balance_security_id": "op-3",
+      "reason_text": "Unvested options forfeited"
+    },
+    {
+      "object_type": "TX_EQUITY_COMPENSATION_ISSUANCE",
+      "id": "t-op-kat-b",
+      "security_id": "op-3",
+      "custom_id": "OP-3",
+      "date": "2025-03-01",
+      "stakeholder_id": "kat",
+      "stock_plan_id": "plan",
+      "stock_class_id": "common",
+      "compensation_type": "OPTION_NSO",
+      "quantity": "120000",
+      "expiration_date": "2035-12-31",
+      "security_law_exemptions": [],
+      "termination_exercise_windows": [],
+      "exercise_price": {
+        "amount": "0.10",
+        "currency": "USD"
+      }
+    },
+    {
+      "object_type": "TX_STOCK_PLAN_RETURN_TO_POOL",
+      "id": "t-ret2",
+      "security_id": "op-2",
+      "stock_plan_id": "plan",
+      "date": "2025-03-02",
+      "quantity": "80000",
+      "reason_text": "Forfeited options"
+    },
+    {
+      "object_type": "TX_EQUITY_COMPENSATION_ISSUANCE",
+      "id": "t-sar",
+      "security_id": "sar-1",
+      "custom_id": "SAR-1",
+      "date": "2024-10-01",
+      "stakeholder_id": "kat",
+      "stock_plan_id": "plan",
+      "stock_class_id": "common",
+      "compensation_type": "SSAR",
+      "quantity": "5000",
+      "expiration_date": "2035-12-31",
+      "security_law_exemptions": [],
+      "termination_exercise_windows": [],
+      "base_price": {
+        "amount": "0.10",
+        "currency": "USD"
+      }
+    },
+    {
+      "object_type": "TX_STOCK_PLAN_POOL_ADJUSTMENT",
+      "id": "t-pool",
+      "stock_plan_id": "plan",
+      "date": "2025-01-15",
+      "shares_reserved": "1500000"
+    },
+    {
+      "object_type": "TX_STOCK_ISSUANCE",
+      "id": "t-seed-nw",
+      "security_id": "ss-1",
+      "custom_id": "SS-1",
+      "date": "2024-06-01",
+      "stakeholder_id": "nw",
+      "stock_class_id": "seed",
+      "share_price": {
+        "amount": "1.00",
+        "currency": "USD"
+      },
+      "quantity": "2000000",
+      "security_law_exemptions": [],
+      "stock_legend_ids": []
+    },
+    {
+      "object_type": "TX_STOCK_ISSUANCE",
+      "id": "t-seed-angel",
+      "security_id": "ss-2",
+      "custom_id": "SS-2",
+      "date": "2024-06-01",
+      "stakeholder_id": "angel",
+      "stock_class_id": "seed",
+      "share_price": {
+        "amount": "1.00",
+        "currency": "USD"
+      },
+      "quantity": "250000",
+      "security_law_exemptions": [],
+      "stock_legend_ids": []
+    },
+    {
+      "object_type": "TX_STOCK_ISSUANCE",
+      "id": "t-a-nw",
+      "security_id": "sa-1",
+      "custom_id": "SA-1",
+      "date": "2025-06-01",
+      "stakeholder_id": "nw",
+      "stock_class_id": "a",
+      "share_price": {
+        "amount": "4.00",
+        "currency": "USD"
+      },
+      "quantity": "1000000",
+      "security_law_exemptions": [],
+      "stock_legend_ids": []
+    },
+    {
+      "object_type": "TX_CONVERTIBLE_CONVERSION",
+      "id": "t-early-conv",
+      "security_id": "safe-1",
+      "date": "2025-06-01",
+      "trigger_id": "safe-1.T1",
+      "reason_text": "Converted in the Series A",
+      "resulting_security_ids": [
+        "sa-2"
+      ]
+    },
+    {
+      "object_type": "TX_STOCK_ISSUANCE",
+      "id": "t-a-early",
+      "security_id": "sa-2",
+      "custom_id": "SA-2",
+      "date": "2025-06-01",
+      "stakeholder_id": "early",
+      "stock_class_id": "a",
+      "share_price": {
+        "amount": "3.20",
+        "currency": "USD"
+      },
+      "quantity": "78125",
+      "security_law_exemptions": [],
+      "stock_legend_ids": []
+    },
+    {
+      "object_type": "TX_STOCK_CLASS_CONVERSION_RATIO_ADJUSTMENT",
+      "id": "t-ratio",
+      "stock_class_id": "a",
+      "date": "2025-11-01",
+      "new_ratio_conversion_mechanism": {
+        "type": "RATIO_CONVERSION",
+        "conversion_price": {
+          "amount": "3.20",
+          "currency": "USD"
+        },
+        "ratio": {
+          "numerator": "1.25",
+          "denominator": "1"
+        },
+        "rounding_type": "NORMAL"
+      }
+    },
+    {
+      "object_type": "TX_CONVERTIBLE_ISSUANCE",
+      "id": "t-safe-early",
+      "security_id": "safe-1",
+      "custom_id": "SAFE-1",
+      "date": "2024-04-01",
+      "stakeholder_id": "early",
+      "convertible_type": "SAFE",
+      "investment_amount": {
+        "amount": "250000",
+        "currency": "USD"
+      },
+      "seniority": 1,
+      "security_law_exemptions": [],
+      "conversion_triggers": [
+        {
+          "trigger_id": "safe-1.T1",
+          "type": "AUTOMATIC_ON_CONDITION",
+          "trigger_condition": "Next equity financing",
+          "conversion_right": {
+            "type": "CONVERTIBLE_CONVERSION_RIGHT",
+            "conversion_mechanism": {
+              "type": "SAFE_CONVERSION",
+              "conversion_mfn": false,
+              "conversion_timing": "POST_MONEY",
+              "conversion_valuation_cap": {
+                "amount": "10000000",
+                "currency": "USD"
+              },
+              "conversion_discount": "0.2"
+            },
+            "converts_to_future_round": true
+          }
+        }
+      ]
+    },
+    {
+      "object_type": "TX_CONVERTIBLE_ISSUANCE",
+      "id": "t-safe-sf",
+      "security_id": "safe-2",
+      "custom_id": "SAFE-2",
+      "date": "2025-09-01",
+      "stakeholder_id": "sf",
+      "convertible_type": "SAFE",
+      "investment_amount": {
+        "amount": "500000",
+        "currency": "USD"
+      },
+      "seniority": 1,
+      "security_law_exemptions": [],
+      "conversion_triggers": [
+        {
+          "trigger_id": "safe-2.T1",
+          "type": "AUTOMATIC_ON_CONDITION",
+          "trigger_condition": "Next equity financing",
+          "conversion_right": {
+            "type": "CONVERTIBLE_CONVERSION_RIGHT",
+            "conversion_mechanism": {
+              "type": "SAFE_CONVERSION",
+              "conversion_mfn": false,
+              "conversion_timing": "POST_MONEY",
+              "conversion_valuation_cap": {
+                "amount": "20000000",
+                "currency": "USD"
+              },
+              "conversion_discount": "0.2"
+            },
+            "converts_to_future_round": true
+          }
+        }
+      ]
+    },
+    {
+      "object_type": "TX_CONVERTIBLE_ISSUANCE",
+      "id": "t-safe-angel",
+      "security_id": "safe-3",
+      "custom_id": "SAFE-3",
+      "date": "2025-10-01",
+      "stakeholder_id": "angel",
+      "convertible_type": "SAFE",
+      "investment_amount": {
+        "amount": "100000",
+        "currency": "USD"
+      },
+      "seniority": 1,
+      "security_law_exemptions": [],
+      "conversion_triggers": [
+        {
+          "trigger_id": "safe-3.T1",
+          "type": "AUTOMATIC_ON_CONDITION",
+          "trigger_condition": "Next equity financing",
+          "conversion_right": {
+            "type": "CONVERTIBLE_CONVERSION_RIGHT",
+            "conversion_mechanism": {
+              "type": "SAFE_CONVERSION",
+              "conversion_mfn": false,
+              "conversion_timing": "PRE_MONEY",
+              "conversion_valuation_cap": {
+                "amount": "10000000",
+                "currency": "USD"
+              }
+            },
+            "converts_to_future_round": true
+          }
+        }
+      ]
+    },
+    {
+      "object_type": "TX_WARRANT_ISSUANCE",
+      "id": "t-warrant",
+      "security_id": "w-1",
+      "custom_id": "W-1",
+      "date": "2025-07-01",
+      "stakeholder_id": "bank",
+      "quantity": "50000",
+      "exercise_price": {
+        "amount": "4.00",
+        "currency": "USD"
+      },
+      "purchase_price": {
+        "amount": "0",
+        "currency": "USD"
+      },
+      "security_law_exemptions": [],
+      "exercise_triggers": [
+        {
+          "trigger_id": "w-1.T1",
+          "type": "ELECTIVE_AT_WILL",
+          "conversion_right": {
+            "type": "WARRANT_CONVERSION_RIGHT",
+            "conversion_mechanism": {
+              "type": "FIXED_AMOUNT_CONVERSION",
+              "converts_to_quantity": "50000"
+            },
+            "converts_to_stock_class_id": "common"
+          }
+        }
+      ]
+    },
+    {
+      "object_type": "TX_CONVERTIBLE_ISSUANCE",
+      "id": "t-note",
+      "security_id": "note-1",
+      "custom_id": "N-1",
+      "date": "2025-08-01",
+      "stakeholder_id": "lender",
+      "convertible_type": "NOTE",
+      "investment_amount": {
+        "amount": "150000",
+        "currency": "USD"
+      },
+      "seniority": 1,
+      "security_law_exemptions": [],
+      "conversion_triggers": [
+        {
+          "trigger_id": "note-1.T1",
+          "type": "AUTOMATIC_ON_DATE",
+          "trigger_date": "2027-08-01",
+          "conversion_right": {
+            "type": "CONVERTIBLE_CONVERSION_RIGHT",
+            "converts_to_future_round": true,
+            "conversion_mechanism": {
+              "type": "CONVERTIBLE_NOTE_CONVERSION",
+              "interest_rates": [
+                {
+                  "rate": "0.06",
+                  "accrual_start_date": "2025-08-01"
+                }
+              ],
+              "day_count_convention": "ACTUAL_365",
+              "interest_payout": "DEFERRED",
+              "interest_accrual_period": "DAILY",
+              "compounding_type": "SIMPLE"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,166 @@
+{
+  "file_type": "OCF_TRANSACTIONS_FILE",
+  "items": [
+    {
+      "object_type": "TX_STOCK_ISSUANCE",
+      "id": "s1",
+      "security_id": "cs-1",
+      "custom_id": "CS-1",
+      "date": "2024-01-02",
+      "stakeholder_id": "ada",
+      "stock_class_id": "common",
+      "share_price": {
+        "amount": "0.0001",
+        "currency": "USD"
+      },
+      "quantity": "5000000",
+      "security_law_exemptions": [],
+      "stock_legend_ids": [],
+      "issuance_type": "FOUNDERS_STOCK"
+    },
+    {
+      "object_type": "TX_STOCK_ISSUANCE",
+      "id": "s2",
+      "security_id": "cs-2",
+      "custom_id": "CS-2",
+      "date": "2024-01-02",
+      "stakeholder_id": "grace",
+      "stock_class_id": "common",
+      "share_price": {
+        "amount": "0.0001",
+        "currency": "USD"
+      },
+      "quantity": "4250000",
+      "security_law_exemptions": [],
+      "stock_legend_ids": [],
+      "issuance_type": "FOUNDERS_STOCK"
+    },
+    {
+      "object_type": "TX_EQUITY_COMPENSATION_ISSUANCE",
+      "id": "o1",
+      "security_id": "op-1",
+      "custom_id": "OP-1",
+      "date": "2024-03-01",
+      "stakeholder_id": "e1",
+      "stock_plan_id": "plan",
+      "stock_class_id": "common",
+      "compensation_type": "OPTION",
+      "quantity": "200000",
+      "expiration_date": "2035-12-31",
+      "security_law_exemptions": [],
+      "termination_exercise_windows": [],
+      "exercise_price": {
+        "amount": "0.10",
+        "currency": "USD"
+      }
+    },
+    {
+      "object_type": "TX_EQUITY_COMPENSATION_ISSUANCE",
+      "id": "o2",
+      "security_id": "op-2",
+      "custom_id": "OP-2",
+      "date": "2024-03-01",
+      "stakeholder_id": "e2",
+      "stock_plan_id": "plan",
+      "stock_class_id": "common",
+      "compensation_type": "OPTION",
+      "quantity": "100000",
+      "expiration_date": "2035-12-31",
+      "security_law_exemptions": [],
+      "termination_exercise_windows": [],
+      "exercise_price": {
+        "amount": "0.10",
+        "currency": "USD"
+      }
+    },
+    {
+      "object_type": "TX_EQUITY_COMPENSATION_ISSUANCE",
+      "id": "o3",
+      "security_id": "op-3",
+      "custom_id": "OP-3",
+      "date": "2024-06-01",
+      "stakeholder_id": "e3",
+      "stock_plan_id": "plan",
+      "stock_class_id": "common",
+      "compensation_type": "OPTION",
+      "quantity": "350000",
+      "expiration_date": "2035-12-31",
+      "security_law_exemptions": [],
+      "termination_exercise_windows": [],
+      "exercise_price": {
+        "amount": "0.10",
+        "currency": "USD"
+      }
+    },
+    {
+      "object_type": "TX_CONVERTIBLE_ISSUANCE",
+      "id": "f1",
+      "security_id": "safe-a",
+      "custom_id": "SAFE-A",
+      "date": "2024-04-01",
+      "stakeholder_id": "inv-a",
+      "convertible_type": "SAFE",
+      "investment_amount": {
+        "amount": "200000",
+        "currency": "USD"
+      },
+      "seniority": 1,
+      "security_law_exemptions": [],
+      "conversion_triggers": [
+        {
+          "trigger_id": "safe-a.T1",
+          "type": "AUTOMATIC_ON_CONDITION",
+          "trigger_condition": "Next equity financing",
+          "conversion_right": {
+            "type": "CONVERTIBLE_CONVERSION_RIGHT",
+            "conversion_mechanism": {
+              "type": "SAFE_CONVERSION",
+              "conversion_mfn": false,
+              "conversion_timing": "PRE_MONEY",
+              "conversion_valuation_cap": {
+                "amount": "3800000",
+                "currency": "USD"
+              }
+            },
+            "converts_to_future_round": true
+          }
+        }
+      ]
+    },
+    {
+      "object_type": "TX_CONVERTIBLE_ISSUANCE",
+      "id": "f2",
+      "security_id": "safe-b",
+      "custom_id": "SAFE-B",
+      "date": "2024-05-01",
+      "stakeholder_id": "inv-b",
+      "convertible_type": "SAFE",
+      "investment_amount": {
+        "amount": "800000",
+        "currency": "USD"
+      },
+      "seniority": 1,
+      "security_law_exemptions": [],
+      "conversion_triggers": [
+        {
+          "trigger_id": "safe-b.T1",
+          "type": "AUTOMATIC_ON_CONDITION",
+          "trigger_condition": "Next equity financing",
+          "conversion_right": {
+            "type": "CONVERTIBLE_CONVERSION_RIGHT",
+            "conversion_mechanism": {
+              "type": "SAFE_CONVERSION",
+              "conversion_mfn": false,
+              "conversion_timing": "POST_MONEY",
+              "conversion_valuation_cap": {
+                "amount": "8000000",
+                "currency": "USD"
+              }
+            },
+            "converts_to_future_round": true
+          }
+        }
+      ]
+    }
+  ]
+}

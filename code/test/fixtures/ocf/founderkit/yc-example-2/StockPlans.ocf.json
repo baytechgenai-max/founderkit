@@ -1,0 +1,14 @@
+{
+  "file_type": "OCF_STOCK_PLANS_FILE",
+  "items": [
+    {
+      "object_type": "STOCK_PLAN",
+      "id": "plan",
+      "plan_name": "2024 Stock Plan",
+      "initial_shares_reserved": "750000",
+      "stock_class_ids": [
+        "common"
+      ]
+    }
+  ]
+}

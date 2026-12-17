@@ -1,0 +1,15 @@
+{
+  "file_type": "OCF_STOCK_PLANS_FILE",
+  "items": [
+    {
+      "object_type": "STOCK_PLAN",
+      "id": "plan",
+      "plan_name": "2024 Equity Incentive Plan",
+      "initial_shares_reserved": "1000000",
+      "default_cancellation_behavior": "RETURN_TO_POOL",
+      "stock_class_ids": [
+        "common"
+      ]
+    }
+  ]
+}

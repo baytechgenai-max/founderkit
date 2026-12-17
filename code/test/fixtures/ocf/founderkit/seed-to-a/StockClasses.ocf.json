@@ -1,0 +1,82 @@
+{
+  "file_type": "OCF_STOCK_CLASSES_FILE",
+  "items": [
+    {
+      "object_type": "STOCK_CLASS",
+      "id": "common",
+      "name": "Common Stock",
+      "class_type": "COMMON",
+      "default_id_prefix": "CS-",
+      "initial_shares_authorized": "100000000",
+      "votes_per_share": "1",
+      "seniority": "1"
+    },
+    {
+      "object_type": "STOCK_CLASS",
+      "id": "seed",
+      "name": "Series Seed Preferred",
+      "class_type": "PREFERRED",
+      "default_id_prefix": "SS-",
+      "initial_shares_authorized": "100000000",
+      "votes_per_share": "1",
+      "seniority": "2",
+      "liquidation_preference_multiple": "1",
+      "participation_cap_multiple": "3",
+      "price_per_share": {
+        "amount": "1.00",
+        "currency": "USD"
+      },
+      "conversion_rights": [
+        {
+          "type": "STOCK_CLASS_CONVERSION_RIGHT",
+          "conversion_mechanism": {
+            "type": "RATIO_CONVERSION",
+            "conversion_price": {
+              "amount": "1.00",
+              "currency": "USD"
+            },
+            "ratio": {
+              "numerator": "1",
+              "denominator": "1"
+            },
+            "rounding_type": "NORMAL"
+          },
+          "converts_to_stock_class_id": "common"
+        }
+      ]
+    },
+    {
+      "object_type": "STOCK_CLASS",
+      "id": "a",
+      "name": "Series A Preferred",
+      "class_type": "PREFERRED",
+      "default_id_prefix": "SA-",
+      "initial_shares_authorized": "100000000",
+      "votes_per_share": "1",
+      "seniority": "3",
+      "liquidation_preference_multiple": "1",
+      "price_per_share": {
+        "amount": "4.00",
+        "currency": "USD"
+      },
+      "conversion_rights": [
+        {
+          "type": "STOCK_CLASS_CONVERSION_RIGHT",
+          "conversion_mechanism": {
+            "type": "RATIO_CONVERSION",
+            "conversion_price": {
+              "amount": "4.00",
+              "currency": "USD"
+            },
+            "ratio": {
+              "numerator": "1",
+              "denominator": "1"
+            },
+            "rounding_type": "NORMAL"
+          },
+          "converts_to_stock_class_id": "common"
+        }
+      ]
+    }
+  ]
+}

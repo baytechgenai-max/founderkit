@@ -1,0 +1,127 @@
+{
+  "file_type": "OCF_STAKEHOLDERS_FILE",
+  "items": [
+    {
+      "object_type": "STAKEHOLDER",
+      "id": "ada",
+      "name": {
+        "legal_name": "Ada Lovelace"
+      },
+      "stakeholder_type": "INDIVIDUAL",
+      "current_relationships": [
+        "FOUNDER"
+      ]
+    },
+    {
+      "object_type": "STAKEHOLDER",
+      "id": "grace",
+      "name": {
+        "legal_name": "Grace Hopper"
+      },
+      "stakeholder_type": "INDIVIDUAL",
+      "current_relationships": [
+        "FOUNDER",
+        "EMPLOYEE"
+      ]
+    },
+    {
+      "object_type": "STAKEHOLDER",
+      "id": "nw",
+      "name": {
+        "legal_name": "Northwind Ventures"
+      },
+      "stakeholder_type": "INSTITUTION",
+      "current_relationships": [
+        "INVESTOR"
+      ]
+    },
+    {
+      "object_type": "STAKEHOLDER",
+      "id": "angel",
+      "name": {
+        "legal_name": "Seed Angel"
+      },
+      "stakeholder_type": "INDIVIDUAL",
+      "current_relationships": [
+        "INVESTOR"
+      ]
+    },
+    {
+      "object_type": "STAKEHOLDER",
+      "id": "early",
+      "name": {
+        "legal_name": "Early Angel"
+      },
+      "stakeholder_type": "INDIVIDUAL",
+      "current_relationships": [
+        "INVESTOR"
+      ]
+    },
+    {
+      "object_type": "STAKEHOLDER",
+      "id": "alan",
+      "name": {
+        "legal_name": "Alan Turing"
+      },
+      "stakeholder_type": "INDIVIDUAL",
+      "current_relationships": [
+        "EMPLOYEE"
+      ]
+    },
+    {
+      "object_type": "STAKEHOLDER",
+      "id": "kat",
+      "name": {
+        "legal_name": "Katherine Johnson"
+      },
+      "stakeholder_type": "INDIVIDUAL",
+      "current_relationships": [
+        "EX_EMPLOYEE"
+      ]
+    },
+    {
+      "object_type": "STAKEHOLDER",
+      "id": "bank",
+      "name": {
+        "legal_name": "Venture Bank"
+      },
+      "stakeholder_type": "INSTITUTION",
+      "current_relationships": [
+        "OTHER"
+      ]
+    },
+    {
+      "object_type": "STAKEHOLDER",
+      "id": "lender",
+      "name": {
+        "legal_name": "Note Lender"
+      },
+      "stakeholder_type": "INDIVIDUAL",
+      "current_relationships": [
+        "INVESTOR"
+      ]
+    },
+    {
+      "object_type": "STAKEHOLDER",
+      "id": "sf",
+      "name": {
+        "legal_name": "SAFE Fund"
+      },
+      "stakeholder_type": "INSTITUTION",
+      "current_relationships": [
+        "INVESTOR"
+      ]
+    },
+    {
+      "object_type": "STAKEHOLDER",
+      "id": "idle",
+      "name": {
+        "legal_name": "Idle Person"
+      },
+      "stakeholder_type": "INDIVIDUAL",
+      "current_relationships": [
+        "ADVISOR"
+      ]
+    }
+  ]
+}
