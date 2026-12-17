@@ -13,6 +13,12 @@ so far it is tested in our own AppBridge host, not yet in a live host such as Cl
 server in the page, on a fictional sample company; your edits stay in your browser. Real use runs locally in your AI
 chat. How the numbers are worked out, with sources and limits: [docs/ACCURACY.md](docs/ACCURACY.md).
 
+![FounderKit in the browser demo on the fictional sample company: the payroll is cut from $118K to $82K a month and runway goes from 13.3 months (default dead) to 36+ months (default alive) with the cash curve redrawn; then the cap table's exit waterfall at a $20M exit, where the Series A investor takes its $6M preference](docs/screenshots/demo-clip.gif)
+
+_A 12-second clip, recorded from the browser demo; in a chat app the view looks the same but has not been recorded in a
+real host yet. [MP4](docs/screenshots/demo-clip.mp4); remake it with `infra/web-demo/record-clip.mjs` and
+`infra/web-demo/cut-clip.sh`._
+
 | View | What you get |
 |---|---|
 | **Runway** | Months of cash, cash-out date, default alive or dead, breakeven, hiring and fundraising what-ifs, four scenarios side by side |
