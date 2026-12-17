@@ -27,6 +27,10 @@ const BOUNDS: Record<string, Bound> = {
   'metrics.grossMarginPct': PERCENT,
   'metrics.netBurn': MONEY,
   'round.targetPoolPct': { min: 0, max: 50 },
+  'later.targetPoolPct': { min: 0, max: 50 },
+  // A later round needs a positive pre-money and investment (one at 0 is not a round and is not saved).
+  'later.preMoney': { min: 1, max: 1e12 },
+  'later.investment': { min: 1, max: 1e12 },
   'round.liquidation.multiple': { min: 0, max: 10 },
   'round.liquidation.participationCap': { min: 0, max: 20 },
   'round.liquidation.seniority': { min: 0, max: 20, whole: true },

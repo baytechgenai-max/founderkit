@@ -1,4 +1,4 @@
-import { computeCapTable, exitWaterfall, fmtMoney, fmtNum, fmtPct, fmtSharePrice, fmtStakePct, type SafeBasis } from '@founderkit/core';
+import { computeCapTable, computeRoundPath, exitWaterfall, fmtMoney, fmtNum, fmtPct, fmtSharePrice, fmtStakePct, MAX_LATER_ROUNDS, pathRows, type RoundPath, type SafeBasis } from '@founderkit/core';
 import { esc, field, list, tile } from '../components';
 import type { Brief, State, UiContext, ViewDefinition } from '../types';
 import type { Workspace } from '../types';
@@ -127,6 +127,69 @@ function liquidationFields(t: { multiple?: number; participating?: boolean; part
       <p class='muted'>Applies to the new investors and to the SAFEs that convert in this round (on their own purchase amounts). Earlier preferred series are set per shareholder through the assistant. Amounts in ${esc(c)}.</p>`;
 }
 
+/**
+ * Rounds after the priced round (`ws.capTable.laterRounds`), the dilution path through them, and an editor.
+ * `path` is null when it could not be computed (`error` says why) or no round is modelled.
+ */
+function laterRoundsSection(ws: Workspace, c: string, roundLabel: string, path: RoundPath | null, error: string | null): string {
+  const later = ws.capTable.laterRounds ?? [];
+  const editor = later
+    .map(
+      (r, i) => `<div class='saferow' role='group' aria-label='Later round ${i + 1}: ${esc(r.name ?? '')}'>
+          <label class='f'><span>Round name</span><input type='text' maxlength='80' data-s='later' data-i='${i}' data-k='name' value='${esc(r.name ?? '')}' aria-label='Round name, later round ${i + 1}'></label>
+          <label class='f'><span>Pre-money (${esc(c)})</span><input type='number' min='1' step='any' data-s='later' data-i='${i}' data-k='preMoney' value='${Number(r.preMoney) || 0}' aria-label='Pre-money valuation (${esc(c)}), later round ${i + 1}'></label>
+          <label class='f'><span>Investment (${esc(c)})</span><input type='number' min='1' step='any' data-s='later' data-i='${i}' data-k='investment' value='${Number(r.investment) || 0}' aria-label='New investment (${esc(c)}), later round ${i + 1}'></label>
+          <label class='f'><span>Pool after, %</span><input type='number' min='0' max='50' step='any' data-s='later' data-i='${i}' data-k='targetPoolPct' value='${Number(r.targetPoolPct) || 0}' aria-label='Post-round option pool %, later round ${i + 1}'></label>
+          <button data-act='del-later' data-i='${i}' aria-label='Remove later round ${esc(r.name || String(i + 1))}'>×</button>
+        </div>`,
+    )
+    .join('');
+  const add =
+    later.length < MAX_LATER_ROUNDS
+      ? `<button data-act='add-later'>+ Add a later round</button>`
+      : `<p class='muted'>Up to ${MAX_LATER_ROUNDS} later rounds.</p>`;
+  let table = '';
+  if (error) {
+    table = `<div class='banner'>${esc(error)}</div>`;
+  } else if (path && path.results.length > 1) {
+    const head = path.stages.map((s) => `<th scope='col'>${esc(s.roundName ? `After ${s.label}` : 'Today')}</th>`).join('');
+    const body = pathRows(path)
+      .map(
+        (row) =>
+          `<tr><th scope='row'>${esc(row.name)} <span class='muted'>${esc(row.kind === 'new-investor' ? 'investor' : row.kind)}</span></th>${row.pcts
+            .map((p, i) => `<td>${p === null ? '–' : i === row.pcts.length - 1 ? `<b>${stakePct(p)}</b>` : stakePct(p)}</td>`)
+            .join('')}</tr>`,
+      )
+      .join('');
+    const prices = `<tr class='total'><th scope='row'>Price per share</th>${path.stages.map((s) => `<td>${s.pricePerShare === null ? '–' : esc(fmtSharePrice(s.pricePerShare, c))}</td>`).join('')}</tr>
+      <tr class='total'><th scope='row'>Post-money</th>${path.stages.map((s) => `<td>${s.postMoney === null ? '–' : esc(fmtMoney(s.postMoney, c))}</td>`).join('')}</tr>`;
+    table = `${list([...path.insights, ...path.warnings.map((w) => `Warning: ${w}`)])}
+    <div class='scroll' tabindex='0' role='region' aria-label='Dilution path, scrollable'><table><caption class='sr-only'>Fully diluted ownership after each round</caption><tr><th scope='col'>Holder</th>${head}</tr>${body}${prices}</table></div>`;
+  } else if (path) {
+    table = list(path.warnings.map((w) => `Warning: ${w}`));
+  }
+  return `<h2>Later rounds</h2>
+    <p class='muted'>Rounds after ${esc(roundLabel)}, in order: how much each holder owns after each one. Each round starts from the cap table the round before it leaves: SAFEs and earlier investors keep their shares and liquidation preferences, and the pool is topped up again. Pro rata rights, anti-dilution and secondary sales are not modelled.</p>
+    ${table}
+    <div class='list cap' tabindex='0' role='region' aria-label='Later rounds editor, scrollable'>
+      ${editor}
+      ${add}
+    </div>`;
+}
+
+/** A sensible next round to edit: 3x the last post-money, selling 20%, a 10% pool, the next series name. */
+export function nextLaterRound(ws: Workspace): { name: string; preMoney: number; investment: number; targetPoolPct: number } | null {
+  const round = ws.capTable.round;
+  if (!round || !(round.preMoney > 0) || !(round.investment > 0)) return null;
+  const later = ws.capTable.laterRounds ?? [];
+  const last = later[later.length - 1] ?? round;
+  const post = last.preMoney + last.investment;
+  const used = new Set([round, ...later].map((r) => (r.name ?? '').trim().toLowerCase()));
+  const name = ['Series A', 'Series B', 'Series C', 'Series D', 'Series E', 'Series F'].find((n) => !used.has(n.toLowerCase())) ?? `Round ${later.length + 2}`;
+  const preMoney = Math.round(post * 3);
+  return { name, preMoney, investment: Math.round(preMoney / 4), targetPoolPct: 10 };
+}
+
 const captable: ViewDefinition = {
   id: 'captable',
   label: 'Cap table',
@@ -171,6 +234,23 @@ const captable: ViewDefinition = {
       return `<div class='banner'>${esc(err instanceof Error ? err.message : String(err))}</div>${roundFields}${editors}`;
     }
     const roundLabel = (r.roundName ?? '').trim() || 'the round';
+    // Later rounds: the dilution path, and the exit after the last round (every series keeps its preference).
+    let path: RoundPath | null = null;
+    let pathError: string | null = null;
+    if (r.hasRound) {
+      try {
+        path = computeRoundPath({ ...ws.capTable, currency: c });
+      } catch (err) {
+        pathError = err instanceof Error ? err.message : String(err);
+      }
+    }
+    const exitTable = path?.final ?? r;
+    const exitAfter = path && path.results.length > 1 ? path.finalRoundName : null;
+    const later = r.hasRound
+      ? laterRoundsSection(ws, c, roundLabel, path, pathError)
+      : (ws.capTable.laterRounds ?? []).length
+        ? `<h2>Later rounds</h2><p class='muted'>Later rounds are modelled after the priced round: set the priced round's pre-money valuation and investment first.</p>`
+        : '';
     const diluters = [
       ...(r.safePctAfter > 0 ? ['SAFE conversions'] : []),
       ...(r.poolTopUp > 0 ? ['the option pool top-up'] : []),
@@ -198,7 +278,7 @@ const captable: ViewDefinition = {
       '',
       '',
     ]);
-    const w = exitWaterfall(r, ctx.exitValue);
+    const w = exitWaterfall(exitTable, ctx.exitValue);
     const exit = w.payouts;
     const payouts =
       exit
@@ -230,8 +310,9 @@ const captable: ViewDefinition = {
     <p class='muted'>Each figure is rounded on its own, as in the assistant's summary, so the rows can add up to 99.9% or 100.1%; the Total row is the exact sum.</p>
     ${safeTable(r, c, afterById)}
     ${roundFields}
+    ${later}
     ${editors}
-    <h2>Exit waterfall</h2>
+    <h2>Exit waterfall${exitAfter ? ` after ${esc(exitAfter)}` : ''}</h2>
     <div class='fields'>${field('exit', 'value', 'Exit value (planning figure, not saved)', ctx.exitValue, c)}</div>
     <p class='muted'>${esc(exitNote)}</p>
     <div class='scroll' tabindex='0' role='region' aria-label='Exit payouts, scrollable'><table><caption class='sr-only'>Exit payouts</caption><tr><th scope='col'>Holder</th><th scope='col'>Ownership</th><th scope='col'>Takes</th><th scope='col'>Payout</th></tr>${payouts}</table></div>

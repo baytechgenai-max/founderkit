@@ -44,6 +44,7 @@ import {
   type Revisions,
   type Section,
 } from './ui/sync';
+import { nextLaterRound } from './ui/views/captable';
 import { draftSectionFor } from './ui/whatif'; // also registers the what-if Keep / Discard actions
 
 const root = document.getElementById('app')!;
@@ -395,6 +396,41 @@ function scheduleContext(): void {
 const quote = (v: string): string => v.replace(/['\\]/g, '\\$&');
 
 /** A stable selector for the elements main.ts wires events to (id, else every data hook it carries). */
+/** Adds a later round (a default to edit) or removes one; the list is saved as one field. */
+function addOrDeleteLaterRound(el: HTMLElement): void {
+  if (!state) return;
+  if (state.draft) {
+    setStatus('What-if scenario: changes are not saved.', 'warn');
+    return;
+  }
+  const ws = state.workspace;
+  const base = fieldBases(ws.capTable, { laterRounds: true });
+  const rounds = [...(ws.capTable.laterRounds ?? [])];
+  let note: string;
+  let focus: string;
+  if (el.dataset.act === 'add-later') {
+    const next = nextLaterRound(ws);
+    if (!next) {
+      setStatus('Set the priced round first: later rounds start from it.', 'warn');
+      return;
+    }
+    rounds.push(next);
+    note = `Added ${next.name}: edit its valuation and investment.`;
+    focus = `[data-s='later'][data-i='${rounds.length - 1}'][data-k='preMoney']`;
+  } else {
+    const index = Number(el.dataset.i);
+    const [gone] = rounds.splice(index, 1);
+    if (!gone) return;
+    note = `Removed ${gone.name || 'the round'}.`;
+    focus = rounds.length ? `[data-act='del-later'][data-i='${Math.min(index, rounds.length - 1)}']` : `[data-act='add-later']`;
+  }
+  dropFieldMessages(`[data-s='later']`);
+  forceFocus = { selector: focus, select: el.dataset.act === 'add-later' };
+  ws.capTable.laterRounds = rounds;
+  requestRender();
+  save('capTable', { laterRounds: rounds }, note, null, base);
+}
+
 function selectorOf(el: HTMLElement): string | null {
   if (el.id) return `#${CSS.escape(el.id)}`;
   const d = el.dataset;
@@ -796,6 +832,7 @@ root.addEventListener('click', (ev) => {
   }
   if (act === 'import-csv') return importCsv();
   if (act === 'add-row' || act === 'del-row') return addOrDeleteRow(el);
+  if (act === 'add-later' || act === 'del-later') return addOrDeleteLaterRound(el);
   if (act === 'add') return addInvestor();
   if (act === 'undo' && undo) {
     const { restore } = undo;
@@ -1027,6 +1064,16 @@ root.addEventListener('change', (ev) => {
     exitValue = value as number;
     requestRender();
     if (note) setStatus(note, 'warn');
+  } else if (section === 'later') {
+    // The later rounds are saved as one list; its base is the whole list before this edit.
+    const index = Number(el.dataset.i);
+    const rounds = [...(ws.capTable.laterRounds ?? [])];
+    if (!rounds[index]) return;
+    const base = fieldBases(ws.capTable, { laterRounds: true });
+    rounds[index] = { ...rounds[index]!, [key]: value };
+    ws.capTable.laterRounds = rounds;
+    requestRender();
+    save('capTable', { laterRounds: rounds }, note, sel, base);
   } else if (section === 'round') {
     // The round is saved as one value; its base is the whole round before this edit.
     const base = fieldBases(ws.capTable, { round: true });
