@@ -324,8 +324,10 @@ rather than guesses when the records do not fit together.
 | Stakeholder `current_relationships` | Kind: FOUNDER first, then INVESTOR, employee types, advisor types, else other | |
 
 **Listed as not imported, with their size** (never dropped silently): warrants, convertible notes and other
-non-SAFE convertibles, stock appreciation rights, a "SAFE" whose conversion terms are a note's, and shares a
-transaction moves to a security the package does not contain (some exporters, and both OCF tutorials, do this).
+non-SAFE convertibles, stock appreciation rights, and a "SAFE" whose conversion terms are a note's. **Listed to check
+by hand**: shares a transaction moves to a security the package does not contain (the OCF options tutorial and the
+OCF-Tools Acme sample both do this: the exercised shares are issued under another id, or not at all). Nothing is
+added for them; if they were issued under another id, they are already counted there.
 **Read and not used**: vesting (FounderKit counts granted and issued shares, as a fully diluted table does),
 authorized shares, legends, valuations, financings, documents.
 

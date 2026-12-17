@@ -1,6 +1,6 @@
 # FounderKit — status
 
-Last updated: **2026-12-17** (hexagon push, branch `hexagon/2026-12-17`: later rounds, a second-engine check, read-only links). This is the single progress/status file for the product.
+Last updated: **2026-12-17** (hexagon push, branch `hexagon/2026-12-17`: later rounds, a second-engine check, read-only links; branch `hexagon3/ocf-import`: OCF import). This is the single progress/status file for the product.
 Keep it current after each work loop; dated detail lives in `logs/`.
 
 ## What this is
@@ -27,6 +27,17 @@ no telemetry. MIT.
 
 ## Working now
 
+- **Import from the Open Cap Table Format** (2026-12-17, branch `hexagon3/ocf-import`, not merged, not deployed).
+  [record](key_decisions/2026-12-17-ocf-import.md), [log](logs/2026-12-17-ocf-import.md), mapping and limits in
+  `docs/ACCURACY.md`. The cap table view reads an OCF package (`.ocf.zip` or its JSON files), replays its transaction
+  log and previews what comes in (holders with preferred terms, options, pool, SAFEs), what is not imported (warrants,
+  notes, SARs, with their size) and what to check by hand, then replaces the cap table on a second click;
+  `fk_import_holders` takes `ocf` next to `csv` (still 13 tools). Packages that do not add up are refused.
+  Tested on OCF 1.2.1's official samples and tutorials (tag v1.2.1, commit 44e46814), two OCF-Tools packages (commit
+  ac2dfef7) and two hand-written ones, all validated against the vendored official schema; YC Example 2 as OCF converts
+  to the guide's numbers; a 200-seed round trip. Gate: `npm run verify` green, **581 tests / 44 files**; view
+  **390.65 kB / 112.68 kB gzip** (+36.8 kB / +12.6 kB for the importer, zip reader and preview); web demo check
+  **22/22** (imports the official `.ocf.zip` through the view). Not tested on a real Carta or Pulley export.
 - **Hexagon push** (2026-12-17, branch `hexagon/2026-12-17`, not merged, not deployed). [review](reviews/2026-12-17-hexagon.md),
   [log](logs/2026-12-17-hexagon.md), [record](key_decisions/2026-12-17-later-rounds.md).
   - **Later rounds**: `laterRounds` (up to four) after the priced round, in `cap_table_modeler` and a view editor; a
