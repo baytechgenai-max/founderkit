@@ -55,6 +55,8 @@ export interface UiContext {
   demo: boolean;
   /** Label of an undoable change ("Removed Maya (CEO)"); the footer offers Undo when set. */
   undoLabel?: string;
+  /** A read-only snapshot link the founder asked for; the footer shows it until closed. */
+  shareLink?: string;
 }
 
 export interface BriefStat {

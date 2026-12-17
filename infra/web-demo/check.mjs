@@ -162,6 +162,30 @@ try {
   const savedLater = await page.evaluate(() => Object.values(localStorage).some((v) => /"laterRounds"/.test(v)));
   check('adding a later round in the view saves it and shows the path', /After Series B/.test(addedHead) && savedLater, { addedHead, savedLater });
 
+  // A read-only link: made in the view, opened in a fresh browser, it shows the same numbers and saves nothing.
+  await view().locator("[data-act='share']").click();
+  const link = await view().locator('#share-link').inputValue();
+  const fragment = link.slice(link.indexOf('#'));
+  const reader = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  const rp = await reader.newPage();
+  rp.on('pageerror', (e) => errors.push(String(e)));
+  rp.on('request', (r) => {
+    if (!r.url().startsWith(origin) && !r.url().startsWith('data:') && !r.url().startsWith('about:')) foreign.push(r.url());
+  });
+  await rp.goto(url + fragment);
+  await rp.waitForSelector('body[data-ready="1"]', { timeout: 60000 });
+  const sharedNote = await rp.locator('#shared').innerText();
+  await rp.frameLocator('#view').locator("[data-nav] [data-view='captable']").click();
+  const sharedHead = await rp.frameLocator('#view').locator('table:has(caption:text("Fully diluted ownership after each round")) tr').first().innerText().catch(() => '');
+  const readerStore = await rp.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith('founderkit-demo:')).length);
+  check(
+    'a read-only link opens the same numbers in a fresh browser and saves nothing there',
+    link.startsWith('https://founderkit-a48.pages.dev/#s=1.') && /Shared snapshot/.test(sharedNote) && /After Series B/.test(sharedHead) && readerStore === 0,
+    { link: link.slice(0, 60), sharedNote, sharedHead, readerStore },
+  );
+  await rp.screenshot({ path: path.join(SHOTS, 'shared-link-1280.png'), fullPage: true });
+  await reader.close();
+
   // Phone width: no horizontal page scroll.
   await page.setViewportSize({ width: 390, height: 860 });
   await page.waitForTimeout(300);

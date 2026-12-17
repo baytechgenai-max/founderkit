@@ -38,7 +38,9 @@ real host yet. [MP4](docs/screenshots/demo-clip.mp4); remake it with `infra/web-
 </details>
 
 Everything is local. Your workspace is one readable JSON file at `~/.founderkit/workspace.json`. No account, no
-cloud, no telemetry. Current test results, the next queue and the work log live in [STATUS.md](STATUS.md).
+cloud, no telemetry. To show a co-founder or an investor, **Share a read-only link** (at the bottom of the view):
+the runway, cap table and metrics travel inside the link after the `#`, which browsers never send to a website, and
+open in the browser demo as a copy that saves nothing. The investor pipeline is never included. Current test results, the next queue and the work log live in [STATUS.md](STATUS.md).
 
 ## Quick start
 
@@ -295,6 +297,9 @@ builds. Contributors: see `CONTRIBUTING.md`.
 - The HTTP transport binds to `127.0.0.1` and rejects requests with a foreign `Host` header. It has no
   authentication: do not expose it to a network you do not trust.
 - Tool results (your numbers) go to whichever AI host you connect, under that host's data policy.
+- A read-only link holds the company name, runway, cap table and metrics (not the pipeline) in the part after `#`.
+  Browsers do not send that part to the website it opens; the page decodes it in the reader's browser. Anyone who
+  has the link can read those numbers, so share it like the numbers themselves.
 
 ## License
 

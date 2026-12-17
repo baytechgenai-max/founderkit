@@ -16,6 +16,9 @@ of it.
   round price consistent. Shareholders can be imported from a CSV (name / shares, optional role), including Carta
   stockholder exports ("Stockholder Name" or "Stakeholder Name"), with line-numbered errors for rows that cannot be
   read.
+- **Read-only links** (2026-12-17): "Share a read-only link" in the view puts the runway, cap table and metrics (never
+  the investor pipeline) in a link's `#` part; the browser demo opens it as an in-memory copy that saves nothing and
+  leaves the reader's own demo workspace alone. No server stores or sees the numbers.
 - **Later rounds** (2026-12-17): up to four priced rounds after the first (`laterRounds` on `cap_table_modeler`, an
   editor and a dilution path table in the view), each starting from the cap table the round before it left; the
   exit waterfall is split after the last round, every series keeping its own preference. Checked by hand, against a

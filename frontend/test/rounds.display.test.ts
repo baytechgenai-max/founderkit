@@ -122,3 +122,15 @@ describe('later rounds in the cap table view', () => {
     expect(compared).toBeGreaterThan(150);
   });
 });
+
+describe('read-only link in the footer', () => {
+  it('offers the share button, and shows the link with what sharing means once asked', async () => {
+    const { footer } = await import('../src/ui/components');
+    expect(footer('Ready', { demo: false })).toContain("data-act='share'");
+    const html = footer('Ready', { demo: false, shareLink: "https://founderkit-a48.pages.dev/#s=1.abc'x" });
+    expect(html).toContain("id='share-link' readonly value='https://founderkit-a48.pages.dev/#s=1.abc&#39;x'");
+    expect(html).toContain('The investor pipeline is left out.');
+    expect(html).toContain('browsers do not send that part to the website');
+    expect(footer('Ready', { demo: false })).not.toContain('share-box');
+  });
+});

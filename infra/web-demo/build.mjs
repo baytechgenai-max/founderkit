@@ -87,6 +87,7 @@ export const PAGE = `<!doctype html>
 <aside class='notice' role='note' aria-label='About this demo'>
   <p><strong>This is a demo; real use runs locally in your AI chat.</strong> FounderKit is an MCP App: in an MCP Apps host (such as Claude or VS Code) the assistant opens this view and reads the same numbers. It has been tested in a local test host built on the official MCP Apps SDK, not yet tested in a live host. Here, this page plays the host and the assistant is simulated.</p>
   <p><strong>Sample data:</strong> Lumen Labs and everyone in it are fictional. Your edits are stored only in this browser (localStorage) and nothing is sent anywhere. <button type='button' id='reset'>Reset the demo</button> <a class='jump' href='#try'>Try asking the simulated assistant</a></p>
+  <p id='shared' hidden></p>
 </aside>
 <main class='grid'>
   <section class='stage' aria-label='FounderKit view, as your chat would show it'>

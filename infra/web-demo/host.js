@@ -14,9 +14,10 @@
 import { Client, InMemoryTransport } from '@modelcontextprotocol/client';
 import { AppBridge, PostMessageTransport } from '@modelcontextprotocol/ext-apps/app-bridge';
 import { RESOURCE_MIME_TYPE } from '@modelcontextprotocol/ext-apps/server';
+import { decodeSnapshot } from '@founderkit/core';
 import { createFounderKitServer } from '../../backend/src/server';
-import { Store } from '../../backend/src/store';
-import { resetDemoFiles } from './shims/fs.js';
+import { repairWorkspace, Store } from '../../backend/src/store';
+import { keepInMemoryOnly, resetDemoFiles } from './shims/fs.js';
 
 /** Shown to the model as "Workspace file: ..."; it is the localStorage key prefix too. */
 const STORE_DIR = 'browser-localStorage';
@@ -45,9 +46,38 @@ function bubble(kind, text, detail) {
   chat.scrollTop = chat.scrollHeight;
 }
 
+// --- A shared read-only snapshot (#s=...) -------------------------------------------------
+// The numbers are in the link after '#', which the browser never sends to the website. They are opened
+// as a copy in memory: nothing is saved, and the visitor's own demo workspace in localStorage is untouched.
+
+let shared = null;
+let sharedError = null;
+const hash = new URLSearchParams(location.hash.slice(1)).get('s');
+if (hash) {
+  keepInMemoryOnly();
+  try {
+    shared = decodeSnapshot(hash);
+  } catch (err) {
+    sharedError = err?.message ?? String(err);
+  }
+}
+
 // --- The real server, in this page -----------------------------------------------------
 
 const store = new Store(STORE_DIR);
+if (shared) {
+  const ws = repairWorkspace({ version: 1, isSample: false, company: shared.company, runway: shared.runway, capTable: shared.capTable, metrics: shared.metrics, pipeline: { target: null, investors: [] } });
+  await store.update((w) => {
+    Object.assign(w, ws);
+  });
+}
+if (hash) {
+  const note = $('shared');
+  note.hidden = false;
+  note.textContent = shared
+    ? `Shared snapshot: ${shared.company.name}'s numbers, from the link you opened. This copy is read-only in the sense that nothing is saved: edits last until you leave this page, and your own demo numbers are untouched. The investor pipeline is not part of a shared link.`
+    : `This shared link could not be opened: ${sharedError} Showing the demo instead.`;
+}
 const server = createFounderKitServer({ store, html: async () => '' });
 const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
 await server.connect(serverSide);
@@ -163,6 +193,11 @@ for (const p of PROMPTS) {
 }
 
 $('reset').addEventListener('click', () => {
+  if (hash) {
+    // Leave the shared copy for the visitor's own demo (their localStorage was never touched).
+    location.replace(location.pathname + location.search);
+    return;
+  }
   resetDemoFiles();
   location.reload();
 });

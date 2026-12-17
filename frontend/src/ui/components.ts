@@ -74,9 +74,18 @@ export function banner(s: State, ctx: Pick<UiContext, 'demo'>): string {
 }
 
 /** The visual status line. Announcements go through the persistent `#live` region in app.html. */
-export function footer(status: string, ctx: Pick<UiContext, 'demo' | 'undoLabel'>): string {
+export function footer(status: string, ctx: Pick<UiContext, 'demo' | 'undoLabel' | 'shareLink'>): string {
   const undo = ctx.undoLabel ? `<button data-act='undo' aria-label='Undo: ${esc(ctx.undoLabel)}'>Undo</button>` : '';
-  return `<footer><span class='status-line'><span data-status>${esc(status)}</span>${undo}</span>${ctx.demo ? '' : `<button data-act='ask'>Ask for advice on this view</button>`}</footer>`;
+  return `<footer><span class='status-line'><span data-status>${esc(status)}</span>${undo}</span><span class='footer-actions'><button data-act='share'>Share a read-only link</button>${ctx.demo ? '' : `<button data-act='ask'>Ask for advice on this view</button>`}</span></footer>${ctx.shareLink ? shareBox(ctx.shareLink) : ''}`;
+}
+
+/** The read-only link and what sharing it means, in plain words. */
+function shareBox(link: string): string {
+  return `<section class='share-box' aria-label='Read-only link'>
+    <label class='f'><span>Read-only link to these numbers</span><input type='text' id='share-link' readonly value='${esc(link)}'></label>
+    <div class='share-actions'><button data-act='share-copy'>Copy link</button><button data-act='share-close'>Close</button></div>
+    <p class='muted'>Whoever opens it sees this company's runway, cap table and metrics as they are now, in a copy in their own browser that saves nothing (the FounderKit web demo). The numbers are inside the link, after the #: browsers do not send that part to the website, so they go only where you paste the link. The investor pipeline is left out. Later edits do not change a link already sent.</p>
+  </section>`;
 }
 
 /** The registered view for `state.view`, or the first one. Every profile should pick its view this way. */

@@ -9,7 +9,13 @@
 const PREFIX = 'founderkit-demo:';
 const files = new Map();
 
-const persisted = (p) => p.endsWith('workspace.json');
+let memoryOnly = false;
+const persisted = (p) => !memoryOnly && p.endsWith('workspace.json');
+
+/** A shared snapshot is opened as a copy that saves nothing: the visitor's own demo workspace stays untouched. */
+export function keepInMemoryOnly() {
+  memoryOnly = true;
+}
 function storage() {
   try {
     return globalThis.localStorage ?? null;

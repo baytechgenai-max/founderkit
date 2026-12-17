@@ -7,8 +7,10 @@
  */
 import { App } from '@modelcontextprotocol/ext-apps';
 import {
+  encodeSnapshot,
   fmtMoney,
   parseHoldersCsv,
+  snapshotOf,
   pipelineStats,
   simulateRunway,
   type Investor,
@@ -450,7 +452,45 @@ function safeSelection(el: HTMLInputElement | HTMLTextAreaElement): [number, num
 }
 
 function uiContext(): UiContext {
-  return { config: uiConfig, exitValue, demo, undoLabel: undo?.label };
+  return { config: uiConfig, exitValue, demo, undoLabel: undo?.label, shareLink: shareLink ?? undefined };
+}
+
+/** Where read-only links open: the public web demo, which reads the numbers from the link in the reader's browser. */
+const SHARE_BASE = 'https://founderkit-a48.pages.dev/';
+/** The link the founder asked for, shown in the footer until closed; rebuilt from the numbers on each request. */
+let shareLink: string | null = null;
+
+function shareAction(act: string): void {
+  if (!state) return;
+  if (act === 'share') {
+    try {
+      shareLink = `${SHARE_BASE}#s=${encodeSnapshot(snapshotOf(state.workspace))}`;
+      forceFocus = { selector: '#share-link', select: true };
+      render();
+      announce('Read-only link ready. It holds the runway, cap table and metrics, not the investor pipeline.');
+    } catch (err) {
+      setStatus(err instanceof Error ? err.message : String(err), 'error');
+    }
+    return;
+  }
+  if (act === 'share-close') {
+    shareLink = null;
+    forceFocus = { selector: "[data-act='share']" };
+    render();
+    return;
+  }
+  if (act === 'share-copy' && shareLink) {
+    const link = shareLink;
+    const manual = (): void => {
+      const input = document.getElementById('share-link') as HTMLInputElement | null;
+      input?.focus();
+      input?.select();
+      setStatus('Copy the selected link with Ctrl+C (Cmd+C on a Mac).', 'warn');
+    };
+    // Sandboxed chat views often may not write the clipboard: then select the link for a manual copy.
+    if (navigator.clipboard?.writeText) navigator.clipboard.writeText(link).then(() => setStatus('Link copied.', 'ok'), manual);
+    else manual();
+  }
 }
 
 function render(): void {
@@ -833,6 +873,7 @@ root.addEventListener('click', (ev) => {
   if (act === 'import-csv') return importCsv();
   if (act === 'add-row' || act === 'del-row') return addOrDeleteRow(el);
   if (act === 'add-later' || act === 'del-later') return addOrDeleteLaterRound(el);
+  if (act === 'share' || act === 'share-copy' || act === 'share-close') return shareAction(act);
   if (act === 'add') return addInvestor();
   if (act === 'undo' && undo) {
     const { restore } = undo;

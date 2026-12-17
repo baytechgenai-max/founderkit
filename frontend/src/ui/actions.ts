@@ -82,6 +82,11 @@ export const RESERVED_ACTIONS: ReadonlySet<string> = new Set([
   'del-row',
   'add',
   'undo',
+  'add-later',
+  'del-later',
+  'share',
+  'share-copy',
+  'share-close',
 ]);
 
 export const actionRegistry = new Registry<ActionDefinition>();
