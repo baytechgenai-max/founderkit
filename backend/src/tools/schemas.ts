@@ -190,12 +190,14 @@ export const investorShape = {
   checkSize: posMoney.optional().describe('Expected cheque size.'),
   lastContact: z
     .string()
+    .max(10)
     .regex(/^\d{4}-\d{2}-\d{2}$/, 'Use YYYY-MM-DD')
     .optional()
     .describe('Date of the last touch, YYYY-MM-DD. Defaults to today when the stage changes.'),
   nextStep: z.string().max(200).optional(),
   nextStepBy: z
     .string()
+    .max(10)
     .regex(/^\d{4}-\d{2}-\d{2}$/, 'Use YYYY-MM-DD')
     .optional()
     .describe('Date by which the next step should happen, YYYY-MM-DD. Used to flag overdue follow-ups.'),

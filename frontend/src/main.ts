@@ -52,6 +52,7 @@ import {
   type Section,
 } from './ui/sync';
 import { ocfBlocker, ocfPreviewHtml } from './ui/ocf';
+import { readToolResult } from './ui/tool-result';
 import { nextLaterRound } from './ui/views/captable';
 import { draftSectionFor } from './ui/whatif'; // also registers the what-if Keep / Discard actions
 
@@ -1240,7 +1241,15 @@ function applyTheme(): void {
 }
 
 app.addEventListener('toolresult', (params) => {
-  accept((params as { structuredContent?: unknown }).structuredContent);
+  const result = readToolResult(params);
+  if (result.kind === 'error') {
+    // A failed call the host passes on (bad arguments, a refusal): say so, instead of leaving the last
+    // good numbers on screen as if they were the answer.
+    setStatus(state ? `${result.text} (The numbers shown are the last ones that loaded.)` : result.text, 'error');
+    if (!state) render();
+    return;
+  }
+  accept(result.payload);
 });
 app.addEventListener('hostcontextchanged', () => applyTheme());
 

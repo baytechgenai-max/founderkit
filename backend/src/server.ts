@@ -20,7 +20,7 @@ import {
   type Workspace,
 } from './store';
 import { summarize, type UiSupport, type View } from './summaries';
-import type { Changes, Fail, Payload, ToolDeps } from './tools/deps';
+import type { Changes, Fail, Payload, ToolDeps, WhatIfBase } from './tools/deps';
 import { sectionSchemas } from './tools/schemas';
 import { registerDashboardTools } from './tools/dashboard';
 import { registerRunwayTools } from './tools/runway';
@@ -46,6 +46,24 @@ export interface ServerDeps {
 }
 
 const REPLACED = 'Sample data was replaced with the numbers provided.';
+const WHAT_IF = 'What-if scenario. Nothing was saved.';
+const WHAT_IF_ON_SAMPLE =
+  "The saved workspace is still the sample company, so this starts from blank numbers plus the ones given here; none of the sample's numbers are used.";
+
+/**
+ * A blank workspace that keeps what the founder added or named themselves (investors, the round
+ * target, a company name, currency and stage) and drops the bundled sample's numbers.
+ */
+function withoutSample(w: Workspace): Workspace {
+  const fresh = emptyWorkspace();
+  fresh.pipeline.investors = structuredClone(w.pipeline.investors.filter((i) => !SAMPLE_INVESTOR_IDS.has(i.id)));
+  fresh.pipeline.target = w.pipeline.target;
+  fresh.pipeline.roundName = w.pipeline.roundName;
+  if (w.company.name && w.company.name !== SAMPLE_COMPANY_NAME) fresh.company.name = w.company.name;
+  if (w.company.currency) fresh.company.currency = w.company.currency;
+  if (w.company.stage) fresh.company.stage = w.company.stage;
+  return fresh;
+}
 
 export function createFounderKitServer({ store, html }: ServerDeps): McpServer {
   const server = new McpServer({ name: 'founderkit', version: VERSION });
@@ -122,20 +140,23 @@ export function createFounderKitServer({ store, html }: ServerDeps): McpServer {
     let replaced = false;
     const ws = await store.update((w) => {
       if (w.isSample) {
-        const fresh = emptyWorkspace();
-        // Keep what the founder added or named themselves; drop the bundled sample scaffolding.
-        fresh.pipeline.investors = w.pipeline.investors.filter((i) => !SAMPLE_INVESTOR_IDS.has(i.id));
-        fresh.pipeline.target = w.pipeline.target;
-        fresh.pipeline.roundName = w.pipeline.roundName;
-        if (w.company.name && w.company.name !== SAMPLE_COMPANY_NAME) fresh.company.name = w.company.name;
-        if (w.company.currency) fresh.company.currency = w.company.currency;
-        if (w.company.stage) fresh.company.stage = w.company.stage;
-        Object.assign(w, fresh);
+        Object.assign(w, withoutSample(w));
         replaced = true;
       }
       mutate(w);
     });
     return { ws, note: replaced ? REPLACED : 'Saved.' };
+  };
+
+  /**
+   * The base of a model's what-if: a copy of the saved workspace, or, while that is still the
+   * bundled sample, the same blank workspace a save would start from. A what-if that gives its own
+   * holders but no option count must not pick up the sample company's options (audit, 2026-12-17).
+   */
+  const whatIfBase: WhatIfBase = async () => {
+    const saved = await store.load();
+    if (!saved.isSample) return { saved, draft: structuredClone(saved), note: WHAT_IF };
+    return { saved, draft: withoutSample(saved), note: `${WHAT_IF} ${WHAT_IF_ON_SAMPLE}` };
   };
 
   const ui = { resourceUri: UI_URI };
@@ -151,7 +172,7 @@ export function createFounderKitServer({ store, html }: ServerDeps): McpServer {
 
   // ---- Tools the model calls, and tools only the view calls -----------------
 
-  const deps: ToolDeps = { store, payload, changes, fail, fromModel, sectionSchemas, ui, appOnly };
+  const deps: ToolDeps = { store, payload, changes, fail, fromModel, whatIfBase, sectionSchemas, ui, appOnly };
   registerDashboardTools(server, deps);
   registerRunwayTools(server, deps);
   registerCapTableTools(server, deps);

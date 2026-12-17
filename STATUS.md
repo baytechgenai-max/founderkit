@@ -37,7 +37,16 @@ no telemetry. MIT.
   ac2dfef7) and two hand-written ones, all validated against the vendored official schema; YC Example 2 as OCF converts
   to the guide's numbers; a 200-seed round trip. Gate: `npm run verify` green, **581 tests / 44 files**; view
   **390.65 kB / 112.68 kB gzip** (+36.8 kB / +12.6 kB for the importer, zip reader and preview); web demo check
-  **22/22** (imports the official `.ocf.zip` through the view). Not tested on a real Carta or Pulley export.
+  **23/23** (imports the official `.ocf.zip` through the view). Not tested on a real Carta or Pulley export.
+- **Audit fixes** (2026-12-17, same branch, from the lead's independent audit): (1) a what-if (`save: false`) on the
+  still-untouched sample took the numbers it was not given from the sample (a what-if with your own holders showed
+  the sample's 600,000 options); it now starts blank, like a save does, and says so. The web demo marks a visitor's
+  copy as theirs so its canned what-ifs still explore the sample. (2) `mcp-app-check --render` (TripCanvas
+  `scripts/app-check.mjs`): before **36 passed, 3 warnings** (two date strings without a length limit, the view
+  ignored error results, `remove_investor` with generated `{}` arguments); after **38 passed, 1 warning** (only the
+  last, which is the tool correctly refusing a call without an investor). (3) Two CPU-bound agreement sweeps in the
+  display tests get an explicit 120 s bound instead of vitest's 5 s wall clock; they timed out on main too at load
+  100+. Gate after: `npm run verify` green, **587 tests / 45 files**; view 391.62 kB / 113.00 kB gzip.
 - **Hexagon push** (2026-12-17, branch `hexagon/2026-12-17`, not merged, not deployed). [review](reviews/2026-12-17-hexagon.md),
   [log](logs/2026-12-17-hexagon.md), [record](key_decisions/2026-12-17-later-rounds.md).
   - **Later rounds**: `laterRounds` (up to four) after the priced round, in `cap_table_modeler` and a view editor; a

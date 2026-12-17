@@ -16,7 +16,7 @@ function withPatch<T extends { laterRounds?: unknown[] }>(saved: T, patch: Recor
 }
 
 export function registerCapTableTools(server: McpServer, deps: ToolDeps): void {
-  const { store, payload, fromModel, ui } = deps;
+  const { store, payload, fromModel, whatIfBase, ui } = deps;
 
   registerAppTool(
     server,
@@ -52,11 +52,10 @@ export function registerCapTableTools(server: McpServer, deps: ToolDeps): void {
         return payload('captable', ws, exit(ws), extra);
       }
       if (save === false) {
-        const saved = await store.load();
-        const draft = structuredClone(saved);
+        const { saved, draft, note } = await whatIfBase();
         draft.capTable = withPatch(draft.capTable, patch);
         // Revisions of the saved workspace: "Keep" is refused if the capTable changes before it.
-        return payload('captable', draft, exit(draft, 'What-if scenario. Nothing was saved.'), {
+        return payload('captable', draft, exit(draft, note), {
           draft: true,
           revisions: sectionRevisions(saved),
           ...extra,

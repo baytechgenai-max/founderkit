@@ -49,3 +49,26 @@ one step, from OCF". Record: `key_decisions/2026-12-17-ocf-import.md`. Mapping, 
   does not read rather than guessing, but exporters' habits are untested.
 - OCF cannot express uncapped participation; option split adjustments, vesting and MFN are not modelled.
 - Nothing deployed; the public demo needs a redeploy from this branch to show the import.
+
+## Audit fixes (lead's request, same branch)
+
+1. **Sample-merge hazard.** `cap_table_modeler`, `runway_simulator` and `saas_metrics_scorecard` with `save: false`
+   cloned the saved workspace; on the untouched sample that filled every field the call did not give from the sample
+   (holders given, options not: the sample's 600,000 options showed up). Now the what-if base is what a save would
+   start from (`withoutSample` in `backend/src/server.ts`, shared with `fromModel`) and the note says the sample's
+   numbers are not used. Three stdio tests; two failed on the old code. The web demo seeds its visitor copy as
+   `isSample: false`, so its canned what-ifs still explore Lumen Labs (new demo check "a first visitor's what-if").
+2. **mcp-app-check** (`node <TripCanvas>/scripts/app-check.mjs --render -- node backend/dist/index.js`, from the /tmp
+   copy with a throwaway `FOUNDERKIT_HOME`). Before: 36 passed, 3 warnings. After: 38 passed, 1 warning.
+   - `upsert_investor.lastContact` / `nextStepBy` (and the view's `fk_save_investor`) get `.max(10)`; a stdio test
+     walks every tool's input schema and fails on any string or list without a bound (it failed on the old code with
+     those four paths).
+   - The view shows an error result (`frontend/src/ui/tool-result.ts`, unit-tested) in the status line.
+   - Left: `remove_investor` refuses the generated `{}` call ("Pass an investor id or name."), which is correct.
+   - Note: the first "before" run used the default home and created `~/.founderkit` (born during that run, no earlier
+     file existed); it was removed right after, and later runs used a temp home.
+3. **Display tests under load.** `rounds.display` and `waterfall.review.agreement` are CPU-bound sweeps (hundreds of
+   full renders), not waits, so there is no event to wait on; they now carry an explicit 120 s bound. On main a601eaa
+   the same test took 6.4 s and 8.6 s at load about 80 (vitest default: 5 s).
+
+Gate after: `npm run verify` green, 587 tests / 45 files; view 391.62 kB / 113.00 kB gzip; web demo check 23/23.

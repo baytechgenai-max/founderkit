@@ -36,6 +36,13 @@ export type Fail = (message: string, structured?: Record<string, unknown>) => To
 /** Apply data that came from the conversation. Real numbers evict the sample workspace. */
 export type FromModel = (mutate: (ws: Workspace) => void) => Promise<{ ws: Workspace; note: string }>;
 
+/**
+ * The base of a model's what-if (`save: false`): the saved workspace (for the revisions "Keep" is checked
+ * against), the copy to change, and the note to show. While the saved workspace is still the bundled sample,
+ * the copy is blank: a what-if never takes a number from the sample that it was not given.
+ */
+export type WhatIfBase = () => Promise<{ saved: Workspace; draft: Workspace; note: string }>;
+
 /** Everything a tool module needs from the composition root. */
 export interface ToolDeps {
   store: Store;
@@ -43,6 +50,7 @@ export interface ToolDeps {
   changes: Changes;
   fail: Fail;
   fromModel: FromModel;
+  whatIfBase: WhatIfBase;
   /** Section validators used by fk_save_section. */
   sectionSchemas: typeof sectionSchemas;
   /** `_meta.ui` for tools the model calls. */

@@ -65,6 +65,17 @@ if (hash) {
 // --- The real server, in this page -----------------------------------------------------
 
 const store = new Store(STORE_DIR);
+if (!shared) {
+  // The demo is the sample company: a visitor's what-ifs explore it. In a real install a what-if on the
+  // still-untouched sample starts blank (the sample's numbers must not leak into a founder's question),
+  // so here the visitor's copy is marked as theirs from the start.
+  const first = await store.load();
+  if (first.isSample) {
+    await store.update((w) => {
+      w.isSample = false;
+    });
+  }
+}
 if (shared) {
   const ws = repairWorkspace({ version: 1, isSample: false, company: shared.company, runway: shared.runway, capTable: shared.capTable, metrics: shared.metrics, pipeline: { target: null, investors: [] } });
   await store.update((w) => {

@@ -8,7 +8,7 @@ import { OVERWRITE } from './annotations';
 import { defined, modelInput, runwayShape } from './schemas';
 
 export function registerRunwayTools(server: McpServer, deps: ToolDeps): void {
-  const { store, payload, fromModel, ui } = deps;
+  const { store, payload, fromModel, whatIfBase, ui } = deps;
 
   registerAppTool(
     server,
@@ -28,11 +28,10 @@ export function registerRunwayTools(server: McpServer, deps: ToolDeps): void {
       const patch = defined(fields);
       if (Object.keys(patch).length === 0) return payload('runway', await store.load());
       if (save === false) {
-        const saved = await store.load();
-        const draft = structuredClone(saved);
+        const { saved, draft, note } = await whatIfBase();
         draft.runway = { ...draft.runway, ...patch };
         // Revisions of the saved workspace: "Keep" is refused if the runway changes before it.
-        return payload('runway', draft, 'What-if scenario. Nothing was saved.', { draft: true, revisions: sectionRevisions(saved) });
+        return payload('runway', draft, note, { draft: true, revisions: sectionRevisions(saved) });
       }
       const { ws, note } = await fromModel((w) => {
         w.runway = { ...w.runway, ...patch };

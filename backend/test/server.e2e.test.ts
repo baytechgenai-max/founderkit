@@ -89,6 +89,24 @@ describe('founderkit server over stdio', () => {
     expect(byName.get('founder_dashboard')._meta.ui.visibility).toBeUndefined();
   });
 
+  it('bounds every string and list in every input schema (mcp-app-check "input limits")', async () => {
+    const { tools } = await rpc('tools/list');
+    const unbounded: string[] = [];
+    const walk = (s: any, at: string): void => {
+      if (!s || typeof s !== 'object') return;
+      const types = Array.isArray(s.type) ? s.type : [s.type];
+      if (types.includes('string') && s.maxLength === undefined && s.enum === undefined && s.const === undefined) unbounded.push(at);
+      if (types.includes('array') && s.maxItems === undefined) unbounded.push(at);
+      for (const [k, v] of Object.entries(s.properties ?? {})) walk(v, `${at}.${k}`);
+      if (s.items) walk(s.items, `${at}[]`);
+      for (const key of ['anyOf', 'oneOf', 'allOf']) for (const sub of s[key] ?? []) walk(sub, at);
+      if (s.additionalProperties && typeof s.additionalProperties === 'object') walk(s.additionalProperties, `${at}.*`);
+    };
+    for (const t of tools) walk(t.inputSchema, t.name);
+    // upsert_investor.lastContact and nextStepBy were bounded only by their date pattern.
+    expect(unbounded).toEqual([]);
+  });
+
   it('annotates every tool accurately: local-only, read-only only where nothing is written', async () => {
     const { tools } = await rpc('tools/list');
     expect(tools).toHaveLength(13);
@@ -528,6 +546,39 @@ describe('founderkit server over stdio', () => {
     expect(partial.content[0].text).toContain('Imported 1 shareholder');
     expect(partial.content[0].text).toContain('no readable share count');
     expect(onDisk().capTable.holders).toHaveLength(1);
+  });
+});
+
+describe('a what-if on the untouched sample takes nothing from the sample (audit 2026-12-17)', () => {
+  it('cap table: own holders, no option count given -> no options, not the sample company\'s 600,000', async () => {
+    await tool('reset_workspace', { mode: 'sample' });
+    expect(onDisk().isSample).toBe(true);
+    const res = await tool('cap_table_modeler', { holders: [{ name: 'Me', kind: 'founder', shares: 1_000_000 }], save: false });
+    const cap = res.structuredContent.workspace.capTable;
+    expect(cap.optionsGranted).toBe(0);
+    expect(cap.optionPoolAvailable).toBe(0);
+    expect(cap.safes).toEqual([]);
+    expect(res.content[0].text).toContain("none of the sample's numbers are used");
+    expect(res.content[0].text).not.toMatch(/Options granted/);
+    // Nothing was saved: the sample is still on disk.
+    expect(onDisk().isSample).toBe(true);
+    expect(onDisk().capTable.optionsGranted).toBe(600_000);
+  });
+
+  it('runway and metrics: a what-if with one number does not borrow the sample\'s cash or MRR', async () => {
+    await tool('reset_workspace', { mode: 'sample' });
+    const runway = await tool('runway_simulator', { monthlyPayroll: 50_000, save: false });
+    expect(runway.structuredContent.workspace.runway.cash).toBe(0);
+    const metrics = await tool('saas_metrics_scorecard', { churnedMrr: 500, save: false });
+    expect(metrics.structuredContent.workspace.metrics.mrr).toBe(0);
+  });
+
+  it('a what-if on the founder\'s own workspace still keeps their other numbers', async () => {
+    await tool('reset_workspace', { mode: 'empty' });
+    await tool('cap_table_modeler', { holders: [{ name: 'Me', shares: 1_000_000 }], optionsGranted: 50_000 });
+    const res = await tool('cap_table_modeler', { round: { preMoney: 8_000_000, investment: 2_000_000 }, save: false });
+    expect(res.structuredContent.workspace.capTable.optionsGranted).toBe(50_000);
+    expect(res.content[0].text).not.toContain('sample');
   });
 });
 

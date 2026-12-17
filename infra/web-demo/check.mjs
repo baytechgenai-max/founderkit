@@ -187,6 +187,21 @@ try {
   await rp.screenshot({ path: path.join(SHOTS, 'shared-link-1280.png'), fullPage: true });
   await reader.close();
 
+  // A first-time visitor's what-if explores the sample company (a real install's untouched sample starts a
+  // what-if blank instead, so the demo marks the visitor's copy as theirs).
+  const first = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  const fp = await first.newPage();
+  fp.on('pageerror', (e) => errors.push(String(e)));
+  await fp.goto(url);
+  await fp.waitForSelector('body[data-ready="1"]', { timeout: 60000 });
+  await fp.frameLocator('#view').locator('#app header h1').waitFor({ timeout: 30000 });
+  await fp.locator('#prompts button', { hasText: 'Series A' }).click();
+  await fp.frameLocator('#view').locator('.banner', { hasText: /What-if/ }).waitFor({ timeout: 20000 }).catch(() => {});
+  const firstReply = await fp.locator('#chat .msg.assistant').last().innerText().catch(() => '');
+  const firstNames = await fp.frameLocator('#view').locator("input[data-l='holders'][data-k='name']").evaluateAll((els) => els.map((e) => e.value)).catch(() => []);
+  check("a first visitor's what-if runs on the sample company", firstNames.includes('Maya (CEO)') && !/blank numbers/.test(firstReply), { firstNames, firstReply: firstReply.slice(0, 200) });
+  await first.close();
+
   // Import a real cap table export: the OCF tutorial's published .ocf.zip (Open Cap Table Coalition).
   // The view previews it (what comes in, what is left out), and replaces the cap table on a click.
   await view().locator("[data-nav] [data-view='captable']").click();

@@ -8,7 +8,7 @@ import { OVERWRITE } from './annotations';
 import { defined, metricsShape, modelInput } from './schemas';
 
 export function registerMetricsTools(server: McpServer, deps: ToolDeps): void {
-  const { store, payload, fromModel, ui } = deps;
+  const { store, payload, fromModel, whatIfBase, ui } = deps;
 
   registerAppTool(
     server,
@@ -28,11 +28,10 @@ export function registerMetricsTools(server: McpServer, deps: ToolDeps): void {
       const patch = defined(fields);
       if (Object.keys(patch).length === 0) return payload('metrics', await store.load());
       if (save === false) {
-        const saved = await store.load();
-        const draft = structuredClone(saved);
+        const { saved, draft, note } = await whatIfBase();
         patchMetrics(draft.metrics, patch);
         // Revisions of the saved workspace: "Keep" is refused if the metrics changes before it.
-        return payload('metrics', draft, 'What-if scenario. Nothing was saved.', { draft: true, revisions: sectionRevisions(saved) });
+        return payload('metrics', draft, note, { draft: true, revisions: sectionRevisions(saved) });
       }
       const { ws, note } = await fromModel((w) => {
         patchMetrics(w.metrics, patch);

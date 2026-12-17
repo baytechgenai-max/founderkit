@@ -21,6 +21,10 @@ of it.
   options, pool, SAFEs), what is left out with its size (warrants, notes, SARs) and what was assumed, before it
   replaces the cap table. Packages whose records do not add up are refused with every problem listed.
   `fk_import_holders` takes `ocf` next to `csv`. Mapping and limits in `docs/ACCURACY.md`.
+- **What-ifs never borrow sample numbers** (2026-12-17): a `save: false` call on the untouched sample workspace starts
+  from blank numbers plus the ones given, as a save does, instead of filling the rest in from the sample company.
+- **Error results are shown** (2026-12-17): a failed tool call the host passes to the view now appears in the status
+  line instead of leaving the last numbers on screen; `upsert_investor` date strings have a length limit.
 - **Read-only links** (2026-12-17): "Share a read-only link" in the view puts the runway, cap table and metrics (never
   the investor pipeline) in a link's `#` part; the browser demo opens it as an in-memory copy that saves nothing and
   leaves the reader's own demo workspace alone. No server stores or sees the numbers.
