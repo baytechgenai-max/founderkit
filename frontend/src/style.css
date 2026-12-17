@@ -162,6 +162,10 @@ footer { display: flex; justify-content: space-between; align-items: center; gap
 .csv-bar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 6px 0; }
 .csv-bar input[type='file'] { font-size: 12px; max-width: 260px; }
 .csv-bar button { padding: 6px 12px; }
+.ocf-preview { border-top: 1px solid var(--line); margin-top: 8px; padding-top: 6px; }
+.ocf-preview ul { margin: 4px 0 8px; padding-left: 20px; }
+.ocf-preview li { margin: 2px 0; overflow-wrap: anywhere; }
+.ocf-alert { color: var(--poor); font-weight: 600; }
 textarea#csv-text { width: 100%; box-sizing: border-box; font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; }
 /* Recorded demo (?autoplay): a typed question above the dashboard. */
 body.autoplay-on #app { padding-top: 92px; transition: opacity 0.55s ease; }

@@ -82,6 +82,14 @@ function holdersEditor(ws: Workspace): string {
         <button data-act='import-csv'>Import CSV</button>
       </div>
       <textarea id='csv-text' rows='5' spellcheck='false' aria-label='CSV contents' placeholder='Name,Shares,Role&#10;Ada Lovelace,4500000,founder&#10;Grace Hopper,3500000,founder&#10;Northwind Ventures,500000,investor'></textarea>
+    </details>
+    <details class='detail csv' data-keep='ocf'>
+      <summary>Import a whole cap table (Open Cap Table Format)</summary>
+      <p class='muted'>OCF is the open standard cap table systems export. Choose the package's .ocf.zip, or all of its JSON files. Shareholders with preferred terms, options, the pool and SAFEs come in together; you see what will be imported, and what is left out and why, before anything is replaced.</p>
+      <div class='csv-bar'>
+        <input type='file' id='ocf-file' accept='.zip,.json,application/zip,application/json' multiple aria-label='Choose an OCF package (.ocf.zip or its JSON files)'>
+      </div>
+      <div id='ocf-preview'></div>
     </details>`;
 }
 

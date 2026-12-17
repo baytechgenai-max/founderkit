@@ -1,0 +1,59 @@
+/**
+ * The OCF import preview: what an Open Cap Table Format package will put in the cap table,
+ * what it leaves out and why, and what it assumed, shown before anything is replaced.
+ * Pure (HTML strings from `importOcf`'s result), unit-tested in `frontend/test/ocf.preview.test.ts`.
+ */
+import { fmtMoney, fmtNum, type OcfImport } from '@founderkit/core';
+import { esc } from './components';
+
+/** Why this import cannot be saved into this workspace, or null when it can. */
+export function ocfBlocker(r: OcfImport, workspaceCurrency: string): string | null {
+  if (!r.ok) return 'This package cannot be imported as it is: see the problems below. Nothing was changed.';
+  if (r.currency && r.currency.toUpperCase() !== (workspaceCurrency || 'USD').toUpperCase()) {
+    return `The package is in ${r.currency} and this workspace is in ${workspaceCurrency || 'USD'}. Change the company currency to ${r.currency} first (ask the assistant), then choose the files again.`;
+  }
+  return null;
+}
+
+const list = (items: string[]): string => `<ul>${items.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>`;
+
+export function ocfPreviewHtml(r: OcfImport, opts: { source: string; workspaceCurrency: string; existingHolders: number }): string {
+  const cur = r.currency ?? opts.workspaceCurrency ?? 'USD';
+  const head = [r.issuer ?? 'OCF package', r.asOf ? `as of ${r.asOf}` : null, r.version ? `OCF ${r.version}` : null].filter(Boolean).join(' · ');
+  const blocker = ocfBlocker(r, opts.workspaceCurrency);
+  const parts: string[] = [`<div class='ocf-preview' role='region' aria-label='OCF import preview'>`, `<p><strong>${esc(head)}</strong> <span class='muted'>(${esc(opts.source)})</span></p>`];
+  if (!r.ok) {
+    parts.push(`<p class='ocf-alert' role='alert'>${esc(blocker!)}</p>`, list(r.errors), `<div class='csv-bar'><button data-act='ocf-cancel'>Close</button></div></div>`);
+    return parts.join('');
+  }
+  const t = r.totals;
+  parts.push(
+    `<p>Will import <strong>${t.holderRows}</strong> shareholder row${t.holderRows === 1 ? '' : 's'} (${fmtNum(t.shares)} shares), ` +
+      `<strong>${fmtNum(t.options)}</strong> granted options, an unissued pool of <strong>${t.pool === null ? 'unknown (saved as 0)' : fmtNum(t.pool)}</strong> ` +
+      `and <strong>${t.safes}</strong> SAFE${t.safes === 1 ? '' : 's'}${t.safes ? ` (${esc(fmtMoney(t.safeAmount, cur))})` : ''}. ` +
+      `Fully diluted before SAFEs convert: ${fmtNum(t.fullyDiluted)} shares.</p>`,
+  );
+  if (t.classes.length) {
+    const rows = t.classes
+      .map(
+        (c) =>
+          `<tr><th scope='row'>${esc(c.name)}</th><td>${c.type === 'PREFERRED' ? 'Preferred' : 'Common'}</td><td>${fmtNum(c.shares)}${c.asConverted !== c.shares ? ` <span class='muted'>(${fmtNum(c.asConverted)} as converted)</span>` : ''}</td><td>${c.holders}</td><td>${c.type === 'PREFERRED' ? esc(fmtMoney(c.invested, cur)) : '–'}</td></tr>`,
+      )
+      .join('');
+    parts.push(`<div class='scroll' tabindex='0' role='region' aria-label='Imported stock classes, scrollable'><table><caption class='sr-only'>Stock classes in the package</caption><thead><tr><th scope='col'>Class</th><th scope='col'>Type</th><th scope='col'>Shares</th><th scope='col'>Holders</th><th scope='col'>Paid</th></tr></thead><tbody>${rows}</tbody></table></div>`);
+  }
+  if (r.excluded.length) {
+    parts.push(`<p><strong>Not imported</strong> (${r.excluded.length}${t.excludedShares ? `, ${fmtNum(t.excludedShares)} shares` : ''}):</p>`, list(r.excluded.map((e) => e.text)));
+  }
+  if (r.notes.length) parts.push(`<details class='detail'><summary>Read this way (${r.notes.length})</summary>${list(r.notes)}</details>`);
+  if (blocker) {
+    parts.push(`<p class='ocf-alert' role='alert'>${esc(blocker)}</p><div class='csv-bar'><button data-act='ocf-cancel'>Close</button></div></div>`);
+    return parts.join('');
+  }
+  const replaces = opts.existingHolders > 0 ? `Replaces your ${opts.existingHolders} shareholder${opts.existingHolders === 1 ? '' : 's'}, options, pool and SAFEs` : 'Sets the shareholders, options, pool and SAFEs';
+  parts.push(
+    `<p class='muted'>${replaces}. A priced round you model is kept.</p>`,
+    `<div class='csv-bar'><button data-act='import-ocf'>Replace cap table</button><button data-act='ocf-cancel'>Cancel</button></div></div>`,
+  );
+  return parts.join('');
+}

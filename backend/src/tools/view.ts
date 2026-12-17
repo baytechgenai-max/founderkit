@@ -1,6 +1,7 @@
 /**
  * Tools only the view calls (hidden from the model): reload state,
- * save edits made in the UI, save an investor, import holders from CSV.
+ * save edits made in the UI, save an investor, import holders from CSV, import a whole cap
+ * table from an Open Cap Table Format (OCF) package.
  *
  * Two optional fields make the save tools safe and cheap; both default to the old
  * behaviour, so a caller that omits them gets exactly what it got before:
@@ -30,8 +31,8 @@
 import type { McpServer } from '@modelcontextprotocol/server';
 import { registerAppTool } from '@modelcontextprotocol/ext-apps/server';
 import { z } from 'zod';
-import { parseHoldersCsv, type Investor } from '@founderkit/core';
-import { ADOPTED_NOTE, ROW_LIST_NAMES, ROW_LISTS, RevisionConflict, adoptSample, patchMetrics, type Section, type Workspace } from '../store';
+import { describeOcfImport, importOcf, parseHoldersCsv, type Investor } from '@founderkit/core';
+import { ADOPTED_NOTE, ROW_LIST_NAMES, ROW_LISTS, RevisionConflict, SAMPLE_COMPANY_NAME, adoptSample, emptyWorkspace, patchMetrics, type Section, type Workspace } from '../store';
 import { FieldConflict, RowChangeError, RowConflict, applyRowChanges, checkFieldBases, checkInvestorBase, coversFields, type RowChange } from '../rows';
 import type { ToolDeps, ToolResult, Touched } from './deps';
 import { upsertInvestor } from './pipeline';
@@ -47,6 +48,10 @@ const SECTION_LABELS: Record<Section, string> = {
 };
 
 const views = ['overview', 'runway', 'captable', 'metrics', 'pipeline'] as const;
+
+/** Size limits of an OCF import: per file and for the whole package (the zip reader's limits). */
+const OCF_MAX_FILE = 10 * 1024 * 1024;
+const OCF_MAX_TOTAL = 20 * 1024 * 1024;
 
 /** Fields shared by the view's save tools. */
 const revisionField = z
@@ -252,16 +257,57 @@ export function registerViewTools(server: McpServer, deps: ToolDeps): void {
     {
       title: 'Import shareholders (view)',
       description:
-        'View-only: import shareholders from a CSV. Accepts a name column and a shares column (Carta stockholder exports work); the optional third column is a role: founder, investor, employee, advisor or other.',
+        'View-only: import shareholders from a CSV (`csv`), or a whole cap table from an Open Cap Table Format package (`ocf`). CSV: a name column and a shares column (Carta stockholder exports work); the optional third column is a role: founder, investor, employee, advisor or other. OCF: the JSON files of the package; replaces the shareholders (with preferred terms), options, pool and SAFEs, keeps a modelled priced round, and refuses a package whose records do not add up.',
       inputSchema: z.object({
-        csv: z.string().min(1).max(1_000_000),
+        csv: z.string().min(1).max(1_000_000).optional(),
+        ocf: z
+          .object({
+            files: z
+              .array(z.object({ name: z.string().max(200).optional(), text: z.string().min(1).max(OCF_MAX_FILE) }))
+              .min(1)
+              .max(50),
+          })
+          .optional()
+          .describe('An OCF package: the text of each JSON file (manifest, stakeholders, stock classes, stock plans, transactions).'),
         mode: z.enum(['replace', 'append']).default('replace'),
+        expectedRevision: revisionField,
         delta: deltaField,
       }),
       annotations: IMPORT,
       _meta: { ui: appOnly },
     },
-    async ({ csv, mode, delta }) => {
+    async ({ csv, ocf, mode, expectedRevision, delta }) => {
+      if ((csv === undefined) === (ocf === undefined)) return fail('Send either csv or ocf.');
+      if (ocf) {
+        if (mode === 'append') return fail('An OCF import replaces the cap table; it cannot be appended.');
+        const size = ocf.files.reduce((n, f) => n + f.text.length, 0);
+        if (size > OCF_MAX_TOTAL) return fail('That OCF package is larger than 20 MB.');
+        const result = importOcf(ocf.files);
+        if (!result.ok || !result.capTable) return fail(describeOcfImport(result), { import: { errors: result.errors } });
+        const imported = result.capTable;
+        let adopted = false;
+        let renamed = false;
+        const out = await guarded('capTable', expectedRevision, false, (w) => {
+          const currency = w.company.currency || 'USD';
+          if (result.currency && result.currency.toUpperCase() !== currency.toUpperCase()) {
+            throw new RowChangeError(
+              `the package is in ${result.currency} and this workspace is in ${currency}. Change the company currency to ${result.currency} first (ask the assistant, or set it in the company profile), then import again.`,
+            );
+          }
+          adopted = adoptSample(w);
+          w.capTable = { ...w.capTable, ...imported };
+          if (result.issuer && (w.company.name === SAMPLE_COMPANY_NAME || w.company.name === emptyWorkspace().company.name)) {
+            w.company.name = result.issuer.slice(0, 80);
+            renamed = true;
+          }
+        });
+        if ('refused' in out) return out.refused;
+        const note = `Imported from OCF.\n\n${describeOcfImport(result)}${renamed ? `\n\nThe company is now named ${result.issuer}.` : ''}${adopted ? `\n\n${ADOPTED_NOTE}` : ''}`;
+        const touched: Touched = { sections: renamed ? ['capTable', 'company'] : ['capTable'] };
+        const reply = adoption(adopted, '', touched, { import: { excluded: result.excluded, notes: result.notes, totals: result.totals } });
+        return delta ? changes_('captable', out.ws, reply.touched, note, reply.extra) : payload('captable', out.ws, note, reply.extra);
+      }
+      if (csv === undefined) return fail('Send either csv or ocf.');
       const parsed = parseHoldersCsv(csv);
       if (parsed.holders.length === 0) {
         return fail(['Could not import that CSV:', ...parsed.errors].join('\n'));

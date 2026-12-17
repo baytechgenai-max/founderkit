@@ -531,6 +531,80 @@ describe('founderkit server over stdio', () => {
   });
 });
 
+describe('OCF import through fk_import_holders', () => {
+  const pkg = (dir: string) => ({
+    files: ['Manifest.ocf.json', 'Stakeholders.ocf.json', 'StockClasses.ocf.json', 'StockPlans.ocf.json', 'Transactions.ocf.json'].map((name) => ({
+      name,
+      text: readFileSync(path.join(repoRoot, 'code', 'test', 'fixtures', 'ocf', 'founderkit', dir, name), 'utf8'),
+    })),
+  });
+
+  it('replaces the cap table, keeps the modelled round, names the company, and says what was left out', async () => {
+    await tool('reset_workspace', { mode: 'empty' });
+    await tool('cap_table_modeler', { round: { name: 'Series B', preMoney: 60_000_000, investment: 15_000_000 } });
+    const before = (await tool('fk_get_state')).structuredContent.revisions.capTable;
+    const res = await tool('fk_import_holders', { ocf: pkg('seed-to-a'), expectedRevision: before });
+    expect(res.isError).toBeFalsy();
+    const text = res.content[0].text as string;
+    expect(text).toContain('Imported from OCF.');
+    expect(text).toContain('Imports 8 shareholder rows (11,687,656 shares), 380,000 granted options from 2 holders, an unissued pool of 1,025,000, and 2 SAFEs (USD 600,000).');
+    expect(text).toContain("Venture Bank's warrant");
+    expect(text).toContain('The company is now named Analytical Engines, Inc.');
+    const ws = onDisk();
+    expect(ws.company.name).toBe('Analytical Engines, Inc.');
+    expect(ws.capTable.round).toMatchObject({ name: 'Series B', preMoney: 60_000_000 });
+    expect(ws.capTable.holders).toHaveLength(8);
+    expect(ws.capTable.holders.every((h: { id?: string }) => typeof h.id === 'string')).toBe(true);
+    expect(ws.capTable.holders.find((h: { name: string }) => h.name === 'Northwind Ventures (Series Seed Preferred)').preferred).toEqual({
+      invested: 2_000_000,
+      series: 'Series Seed Preferred',
+      multiple: 1,
+      participating: true,
+      participationCap: 3,
+      seniority: 0,
+    });
+    expect(ws.capTable.optionsGranted).toBe(380_000);
+    expect(ws.capTable.optionPoolAvailable).toBe(1_025_000);
+    expect(ws.capTable.safes.map((s: { investor: string; kind: string }) => [s.investor, s.kind])).toEqual([
+      ['SAFE Fund', 'post-money'],
+      ['Seed Angel', 'pre-money'],
+    ]);
+    // The model's tool reads the imported cap table: the round runs on it.
+    const model = await tool('cap_table_modeler', {});
+    expect(model.isError).toBeFalsy();
+    expect(model.content[0].text).toMatch(/Series B/);
+    expect(onDisk().capTable.holders).toHaveLength(8);
+  });
+
+  it('refuses a package that does not add up, a stale view, another currency and append, and saves nothing', async () => {
+    await tool('reset_workspace', { mode: 'empty' });
+    const broken = pkg('seed-to-a');
+    const tx = JSON.parse(broken.files[4]!.text);
+    tx.items.find((t: { id: string }) => t.id === 't-ada').stakeholder_id = 'ghost';
+    broken.files[4]!.text = JSON.stringify(tx);
+    const bad = await tool('fk_import_holders', { ocf: broken });
+    expect(bad.isError).toBe(true);
+    expect(bad.content[0].text).toContain('Nothing was imported');
+    expect(bad.content[0].text).toContain('stakeholder "ghost"');
+    expect(onDisk().capTable.holders).toEqual([]);
+
+    const stale = await tool('fk_import_holders', { ocf: pkg('yc-example-2'), expectedRevision: 'not-the-revision' });
+    expect(stale.isError).toBe(true);
+    expect(stale.structuredContent.conflict.section).toBe('capTable');
+
+    await tool('set_company_profile', { currency: 'EUR' });
+    const eur = await tool('fk_import_holders', { ocf: pkg('yc-example-2') });
+    expect(eur.isError).toBe(true);
+    expect(eur.content[0].text).toContain('the package is in USD and this workspace is in EUR');
+    expect(onDisk().capTable.holders).toEqual([]);
+
+    const append = await tool('fk_import_holders', { ocf: pkg('yc-example-2'), mode: 'append' });
+    expect(append.isError).toBe(true);
+    const both = await tool('fk_import_holders', { ocf: pkg('yc-example-2'), csv: 'Ada,1' });
+    expect(both.content[0].text).toBe('Send either csv or ocf.');
+  });
+});
+
 describe('optimistic concurrency on the view save tools', () => {
   const SECTIONS = ['company', 'runway', 'capTable', 'metrics', 'pipeline'];
   const revisions = async (): Promise<Record<string, string>> => (await tool('fk_get_state')).structuredContent.revisions;

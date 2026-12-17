@@ -9,7 +9,12 @@ import { App } from '@modelcontextprotocol/ext-apps';
 import {
   encodeSnapshot,
   fmtMoney,
+  fmtNum,
+  importOcf,
+  looksLikeZip,
   parseHoldersCsv,
+  unzipJsonFiles,
+  type OcfImport,
   snapshotOf,
   pipelineStats,
   simulateRunway,
@@ -46,6 +51,7 @@ import {
   type Revisions,
   type Section,
 } from './ui/sync';
+import { ocfBlocker, ocfPreviewHtml } from './ui/ocf';
 import { nextLaterRound } from './ui/views/captable';
 import { draftSectionFor } from './ui/whatif'; // also registers the what-if Keep / Discard actions
 
@@ -68,6 +74,8 @@ let csvDraft = '';
 /** Import mode and a second-click confirmation for replacing an existing cap table. */
 let csvMode: 'replace' | 'append' = 'replace';
 let pendingReplace: string | null = null;
+/** An OCF package read and previewed, waiting for "Replace cap table" (or Cancel). */
+let ocfPreview: { files: Array<{ name: string; text: string }>; result: OcfImport; source: string } | null = null;
 /** "Start empty" wipes the workspace, so it takes a second click. */
 let pendingReset = false;
 /** Half-typed investor survives saves elsewhere, view switches and layout changes. */
@@ -248,8 +256,10 @@ function accept(payload: unknown, fromView = false): string | null {
   // New numbers from the conversation: messages about the old ones no longer apply.
   if (!fromView) dropFieldMessages();
   let message: string | null = null;
-  const meta = p as { import?: { warnings?: string[]; errors?: string[] } };
-  if (meta.import) {
+  const meta = p as { import?: { warnings?: string[]; errors?: string[]; totals?: unknown } };
+  if (meta.import?.totals) {
+    // An OCF import: the caller's own summary is the status.
+  } else if (meta.import) {
     const skipped = meta.import.errors?.length ?? 0;
     const notes = meta.import.warnings?.length ?? 0;
     const total = state.workspace.capTable.holders?.length ?? 0;
@@ -547,6 +557,14 @@ function render(): void {
   if (area && csvDraft) area.value = csvDraft;
   const csvSelect = root.querySelector<HTMLSelectElement>('#csv-mode');
   if (csvSelect) csvSelect.value = csvMode;
+  const ocfBox = root.querySelector<HTMLElement>('#ocf-preview');
+  if (ocfBox && ocfPreview && state) {
+    ocfBox.innerHTML = ocfPreviewHtml(ocfPreview.result, {
+      source: ocfPreview.source,
+      workspaceCurrency: state.workspace.company.currency,
+      existingHolders: state.workspace.capTable.holders?.length ?? 0,
+    });
+  }
   for (const [id, value] of [
     ['nv-name', investorDraft.name],
     ['nv-firm', investorDraft.firm],
@@ -775,6 +793,63 @@ function importCsv(): void {
   void call('fk_import_holders', { csv, mode }, { field: '#csv-text' });
 }
 
+/** Reads an OCF package (one .ocf.zip, or its JSON files), previews the import and waits for a click. */
+async function readOcf(chosen: File[]): Promise<void> {
+  const total = chosen.reduce((n, f) => n + f.size, 0);
+  if (total > 20 * 1024 * 1024) {
+    setFieldMessage('#ocf-file', { text: 'Those files are larger than 20 MB together.', kind: 'error' });
+    setStatus('That OCF package is larger than 20 MB.', 'error');
+    return;
+  }
+  setFieldMessage('#ocf-file', null);
+  setStatus('Reading the OCF package...', 'busy');
+  try {
+    const files: Array<{ name: string; text: string }> = [];
+    for (const file of chosen) {
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      if (looksLikeZip(bytes)) files.push(...(await unzipJsonFiles(bytes)));
+      else files.push({ name: file.name, text: new TextDecoder().decode(bytes) });
+    }
+    const result = importOcf(files);
+    const source = chosen.length === 1 ? chosen[0]!.name : `${chosen.length} files`;
+    ocfPreview = { files, result, source };
+    render();
+    const blocker = state ? ocfBlocker(result, state.workspace.company.currency) : null;
+    if (blocker) setStatus(blocker, 'error');
+    else setStatus(`Read ${source}: ${result.totals.holderRows} shareholder rows, ${fmtNum(result.totals.options)} options, ${result.totals.safes} SAFEs${result.excluded.length ? `, ${result.excluded.length} item(s) not imported` : ''}. Check the summary, then Replace cap table.`, 'warn');
+  } catch (err) {
+    ocfPreview = null;
+    const text = `Could not read that package: ${err instanceof Error ? err.message : String(err)}`;
+    setFieldMessage('#ocf-file', { text, kind: 'error' });
+    setStatus(text, 'error');
+  }
+}
+
+/** Saves the previewed OCF import (the second step: the preview was the first). */
+function applyOcf(): void {
+  if (!state || !ocfPreview) return;
+  if (state.draft) {
+    setStatus('What-if scenario: changes are not saved. Keep or discard the scenario first.', 'warn');
+    return;
+  }
+  const { result, files } = ocfPreview;
+  const blocker = ocfBlocker(result, state.workspace.company.currency);
+  if (blocker || !result.capTable) {
+    setStatus(blocker ?? 'This package cannot be imported.', 'error');
+    return;
+  }
+  undo = null;
+  const summary = `Imported the cap table from OCF: ${result.totals.holderRows} shareholder rows, ${fmtNum(result.totals.options)} options, ${result.totals.safes} SAFEs${result.excluded.length ? `; ${result.excluded.length} item(s) were not imported` : ''}`;
+  if (demo) {
+    state.workspace.capTable = { ...state.workspace.capTable, ...structuredClone(result.capTable) };
+    ocfPreview = null;
+    render();
+    setStatus(`${summary} (demo, not saved).`, 'ok');
+    return;
+  }
+  void call('fk_import_holders', { ocf: { files } }, { ok: summary, field: '#ocf-file', onSuccess: () => (ocfPreview = null) });
+}
+
 // ---------------------------------------------------------------------------
 // Registered actions (ui/actions.ts): what a view may do without editing this file
 // ---------------------------------------------------------------------------
@@ -871,6 +946,14 @@ root.addEventListener('click', (ev) => {
     return;
   }
   if (act === 'import-csv') return importCsv();
+  if (act === 'import-ocf') return applyOcf();
+  if (act === 'ocf-cancel') {
+    ocfPreview = null;
+    forceFocus = { selector: '#ocf-file' };
+    render();
+    setStatus('OCF import cancelled. Nothing was changed.');
+    return;
+  }
   if (act === 'add-row' || act === 'del-row') return addOrDeleteRow(el);
   if (act === 'add-later' || act === 'del-later') return addOrDeleteLaterRound(el);
   if (act === 'share' || act === 'share-copy' || act === 'share-close') return shareAction(act);
@@ -996,6 +1079,10 @@ root.addEventListener('change', (ev) => {
     csvMode = el.value === 'append' ? 'append' : 'replace';
     pendingReplace = null;
     pendingFocus = null;
+    return;
+  }
+  if (el.id === 'ocf-file' && el instanceof HTMLInputElement && el.files?.length) {
+    void readOcf([...el.files]);
     return;
   }
   if (el.id === 'csv-file' && el instanceof HTMLInputElement && el.files?.[0]) {

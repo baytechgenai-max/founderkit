@@ -78,6 +78,8 @@ export const RESERVED_ACTIONS: ReadonlySet<string> = new Set([
   'sample',
   'fresh',
   'import-csv',
+  'import-ocf',
+  'ocf-cancel',
   'add-row',
   'del-row',
   'add',

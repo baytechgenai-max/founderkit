@@ -53,6 +53,9 @@ describe('request arguments', () => {
     expect(guardedSection('fk_save_section', { section: 'nope' })).toBeUndefined();
     expect(guardedSection('fk_save_investor', {})).toBe('pipeline');
     expect(guardedSection('fk_import_holders', {})).toBeUndefined();
+    // An OCF import replaces the cap table, so it carries the cap table's revision.
+    expect(guardedSection('fk_import_holders', { ocf: { files: [] } })).toBe('capTable');
+    expect(withSyncArgs('fk_import_holders', { ocf: { files: [] } }, revs)).toEqual({ ocf: { files: [] }, delta: true, expectedRevision: revs.capTable });
   });
 });
 
