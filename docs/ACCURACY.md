@@ -196,7 +196,7 @@ its name and close date). Everything per offer is the cap table and the waterfal
 | Crossovers | Sale prices where one offer starts to pay the focus holder more than another. Each payout is a continuous, piecewise-linear function of the sale price; the difference of two is split into pieces until each is linear (checked at two inner points), so the zero inside a piece is exact; above 4x the largest preference, conversion breakpoint or post-money both are linear and a crossing there is solved from the slopes | Follows from the waterfall rules | Checked: a closed form, and an independent search on random cap tables |
 | Best offer by range | Between two consecutive crossovers or tie boundaries (where two offers start or stop paying the same) no pair changes order, so one probe per range decides it | Same | Checked: three probes per range against the independent waterfall |
 | What each term costs | From the first offer to each other one, change one term at a time in this order: pre-money, amount, pool, preference multiple, participation (with its cap), seniority; each step is the change in the focus holder's ownership and payout | A decomposition, not a source: the steps add up to the whole difference by construction; with another order the split between steps can differ (said in the text and the view) | Checked: the steps add up (to 10^-9), one step by hand |
-| Counter-offer | For each offer that is not the best at one sale price (`matchAt`; default the tabled sale nearest 2x the largest post-money), the pre-money at which it, other terms unchanged, pays the focus holder as much as the best one: bisection from its own pre-money up (doubling to a bracket, then halving to 10^-9). The focus payout rises with the pre-money (the same money buys fewer shares; the preference is a multiple of the money). When no pre-money up to $10^12 is enough (the preference takes that sale first, whatever the price), it says so | Follows from the waterfall rules | Checked: a closed form, the impossible case, and on random cap tables the independent waterfall at the solved pre-money (it pays the target; 0.1% lower pays less) |
+| Counter-offer | For each offer that is not the best at one sale price (`matchAt`; default the tabled sale nearest 2x the largest post-money), the pre-money at which it, other terms unchanged, pays the focus holder as much as the best one: bisection from its own pre-money up (doubling to a bracket, then halving to 10^-9). The focus payout rises with the pre-money (the same money buys fewer shares; the preference is a multiple of the money). When no pre-money up to $10^12 is enough (the preference takes that sale first, whatever the price), it says so. The other lever: the highest preference multiple at which the offer, at its own pre-money, pays as much (bisection on 0 to its multiple; shown rounded down to 0.01x, a ceiling to ask for), or "even none is not enough" | Follows from the waterfall rules | Checked: closed forms for both levers, the impossible case, and on random cap tables the independent waterfall at the solved pre-money (it pays the target; 0.1% lower pays less) and at the solved multiple (it pays the target; 0.1% higher pays less) |
 
 ### Independent checks
 
@@ -205,7 +205,8 @@ its name and close date). Everything per offer is the cap table and the waterfal
   `13/17 (x - $10M)` of a sale `x`. Beta: $5M at $16M pre, 10% pool, 1x: founders 139/210, Beta converts above
   $18.9M, founders get `x - $5M` below that and `139/189 x` above. The crossover is `$10M x 13 x 189 / 94` =
   $261,382,978.72; nobody pays the founders anything below $5M; Beta leads between. Counter-offer at a $50M sale:
-  Acme would need `5M / s - 5M` pre-money with `s = 0.85 (1 - (139/189 x 50) / 40)`, $67.9M. Beta against Beta at
+  Acme would need `5M / s - 5M` pre-money with `s = 0.85 (1 - (139/189 x 50) / 40)`, $67.9M, or, at $20M, a
+  participating preference of at most `(50M - 139/189 x 50M x 17/13) / 5M` = 0.38x. Beta against Beta at
   2x non-participating: Beta leads from $5M to $37.8M (`$10M x 189 / 50`), then they pay the same; no pre-money can
   close that gap below the conversion point (the preference comes first).
 - **Venture Hacks examples**: $8M pre, $2M, 6M shares: a 20% pool gives $1.00 and $6M effective; 10% gives $7/6
@@ -215,8 +216,8 @@ its name and close date). Everything per offer is the cap table and the waterfal
   terms, SAFEs) with two random offers each. Every tabled payout agrees to 10^-6 of the sale price; an independent
   crossover search (1,500 geometric grid points and a bisection on the reference) finds the same crossovers, 53 of
   them, to 10^-5; the engine's own payouts at each crossover agree; three probes in each best-offer range agree on
-  the leader (or the tie); every counter-offer (57 of them) pays the target in the reference and a 0.1% lower pre-money pays
-  less. The reference reads each offer as the round itself (not through the engine's `offerRound`); breaking that
+  the leader (or the tie); every counter-offer pre-money (57 of them) pays the target in the reference and a 0.1%
+  lower pre-money pays less; every counter-offer multiple (18) pays the target and a 0.1% higher one pays less. The reference reads each offer as the round itself (not through the engine's `offerRound`); breaking that
   function, or interpolating crossovers at piece midpoints, fails the sweep.
 - **Text and view agree** (`frontend/test/offers.display.test.ts`): the assistant's payout rows and sale-range
   sentence and the view's tables on 60 random cap tables.
@@ -229,8 +230,9 @@ its name and close date). Everything per offer is the cap table and the waterfal
   cap, seniority. Board seats, protective provisions, anti-dilution, redemption, dividends, pay-to-play, drag-along
   and the investors' own pro rata in later rounds are not compared.
 - **The cost of each term depends on the order** of the steps (fixed, stated); the total does not.
-- **Counter-offers move the pre-money only.** Matching by dropping participation or lowering the multiple is visible
-  in the term steps, not solved for.
+- **Counter-offers move one term at a time**: the pre-money, or the preference multiple. A pool size or a
+  participation cap that would match is not solved for (dropping participation or matching the other offer's pool
+  is in the term steps).
 - Term sheets are saved in the workspace file and never put in a read-only link (a founder may not be free to share an investor's terms).
 
 ## Exit waterfall (`code/src/waterfall.ts`)

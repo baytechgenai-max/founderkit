@@ -1331,6 +1331,9 @@ describe('compare_term_sheets over stdio (2026-12-20)', () => {
     expect(res.content[0].text).toContain('from $5M to $37.8M Beta pays Bo the most; above $37.8M every offer pays Bo the same.');
     // No valuation can make a bigger non-participating preference as good below its conversion point.
     expect(res.content[0].text).toContain('Counter-offer: Beta 2x cannot match Beta for Bo at a $20M sale by valuation alone');
+    // The other lever: at $20M Beta's investors convert (50/189 x $20M = $5.29M beats their $5M), so any preference up
+    // to $5.29M / $5M = 1.058x leaves Bo as well off: "at most 1.05x" (rounded down).
+    expect(res.content[0].text).toContain('Or, at its $16M pre-money: a liquidation preference of at most 1.05x (now 2x), its other terms unchanged.');
     // A counter-offer at the sale price asked about: Acme's pre-money that pays Bo what Beta does at $50M
     // (code/test/offers.test.ts: $67.9M, the same as for both founders, since Bo holds 40% of them under both).
     const counter = await tool('compare_term_sheets', { offers, focus: 'Bo', matchAt: 50e6, save: false });

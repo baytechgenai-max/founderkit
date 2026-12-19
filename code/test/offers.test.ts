@@ -109,6 +109,9 @@ describe('compareOffers: a higher valuation with a 2x participating preference a
     close(c.preMoney!, 5e6 / s - 5e6, 1e-8);
     close(c.target, (139 / 189) * 50e6);
     expect(at.insights.join('\n')).toContain('Acme would need a $67.9M pre-money (now $20M)');
+    // The other lever, at $20M pre: founders get 13/17 (50M - m x 5M) with an m-times participating preference.
+    close(c.multiple!, (50e6 - ((139 / 189) * 50e6 * 17) / 13) / 5e6, 1e-8);
+    expect(at.insights.join('\n')).toContain('Or, at its $20M pre-money: a liquidation preference of at most 0.38x (now 2x)');
     // Above the crossover Acme is the best: then Beta gets the counter-offer.
     const high = compareOffers(twoFounders, [acme, beta], { matchAt: 300e6 });
     expect(high.counters.map((k) => [k.offer, k.against])).toEqual([[1, 0]]);
@@ -122,6 +125,9 @@ describe('compareOffers: a higher valuation with a 2x participating preference a
     // Greedy takes $50M first at any price, leaving at most $1M; Beta pays the founders about $37.5M.
     expect(cmp.counters[0]!.preMoney).toBeNull();
     expect(cmp.insights.join('\n')).toContain('cannot match Beta');
+    // The multiple lever does work: with no pool, founders own 80% and get 0.8 (51M - m x 5M) participating, which is
+    // Beta's 139/189 x 51M (it has converted) when m = (51M - 139/189 x 51M / 0.8) / 5M.
+    close(cmp.counters[0]!.multiple!, (51e6 - ((139 / 189) * 51e6) / 0.8) / 5e6, 1e-8);
   });
 
   it('a lead that ends in a tie: Beta against Beta at 2x (non-participating) ties once the 2x converts', () => {
@@ -250,6 +256,7 @@ describe('compareOffers against the independent waterfall, seeded random sweep',
     const pick = <T,>(xs: T[]): T => xs[Math.floor(r() * xs.length)]!;
     let crossings = 0;
     let counters = 0;
+    let multiples = 0;
     let cases = 0;
     for (let n = 0; n < 400 && cases < 120; n++) {
       const base = randomInput(r);
@@ -341,6 +348,17 @@ describe('compareOffers against the independent waterfall, seeded random sweep',
         if (k.preMoney > o.preMoney * 1.001) expect(at(k.preMoney * 0.999)).toBeLessThan(k.target);
         counters++;
       }
+      // The multiple lever: at the solved multiple the reference pays the target; 0.1% higher (by at least 0.001x) pays less.
+      for (const k of cmp.counters) {
+        if (k.multiple === null) continue;
+        const inp = inputs[k.offer]!;
+        const at = (m: number) => indepFocus({ ...inp, round: { ...inp.round, liquidation: { ...inp.round.liquidation, multiple: m } } }, ids)(k.exitValue);
+        const now = offers[k.offer]!.liquidation!.multiple!;
+        expect(at(k.multiple), `seed case ${n}: multiple for ${offers[k.offer]!.name}`).toBeGreaterThanOrEqual(k.target - 1e-6 * k.exitValue);
+        const up = Math.max(k.multiple * 1.001, k.multiple + 0.001);
+        if (up < now) expect(at(up)).toBeLessThan(k.target + 1e-6 * k.exitValue);
+        multiples++;
+      }
       // 3. The engine's own payouts agree at each crossover: the two offers pay the focus the same there.
       for (const c of cmp.crossovers) {
         const p = [0, 1].map((k) => {
@@ -354,5 +372,6 @@ describe('compareOffers against the independent waterfall, seeded random sweep',
     // The sweep must contain real crossovers to mean anything.
     expect(crossings).toBeGreaterThanOrEqual(20);
     expect(counters).toBeGreaterThanOrEqual(50);
+    expect(multiples).toBeGreaterThanOrEqual(15);
   });
 });

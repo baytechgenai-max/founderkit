@@ -224,7 +224,7 @@ try {
   const chartLabel = await view().locator('svg.offers-chart').getAttribute('aria-label').catch(() => '');
   check(
     'a term sheet what-if compares the offers: effective pre-money, the crossover, the counter-offer and the chart',
-    /compare_term_sheets/.test(sheetsReply) && /Lead A\s+Lead B/.test(sideText) && /\$25\.6M\s+\$21\.8M/.test(sideText) && /Lead B pays the founders the most/.test(compareText) && /Lead A would need a \$396M pre-money \(now \$30M\)/.test(compareText) && /crossovers at \$461M/.test(chartLabel ?? ''),
+    /compare_term_sheets/.test(sheetsReply) && /Lead A\s+Lead B/.test(sideText) && /\$25\.6M\s+\$21\.8M/.test(sideText) && /Lead B pays the founders the most/.test(compareText) && /Lead A would need a \$396M pre-money \(now \$30M\)/.test(compareText) && /at most 0\.31x \(now 2x\)/.test(compareText) && /crossovers at \$461M/.test(chartLabel ?? ''),
     { sideText: sideText.slice(0, 300), compareText: compareText.slice(0, 400), chartLabel, sideWait },
   );
   await view().locator('#compare-term-sheets').scrollIntoViewIfNeeded().catch(() => undefined);

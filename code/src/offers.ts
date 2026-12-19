@@ -70,6 +70,11 @@ export interface CounterOffer {
   target: number;
   preMoney: number | null;
   reason?: string;
+  /**
+   * The other lever: the highest liquidation preference multiple at which the offer, at its own pre-money and other
+   * terms, pays as much (null when even no preference is enough, or the offer has none to lower).
+   */
+  multiple: number | null;
 }
 
 export interface OfferOutcome {
@@ -159,6 +164,8 @@ export interface OfferComparison {
   termSteps: Array<{ offer: number; steps: TermStep[] }>;
   /** For each offer that is not the best at the match sale price: the pre-money that would make it match. */
   counters: CounterOffer[];
+  /** Each compared offer's liquidation terms, as given (index as in `offers`). */
+  offerTerms: Array<LiquidationTerms | undefined>;
   insights: string[];
   warnings: string[];
   currency: string;
@@ -532,6 +539,7 @@ export function compareOffers(capTable: CapTableInput, offers: TermSheetOffer[],
     bestRanges: merged,
     termSteps,
     counters,
+    offerTerms: outcomes.map((o) => offers[o.index]!.liquidation),
     insights: [],
     warnings,
     currency,
@@ -568,7 +576,26 @@ const MAX_PRE = 1e12;
  */
 function counterFor(capTable: CapTableInput, offer: TermSheetOffer, k: number, against: number, exitValue: number, target: number, focus: Focus, currency: string): CounterOffer {
   const pay = (pre: number): number => model(capTable, { ...offer, preMoney: pre }, k, focus, currency, false).focusAt(exitValue);
-  const out: CounterOffer = { offer: k, against, exitValue, target, preMoney: null };
+  const out: CounterOffer = { offer: k, against, exitValue, target, preMoney: null, multiple: null };
+  // The multiple: lower is better for the focus holder (less is paid first). Bisection on [0, the offer's multiple].
+  const now = normalizeTerms(offer.liquidation).multiple;
+  if (now > 0) {
+    try {
+      const payAt = (m: number): number => model(capTable, { ...offer, liquidation: { ...(offer.liquidation ?? {}), multiple: m } }, k, focus, currency, false).focusAt(exitValue);
+      if (payAt(0) >= target) {
+        let mLo = 0;
+        let mHi = now;
+        for (let i = 0; i < 200 && mHi - mLo > 1e-9 * now; i++) {
+          const mid = (mLo + mHi) / 2;
+          if (payAt(mid) >= target) mLo = mid;
+          else mHi = mid;
+        }
+        out.multiple = mLo;
+      }
+    } catch {
+      out.multiple = null;
+    }
+  }
   let lo = num(offer.preMoney);
   let hi = lo;
   try {
@@ -654,6 +681,12 @@ function stepsBetween(capTable: CapTableInput, base: TermSheetOffer, target: Ter
   return steps;
 }
 
+/** "0.38x", "2x": two decimals, trailing zeros dropped, rounded down (a ceiling the founder can ask for); within the bisection's precision of a step it is that step. */
+const multipleText = (m: number): string => `${Math.floor(m * 100 + 1e-5) / 100}x`;
+
+/** The liquidation terms an outcome was built with (its offer's, kept on the cap table result's round). */
+const offers0 = (cmp: OfferComparison, k: number): LiquidationTerms | undefined => cmp.offerTerms[k];
+
 const signedMoney = (v: number, c: string): string => (v >= 0 ? `+${fmtMoney(v, c)}` : fmtMoney(v, c));
 
 /** Plain sentences for the text summary and the view. */
@@ -700,6 +733,12 @@ function compareInsights(cmp: OfferComparison): string[] {
           ? `Counter-offer: ${o.name} cannot match ${names[k.against]} for ${who} at a ${fmtMoney(k.exitValue, c)} sale by valuation alone (${k.reason}).`
           : `Counter-offer: to pay ${who} as much as ${names[k.against]} at a ${fmtMoney(k.exitValue, c)} sale (${fmtMoney(k.target, c)}), ${o.name} would need a ${fmtMoney(k.preMoney, c)} pre-money (now ${fmtMoney(o.preMoney, c)}), its other terms unchanged.`,
       );
+      const m = normalizeTerms(offers0(cmp, k.offer)).multiple;
+      if (k.multiple !== null) {
+        out.push(`Or, at its ${fmtMoney(o.preMoney, c)} pre-money: a liquidation preference of at most ${multipleText(k.multiple)} (now ${multipleText(m)}), its other terms unchanged.`);
+      } else if (m > 0) {
+        out.push(`Lowering ${o.name}'s ${multipleText(m)} preference alone cannot match ${names[k.against]} there, even to none.`);
+      }
     }
   }
   return out;

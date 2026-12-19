@@ -41,9 +41,10 @@ no telemetry. MIT.
   against the first offer; a focus menu (founders, any holder, the option holders). Offers are saved
   (`capTable.offers`) and never put in read-only links. On the sample: a $30M-pre 2x participating offer pays the
   founders less than a $24M-pre clean one at every sale from $7.5M to $461M, and valuation alone barely fixes it: to
-  match at a $72M sale it would need a $396M pre-money (the demo's term sheet question shows this). Checks: closed forms (crossover `$10M x 13 x 189 / 94`, counter-offer $67.9M), the
+  match at a $72M sale it would need a $396M pre-money, or a preference of at most 0.31x instead of 2x (the demo's
+  term sheet question shows this). Checks: closed forms (crossover `$10M x 13 x 189 / 94`, counter-offer $67.9M), the
   Venture Hacks examples ($6M and $7M effective), and 120 random cap tables against the 12-15 review's independent
-  waterfall (53 crossovers, 57 counter-offers, every range and payout). Gate (Node 20.19, load 56 to 113):
+  waterfall (53 crossovers, 57 counter-offer pre-moneys, 18 counter-offer multiples, every range and payout). Gate (Node 20.19, load 56 to 113):
   `npm run verify` green, **662 tests / 51 files**; web demo check **27/27** (was 25; + the term sheet question,
   + two offers at 390 px); browser-check **45/45**; view-e2e **14/14**; `mcp-app-check --render --allow-destructive`
   **41 passed, 1 warning** (was 38/1; the same `remove_investor {}` warning), without the flag 16 passed, 10 skipped.

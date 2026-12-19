@@ -52,7 +52,8 @@ build them.
    as much as the best at one sale price (default: the tabled sale nearest 2x the largest post-money; the founder or
    the model can set it). It is the number a founder takes back to the investor. When no valuation can close the gap
    (a non-participating preference below its conversion point), it says so: that is itself the negotiating point
-   ("drop the 2x", not "raise the price").
+   ("drop the 2x", not "raise the price"). The same is solved for the other lever, the preference multiple at the
+   offer's own pre-money (on the sample: $396M pre-money, or at most 0.31x instead of 2x).
 5. **"What each term costs" uses one fixed order** (pre-money, amount, pool, multiple, participation, seniority) and
    says that another order can split the difference differently; the steps always add up to the total.
 6. **Offers are saved in the workspace** (`capTable.offers`, at most four, a whole list like later rounds), so a

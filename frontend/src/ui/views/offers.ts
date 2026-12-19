@@ -183,7 +183,7 @@ export function offersSection(ws: Workspace, ctx: UiContext): string {
   const matchField = `<label class='f'><span>Counter-offer at a sale of</span><input type='number' min='0' step='any' data-s='compare' data-k='matchAt' value='${Number(matchAt) || 0}' aria-label='Sale price the counter-offer is worked out at (${esc(c)})'><em>${esc(c)}, not saved</em></label>`;
   return `${intro}
     <div class='fields'>${focusMenu}${matchField}</div>
-    ${list([...cmp.insights.filter((i) => /^(In a sale|At every exit|Counter-offer)/.test(i)), ...errors, ...cmp.warnings.map((w) => `Warning: ${w}`)])}
+    ${list([...cmp.insights.filter((i) => /^(In a sale|At every exit|Counter-offer|Or, at its|Lowering)/.test(i)), ...errors, ...cmp.warnings.map((w) => `Warning: ${w}`)])}
     ${enough ? sideBySide(cmp) : ''}
     ${enough ? chart(ws, offers, cmp, ctx.compareFocus) : ''}
     ${enough ? `<h2>Payout by sale price</h2>${payoutTable(cmp)}` : ''}
