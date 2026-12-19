@@ -39,6 +39,14 @@ const APP = pathToFileURL(path.resolve(here, '..', 'dist', 'app.html')).href;
 const CHROME = flag('--chrome', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome');
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+/**
+ * Waits are on events, not on the clock (2026-12-19, logs/2026-12-19-r4-flaky.md): after an action the
+ * checks wait for the view's queued work (`flush`) or for the state they expect (`until`). A state that
+ * never comes fails at this ceiling, which is for hangs, not a speed limit (the machine may be loaded far
+ * past its core count). The only fixed pause left is a pointer press held for a human-length 120 ms, which
+ * is the input being simulated, not a wait for the view.
+ */
+const WAIT_CEILING_MS = 30_000;
 
 // ---------------------------------------------------------------------------
 // Minimal CDP client (flattened sessions over the browser socket)
@@ -90,19 +98,19 @@ async function launch() {
       '--allow-file-access-from-files',
       'about:blank',
     ],
-    { stdio: 'ignore' },
+    { stdio: ['ignore', 'ignore', 'pipe'] },
   );
-  let wsUrl;
-  for (let i = 0; i < 100 && !wsUrl; i++) {
-    await sleep(100);
-    try {
-      const res = await fetch(`http://127.0.0.1:${PORT}/json/version`);
-      wsUrl = (await res.json()).webSocketDebuggerUrl;
-    } catch {
-      // not up yet
-    }
-  }
-  if (!wsUrl) throw new Error(`Chrome did not open CDP on port ${PORT}`);
+  const exited = new Promise((resolve) => proc.on('exit', resolve));
+  // Chrome prints its DevTools address on stderr once CDP is listening.
+  const wsUrl = await new Promise((resolve, reject) => {
+    let err = '';
+    proc.stderr.on('data', (chunk) => {
+      err = (err + chunk.toString('utf8')).slice(-8000);
+      const m = /DevTools listening on (ws:\/\/\S+)/.exec(err);
+      if (m) resolve(m[1]);
+    });
+    proc.on('exit', (code, signal) => reject(new Error(`Chrome exited (${signal ?? code}) before opening CDP on port ${PORT}`)));
+  });
   const cdp = new Cdp(wsUrl);
   await cdp.ready;
   return {
@@ -110,7 +118,7 @@ async function launch() {
     async stop() {
       cdp.close();
       proc.kill('SIGTERM');
-      await sleep(300);
+      await exited;
       try {
         rmSync(dir, { recursive: true, force: true });
       } catch {
@@ -147,14 +155,39 @@ async function openPage(cdp) {
     async goto(query = '', hash = '') {
       // Force a real navigation even when only the hash changes.
       await s('Page.navigate', { url: 'about:blank' });
-      await sleep(50);
       await s('Page.navigate', { url: `${APP}${query}${hash}` });
-      for (let i = 0; i < 100; i++) {
-        await sleep(50);
-        const ok = await page.eval(`document.readyState === 'complete' && !!document.querySelector('#app header, #app main, #app footer')`).catch(() => false);
-        if (ok) return;
+      await page.until(`render of ${query}${hash}`, `document.readyState === 'complete' && location.href.startsWith(${JSON.stringify(APP)}) && !!document.querySelector('#app header, #app main, #app footer')`);
+      await page.flush();
+    },
+    /** Waits in the page until `expression` is truthy and returns it; fails at WAIT_CEILING_MS. */
+    async until(label, expression) {
+      const end = performance.now() + WAIT_CEILING_MS;
+      let last;
+      while (performance.now() < end) {
+        // The poll runs in the page; it is retried only if a navigation replaced the page under it.
+        const r = await page
+          .eval(`new Promise((resolve) => {
+            const end = performance.now() + ${WAIT_CEILING_MS};
+            const tick = () => { let v; try { v = (${expression}); } catch (e) { v = ''; }
+              if (v) resolve({ v }); else if (performance.now() > end) resolve({ late: String(v) }); else setTimeout(tick, 10); };
+            tick();
+          })`)
+          .catch((err) => ({ late: String(err?.message ?? err) }));
+        if ('v' in r) return r.v;
+        last = r.late;
       }
-      throw new Error(`page did not render: ${query}${hash}`);
+      throw new Error(`no ${label} within ${WAIT_CEILING_MS / 1000} s (last: ${last})`);
+    },
+    /**
+     * Lets the view finish what the last input queued: its renders run on a zero-delay timer after the
+     * event (main.ts), so a zero-delay timer queued now runs after them; then one painted frame.
+     */
+    async flush() {
+      await page.eval(`new Promise((resolve) => setTimeout(() => requestAnimationFrame(() => resolve(true)), 0))`);
+    },
+    /** Waits for the live region to speak (announce() fills it on a timer after clearing it). */
+    async announced() {
+      await page.until('announcement', `document.getElementById('live')?.textContent`);
     },
     async center(selector) {
       const r = await page.eval(`(() => { const el = document.querySelector(${JSON.stringify(selector)}); if (!el) return null;
@@ -167,9 +200,9 @@ async function openPage(cdp) {
       const { x, y } = await page.center(selector);
       await s('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
       await s('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', clickCount: 1 });
-      await sleep(holdMs);
+      await sleep(holdMs); // the press itself (simulated input), not a wait for the view
       await s('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', clickCount: 1 });
-      await sleep(80);
+      await page.flush();
     },
     async type(text) {
       await s('Input.insertText', { text });
@@ -178,7 +211,7 @@ async function openPage(cdp) {
       await s('Input.dispatchKeyEvent', { type: 'rawKeyDown', key, code, windowsVirtualKeyCode: keyCode, modifiers });
       if (key === 'Enter') await s('Input.dispatchKeyEvent', { type: 'char', key, text: '\r', windowsVirtualKeyCode: 13 });
       await s('Input.dispatchKeyEvent', { type: 'keyUp', key, code, windowsVirtualKeyCode: keyCode, modifiers });
-      await sleep(60);
+      await page.flush();
     },
     async selectAll(selector) {
       await page.eval(`(() => { const el = document.querySelector(${JSON.stringify(selector)}); el.focus(); el.select?.(); })()`);
@@ -238,11 +271,11 @@ async function clickSwallow(page) {
   await page.selectAll(cash);
   await page.type('2000000');
   await page.click("[data-nav] [data-view='metrics']");
-  await sleep(200);
+  await page.flush();
   const view = await page.eval(activeView);
   check('click-swallow: committing a field by clicking a tab switches on the first click', view === 'metrics', { view });
   await page.click("[data-nav] [data-view='runway']");
-  await sleep(200);
+  await page.flush();
   const kept = await page.eval(`document.querySelector(${JSON.stringify(cash)})?.value`);
   check('click-swallow: the committed value survives', kept === '2000000', { kept });
 
@@ -250,7 +283,7 @@ async function clickSwallow(page) {
   await page.selectAll(cash);
   await page.type('2100000');
   await page.click("input[data-s='runway'][data-k='monthlyRevenue']");
-  await sleep(200);
+  await page.flush();
   const focus = await page.eval(activeKey);
   check('click-swallow: clicking the next field after an edit focuses that field', focus === 'monthlyRevenue', { focus });
 
@@ -261,7 +294,7 @@ async function clickSwallow(page) {
   await page.selectAll(cash);
   await page.type('2200000');
   await page.click("button[data-act='add-row'][data-l='hires']");
-  await sleep(250);
+  await page.flush();
   const after = await page.eval(`document.querySelectorAll("input[data-l='hires'][data-k='month']").length`);
   check('click-swallow: clicking Add hire after an edit adds a row on the first click', after === before + 1, { before, after });
 }
@@ -276,7 +309,7 @@ async function tabFlow(page) {
     await page.selectAll(`input[data-s='runway'][data-k='${keys[i]}']`);
     await page.type(String(10 + i));
     await page.key('Tab', 'Tab', 9);
-    await sleep(120);
+    await page.flush();
     seen.push(await page.eval(activeKey));
   }
   check('tab flow: type then Tab moves through all six runway fields', JSON.stringify(seen) === JSON.stringify(keys.slice(1)), { seen });
@@ -295,10 +328,11 @@ async function liveRegion(page) {
     await page.selectAll(cash);
     await page.type(v);
     await page.key('Tab', 'Tab', 9);
-    await sleep(250);
+    // Let this status be spoken before the next edit replaces it.
+    await page.announced();
   }
   await page.click("[data-nav] [data-view='metrics']");
-  await sleep(250);
+  await page.announced();
   const r = await page.eval(liveRead);
   const repeats = r.said.filter((t) => /not saved|Saved/i.test(t)).length;
   check('live region: the node persists across re-renders', r.sameNode, r);
@@ -314,7 +348,7 @@ async function liveRegion(page) {
   await page.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'Backspace', code: 'Backspace', windowsVirtualKeyCode: 8 });
   await page.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Backspace', code: 'Backspace', windowsVirtualKeyCode: 8 });
   await page.key('Tab', 'Tab', 9);
-  await sleep(250);
+  await page.announced();
   const after = await page.eval(`({ value: document.querySelector(${JSON.stringify(cash)}).value, live: ${liveRead} })`);
   check('empty number: clearing a field keeps the old value and explains', after.value !== '' && after.value !== '0' && after.live.said.length > 0, after);
 }
@@ -332,7 +366,7 @@ async function keyboard(page) {
   check('keyboard: Tab reaches an overview card', !!found, { found });
   if (found) {
     await page.key('Enter', 'Enter', 13);
-    await sleep(150);
+    await page.flush();
     check('keyboard: Enter on a card opens its view', (await page.eval(activeView)) === found, { view: await page.eval(activeView) });
   }
   // Arrow keys with a modifier must not switch tabs.
@@ -349,7 +383,7 @@ async function keyboard(page) {
   await page.click('#nv-name');
   await page.type('Keyboard Capital');
   await page.key('Enter', 'Enter', 13);
-  await sleep(200);
+  await page.flush();
   const after = await page.eval(`document.querySelectorAll('.inv').length`);
   check('keyboard: Enter in the investor name adds the investor', after === before + 1, { before, after });
 }
@@ -370,7 +404,7 @@ async function layouts(page) {
   // Explicit switch persists and is not overridden by the URL afterwards.
   await page.goto('?ui=one-pager');
   await page.eval(`(() => { const s = document.querySelector("select[data-act='ui-profile']"); s.value = 'briefing'; s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
-  await sleep(150);
+  await page.flush();
   const switched = await page.eval(`({ ui: document.body.dataset.ui, search: location.search })`);
   check('layouts: choosing a layout applies it and drops ?ui from the URL', switched.ui === 'briefing' && !/ui=/.test(switched.search), switched);
 }
@@ -391,7 +425,7 @@ async function responsive(page) {
         await page.goto(`?ui=${ui}`, hash);
         // Open every disclosure so editors are measured too.
         await page.eval(`document.querySelectorAll('details').forEach((d) => (d.open = true))`);
-        await sleep(60);
+        await page.flush();
         const o = await page.eval(`({ sw: document.documentElement.scrollWidth, w: window.innerWidth })`);
         const name = `${ui}${hash.replace('#', '-')}-${width}-${dark ? 'dark' : 'light'}`;
         const overflow = o.sw > o.w + 1;
@@ -502,7 +536,7 @@ async function a11y(page) {
     ]) {
       await page.goto(`?ui=${ui}`, hash);
       await page.eval(`document.querySelectorAll('details').forEach((d) => (d.open = true))`);
-      await sleep(60);
+      await page.flush();
       const issues = await page.eval(audit);
       if (issues.length) summary[`${ui}${hash}-${dark ? 'dark' : 'light'}`] = issues;
     }
@@ -535,7 +569,7 @@ async function fieldErrors(page) {
   await page.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'Backspace', code: 'Backspace', windowsVirtualKeyCode: 8 });
   await page.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Backspace', code: 'Backspace', windowsVirtualKeyCode: 8 });
   await page.key('Tab', 'Tab', 9);
-  await sleep(250);
+  await page.announced();
   const bad = await page.ax(cash);
   const shown = await page.eval(`(() => { const el = document.querySelector(${JSON.stringify(cash)}); const ref = document.getElementById(el.getAttribute('aria-describedby') ?? ''); const r = ref?.getBoundingClientRect();
     return { text: ref?.textContent ?? null, visible: !!r && r.width > 0 && r.height > 0, focused: document.activeElement === el, said: window.__live }; })()`);
@@ -546,7 +580,7 @@ async function fieldErrors(page) {
   await page.selectAll(cash);
   await page.type('1500000');
   await page.key('Tab', 'Tab', 9);
-  await sleep(250);
+  await page.flush();
   const fixed = await page.ax(cash);
   const left = await page.eval(`document.querySelectorAll('.field-msg').length`);
   check('field errors: a valid value clears the message, description and invalid state', !fixed.invalid && !fixed.description && left === 0, { fixed, left });
@@ -557,7 +591,7 @@ async function fieldErrors(page) {
   await page.selectAll(margin);
   await page.type('150');
   await page.key('Tab', 'Tab', 9);
-  await sleep(250);
+  await page.flush();
   const clamped = { ...(await page.ax(margin)), value: await page.eval(`document.querySelector(${JSON.stringify(margin)}).value`) };
   check('field errors: a clamped value is explained under the field without marking it invalid', clamped.value === '100' && /Limited to 0 to 100/.test(clamped.description) && !clamped.invalid, clamped);
 
@@ -568,15 +602,15 @@ async function fieldErrors(page) {
   await page.selectAll(month);
   await page.type('500');
   await page.key('Tab', 'Tab', 9);
-  await sleep(250);
+  await page.flush();
   const row = { ...(await page.ax(month)), placed: await page.eval(`document.querySelector(${JSON.stringify(month)}).closest('.row').nextElementSibling?.className ?? null`) };
   check('field errors: a row field is explained under its row', /1 to 120/.test(row.description) && row.placed === 'field-msg note', row);
 
   // A layout switch re-renders everything; navigation clears messages.
   await page.click("[data-nav] [data-view='metrics']");
-  await sleep(150);
+  await page.flush();
   await page.click("[data-nav] [data-view='runway']");
-  await sleep(150);
+  await page.flush();
   check('field errors: switching view clears messages', (await page.eval(`document.querySelectorAll('.field-msg').length`)) === 0, {});
 
   // Add investor with no name: message under the name; typing clears it.
@@ -584,12 +618,12 @@ async function fieldErrors(page) {
   await page.click('#nv-firm');
   await page.type('Some Fund');
   await page.key('Enter', 'Enter', 13);
-  await sleep(200);
+  await page.flush();
   const inv = await page.ax('#nv-name');
   check('field errors: adding an investor with no name explains it under the name field', /investor's name/.test(inv.description) && inv.invalid && inv.name === 'Name (required)', inv);
   await page.click('#nv-name');
   await page.type('A');
-  await sleep(100);
+  await page.flush();
   const typing = await page.ax('#nv-name');
   check('field errors: typing a name clears the message', !typing.invalid && !typing.description, typing);
 
@@ -607,7 +641,7 @@ async function fieldErrors(page) {
         await page.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Backspace', code: 'Backspace', windowsVirtualKeyCode: 8 });
       }
       await page.key('Tab', 'Tab', 9);
-      await sleep(200);
+      await page.flush();
     }
     const found = await page.eval(audit);
     if (found.length) issues[dark ? 'dark' : 'light'] = found;
@@ -632,17 +666,17 @@ async function whatIf(page) {
   await page.selectAll(cash);
   await page.type('1');
   await page.key('Tab', 'Tab', 9);
-  await sleep(200);
+  await page.flush();
   check('what-if: field edits are still refused during the scenario', (await page.eval(`document.querySelector(${JSON.stringify(cash)}).value`)) === cashBefore, {});
   await page.click("[data-act='whatif-keep']");
-  await sleep(250);
+  await page.flush();
   await page.eval(`document.querySelector("details[data-keep='runway-plans-hiring']").open = true`);
   const kept = { banner: await page.eval(bannerText), hires: await page.eval(hires), status: await page.eval(`document.querySelector('[data-status]')?.textContent ?? ''`) };
   check('what-if: Keep ends the scenario and keeps its numbers', !/What-if/.test(kept.banner) && kept.hires === start.hires && /Kept the what-if runway numbers/.test(kept.status), kept);
 
   await page.goto('?ui=classic&whatif');
   await page.click("[data-act='whatif-discard']");
-  await sleep(250);
+  await page.flush();
   await page.eval(`document.querySelector("details[data-keep='runway-plans-hiring']")?.setAttribute('open', '')`);
   const discarded = { banner: await page.eval(bannerText), hires: await page.eval(hires), view: await page.eval(activeView) };
   check('what-if: Discard shows the saved numbers and stays on the same view', !/What-if/.test(discarded.banner) && discarded.hires === start.hires - 1 && discarded.view === 'runway', discarded);
@@ -661,14 +695,14 @@ async function recentViews(page) {
   await page.goto('?ui=classic&empty', '#metrics');
   const change = (k, v) => page.eval(`(() => { const el = document.querySelector("input[data-s='metrics'][data-k='${k}']"); el.value = ${JSON.stringify(v)}; el.dispatchEvent(new Event('change', { bubbles: true })); })()`);
   await change('mrr', '10000');
-  await sleep(250);
+  await page.flush();
   const tiles = await page.eval(`[...document.querySelectorAll('.tile')].map((t) => t.textContent.trim().replace(/\\s+/g, ' '))`);
   const noData = tiles.filter((t) => /No data/.test(t));
   check('metrics: with only MRR entered, the other metrics read "No data" and name their inputs, no grade', noData.length === 11 && !tiles.some((t) => /\b(great|good|poor)\. /.test(t)) && noData.every((t) => /Needs /.test(t)), { tiles });
   await change('newMrr', '500');
-  await sleep(250);
+  await page.flush();
   await change('newMrr', '');
-  await sleep(250);
+  await page.flush();
   const cleared = await page.eval(`(() => { const el = document.querySelector("input[data-s='metrics'][data-k='newMrr']"); return { value: el.value, placeholder: el.placeholder, status: document.querySelector('[data-status]')?.textContent ?? '' }; })()`);
   check('metrics: emptying an entered input clears it back to "Not entered"', cleared.value === '' && cleared.placeholder === 'Not entered' && /New MRR cleared/.test(cleared.status), cleared);
 }
@@ -684,10 +718,11 @@ async function hostSave(page) {
   await page.viewport(1000, 900, false);
   await page.send('Page.navigate', { url: HOST });
   const inView = (expr) => page.eval(`(() => { const f = document.querySelector('#view'); const d = f.contentDocument; const w = f.contentWindow; return (${expr}); })()`);
-  for (let i = 0; i < 100; i++) {
-    await sleep(100);
-    if (await inView(`!!d?.querySelector('#app header h1')`).catch(() => false)) break;
-  }
+  const inViewExpr = (expr) => `(() => { const f = document.querySelector('#view'); const d = f?.contentDocument; const w = f?.contentWindow; return (${expr}); })()`;
+  /** Waits until `expr` (with d / w = the view's document / window) is truthy. */
+  const viewUntil = (label, expr) => page.until(label, inViewExpr(expr));
+  const notSaving = `(d.querySelector('[data-status]')?.textContent ?? '') && d.querySelector('[data-status]').textContent !== 'Saving...'`;
+  await viewUntil('the view', `!!d?.querySelector('#app header h1')`);
   await inView(`(() => { const node = d.getElementById('live'); w.__live = []; new w.MutationObserver(() => { if (node.textContent) w.__live.push(node.textContent); }).observe(node, { childList: true, subtree: true, characterData: true }); })()`);
   const change = (selector, value) => inView(`(() => { const el = d.querySelector(${JSON.stringify(selector)}); el.value = ${JSON.stringify(value)}; el.dispatchEvent(new Event('change', { bubbles: true })); })()`);
   const nav = (view) => inView(`d.querySelector("[data-nav] [data-view='${view}']").click()`);
@@ -695,9 +730,9 @@ async function hostSave(page) {
 
   await nav('runway');
   await change("input[data-s='runway'][data-k='cash']", '1600000');
-  await sleep(1500);
+  await viewUntil('the first save announced', `w.__live.some((t) => t.startsWith('Saved'))`);
   await change("input[data-s='runway'][data-k='cash']", '1700000');
-  await sleep(1500);
+  await viewUntil('the second save announced', `w.__live.includes('Saved')`);
   const said = await inView(`w.__live`);
   // The first save on the sample adopts it (key_decisions/2026-12-11-sample-semantics.md, option C), so it is
   // announced with the adoption note; the second is a plain "Saved".
@@ -711,7 +746,8 @@ async function hostSave(page) {
 
   // Save, then switch tab before the response lands: the response must not pull the founder back.
   await inView(`(() => { const el = d.querySelector("input[data-s='runway'][data-k='cash']"); el.value = '1800000'; el.dispatchEvent(new Event('change', { bubbles: true })); d.querySelector("[data-nav] [data-view='metrics']").click(); })()`);
-  await sleep(1500);
+  // The save's reply has landed once the status is no longer "Saving...".
+  await viewUntil('the save reply', notSaving);
   const view = await inView(`d.querySelector('[data-nav] .on')?.dataset.view`);
   check('host: a save response does not undo a tab switch made while it was in flight', view === 'metrics', { view });
 
@@ -719,26 +755,27 @@ async function hostSave(page) {
   await nav('runway');
   await change("input[data-s='runway'][data-k='monthlyOpex']", '30000');
   await change("input[data-s='runway'][data-k='monthlyOpex']", '31000');
-  await sleep(1800);
+  await viewUntil('both replies', notSaving);
   const opex = await inView(`d.querySelector("input[data-s='runway'][data-k='monthlyOpex']").value`);
   check('host: rapid edits settle on the latest value', opex === '31000', { opex });
 
   await change("input[data-s='runway'][data-k='grossMarginPct']", '150');
-  await sleep(1500);
+  await viewUntil('the clamped save', notSaving);
   const clamp = { value: await inView(`d.querySelector("input[data-s='runway'][data-k='grossMarginPct']").value`), status: await statusText() };
   check('host: an out-of-range value is clamped to the server bound and explained', clamp.value === '100' && /limited to 0 to 100/.test(clamp.status), clamp);
 
   // The first edit adopted the sample, and "Start empty" is only offered on the sample banner, so the
   // model reloads the sample first (the dev host exposes its tool runner as window.fkHost).
   await page.eval(`window.fkHost.runTool('reset_workspace', { mode: 'sample' }).then(() => true)`);
-  await sleep(600);
+  await viewUntil('the sample banner', `d.querySelector("button[data-act='fresh']")`);
   await nav('overview');
+  await viewUntil('the overview', `d.querySelector("button[data-act='fresh']")`);
   await inView(`d.querySelector("button[data-act='fresh']").click()`);
-  await sleep(600);
+  await viewUntil('the confirm prompt', `/again to confirm/.test(d.querySelector('[data-status]')?.textContent ?? '')`);
   const first = { banner: await inView(`d.querySelector('.banner')?.textContent ?? ''`), status: await statusText() };
   check('host: Start empty asks for a second click before wiping', /sample/i.test(first.banner) && /again to confirm/.test(first.status), first);
   await inView(`d.querySelector("button[data-act='fresh']").click()`);
-  await sleep(1500);
+  await viewUntil('the empty workspace', `/Nothing entered yet/.test(d.querySelector('.banner')?.textContent ?? '')`);
   const second = { banner: await inView(`d.querySelector('.banner')?.textContent ?? ''`), status: await statusText(), h1: await inView(`d.querySelector('h1')?.textContent`) };
   // The empty banner offers to load the sample back ("...or load the sample company"), so only the sample banner is ruled out.
   check('host: the second click starts an empty workspace', !/^Sample company/.test(second.banner) && /Nothing entered yet/.test(second.banner) && /empty workspace/i.test(second.status), second);

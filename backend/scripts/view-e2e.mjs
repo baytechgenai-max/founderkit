@@ -33,7 +33,12 @@ const flag = (name, fallback) => {
 const PORT = Number(flag('--port', '9541'));
 const CHROME = flag('--chrome', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome');
 const APP_HTML = path.join(repo, 'frontend', 'dist', 'app.html');
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+/**
+ * No fixed sleeps and no short deadlines (2026-12-19): every wait is for an event (a reply, a line from
+ * Chrome, a state the page reaches). A wait that never ends fails at this ceiling, which is for hangs,
+ * not a speed limit: the machine running this may be loaded far past its core count.
+ */
+const WAIT_CEILING_MS = 60_000;
 
 // ---------------------------------------------------------------------------
 // The FounderKit server over stdio
@@ -62,14 +67,22 @@ server.stdout.on('data', (chunk) => {
     }
   }
 });
+let serverExited = null;
+let serverStderr = '';
+server.stderr.on('data', (chunk) => void (serverStderr = (serverStderr + chunk.toString('utf8')).slice(-4000)));
+server.on('exit', (code, signal) => {
+  serverExited = new Error(`the server exited (${signal ?? code}). stderr: ${serverStderr.trim().slice(-1000)}`);
+  for (const [id, settle] of serverPending) {
+    serverPending.delete(id);
+    settle({ msg: { error: { message: serverExited.message } }, bytes: 0 });
+  }
+});
+/** A request to the server; it fails at once if the server exits (no reply deadline, see WAIT_CEILING_MS). */
 function serverRpc(method, params) {
   return new Promise((resolve, reject) => {
+    if (serverExited) return reject(serverExited);
     const id = serverId++;
-    const timer = setTimeout(() => reject(new Error(`server timeout: ${method}`)), 10_000);
-    serverPending.set(id, (r) => {
-      clearTimeout(timer);
-      resolve(r);
-    });
+    serverPending.set(id, resolve);
     server.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id, method, params })}\n`);
   });
 }
@@ -118,8 +131,20 @@ const chromeDir = mkdtempSync(path.join(os.tmpdir(), 'fk-view-e2e-chrome-'));
 const chrome = spawn(
   CHROME,
   ['--headless=new', `--remote-debugging-port=${PORT}`, `--user-data-dir=${chromeDir}`, '--no-first-run', '--no-default-browser-check', '--disable-gpu', 'about:blank'],
-  { stdio: 'ignore' },
+  { stdio: ['ignore', 'ignore', 'pipe'] },
 );
+/** Chrome prints its DevTools address on stderr once CDP is listening. */
+const chromeCdp = new Promise((resolve, reject) => {
+  let err = '';
+  chrome.stderr.on('data', (chunk) => {
+    err = (err + chunk.toString('utf8')).slice(-8000);
+    const m = /DevTools listening on (ws:\/\/\S+)/.exec(err);
+    if (m) resolve(m[1]);
+  });
+  chrome.on('exit', (code, signal) => reject(new Error(`Chrome exited (${signal ?? code}) before opening CDP on port ${PORT}`)));
+});
+chromeCdp.catch(() => undefined); // awaited in main(); a failure there is reported, not an unhandled rejection
+const chromeExited = new Promise((resolve) => chrome.on('exit', resolve));
 
 // ---------------------------------------------------------------------------
 // The host page: AppBridge + an iframe with the view, tool calls relayed to Node
@@ -209,17 +234,7 @@ async function main() {
   await elsewhere('saas_metrics_scorecard', { mrr: 20_000 });
   await elsewhere('upsert_investor', { name: 'Ada Partner', firm: 'Ada Capital', stage: 'contacted' });
 
-  let wsUrl;
-  for (let i = 0; i < 100 && !wsUrl; i++) {
-    await sleep(100);
-    try {
-      wsUrl = (await (await fetch(`http://127.0.0.1:${PORT}/json/version`)).json()).webSocketDebuggerUrl;
-    } catch {
-      // not up yet
-    }
-  }
-  if (!wsUrl) throw new Error(`Chrome did not open CDP on port ${PORT}`);
-  const cdp = new Cdp(wsUrl);
+  const cdp = new Cdp(await chromeCdp);
   await cdp.ready;
   const { targetId } = await cdp.send('Target.createTarget', { url: 'about:blank' });
   const { sessionId } = await cdp.send('Target.attachToTarget', { targetId, flatten: true });
@@ -251,15 +266,21 @@ async function main() {
     return r.result.value;
   };
   const inView = (body) => evaluate(`(() => { const d = document.getElementById('view').contentDocument; ${body} })()`);
-  const waitFor = async (label, body, timeout = 6000) => {
-    const end = Date.now() + timeout;
-    let last;
-    while (Date.now() < end) {
-      last = await inView(body).catch((e) => String(e));
-      if (last) return last;
-      await sleep(50);
-    }
-    throw new Error(`timed out waiting for ${label} (last: ${JSON.stringify(last)})`);
+  /** Waits in the page until `body` (run with `d` = the view's document) returns something truthy. */
+  const waitFor = async (label, body) => {
+    const r = await evaluate(`new Promise((resolve) => {
+      const end = performance.now() + ${WAIT_CEILING_MS};
+      const test = () => { try { return (() => { const d = document.getElementById('view').contentDocument; ${body} })(); } catch (e) { return ''; } };
+      const tick = () => {
+        const v = test();
+        if (v) resolve({ v });
+        else if (performance.now() > end) resolve({ late: String(v) });
+        else setTimeout(tick, 20);
+      };
+      tick();
+    })`);
+    if (!('v' in r)) throw new Error(`no ${label} within ${WAIT_CEILING_MS / 1000} s (last: ${JSON.stringify(r.late)})`);
+    return r.v;
   };
   const status = () => inView(`return d.querySelector('[data-status]')?.textContent ?? ''`);
   const fieldValue = (sel) => inView(`return d.querySelector(${JSON.stringify(sel)})?.value ?? null`);
@@ -275,7 +296,8 @@ async function main() {
   const fieldMsg = (sel) => inView(`const el = d.querySelector(${JSON.stringify(sel)}); const id = el?.getAttribute('aria-describedby');
     return id ? (d.getElementById(id.split(' ').pop())?.textContent ?? '') : ''`);
 
-  for (let i = 0; i < 200 && !(await evaluate("typeof window.fkModelTool === 'function'")); i++) await sleep(50);
+  // The host page's module script defines fkModelTool; wait for it in the page.
+  await evaluate(`new Promise((resolve) => { const t = () => (typeof window.fkModelTool === 'function' ? resolve(true) : setTimeout(t, 20)); t(); })`);
   await evaluate('window.fkInitialized');
   await evaluate("window.fkModelTool('runway_simulator', {})");
   await waitFor('runway view', `return d.querySelector(${JSON.stringify(CASH)}) ? true : false`);
@@ -292,9 +314,9 @@ async function main() {
   // 2. Two edits of one section in quick succession: queued, so they do not refuse each other.
   await change(CASH, 850_000);
   await change(PAYROLL, 61_000);
-  await sleep(100);
-  await settled();
-  await sleep(300);
+  // Both changes were sent in their change handlers (the status went to "Saving..." at once). The first
+  // reply is superseded by the queued second one, which sets the status: wait for that one's "Saved".
+  await waitFor('both saves replied', `return d.querySelector('[data-status]')?.textContent === 'Saved' ? true : ''`);
   check('rapid edits of one section both save (no self-conflict)', onDisk().runway.cash === 850_000 && onDisk().runway.monthlyPayroll === 61_000 && (await status()) === 'Saved', {
     disk: { cash: onDisk().runway.cash, payroll: onDisk().runway.monthlyPayroll },
     status: await status(),
@@ -368,7 +390,7 @@ try {
 } finally {
   server.kill();
   chrome.kill('SIGTERM');
-  await sleep(300);
+  await chromeExited;
   for (const dir of [home, chromeDir]) {
     try {
       rmSync(dir, { recursive: true, force: true });
