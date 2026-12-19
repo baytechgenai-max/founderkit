@@ -41,7 +41,16 @@ async function inflateRaw(data: Uint8Array, expected: number): Promise<Uint8Arra
   const chunks: Uint8Array[] = [];
   let size = 0;
   for (;;) {
-    const { done, value } = await reader.read();
+    let step: ReadableStreamReadResult<Uint8Array>;
+    try {
+      step = await reader.read();
+    } catch (err) {
+      // Corrupt deflate data. Node 24's DecompressionStream rejects with a TypeError whose message is
+      // empty (code Z_DATA_ERROR; Node 20 says "invalid distance too far back"), so say it ourselves.
+      const why = err instanceof Error && err.message ? `: ${err.message}` : '';
+      throw new Error(`the compressed data is damaged and could not be inflated${why}`);
+    }
+    const { done, value } = step;
     if (done) break;
     size += value.length;
     // Stop early on a zip bomb: more data than the entry declared.
@@ -118,7 +127,13 @@ export async function unzipJsonFiles(bytes: Uint8Array): Promise<ZipJsonFile[]> 
     if (data.length !== compressed) throw new Error(`The zip file is damaged (${base} is cut short).`);
     let raw: Uint8Array;
     if (method === 0) raw = data;
-    else if (method === 8) raw = await inflateRaw(data, size);
+    else if (method === 8) {
+      try {
+        raw = await inflateRaw(data, size);
+      } catch (err) {
+        throw new Error(`${base} in the zip: ${err instanceof Error ? err.message : String(err)}.`);
+      }
+    }
     else throw new Error(`${base} uses a compression method (${method}) this reader does not support.`);
     if (raw.length !== size || crc32(raw) !== crc) throw new Error(`${base} in the zip is damaged (size or checksum does not match).`);
     let text: string;
