@@ -128,6 +128,27 @@ describe('store', () => {
     expect(ws.pipeline.investors[0]!.id).toBeTruthy();
     expect(repairWorkspace(null).version).toBe(1);
   });
+
+  it('repairs hand-edited term sheets: drops ones without a valuation, clamps the pool, keeps at most four (2026-12-20)', () => {
+    const offers = [
+      { name: 'Acme', preMoney: 20e6, investment: 5e6, targetPoolPct: 90, liquidation: { multiple: 2, participating: true, junk: 1 } },
+      { name: 'No price', investment: 5e6 },
+      'nonsense',
+      { preMoney: 8e6, investment: 2e6 },
+      { name: 'C', preMoney: 1e6, investment: 1e5 },
+      { name: 'D', preMoney: 1e6, investment: 1e5 },
+      { name: 'E', preMoney: 1e6, investment: 1e5 },
+    ];
+    const ws = repairWorkspace({ capTable: { holders: [], offers } });
+    expect(ws.capTable.offers).toEqual([
+      { name: 'Acme', preMoney: 20e6, investment: 5e6, targetPoolPct: 50, liquidation: { multiple: 2, participating: true } },
+      { name: 'Offer 4', preMoney: 8e6, investment: 2e6, targetPoolPct: 0 },
+      { name: 'C', preMoney: 1e6, investment: 1e5, targetPoolPct: 0 },
+      { name: 'D', preMoney: 1e6, investment: 1e5, targetPoolPct: 0 },
+    ]);
+    // A file without offers gets no offers key (its revision does not change).
+    expect(repairWorkspace({ capTable: { holders: [] } }).capTable).not.toHaveProperty('offers');
+  });
 });
 
 describe('adopting the sample (key_decisions/2026-12-11-sample-semantics.md, option C)', () => {

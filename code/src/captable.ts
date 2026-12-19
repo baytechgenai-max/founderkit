@@ -158,6 +158,11 @@ export interface CapTableInput {
    * them: it is the cap table after `round`.
    */
   laterRounds?: PricedRound[];
+  /**
+   * Term sheets for the next priced round, compared side by side (`compareOffers` in offers.ts). Every cap table
+   * computation ignores them; they are not in read-only links.
+   */
+  offers?: Array<{ name: string; preMoney: number; investment: number; targetPoolPct?: number; liquidation?: LiquidationTerms }>;
   currency?: string;
 }
 

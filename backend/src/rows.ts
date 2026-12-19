@@ -197,6 +197,7 @@ const FIELD_LABELS: Record<string, string> = {
   'capTable.optionPoolAvailable': 'unissued option pool',
   'capTable.round': 'priced round',
   'capTable.laterRounds': 'list of later rounds',
+  'capTable.offers': 'list of term sheets',
   'metrics.mrr': 'MRR',
   'metrics.newMrr': 'new MRR',
   'metrics.expansionMrr': 'expansion MRR',

@@ -142,7 +142,7 @@ describe('text fallback on extreme workspaces (stdio)', () => {
     expect(textOf(res)).not.toMatch(/over USD/);
   });
 
-  it('prints no garbage from any of the 13 tools with seeded arguments at the bounds (round 5 sweep)', async () => {
+  it('prints no garbage from any of the 14 tools with seeded arguments at the bounds (round 5 sweep)', async () => {
     // Every tool, the view-only ones included, on 20 extreme workspaces, with arguments drawn
     // at the schema bounds. A scratch run of the same sweep covered 1,000 workspaces (18,000+
     // calls, 4 seeds) with nothing found; this keeps a deterministic slice of it.
@@ -163,6 +163,7 @@ describe('text fallback on extreme workspaces (stdio)', () => {
         ['founder_dashboard', {}],
         ['runway_simulator', clean({ cash: opt(pick(MONEY)), monthlyRevenue: opt(pick(POS)), revenueGrowthPct: opt(pick(GROW)), monthlyPayroll: opt(pick(POS)), monthlyOpex: opt(pick(POS)), opexGrowthPct: opt(pick(GROW)), hires: opt([{ month: pick([1, 120]), monthlyCost: pick(POS) }]), raises: opt([{ month: pick([1, 120]), amount: pick(POS) }]), horizonMonths: opt(pick([1, 36, 120])), save: rng() < 0.3 })],
         ['cap_table_modeler', clean({ holders: opt([{ name: 'Solo', kind: 'founder', shares: pick(SHARES) }, { name: who, shares: pick(SHARES) }]), optionsGranted: opt(pick(SHARES)), optionPoolAvailable: opt(pick(SHARES)), safes: opt([{ investor: 'S', amount: pick(POS), cap: opt(pick(POS)), discountPct: opt(pick([0, 20, 90])), kind: pick(['post-money', 'pre-money']) }]), round: opt(pick([null, { preMoney: pick(POS), investment: pick(POS), targetPoolPct: pick([0, 10, 50]) }])), save: rng() < 0.3 })],
+        ['compare_term_sheets', clean({ offers: opt([0, 1].map((k) => clean({ name: k ? who : 'Lead', preMoney: pick([1, 9_999.6, 1e6, 1e12]), investment: pick([0.004, 1, 999_500, 1e12]), targetPoolPct: opt(pick([0, 10, 50])), liquidation: opt({ multiple: pick([0, 1, 10]), participating: rng() < 0.5, participationCap: opt(pick([0, 3, 20])), seniority: opt(pick([0, 20])) }) }))), exits: opt([pick(POS), pick([1e15, 0])]), focus: opt(pick(['founders', who, 'Nobody'])), save: rng() < 0.3 })],
         ['saas_metrics_scorecard', clean({ mrr: opt(pick(POS)), newMrr: opt(pick([null, ...POS])), churnedMrr: opt(pick([null, ...POS])), customers: opt(pick([null, 0, 1, 1e9])), newCustomers: opt(pick([null, 0, 1e9])), salesMarketingSpend: opt(pick([null, ...POS])), netBurn: opt(pick([null, ...MONEY])), save: rng() < 0.3 })],
         ['fundraising_pipeline', clean({ target: opt(pick([null, 0, 0.004, 0.4, 1, 1e12])) })],
         ['upsert_investor', clean({ name: who, stage: opt(pick(['target', 'committed', 'passed', 'term-sheet'])), checkSize: opt(pick(POS)), lastContact: opt(pick(EDGE_DATES)), nextStepBy: opt(pick(EDGE_DATES)) })],
@@ -183,7 +184,7 @@ describe('text fallback on extreme workspaces (stdio)', () => {
         if (/target \$0(?![.\d])|\$0 target|of \$0(?![.\d])/.test(text)) bad.push(`workspace ${i} ${name}: a $0 target`);
       }
     }
-    expect(tools.size).toBe(13);
+    expect(tools.size).toBe(14);
     expect(bad.slice(0, 8)).toEqual([]);
   });
 

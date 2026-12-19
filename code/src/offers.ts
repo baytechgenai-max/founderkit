@@ -594,7 +594,12 @@ function compareInsights(cmp: OfferComparison): string[] {
       const head = cmp.exits.length ? cmp.exits[Math.min(cmp.exits.length - 1, Math.floor(cmp.exits.length / 2))]! : null;
       const k = head ? cmp.exits.indexOf(head) : -1;
       const parts = t.steps.map(
-        (s) => `${s.label.toLowerCase()} ${s.from} → ${s.to}: ${s.focusPctDelta >= 0 ? '+' : ''}${s.focusPctDelta.toFixed(1)} pts${k >= 0 ? `, ${signedMoney(s.payoutDelta[k]!, c)} at ${fmtMoney(head!.exitValue, c)}` : ''}`,
+        (s) => {
+          // Preference terms do not move ownership: say only what they do to the payout.
+          const pts = Math.abs(s.focusPctDelta) >= 0.05 ? `${s.focusPctDelta > 0 ? '+' : ''}${s.focusPctDelta.toFixed(1)} pts of ownership` : '';
+          const pay = k >= 0 ? `${signedMoney(s.payoutDelta[k]!, c)} at a ${fmtMoney(head!.exitValue, c)} sale` : '';
+          return `${s.label.toLowerCase()} ${s.from} → ${s.to}: ${[pts, pay].filter(Boolean).join(', ') || 'no change'}`;
+        },
       );
       if (parts.length) out.push(`From ${names[0]} to ${name}, one term at a time (for ${who}): ${parts.join('; ')}.`);
     }

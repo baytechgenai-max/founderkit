@@ -121,7 +121,7 @@ describe('founderkit server over stdio', () => {
 
   it('annotates every tool accurately: local-only, read-only only where nothing is written', async () => {
     const { tools } = await rpc('tools/list');
-    expect(tools).toHaveLength(13);
+    expect(tools).toHaveLength(14);
     const readOnly = new Set(['founder_dashboard', 'fk_get_state']);
     for (const t of tools) {
       expect(t.annotations?.openWorldHint, t.name).toBe(false);
@@ -1284,5 +1284,65 @@ describe('QA 2026-12-19 fixes through cap_table_modeler', () => {
     const zeroSafe = await tool('cap_table_modeler', { safes: [{ investor: 'S', amount: 0 }], save: false });
     expect(zeroSafe.isError).toBe(true);
     expect(zeroSafe.content[0].text).toContain('A SAFE amount must be more than 0');
+  });
+});
+
+describe('compare_term_sheets over stdio (2026-12-20)', () => {
+  const holders = [
+    { name: 'Ann', kind: 'founder', shares: 6_000_000 },
+    { name: 'Bo', kind: 'founder', shares: 4_000_000 },
+  ];
+  const offers = [
+    { name: 'Acme', preMoney: 20e6, investment: 5e6, targetPoolPct: 15, liquidation: { multiple: 2, participating: true } },
+    // Quoted as a post-money: the file keeps the pre-money ($16M).
+    { name: 'Beta', postMoney: 21e6, investment: 5e6, targetPoolPct: 10 },
+  ];
+
+  it('compares on the cap table given in the same call, saves the offers (pre-money) and leaves the round alone', async () => {
+    await tool('reset_workspace', { mode: 'empty' });
+    const res = await tool('compare_term_sheets', { holders, offers, exits: [13e6, 300e6] });
+    expect(res.isError).toBeFalsy();
+    const text = res.content[0].text as string;
+    // The closed forms of code/test/offers.test.ts: Acme $1.625 a share, $16.25M effective; crossover at $261.38M.
+    expect(text).toContain('Acme: $5M at $20M pre-money ($25M post, USD 1.6250 a share), 2x participating; the pool top-up ($3.75M at the round price) comes out of the pre-money, so it is $16.3M effective. Founders own 65% after it.');
+    expect(text).toContain('Beta pays the founders the most');
+    expect(text).toContain('at $261M Acme overtakes Beta');
+    expect(text).toContain('- $13M: $2.29M / $8M (Beta best)');
+    expect(res.structuredContent.compare).toEqual({ exits: [13e6, 300e6] });
+    const saved = onDisk().capTable;
+    expect(saved.offers.map((o: { name: string; preMoney: number }) => [o.name, o.preMoney])).toEqual([
+      ['Acme', 20e6],
+      ['Beta', 16e6],
+    ]);
+    expect(saved.round).toBeNull();
+    // The dashboard text mentions the saved term sheets.
+    const dash = await tool('fk_get_state', { view: 'captable' });
+    expect(dash.content[0].text).toContain('Term sheets saved for comparison: Acme, Beta');
+  });
+
+  it('save: false compares without touching the file; focus on one holder', async () => {
+    const before = readFileSync(workspaceFile, 'utf8');
+    const res = await tool('compare_term_sheets', { offers: [offers[1], { ...offers[1], name: 'Beta 2x', liquidation: { multiple: 2 } }], focus: 'Bo', save: false });
+    expect(res.isError).toBeFalsy();
+    expect(res.content[0].text).toContain('Term sheets compared for Bo');
+    expect(res.content[0].text).toContain('liquidation preference 1x → 2x');
+    expect(readFileSync(workspaceFile, 'utf8')).toBe(before);
+  });
+
+  it('refuses one offer, an offer without a valuation, and a pre/post mismatch, with the field named', async () => {
+    const one = await tool('compare_term_sheets', { offers: [offers[0]] });
+    expect(one.isError).toBe(true);
+    expect(one.content[0].text).toContain('Compare at least two term sheets');
+    const none = await tool('compare_term_sheets', { offers: [{ name: 'X', investment: 1e6 }, offers[0]] });
+    expect(none.isError).toBe(true);
+    expect(none.content[0].text).toContain('Give preMoney or postMoney');
+    const both = await tool('compare_term_sheets', { offers: [{ name: 'X', preMoney: 10e6, postMoney: 10e6, investment: 1e6 }, offers[0]] });
+    expect(both.isError).toBe(true);
+    expect(both.content[0].text).toContain('is not postMoney');
+  });
+
+  it('with no arguments it compares the saved offers; read-only links never carry them', async () => {
+    const res = await tool('compare_term_sheets', {});
+    expect(res.content[0].text).toContain('Term sheets compared for the founders');
   });
 });

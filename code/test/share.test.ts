@@ -22,6 +22,16 @@ describe('snapshot links', () => {
     expect(json).not.toContain(investor);
   });
 
+  it('never carries the term sheets being compared, even from a hand-made link (2026-12-20)', () => {
+    const withOffers = { ...ws, capTable: { ...(ws.capTable as object), offers: [{ name: 'Secret Ventures', preMoney: 9e6, investment: 2e6 }] } };
+    const text = encodeSnapshot(snapshotOf(withOffers));
+    expect(Buffer.from(text.slice(2), 'base64url').toString('utf8')).not.toContain('Secret Ventures');
+    // The workspace itself keeps them.
+    expect((withOffers.capTable as { offers: unknown[] }).offers).toHaveLength(1);
+    const forged = `1.${Buffer.from(JSON.stringify({ v: 1, company: { name: 'X', currency: 'USD' }, capTable: { holders: [], offers: [{ name: 'Secret Ventures' }] } })).toString('base64url')}`;
+    expect(decodeSnapshot(forged).capTable).toEqual({ holders: [] });
+  });
+
   it('is URL-safe and short for a seed-stage company (the sample is under 3,000 characters)', () => {
     const text = encodeSnapshot(snapshotOf(ws));
     expect(text).toMatch(/^1\.[A-Za-z0-9_-]+$/);

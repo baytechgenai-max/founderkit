@@ -36,10 +36,15 @@ function fromBase64Url(s: string): Uint8Array {
   return out;
 }
 
-/** The snapshot of a workspace: company, runway, cap table and metrics; never the pipeline. */
+/**
+ * The snapshot of a workspace: company, runway, cap table and metrics; never the pipeline, and never the term sheets
+ * being compared (`capTable.offers`): offers are usually confidential to the founder and the investor.
+ */
 export function snapshotOf(ws: { company: Snapshot['company']; runway: unknown; capTable: unknown; metrics: unknown }): Snapshot {
   const company = { name: ws.company.name, currency: ws.company.currency, ...(ws.company.stage ? { stage: ws.company.stage } : {}) };
-  return { v: 1, company, runway: ws.runway, capTable: ws.capTable, metrics: ws.metrics };
+  const capTable = ws.capTable && typeof ws.capTable === 'object' ? { ...(ws.capTable as Record<string, unknown>) } : ws.capTable;
+  if (capTable && typeof capTable === 'object') delete (capTable as Record<string, unknown>).offers;
+  return { v: 1, company, runway: ws.runway, capTable, metrics: ws.metrics };
 }
 
 /** Encodes a snapshot for the part of a link after `#s=`. Throws when the link would be too long. */
@@ -49,6 +54,13 @@ export function encodeSnapshot(snapshot: Snapshot): string {
     throw new Error(`This workspace is too large for a link (${text.length.toLocaleString('en-US')} characters, the limit is ${MAX_SNAPSHOT_CHARS.toLocaleString('en-US')}). Share the workspace file instead.`);
   }
   return text;
+}
+
+/** A cap table without its term sheets (a hand-made link could carry them; they are never shown from a link). */
+function withoutOffers(capTable: unknown): unknown {
+  if (!capTable || typeof capTable !== 'object' || Array.isArray(capTable)) return capTable;
+  const { offers: _offers, ...rest } = capTable as Record<string, unknown>;
+  return rest;
 }
 
 /** Reads a snapshot from a link's `#s=` part. Throws a plain sentence when it cannot be read. */
@@ -70,7 +82,7 @@ export function decodeSnapshot(text: string): Snapshot {
     v: 1,
     company: { name: String(s.company.name ?? 'Shared company').slice(0, 80), currency: String(s.company.currency ?? 'USD').slice(0, 5), ...(s.company.stage ? { stage: String(s.company.stage).slice(0, 40) } : {}) },
     runway: s.runway ?? {},
-    capTable: s.capTable ?? {},
+    capTable: withoutOffers(s.capTable ?? {}),
     metrics: s.metrics ?? {},
   };
 }

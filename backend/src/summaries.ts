@@ -3,6 +3,7 @@
  * Each section is one paragraph of plain sentences plus insight bullets.
  */
 import {
+  compareOffers,
   computeCapTable,
   computeMetrics,
   computeRoundPath,
@@ -117,6 +118,40 @@ export function exitLines(ws: Workspace, exitValue: number): string[] {
   }
 }
 
+/**
+ * The term sheet comparison for the model (compare_term_sheets): each offer, who gets the most in which range of
+ * sale prices, the crossovers, a table of payouts at the exit values, and what each term costs.
+ */
+export function compareLines(ws: Workspace, opts: { exits?: number[]; focus?: string } = {}): string[] {
+  const offers = ws.capTable.offers ?? [];
+  const c = ws.company.currency;
+  if (offers.length < 2) return ['Term sheets: fewer than two saved; pass two to four offers to compare them.'];
+  if (!ws.capTable.holders?.length) return ['Term sheets: the cap table has no shareholders yet; add them (holders, SAFEs, notes) to compare the offers.'];
+  try {
+    const cmp = compareOffers({ ...ws.capTable, currency: c }, offers, opts);
+    const names = cmp.offers.map((o) => o.name);
+    const who = cmp.focusLabel;
+    const lines = [`Term sheets compared for ${who === 'Founders' ? 'the founders' : who} (planning model, not legal advice):`, ...cmp.insights.map((i) => `- ${i}`)];
+    for (const e of cmp.errors) lines.push(`- ${e.name} is left out: ${e.error}.`);
+    if (cmp.offers.length >= 2 && cmp.exits.length) {
+      lines.push(`Payout to ${who.toLowerCase() === 'founders' ? 'the founders' : who} by sale price (${names.join(' / ')}):`);
+      for (const e of cmp.exits) {
+        const best = e.best === null ? 'same' : `${names[e.best]} best`;
+        lines.push(`- ${fmtMoney(e.exitValue, c)}: ${e.focus.map((v) => fmtMoney(v, c)).join(' / ')} (${best}); new investors ${e.newInvestors.map((v) => fmtMoney(v, c)).join(' / ')}.`);
+      }
+      if (cmp.crossovers.length) {
+        lines.push(`- Crossovers: ${cmp.crossovers.slice(0, 6).map((x) => `at ${fmtMoney(x.exitValue, c)} ${names[x.above]} overtakes ${names[x.below]}`).join('; ')}.`);
+      }
+      if (cmp.termSteps.some((t) => t.steps.length > 1)) lines.push('- The one-term-at-a-time steps are taken in a fixed order (valuation, amount, pool, preference, participation, seniority); another order can split the difference differently, but the steps always add up to the whole difference.');
+    }
+    for (const o of cmp.offers) for (const w of o.warnings) lines.push(`- ${o.name}: warning: ${w}`);
+    for (const w of cmp.warnings) lines.push(`- Warning: ${w}`);
+    return lines;
+  } catch (err) {
+    return [`Term sheets: cannot be compared (${err instanceof Error ? err.message : String(err)}).`];
+  }
+}
+
 /** The later rounds (empty without any): founders' ownership after each, prices, and their warnings. */
 function pathLines(ws: Workspace): string[] {
   if (!ws.capTable.laterRounds?.length) return [];
@@ -158,6 +193,9 @@ function capTableLines(ws: Workspace): string[] {
       ...preferenceLine(r, ws.company.currency),
       ...r.warnings.map((w) => `- Warning: ${w}`),
       ...pathLines(ws),
+      ...((ws.capTable.offers ?? []).length
+        ? [`- Term sheets saved for comparison: ${(ws.capTable.offers ?? []).map((o) => o.name).join(', ')} (compare_term_sheets compares them; the cap table above uses the priced round, not these).`]
+        : []),
     ];
   } catch (err) {
     return [`Cap table: cannot be computed (${err instanceof Error ? err.message : String(err)}).`];

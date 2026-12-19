@@ -5,8 +5,8 @@ import { z } from 'zod';
 import { sectionRevisions } from '../store';
 import type { ToolDeps } from './deps';
 import { OVERWRITE } from './annotations';
-import { capTableShape, defined, modelInput } from './schemas';
-import { exitLines } from '../summaries';
+import { capTableShape, defined, modelInput, offersField } from './schemas';
+import { compareLines, exitLines } from '../summaries';
 
 /** `laterRounds: []` or `notes: []` removes the key, so the file is the same as one that never had them. */
 function withPatch<T extends { laterRounds?: unknown[]; notes?: unknown[] }>(saved: T, patch: Record<string, unknown>): T {
@@ -66,6 +66,60 @@ export function registerCapTableTools(server: McpServer, deps: ToolDeps): void {
         w.capTable = withPatch(w.capTable, patch);
       });
       return payload('captable', ws, exit(ws, note), extra);
+    },
+  );
+
+  // The cap table fields a founder may give in the same breath as the offers ("we have two founders and a SAFE").
+  const { holders, optionsGranted, optionPoolAvailable, safes, notes } = capTableShape;
+  registerAppTool(
+    server,
+    'compare_term_sheets',
+    {
+      title: 'Term sheet comparison',
+      description:
+        'Compare two to four term sheets for the next priced round on the founder\'s own cap table (SAFEs, notes, option pool and pro rata rights included): ownership and price per share under each, the effective pre-money once the option pool top-up comes out of it, what the founders (or any holder: focus) get in a sale at several prices through each offer\'s liquidation preference, the exact sale prices where one offer starts to pay more than another, and what each term (valuation, amount, pool, preference multiple, participation, seniority) costs, one term at a time. Use it when a founder has several offers, is negotiating one ("what if they drop participation?"), or asks "which term sheet is better". Opens the cap table view at the comparison. offers replace the saved list (save=false: compare without saving). Pass holders, safes or notes the founder mentioned; omitted fields keep their saved values.',
+      inputSchema: modelInput({
+        offers: offersField(true).optional(),
+        exits: z.array(z.number().min(0).max(1e15)).max(8).optional().describe('Sale prices to table (up to 8). Default: 0.5x, 1x, 2x, 4x and 10x the largest post-money. Not saved.'),
+        focus: z.string().max(80).optional().describe('Whose payout is compared: "founders" (default) or a holder\'s, SAFE\'s or note\'s name or id. Not saved.'),
+        holders,
+        optionsGranted,
+        optionPoolAvailable,
+        safes,
+        notes,
+        save: z.boolean().optional().describe('Default true. false = compare without saving anything.'),
+      }),
+      annotations: OVERWRITE,
+      _meta: { ui },
+    },
+    async ({ save, exits, focus, offers, ...fields }) => {
+      const patch: Record<string, unknown> = defined(fields);
+      // The file keeps the pre-money: a post-money quote becomes post - investment.
+      if (offers) {
+        patch.offers = offers.map((o) => ({
+          name: o.name,
+          preMoney: o.preMoney ?? (o as { postMoney?: number }).postMoney! - o.investment,
+          investment: o.investment,
+          ...(o.targetPoolPct !== undefined ? { targetPoolPct: o.targetPoolPct } : {}),
+          ...(o.liquidation ? { liquidation: o.liquidation } : {}),
+        }));
+      }
+      const opts = defined({ exits, focus });
+      const extra = { compare: opts };
+      const text = (ws: Parameters<typeof compareLines>[0], note?: string) => [compareLines(ws, opts).join('\n'), note].filter(Boolean).join('\n\n');
+      if (Object.keys(patch).length === 0) {
+        const ws = await store.load();
+        return payload('captable', ws, text(ws), extra);
+      }
+      if (save === false) {
+        const { saved, draft, note } = await whatIfBase();
+        draft.capTable = withPatch(draft.capTable, patch);
+        return payload('captable', draft, text(draft, note), { draft: true, revisions: sectionRevisions(saved), ...extra });
+      }
+      const { ws, note } = await fromModel((w) => {
+        w.capTable = withPatch(w.capTable, patch);
+      });
+      return payload('captable', ws, text(ws, note), extra);
     },
   );
 }

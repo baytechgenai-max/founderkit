@@ -21,7 +21,7 @@ import type {
   Safe,
   ConvertibleNote,
 } from '@founderkit/core';
-import { dayNumber, isStage, MAX_LATER_ROUNDS, plausibleDate } from '@founderkit/core';
+import { dayNumber, isStage, MAX_LATER_ROUNDS, MAX_OFFERS, plausibleDate } from '@founderkit/core';
 import sample from '../../data/sample-workspace.json';
 
 export interface Workspace {
@@ -417,6 +417,11 @@ function repairCapTable(input: unknown, base: CapTableInput): CapTableInput {
     .map(repairRound)
     .filter((r): r is PricedRound => r !== null)
     .slice(0, MAX_LATER_ROUNDS);
+  // Term sheets being compared (2026-12-20): only stored when there are some.
+  const offers = (Array.isArray(c.offers) ? c.offers : [])
+    .map(repairOffer)
+    .filter((o): o is NonNullable<ReturnType<typeof repairOffer>> => o !== null)
+    .slice(0, MAX_OFFERS);
   return {
     holders,
     optionsGranted: shareCount(c.optionsGranted, base.optionsGranted ?? 0),
@@ -425,7 +430,23 @@ function repairCapTable(input: unknown, base: CapTableInput): CapTableInput {
     ...(notes.length ? { notes } : {}),
     round: repairedRound,
     ...(laterRounds.length ? { laterRounds } : {}),
+    ...(offers.length ? { offers } : {}),
   };
+}
+
+/** A term sheet as stored, or null without a positive pre-money and investment. */
+function repairOffer(input: unknown, i: number): NonNullable<CapTableInput['offers']>[number] | null {
+  const o = dict(input);
+  if (!(numOr(o.preMoney) > 0 && numOr(o.investment) > 0)) return null;
+  const out: NonNullable<CapTableInput['offers']>[number] = {
+    name: strOr(o.name).slice(0, 80) || `Offer ${i + 1}`,
+    preMoney: Math.min(numOr(o.preMoney), 1e12),
+    investment: Math.min(numOr(o.investment), 1e12),
+    targetPoolPct: clamp(numOr(o.targetPoolPct), 0, 50),
+  };
+  const liquidation = repairTerms(o.liquidation);
+  if (liquidation) out.liquidation = liquidation;
+  return out;
 }
 
 function repairMetrics(input: unknown, base: MetricsInput): MetricsInput {

@@ -209,6 +209,40 @@ const capTableShapeFor = (strict: boolean) => ({
     ),
 });
 
+/**
+ * One term sheet for the next priced round (compare_term_sheets). The model may give the post-money instead of the
+ * pre-money (the tool converts: pre = post - investment); the view and the file keep the pre-money.
+ */
+const offerRow = (strict: boolean) =>
+  strict
+    ? strictWithHint({
+        name: z.string().min(1).max(80).describe('Lead investor or a short label for this term sheet.'),
+        preMoney: z.number().gt(0).max(1e12).optional().describe('Pre-money valuation as the term sheet states it (it usually includes the new option pool).'),
+        postMoney: z.number().gt(0).max(1e12).optional().describe('Post-money valuation, if the term sheet quotes that instead of the pre-money. Give one of the two.'),
+        investment: z.number().gt(0, 'investment must be more than 0').max(1e12).describe('Money this offer puts in.'),
+        targetPoolPct: z.number().min(0).max(50).optional().describe('Unissued option pool after the round, in percent of the post-round fully diluted cap table (e.g. 10). Default 0.'),
+        liquidation: termsObj(true).optional().describe('Liquidation terms; omitted means 1x non-participating, pari passu.'),
+      }).superRefine((o, ctx) => {
+        if (o.preMoney === undefined && o.postMoney === undefined) ctx.addIssue({ code: 'custom', message: 'Give preMoney or postMoney.', path: ['preMoney'] });
+        if (o.preMoney !== undefined && o.postMoney !== undefined && Math.abs(o.preMoney + o.investment - o.postMoney) > 1e-6 * o.postMoney) {
+          ctx.addIssue({ code: 'custom', message: `preMoney + investment (${o.preMoney + o.investment}) is not postMoney (${o.postMoney}); give one of the two.`, path: ['postMoney'] });
+        }
+        if (o.preMoney === undefined && o.postMoney !== undefined && o.postMoney <= o.investment) {
+          ctx.addIssue({ code: 'custom', message: 'postMoney must be more than investment.', path: ['postMoney'] });
+        }
+      })
+    : z.object({ name: label, preMoney: posMoney, investment: posMoney, targetPoolPct: z.number().min(0).max(50).optional(), liquidation: termsObj(false).optional() });
+
+/** Term sheets being compared: 2 to 4 for the model; the view may hold fewer while they are being entered. */
+export const offersField = (strict: boolean) =>
+  strict
+    ? z
+        .array(offerRow(true))
+        .min(2, 'Compare at least two term sheets.')
+        .max(4)
+        .describe('Two to four term sheets for the next priced round, in the order to show them. Replaces the saved list.')
+    : z.array(offerRow(false)).max(4);
+
 export const runwayShape = runwayShapeFor(true);
 export const capTableShape = capTableShapeFor(true);
 
@@ -266,7 +300,7 @@ export const investorShape = {
 export const sectionSchemas = {
   company: z.object(companyShape),
   runway: z.object(runwayShapeFor(false)),
-  capTable: z.object(capTableShapeFor(false)),
+  capTable: z.object({ ...capTableShapeFor(false), offers: offersField(false).optional() }),
   metrics: z.object(metricsShape),
   pipeline: z.object(pipelineMetaShape),
 };
