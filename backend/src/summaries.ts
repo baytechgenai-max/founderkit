@@ -122,7 +122,7 @@ export function exitLines(ws: Workspace, exitValue: number): string[] {
  * The term sheet comparison for the model (compare_term_sheets): each offer, who gets the most in which range of
  * sale prices, the crossovers, a table of payouts at the exit values, and what each term costs.
  */
-export function compareLines(ws: Workspace, opts: { exits?: number[]; focus?: string } = {}): string[] {
+export function compareLines(ws: Workspace, opts: { exits?: number[]; focus?: string; matchAt?: number } = {}): string[] {
   const offers = ws.capTable.offers ?? [];
   const c = ws.company.currency;
   if (offers.length < 2) return ['Term sheets: fewer than two saved; pass two to four offers to compare them.'];

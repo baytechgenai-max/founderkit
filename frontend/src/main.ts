@@ -74,6 +74,7 @@ let exitValue = 100_000_000;
 /** Term sheet comparison: whose payout ('' = the founders) and the sale prices to table (the assistant's last ask). */
 let compareFocus = '';
 let compareExits: number[] | undefined;
+let compareMatchAt: number | undefined;
 let contextTimer: ReturnType<typeof setTimeout> | undefined;
 /** Half-typed CSV survives tab switches and re-renders. */
 let csvDraft = '';
@@ -247,10 +248,11 @@ function accept(payload: unknown, fromView = false): string | null {
   const asked = (p as { exitValue?: unknown }).exitValue;
   if (!fromView && typeof asked === 'number' && Number.isFinite(asked) && asked >= 0) exitValue = asked;
   // compare_term_sheets: show the comparison for the same holder and sale prices the assistant used.
-  const compare = (p as { compare?: { focus?: unknown; exits?: unknown } }).compare;
+  const compare = (p as { compare?: { focus?: unknown; exits?: unknown; matchAt?: unknown } }).compare;
   if (!fromView && compare && typeof compare === 'object') {
     compareFocus = typeof compare.focus === 'string' ? compare.focus : '';
     compareExits = Array.isArray(compare.exits) && compare.exits.every((x) => typeof x === 'number' && Number.isFinite(x) && x >= 0) ? (compare.exits as number[]) : undefined;
+    compareMatchAt = typeof compare.matchAt === 'number' && Number.isFinite(compare.matchAt) && compare.matchAt > 0 ? compare.matchAt : undefined;
   }
   const requested = typeof p.view === 'string' && viewRegistry.has(p.view) ? p.view : undefined;
   const draft = p.draft === true;
@@ -564,7 +566,7 @@ function safeSelection(el: HTMLInputElement | HTMLTextAreaElement): [number, num
 }
 
 function uiContext(): UiContext {
-  return { config: uiConfig, exitValue, demo, undoLabel: undo?.label, shareLink: shareLink ?? undefined, compareFocus: compareFocus || undefined, compareExits };
+  return { config: uiConfig, exitValue, demo, undoLabel: undo?.label, shareLink: shareLink ?? undefined, compareFocus: compareFocus || undefined, compareExits, compareMatchAt };
 }
 
 /** Where read-only links open: the public web demo, which reads the numbers from the link in the reader's browser. */
@@ -1269,8 +1271,11 @@ root.addEventListener('change', (ev) => {
   }
   if (!section || !key) return;
   if (section === 'compare') {
-    // View-only, like the exit value: whose payout the comparison shows.
-    compareFocus = el.value;
+    // View-only, like the exit value: whose payout the comparison shows, and the counter-offer's sale price.
+    if (key === 'matchAt') {
+      const n = numberFrom(el);
+      compareMatchAt = n !== null && n > 0 ? Math.min(n, 1e15) : undefined;
+    } else compareFocus = el.value;
     requestRender();
     return;
   }

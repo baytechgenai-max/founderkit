@@ -97,6 +97,48 @@ describe('compareOffers: a higher valuation with a 2x participating preference a
     expect(steps[3]!.payoutDelta[4]!).toBeGreaterThan(0);
   });
 
+  it('counter-offer: the pre-money at which Acme pays the founders what Beta does at a $50M sale (closed form)', () => {
+    // Acme at pre-money P: the new investors own s = 5M / (P + 5M), the pool 15%, so the founders own (0.85 - s) / 0.85
+    // of the as-converted shares; 2x participating takes $10M first. At $50M: (0.85 - s) / 0.85 x 40M must equal
+    // Beta's 139/189 x 50M (Beta has converted above $18.9M). s = 0.85 (1 - (139/189 x 50) / 40), P = 5M / s - 5M.
+    const at = compareOffers(twoFounders, [acme, beta], { matchAt: 50e6 });
+    expect(at.counters).toHaveLength(1);
+    const c = at.counters[0]!;
+    expect([c.offer, c.against, c.exitValue]).toEqual([0, 1, 50e6]);
+    const s = 0.85 * (1 - ((139 / 189) * 50) / 40);
+    close(c.preMoney!, 5e6 / s - 5e6, 1e-8);
+    close(c.target, (139 / 189) * 50e6);
+    expect(at.insights.join('\n')).toContain('Acme would need a $67.9M pre-money (now $20M)');
+    // Above the crossover Acme is the best: then Beta gets the counter-offer.
+    const high = compareOffers(twoFounders, [acme, beta], { matchAt: 300e6 });
+    expect(high.counters.map((k) => [k.offer, k.against])).toEqual([[1, 0]]);
+    // Below every preference stack nobody gets anything: no counter-offer.
+    expect(compareOffers(twoFounders, [acme, beta], { matchAt: 4e6 }).counters).toEqual([]);
+  });
+
+  it('counter-offer that no valuation reaches: a 10x preference at a sale just above it', () => {
+    const greedy: TermSheetOffer = { name: 'Greedy', preMoney: 20e6, investment: 5e6, liquidation: { multiple: 10, participating: true } };
+    const cmp = compareOffers(twoFounders, [greedy, beta], { matchAt: 51e6 });
+    // Greedy takes $50M first at any price, leaving at most $1M; Beta pays the founders about $37.5M.
+    expect(cmp.counters[0]!.preMoney).toBeNull();
+    expect(cmp.insights.join('\n')).toContain('cannot match Beta');
+  });
+
+  it('a lead that ends in a tie: Beta against Beta at 2x (non-participating) ties once the 2x converts', () => {
+    // Beta 2x takes $10M below its conversion point, 50/189 x above $37.8M = $10M x 189 / 50: from there it pays
+    // exactly what Beta pays (same shares). Below $5M neither pays the founders anything.
+    const cmp = compareOffers(twoFounders, [beta, { ...beta, name: 'Beta 2x', liquidation: { multiple: 2 } }]);
+    expect(cmp.crossovers).toEqual([]);
+    expect(cmp.bestRanges.map((r) => [r.best, !!r.nothing])).toEqual([
+      [null, true],
+      [0, false],
+      [null, false],
+    ]);
+    close(cmp.bestRanges[0]!.to, 5e6, 1e-8);
+    close(cmp.bestRanges[1]!.to, (10e6 * 189) / 50, 1e-8);
+    expect(cmp.insights.join('\n')).toContain('above $37.8M every offer pays the founders the same');
+  });
+
   it('the same offer twice: no crossover, one tied range, no term steps', () => {
     const same = compareOffers(twoFounders, [beta, { ...beta, name: 'Beta again' }]);
     expect(same.crossovers).toEqual([]);
@@ -207,6 +249,7 @@ describe('compareOffers against the independent waterfall, seeded random sweep',
     const r = rng(20261220);
     const pick = <T,>(xs: T[]): T => xs[Math.floor(r() * xs.length)]!;
     let crossings = 0;
+    let counters = 0;
     let cases = 0;
     for (let n = 0; n < 400 && cases < 120; n++) {
       const base = randomInput(r);
@@ -278,6 +321,26 @@ describe('compareOffers against the independent waterfall, seeded random sweep',
       expect(engine.length, `seed case ${n}: crossovers ${engine} vs ${found}`).toBe(found.length);
       engine.forEach((x, k) => expect(Math.abs(x - found[k]!), `seed case ${n}`).toBeLessThanOrEqual(1e-5 * x + 1));
       crossings += found.length;
+      // Best-offer ranges: inside each finite range (away from its ends) the independent waterfall agrees on the leader.
+      for (const range of cmp.bestRanges.filter((x) => Number.isFinite(x.to) && x.to - x.from > 1e-4 * x.to)) {
+        for (const t of [0.25, 0.5, 0.75]) {
+          const x = range.from + t * (range.to - range.from);
+          const v = f.map((fi) => fi(x));
+          const gap = v[0]! - v[1]!;
+          if (range.best === null) expect(Math.abs(gap), `seed case ${n}: tie at ${x}`).toBeLessThanOrEqual(1e-6 * Math.max(1, x));
+          else expect(range.best === 0 ? gap : -gap, `seed case ${n}: leader at ${x}`).toBeGreaterThan(0);
+        }
+      }
+      // 4. Counter-offers: at the solved pre-money the independent waterfall pays the focus the target, and a
+      // pre-money 0.1% lower pays less (the smallest such pre-money, within the bisection's precision).
+      for (const k of cmp.counters) {
+        if (k.preMoney === null) continue;
+        const o = offers[k.offer]!;
+        const at = (pre: number) => indepFocus({ ...inputs[k.offer]!, round: { ...inputs[k.offer]!.round, preMoney: pre } }, ids)(k.exitValue);
+        expect(Math.abs(at(k.preMoney) - k.target), `seed case ${n}: counter for ${o.name}`).toBeLessThanOrEqual(1e-6 * k.exitValue);
+        if (k.preMoney > o.preMoney * 1.001) expect(at(k.preMoney * 0.999)).toBeLessThan(k.target);
+        counters++;
+      }
       // 3. The engine's own payouts agree at each crossover: the two offers pay the focus the same there.
       for (const c of cmp.crossovers) {
         const p = [0, 1].map((k) => {
@@ -290,5 +353,6 @@ describe('compareOffers against the independent waterfall, seeded random sweep',
     expect(cases).toBeGreaterThanOrEqual(100);
     // The sweep must contain real crossovers to mean anything.
     expect(crossings).toBeGreaterThanOrEqual(20);
+    expect(counters).toBeGreaterThanOrEqual(50);
   });
 });

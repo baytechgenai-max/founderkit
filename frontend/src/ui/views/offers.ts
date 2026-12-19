@@ -166,11 +166,12 @@ export function offersSection(ws: Workspace, ctx: UiContext): string {
   }
   let cmp: OfferComparison;
   try {
-    cmp = compareOffers({ ...ws.capTable, currency: c }, offers, { exits: ctx.compareExits, focus: ctx.compareFocus });
+    cmp = compareOffers({ ...ws.capTable, currency: c }, offers, { exits: ctx.compareExits, focus: ctx.compareFocus, matchAt: ctx.compareMatchAt });
   } catch (err) {
     return `${intro}<div class='banner'>${esc(err instanceof Error ? err.message : String(err))}</div>${editor(offers, c)}`;
   }
-  const people = (ws.capTable.holders ?? []).map((h) => h.name).filter((n, i, a) => n && a.indexOf(n) === i);
+  // Holders, and the option holders as one group (what employees' options would get).
+  const people = [...(ws.capTable.holders ?? []).map((h) => h.name), ...((ws.capTable.optionsGranted ?? 0) > 0 ? ['Options granted'] : [])].filter((n, i, a) => n && a.indexOf(n) === i);
   const focus = ctx.compareFocus ?? '';
   const focusMenu = `<label class='f'><span>Compare for</span><select data-s='compare' data-k='focus' aria-label='Whose payout to compare'>
       <option value=''${focus ? '' : ' selected'}>Founders</option>
@@ -178,9 +179,11 @@ export function offersSection(ws: Workspace, ctx: UiContext): string {
     </select></label>`;
   const errors = cmp.errors.map((e) => `Warning: ${e.name} is left out: ${e.error}.`);
   const enough = cmp.offers.length >= 2;
+  const matchAt = cmp.counters[0]?.exitValue ?? ctx.compareMatchAt ?? 0;
+  const matchField = `<label class='f'><span>Counter-offer at a sale of</span><input type='number' min='0' step='any' data-s='compare' data-k='matchAt' value='${Number(matchAt) || 0}' aria-label='Sale price the counter-offer is worked out at (${esc(c)})'><em>${esc(c)}, not saved</em></label>`;
   return `${intro}
-    <div class='fields'>${focusMenu}</div>
-    ${list([...cmp.insights.filter((i) => /^(In a sale|At every exit)/.test(i)), ...errors, ...cmp.warnings.map((w) => `Warning: ${w}`)])}
+    <div class='fields'>${focusMenu}${matchField}</div>
+    ${list([...cmp.insights.filter((i) => /^(In a sale|At every exit|Counter-offer)/.test(i)), ...errors, ...cmp.warnings.map((w) => `Warning: ${w}`)])}
     ${enough ? sideBySide(cmp) : ''}
     ${enough ? chart(ws, offers, cmp, ctx.compareFocus) : ''}
     ${enough ? `<h2>Payout by sale price</h2>${payoutTable(cmp)}` : ''}

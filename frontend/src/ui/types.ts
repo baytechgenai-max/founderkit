@@ -60,6 +60,8 @@ export interface UiContext {
   /** Term sheet comparison: whose payout (a holder's name; empty = founders) and the sale prices to table. */
   compareFocus?: string;
   compareExits?: number[];
+  /** The sale price the counter-offers are worked out at (undefined: the engine's default). */
+  compareMatchAt?: number;
 }
 
 export interface BriefStat {

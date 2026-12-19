@@ -50,6 +50,26 @@ export interface OfferCompareOptions {
   exits?: number[];
   /** Whose payout is compared: "founders" (default), or a holder's, SAFE's or note's id or name. */
   focus?: string;
+  /**
+   * The sale price the counter-offers are worked out at (default: the tabled exit value nearest 2x the largest
+   * post-money, the middle of the default ladder).
+   */
+  matchAt?: number;
+}
+
+/**
+ * A counter-offer: the pre-money at which an offer, with its other terms unchanged, would pay the focus holder as
+ * much as the best offer does at `exitValue`. `preMoney` is null when no pre-money can (`reason` says why).
+ */
+export interface CounterOffer {
+  offer: number;
+  /** The offer it is matched against (the best one at this sale price). */
+  against: number;
+  exitValue: number;
+  /** The payout to match. */
+  target: number;
+  preMoney: number | null;
+  reason?: string;
 }
 
 export interface OfferOutcome {
@@ -137,6 +157,8 @@ export interface OfferComparison {
   bestRanges: BestRange[];
   /** From the first offer to each other offer (index into `offers`), one term at a time. */
   termSteps: Array<{ offer: number; steps: TermStep[] }>;
+  /** For each offer that is not the best at the match sale price: the pre-money that would make it match. */
+  counters: CounterOffer[];
   insights: string[];
   warnings: string[];
   currency: string;
@@ -339,39 +361,50 @@ const sign = (d: number, x: number): -1 | 0 | 1 => (Math.abs(d) <= tieTol(x) ? 0
 /**
  * Where `a - b` changes sign (a leader change between offers `ia` and `ib`), from its linear pieces, plus a
  * crossing in the linear tail above `hi`. A stretch where the two are tied between a lead and the opposite lead
- * puts the crossover at the stretch's end.
+ * puts the crossover at the stretch's end. `ties` are the exit values where a tie between the two starts or ends
+ * (nobody gets anything below the preferences; two offers that both convert pay the same): the best-offer ranges
+ * change there too.
  */
-function pairCrossovers(a: (x: number) => number, b: (x: number) => number, hi: number, ia: number, ib: number): { list: Crossover[]; complete: boolean } {
+function pairCrossovers(a: (x: number) => number, b: (x: number) => number, hi: number, ia: number, ib: number): { list: Crossover[]; ties: number[]; complete: boolean } {
   const d = (x: number) => a(x) - b(x);
   const pieces = linearPieces(d, hi);
   const list: Crossover[] = [];
-  if (!pieces) return { list, complete: false };
+  const ties: number[] = [];
+  if (!pieces) return { list, ties, complete: false };
   let lead = 0 as -1 | 0 | 1;
   const flip = (x: number, s: -1 | 1) => {
     if (lead !== 0 && s !== lead) list.push({ exitValue: x, below: lead > 0 ? ia : ib, above: s > 0 ? ia : ib });
     lead = s;
   };
+  // Where the straight line through p and q is zero, kept within [p, q].
+  const root = (p: Piece, q: Piece): number => (p.d === q.d ? q.x : Math.min(q.x, Math.max(p.x, p.x + ((q.x - p.x) * p.d) / (p.d - q.d))));
   for (let k = 1; k < pieces.length; k++) {
     const p = pieces[k - 1]!;
     const q = pieces[k]!;
     const sp = sign(p.d, p.x);
     const sq = sign(q.d, q.x);
-    if (lead === 0 && sp !== 0) lead = sp;
-    if (sp !== 0 && sq !== 0 && sp !== sq) {
-      flip(p.x + ((q.x - p.x) * p.d) / (p.d - q.d), sq);
-    } else if (sq !== 0 && sq !== lead) {
-      // Out of a tie (or the first lead): the change is where the tie ends, the last tied point.
-      flip(sp === 0 ? p.x : q.x, sq);
+    if (sp === sq) continue;
+    if (sp !== 0 && sq !== 0) {
+      flip(root(p, q), sq);
+    } else if (sq === 0) {
+      // A tie starts.
+      if (lead === 0) lead = sp;
+      ties.push(root(p, q));
+    } else {
+      // A tie ends (or the first lead): if the other offer now leads, that is the crossover.
+      const x = root(p, q);
+      ties.push(x);
+      flip(x, sq);
     }
   }
   // The tail: both curves are linear above hi; d(x) = d(hi) + slope * (x - hi).
   const last = pieces[pieces.length - 1]!;
   const slope = (d(2 * hi) - last.d) / hi;
-  if (Number.isFinite(slope) && slope !== 0) {
-    const root = last.x - last.d / slope;
-    if (root > last.x && sign(last.d, last.x) !== 0) flip(root, slope > 0 ? 1 : -1);
+  if (Number.isFinite(slope) && slope !== 0 && sign(last.d, last.x) !== 0) {
+    const r = last.x - last.d / slope;
+    if (r > last.x) flip(r, slope > 0 ? 1 : -1);
   }
-  return { list, complete: true };
+  return { list, ties, complete: true };
 }
 
 /**
@@ -413,43 +446,37 @@ export function compareOffers(capTable: CapTableInput, offers: TermSheetOffer[],
   // Crossovers between every pair, then the best offer range by range.
   const hi = Math.max(1, ...modelled.map((m) => m.settled));
   const crossovers: Crossover[] = [];
+  const ties: number[] = [];
   let complete = true;
   for (let i = 0; i < modelled.length; i++) {
     for (let j = i + 1; j < modelled.length; j++) {
       const r = pairCrossovers(modelled[i]!.focusAt, modelled[j]!.focusAt, hi, i, j);
       crossovers.push(...r.list);
+      ties.push(...r.ties);
       complete &&= r.complete;
     }
   }
   if (!complete) warnings.push('This cap table is too large to search every exit value for crossovers; the crossovers shown may be incomplete.');
   crossovers.sort((p, q) => p.exitValue - q.exitValue);
-  const cuts = [...new Set(crossovers.map((c) => c.exitValue))];
+  // Between two consecutive cuts no pair changes order or starts or ends a tie, so one probe tells the best offer.
+  const cuts = [...new Set([...crossovers.map((c) => c.exitValue), ...ties])].filter((x) => x > 0).sort((p, q) => p - q);
   const bestRanges: BestRange[] = [];
   if (modelled.length >= 2) {
-    // Tied stretches (nobody gets anything below the preferences) end where the first offer pulls ahead.
-    const pts = [0, ...cuts];
-    const probe = (lo: number, hiX: number): number => (Number.isFinite(hiX) ? (lo + hiX) / 2 : Math.max(2 * lo, 2 * hi));
-    const ends = [...cuts, Infinity];
-    const leadStart = firstLead(modelled, hi);
-    for (let k = 0; k < pts.length; k++) {
-      const from = pts[k]!;
-      const to = ends[k]!;
-      if (k === 0 && leadStart !== null && leadStart > 0 && leadStart < to) {
-        const mid = leadStart / 2;
-        const nothing = modelled.every((m) => m.focusAt(mid) <= tieTol(mid));
-        bestRanges.push({ from: 0, to: leadStart, best: null, ...(nothing ? { nothing } : {}) });
-        const x = probe(leadStart, to);
-        bestRanges.push({ from: leadStart, to, best: pickBest(modelled.map((m) => m.focusAt(x)), x) });
-        continue;
-      }
-      const x = probe(from, to);
-      bestRanges.push({ from, to, best: pickBest(modelled.map((m) => m.focusAt(x)), x) });
-    }
+    const froms = [0, ...cuts];
+    const tos = [...cuts, Infinity];
+    froms.forEach((from, k) => {
+      const to = tos[k]!;
+      const x = Number.isFinite(to) ? (from + to) / 2 : Math.max(2 * from, 2 * hi);
+      const pays = modelled.map((m) => m.focusAt(x));
+      const best = pickBest(pays, x);
+      const nothing = best === null && pays.every((v) => v <= tieTol(x));
+      bestRanges.push({ from, to, best, ...(nothing ? { nothing } : {}) });
+    });
   }
   const merged: BestRange[] = [];
   for (const r of bestRanges) {
     const prev = merged[merged.length - 1];
-    if (prev && prev.best === r.best) prev.to = r.to;
+    if (prev && prev.best === r.best && !!prev.nothing === !!r.nothing) prev.to = r.to;
     else merged.push({ ...r });
   }
 
@@ -467,6 +494,22 @@ export function compareOffers(capTable: CapTableInput, offers: TermSheetOffer[],
     }
   }
 
+  // Counter-offers: the pre-money at which each other offer matches the best one at one sale price.
+  const counters: CounterOffer[] = [];
+  if (modelled.length >= 2) {
+    const given = Number.isFinite(opts.matchAt) && opts.matchAt! > 0 ? opts.matchAt! : null;
+    const mid = exits.length ? exits.reduce((a, e) => (Math.abs(e.exitValue - 2 * maxPost) < Math.abs(a - 2 * maxPost) ? e.exitValue : a), exits[0]!.exitValue) : 2 * maxPost;
+    const at = given ?? mid;
+    const pays = modelled.map((m) => m.focusAt(at));
+    const best = pickBest(pays, at);
+    if (best !== null && pays[best]! > tieTol(at)) {
+      for (let k = 0; k < modelled.length; k++) {
+        if (k === best || pays[best]! - pays[k]! <= tieTol(at)) continue;
+        counters.push(counterFor(capTable, offers[outcomes[k]!.index]!, k, best, at, pays[best]!, focus, currency));
+      }
+    }
+  }
+
   const comparison: OfferComparison = {
     focusLabel: focus.label,
     focusIds: firstIds,
@@ -476,6 +519,7 @@ export function compareOffers(capTable: CapTableInput, offers: TermSheetOffer[],
     crossovers,
     bestRanges: merged,
     termSteps,
+    counters,
     insights: [],
     warnings,
     currency,
@@ -501,24 +545,41 @@ export function focusCurves(capTable: CapTableInput, offers: TermSheetOffer[], x
   });
 }
 
-/** The first exit value at which the offers' focus payouts differ (null: they never do). */
-function firstLead(modelled: Modelled[], hi: number): number | null {
-  const spread = (x: number): number => {
-    const v = modelled.map((m) => m.focusAt(x));
-    return Math.max(...v) - Math.min(...v) > tieTol(x) ? 1 : 0;
-  };
-  if (!spread(4 * hi) && !spread(hi)) return null;
-  // Below the smallest preference stack everyone but the preferred gets 0: find where the payouts start to differ.
-  let lo = 0;
-  let up = hi;
-  if (!spread(up)) up = 4 * hi;
-  if (spread(lo)) return 0;
-  for (let k = 0; k < 200 && up - lo > 1e-9 * up; k++) {
-    const mid = (lo + up) / 2;
-    if (spread(mid)) up = mid;
-    else lo = mid;
+/** Highest pre-money searched for a counter-offer: the schema's money bound. */
+const MAX_PRE = 1e12;
+
+/**
+ * The pre-money at which `offer` (other terms unchanged) pays the focus `target` at `exitValue`. The focus payout
+ * rises with the pre-money (a higher price sells the same investment for fewer shares; the preference is a multiple
+ * of the money, not of the shares), so a bisection finds it: from the offer's own pre-money up, doubling until it
+ * pays enough, then 200 halvings (to the last representable bit).
+ */
+function counterFor(capTable: CapTableInput, offer: TermSheetOffer, k: number, against: number, exitValue: number, target: number, focus: Focus, currency: string): CounterOffer {
+  const pay = (pre: number): number => model(capTable, { ...offer, preMoney: pre }, k, focus, currency).focusAt(exitValue);
+  const out: CounterOffer = { offer: k, against, exitValue, target, preMoney: null };
+  let lo = num(offer.preMoney);
+  let hi = lo;
+  try {
+    while (pay(hi) < target) {
+      lo = hi;
+      hi *= 2;
+      if (hi > MAX_PRE) {
+        // What the offer pays at any price: the preferences and the new money's share do not shrink below this.
+        const others = (capTable.safes ?? []).length + (capTable.notes ?? []).length > 0 ? ", and the SAFEs' and notes' on theirs" : '';
+        out.reason = `no pre-money is enough at this sale price: its ${fmtMoney(num(offer.investment) * normalizeTerms(offer.liquidation).multiple, currency)} preference${others} comes first, whatever the price`;
+        return out;
+      }
+    }
+    for (let i = 0; i < 200 && hi - lo > 1e-9 * hi; i++) {
+      const mid = (lo + hi) / 2;
+      if (pay(mid) < target) lo = mid;
+      else hi = mid;
+    }
+    out.preMoney = hi;
+  } catch (err) {
+    out.reason = err instanceof Error ? err.message : String(err);
   }
-  return lo;
+  return out;
 }
 
 const TERM_LABELS: Record<TermKey, string> = {
@@ -619,6 +680,14 @@ function compareInsights(cmp: OfferComparison): string[] {
         },
       );
       if (parts.length) out.push(`From ${names[0]} to ${name}, one term at a time (for ${who}): ${parts.join('; ')}.`);
+    }
+    for (const k of cmp.counters) {
+      const o = cmp.offers[k.offer]!;
+      out.push(
+        k.preMoney === null
+          ? `Counter-offer: ${o.name} cannot match ${names[k.against]} for ${who} at a ${fmtMoney(k.exitValue, c)} sale by valuation alone (${k.reason}).`
+          : `Counter-offer: to pay ${who} as much as ${names[k.against]} at a ${fmtMoney(k.exitValue, c)} sale (${fmtMoney(k.target, c)}), ${o.name} would need a ${fmtMoney(k.preMoney, c)} pre-money (now ${fmtMoney(o.preMoney, c)}), its other terms unchanged.`,
+      );
     }
   }
   return out;

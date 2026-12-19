@@ -1322,10 +1322,20 @@ describe('compare_term_sheets over stdio (2026-12-20)', () => {
 
   it('save: false compares without touching the file; focus on one holder', async () => {
     const before = readFileSync(workspaceFile, 'utf8');
-    const res = await tool('compare_term_sheets', { offers: [offers[1], { ...offers[1], name: 'Beta 2x', liquidation: { multiple: 2 } }], focus: 'Bo', save: false });
+    const res = await tool('compare_term_sheets', { offers: [offers[1], { ...offers[1], name: 'Beta 2x', liquidation: { multiple: 2 } }], focus: 'Bo', matchAt: 20e6, save: false });
     expect(res.isError).toBeFalsy();
     expect(res.content[0].text).toContain('Term sheets compared for Bo');
     expect(res.content[0].text).toContain('liquidation preference 1x → 2x');
+    // A counter-offer at the sale price asked about: what pre-money makes "Beta 2x" as good as Beta for Bo.
+    // Below Beta 2x's conversion point only the preference matters: Beta pays Bo more up to $37.8M, then they tie.
+    expect(res.content[0].text).toContain('from $5M to $37.8M Beta pays Bo the most; above $37.8M every offer pays Bo the same.');
+    // No valuation can make a bigger non-participating preference as good below its conversion point.
+    expect(res.content[0].text).toContain('Counter-offer: Beta 2x cannot match Beta for Bo at a $20M sale by valuation alone');
+    // A counter-offer at the sale price asked about: Acme's pre-money that pays Bo what Beta does at $50M
+    // (code/test/offers.test.ts: $67.9M, the same as for both founders, since Bo holds 40% of them under both).
+    const counter = await tool('compare_term_sheets', { offers, focus: 'Bo', matchAt: 50e6, save: false });
+    expect(counter.content[0].text).toContain('Counter-offer: to pay Bo as much as Beta at a $50M sale ($14.7M), Acme would need a $67.9M pre-money (now $20M), its other terms unchanged.');
+    expect(counter.structuredContent.compare).toEqual({ focus: 'Bo', matchAt: 50e6 });
     expect(readFileSync(workspaceFile, 'utf8')).toBe(before);
   });
 

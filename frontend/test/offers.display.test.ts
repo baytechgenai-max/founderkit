@@ -114,6 +114,20 @@ describe('cap table view: compare term sheets', () => {
     expect(table(html, 'Term sheets side by side').get('Bo own after')).toEqual(['26%', '26.5%']);
   });
 
+  it('the counter-offer is on screen, at the sale price chosen in the view or by the assistant', () => {
+    const html = offersSection(wsOf(hand), ctx({ compareMatchAt: 50e6 }));
+    expect(html).toContain('Counter-offer: to pay the founders as much as Beta at a $50M sale ($36.8M), Acme would need a $67.9M pre-money (now $20M), its other terms unchanged.');
+    expect(html).toContain("data-k='matchAt' value='50000000'");
+    // Without a chosen price: the default ladder's sale nearest 2x the largest post-money ($50M here too).
+    expect(offersSection(wsOf(hand), ctx())).toContain('Acme would need a $67.9M pre-money');
+  });
+
+  it('employees: the option holders as one group in the focus menu', () => {
+    const html = offersSection(wsOf({ ...hand, optionsGranted: 500_000 }), ctx({ compareFocus: 'Options granted' }));
+    expect(html).toContain("<option value='Options granted' selected>Options granted</option>");
+    expect(table(html, 'Term sheets side by side').has('Options granted own after')).toBe(true);
+  });
+
   it('one term sheet: asks for a second; none: an example to ask the assistant', () => {
     expect(offersSection(wsOf({ ...hand, offers: hand.offers.slice(0, 1) }), ctx())).toContain('Add a second term sheet to compare.');
     expect(offersSection(wsOf({ ...hand, offers: [] }), ctx())).toContain('ask the assistant');
