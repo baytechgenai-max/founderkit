@@ -8,3 +8,4 @@ export * from './rounds';
 export * from './share';
 export * from './ocf';
 export * from './zip';
+export * from './offers';

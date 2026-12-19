@@ -980,5 +980,5 @@ export function computeCapTable(raw: CapTableInput): CapTableResult {
   };
 }
 
-export { exitPayouts, exitWaterfall } from './waterfall';
+export { exitPayoutFn, exitPayouts, exitWaterfall } from './waterfall';
 export type { ExitPayout, ExitSeries, ExitTake, ExitWaterfall } from './waterfall';

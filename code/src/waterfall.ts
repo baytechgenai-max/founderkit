@@ -430,6 +430,32 @@ export function exitWaterfall(result: CapTableResult, exitValue: number, opts: {
 
 const pct = (part: number, whole: number): number => (whole > 0 ? (part / whole) * 100 : 0);
 
+/**
+ * Every payable row's payout as a function of the exit value, in the order of `result.exit`: the same split as
+ * `exitWaterfall(...).payouts`, with the series grouped once, for callers that evaluate many exit values (the
+ * term-sheet comparison scans and bisects the payout curves).
+ */
+export function exitPayoutFn(result: CapTableResult): (exitValue: number) => number[] {
+  const classes = result.exit;
+  const model = new Model(classes);
+  const unitOf = new Map<number, number>();
+  model.units.forEach((u, ui) => u.members.forEach((m) => unitOf.set(m, ui)));
+  const weights = classes.map((c, i) => {
+    const ui = unitOf.get(i);
+    if (ui === undefined) return 0;
+    const u = model.units[ui]!;
+    const preference = c.terms.multiple * c.invested;
+    return u.shares > 0 ? c.shares / u.shares : u.preference > 0 ? preference / u.preference : 1 / u.members.length;
+  });
+  return (exitValue: number) => {
+    const { ev } = model.decide(Math.max(0, num(exitValue)));
+    return classes.map((c, i) => {
+      const ui = unitOf.get(i);
+      return ui === undefined ? c.shares * ev.price : ev.pay[ui]! * weights[i]!;
+    });
+  };
+}
+
 /** Each holder's payout at `exitValue` (the waterfall without the breakpoints). */
 export function exitPayouts(result: CapTableResult, exitValue: number): ExitPayout[] {
   return exitWaterfall(result, exitValue, { breakpoints: false }).payouts;
