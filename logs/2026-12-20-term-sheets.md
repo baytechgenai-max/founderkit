@@ -49,15 +49,21 @@ with ranges and an investor-update export were weighed and not built (record, de
 | d37aedc | The random sweep reads each offer as the round itself, so a broken `offerRound` fails it |
 | 47d738c | Counter-offers (`matchAt`): the pre-money at which a weaker offer, other terms unchanged, pays the focus holder as much as the best; or "no valuation can". Best-offer ranges also change where two offers start or stop paying the same (a lead ending in a tie had been reported as a tie throughout). Option holders in the focus menu |
 | e3932b2 | Speed: no breakpoint search for term steps and counter-offers; payouts remembered per exit value |
-| 1463f99, b7771a3 | Docs (ACCURACY, README, CHANGELOG, LAUNCH, STATUS, this log, the record); the demo check asserts the counter-offer |
+| 70c3049 | Counter-offers, the other lever: the highest preference multiple that matches at the offer's own pre-money (sample: at most 0.31x instead of 2x) |
+| 5c1daa6 | View: the comparison and chart are reused across re-renders that do not change them |
+| 9d96060 and after | The `compare-term-sheets` prompt; Show HN draft B (`docs/LAUNCH.md`); the interview kit's term sheet task; README screenshots (`readme-screenshots.mjs` makes `term-sheets.png`) |
+| d769980 | `afterLaterRounds`: each offer followed by the saved later rounds, the sale after the last (a Sale menu in the view) |
+| 2a66d34 | Fix: with no founders, after later rounds, the carried round investors were counted as "holders before the round" (the new test fails without it) |
+| Docs | ACCURACY ("Term sheet comparison" and the Venture Hacks source), README, CHANGELOG, LAUNCH, ARCHITECTURE, STATUS, this log, the decision record |
 
 ## Checks
 
 | Check | Result |
 |---|---|
-| Closed forms (`code/test/offers.test.ts`) | Acme ($20M pre, 15% pool, 2x participating) against Beta ($16M, 10%, 1x): $1.625 a share, $16.25M effective; payouts `13/17 (x - 10M)` and `x - 5M` / `139/189 x`; crossover `$10M x 13 x 189 / 94` = $261,382,978.72; counter-offer at $50M `5M/s - 5M` = $67.9M; Beta against Beta 2x: lead to $37.8M (`$10M x 189 / 50`), then a tie, and no pre-money can close it |
+| Closed forms (`code/test/offers.test.ts`) | Acme ($20M pre, 15% pool, 2x participating) against Beta ($16M, 10%, 1x): $1.625 a share, $16.25M effective; payouts `13/17 (x - 10M)` and `x - 5M` / `139/189 x`; crossover `$10M x 13 x 189 / 94` = $261,382,978.72; counter-offer at $50M `5M/s - 5M` = $67.9M, or a multiple of 0.38x; Beta against Beta 2x: lead to $37.8M (`$10M x 189 / 50`), then a tie, and no pre-money can close it (a multiple of at most 1.05x can, at $20M); with a $10M Series A at $40M after the seed, the crossover moves to `10M x fA / (fA - fB)` = $385M |
 | Venture Hacks examples | 20% pool: $1.00, $6M effective; 10%: $1.17, $7M |
-| Independent waterfall, 120 random cap tables x 2 offers | all tabled payouts (10^-6 of the sale), 53 crossovers (independent grid + bisection, 10^-5), 3 probes per best-offer range, 57 counter-offers (the reference pays the target at the solved pre-money; 0.1% lower pays less) |
+| Independent waterfall, 120 random cap tables x 2 offers | all tabled payouts (10^-6 of the sale), 53 crossovers (independent grid + bisection, 10^-5), 3 probes per best-offer range, 57 counter-offer pre-moneys (the reference pays the target; 0.1% lower pays less) and 18 counter-offer multiples (0.1% higher pays less) |
+| After the later rounds | 25 random cap tables with a Series A: every tabled payout equals the dilution path engine's waterfall after the A |
 | Mutations | interpolating crossovers at piece midpoints fails the sweep; dropping the offer's liquidation terms in `offerRound` fails 6 tests, the sweep among them |
 | New tests fail on a1fd73d | yes, every one: the engine and display files cannot load; the store and link tests fail (offers kept / not dropped); the 4 stdio e2e tests fail (no such tool) |
 | Text and view | the assistant's payout rows and sale-range sentence match the view on 60 random cap tables |
@@ -66,8 +72,8 @@ with ranges and an investor-update export were weighed and not built (record, de
 
 | Step | Result |
 |---|---|
-| `npm run verify` | green, **662 tests / 51 files** (a1fd73d: 630 / 49); view **438.55 kB / 126.21 kB gzip** (+25.58 / +7.73) |
-| Web demo check | **27/27** (was 25: + the term sheet question with crossover, counter-offer and chart; + two offers added in the view at 390 px) |
+| `npm run verify` | green, **668 tests / 51 files** (a1fd73d: 630 / 49); view **441.18 kB / 127.06 kB gzip** (+28.21 / +8.58); the 668 also pass on Node 24.22 |
+| Web demo check | **27/27** (was 25: + the term sheet question with crossover, both counter-offers and the chart; + two offers added in the view at 390 px); run 5 times on the final builds, 27/27 each |
 | `browser-check.mjs` | **45/45** |
 | `view-e2e.mjs` | **14/14** |
 | `mcp-app-check --render --allow-destructive` (throwaway `FOUNDERKIT_HOME`) | **41 passed, 1 warning** (was 38 / 1; the same expected `remove_investor {}` warning); without the flag 16 passed, 10 skipped |
@@ -87,6 +93,7 @@ view's element did not receive within 3 s (at most 3 times; a click that arrived
 | Comparison | CPU |
 |---|---|
 | Sample (3 holders, 2 SAFEs), 2 offers | 21 ms |
+| View render with the comparison, unchanged since the last render (cached) | 2 to 20 ms; the first render after a cap table edit: about 50 ms on the sample, 390 ms with 3 offers on 200 holders |
 | Sample, 3 offers | 43 ms |
 | 200 holders, 12 SAFEs, 2 offers | 54 ms |
 | 200 holders, 12 SAFEs, 3 offers | 232 ms (735 ms before e3932b2) |
@@ -95,7 +102,7 @@ view's element did not receive within 3 s (at most 3 times; a click that arrived
 
 | Axis | Before | After | Evidence |
 |---|---|---|---|
-| 1. Best product | 6 | 7.5 | No free or open-source tool found compares offers on the founder's own cap table (SAFEs, notes, pool, pro rata) through the preferences with the exact crossover and a counter-offer; the nearest (prefstack, safe-cap-table-mcp) stop at payouts at a few exits or at ownership. Every new number is checked against an independent engine. Not higher: no founder has used it; governance terms and later rounds are out of the comparison |
+| 1. Best product | 6 | 7.5 | No free or open-source tool found compares offers on the founder's own cap table (SAFEs, notes, pool, pro rata) through the preferences with the exact crossover and a counter-offer, just after the round or after the next rounds; the nearest (prefstack, safe-cap-table-mcp) stop at payouts at a few exits or at ownership. Every new number is checked against an independent engine. Not higher: no founder has used it; governance terms are out of the comparison |
 | 2. Fit to the user | 4 | 5 | The pre-seed founder's moment ("two term sheets arrived; which one?") is one sentence or one tool call; the demo has it as a canned question. Setup (clone, build, config) is unchanged, which is most of the gap |
 | 3. Product-market fit | 3 | 3 | No users, nothing public. Demand evidence is stronger (the 654-point thread asked for exactly this graph), but that is not fit |
 | 4. Technical innovation | 4 | 6 | Exact crossovers of two waterfalls by a piecewise-linear split (not sampling) and an inverse solve for the matching pre-money, both checked against a brute-force engine written separately; in an MCP App with a text fallback |
@@ -106,8 +113,9 @@ view's element did not receive within 3 s (at most 3 times; a click that arrived
 
 - **Not merged, not deployed.** The lead merges; the public demo still runs the 12-15 build.
 - **Not run in a live host** (Claude, ChatGPT, VS Code), as before.
-- **One round at a time**: offers are not carried through `laterRounds`; governance terms are not compared.
-- **Counter-offers move the pre-money only**; matching by changing the multiple or participation is shown in the
-  term steps, not solved for.
+- **Every offer is followed by the same saved later rounds** (`afterLaterRounds`); governance terms, anti-dilution
+  and the offer's own pro rata in later rounds are not compared.
+- **Counter-offers move one term**: the pre-money, or the preference multiple. A pool size or participation cap
+  that would match is not solved for.
 - **No user has checked the comparison** against a lawyer's or Carta's numbers. The interview kit's question works
   as is.
