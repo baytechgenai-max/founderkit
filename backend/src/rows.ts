@@ -192,6 +192,7 @@ const FIELD_LABELS: Record<string, string> = {
   'runway.oneOffs': 'list of one-off costs',
   'capTable.holders': 'list of shareholders',
   'capTable.safes': 'list of SAFEs',
+  'capTable.notes': 'list of convertible notes',
   'capTable.optionsGranted': 'options granted',
   'capTable.optionPoolAvailable': 'unissued option pool',
   'capTable.round': 'priced round',

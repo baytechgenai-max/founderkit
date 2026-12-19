@@ -8,10 +8,11 @@ import { OVERWRITE } from './annotations';
 import { capTableShape, defined, modelInput } from './schemas';
 import { exitLines } from '../summaries';
 
-/** `laterRounds: []` removes the key, so the file is the same as one that never had later rounds. */
-function withPatch<T extends { laterRounds?: unknown[] }>(saved: T, patch: Record<string, unknown>): T {
+/** `laterRounds: []` or `notes: []` removes the key, so the file is the same as one that never had them. */
+function withPatch<T extends { laterRounds?: unknown[]; notes?: unknown[] }>(saved: T, patch: Record<string, unknown>): T {
   const next = { ...saved, ...patch } as T;
   if (Array.isArray(next.laterRounds) && next.laterRounds.length === 0) delete next.laterRounds;
+  if (Array.isArray(next.notes) && next.notes.length === 0) delete next.notes;
   return next;
 }
 
@@ -24,7 +25,7 @@ export function registerCapTableTools(server: McpServer, deps: ToolDeps): void {
     {
       title: 'Cap table and dilution modeler',
       description:
-        'Show an interactive cap table: current ownership, SAFE conversion (post-money and pre-money, caps and discounts), a priced round with option pool top-up, founder dilution and exit payouts through the liquidation waterfall (preferences, participation, seniority). Pass exitValue to answer "what do we each get if we sell for X". Pass holders, SAFEs or round terms the founder mentioned; omitted fields keep their saved values. holders and safes each replace the saved list, so include the entries that should stay. Set save=false for a hypothetical term sheet.',
+        'Show an interactive cap table: current ownership, SAFE conversion (post-money and pre-money, caps and discounts), convertible notes (simple interest to the round\'s closeDate, pre-money cap, discount, maturity), a priced round with option pool top-up, pro rata rights (proRataPct on holders, SAFEs, notes and rounds), founder dilution and exit payouts through the liquidation waterfall (preferences, participation, seniority). Pass exitValue to answer "what do we each get if we sell for X". Pass holders, SAFEs, notes or round terms the founder mentioned; omitted fields keep their saved values. holders, safes and notes each replace the saved list, so include the entries that should stay. Set save=false for a hypothetical term sheet.',
       inputSchema: modelInput({
         ...capTableShape,
         save: z.boolean().optional().describe('Default true. false = what-if only, nothing is saved.'),

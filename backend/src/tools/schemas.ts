@@ -8,7 +8,7 @@
  * a field added there must not break saving.
  */
 import { z } from 'zod';
-import { STAGES } from '@founderkit/core';
+import { STAGES, dayNumber } from '@founderkit/core';
 
 type Shape = Record<string, z.ZodType>;
 
@@ -42,6 +42,17 @@ const label = z.string().max(80);
 const shareCount = z.number().int('Use a whole number of shares (0 or more).').min(0).max(1e13);
 
 const rowId = z.string().max(60).optional().describe('Row id; keep it when you resend a row. Omit for a new row.');
+/** A calendar date, YYYY-MM-DD, that exists (2026-02-30 is refused, not rolled over). */
+const isoDate = z
+  .string()
+  .max(10)
+  .regex(/^\d{4}-\d{2}-\d{2}$/, 'Use YYYY-MM-DD')
+  .refine((v) => dayNumber(v) !== null, 'Not a calendar date');
+const proRataPct = z
+  .number()
+  .min(0)
+  .max(100)
+  .optional();
 
 /** Row shapes of the five editable lists (`strict` for the model, lenient for the view). */
 const hireRow = (strict: boolean) => obj({ id: rowId, month: monthNo, title: label.optional(), monthlyCost: posMoney }, strict);
@@ -75,6 +86,9 @@ const holderRow = (strict: boolean) =>
       preferred: obj({ invested: posMoney, series: label.optional(), ...termsShape }, strict)
         .optional()
         .describe('Only for preferred stock from an earlier priced round: the money paid for these shares and its liquidation terms. Omit for common stock.'),
+      proRataPct: proRataPct.describe(
+        "Pro rata right: percent of its pro rata share of each priced round this holder buys (100 = all of it; omit for none). Its share is its shares over the cap table before the round (pool and converting SAFEs and notes included); it buys at the round price, out of the round's investment.",
+      ),
     },
     strict,
   );
@@ -87,6 +101,24 @@ const safeRow = (strict: boolean) =>
       kind: z.enum(['post-money', 'pre-money']).optional().describe('Default post-money (YC standard).'),
       cap: posMoney.optional().describe('Valuation cap. Omit for an uncapped SAFE.'),
       discountPct: z.number().min(0).max(90).optional().describe('Discount to the round price in percent (20 means 20%).'),
+      proRataPct: proRataPct.describe(
+        'Pro rata side letter: percent of its pro rata share (conversion shares over the Company Capitalization) of the round the SAFE converts in that the holder buys (100 = all). The right ends with that round.',
+      ),
+    },
+    strict,
+  );
+const noteRow = (strict: boolean) =>
+  obj(
+    {
+      id: rowId,
+      investor: z.string().min(1).max(80),
+      principal: posMoney.describe('Money lent.'),
+      interestRatePct: z.number().min(0).max(100).optional().describe('Simple interest per year in percent (8 means 8%), Actual/365, accrued to the round\'s closeDate.'),
+      issueDate: isoDate.optional().describe('YYYY-MM-DD the note was issued; interest accrues from it.'),
+      maturityDate: isoDate.optional().describe('YYYY-MM-DD the note is due. A round closing later is flagged; the note is still shown converting.'),
+      cap: posMoney.optional().describe('Pre-money valuation cap (cap / cap table before the round plus its pool increase). Omit for an uncapped note.'),
+      discountPct: z.number().min(0).max(90).optional().describe('Discount to the round price in percent.'),
+      proRataPct: proRataPct.describe('Pro rata right in the round the note converts in, as for a SAFE.'),
     },
     strict,
   );
@@ -118,6 +150,7 @@ const roundObj = (strict: boolean, what: string) =>
       investment: posMoney,
       targetPoolPct: z.number().min(0).max(50).optional().describe('Unissued pool as a percent of the post-round cap table.'),
       liquidation: termsObj(strict).optional().describe(what),
+      proRataPct: proRataPct.describe("Pro rata right of this round's investors in the rounds after it (percent of their pro rata share)."),
     },
     strict,
   );
@@ -127,6 +160,11 @@ const capTableShapeFor = (strict: boolean) => ({
   optionsGranted: shareCount.optional().describe('Options already granted, in shares.'),
   optionPoolAvailable: shareCount.optional().describe('Unissued option pool, in shares.'),
   safes: z.array(safeRow(strict)).max(100).optional().describe('Outstanding SAFEs.'),
+  notes: z
+    .array(noteRow(strict))
+    .max(100)
+    .optional()
+    .describe('Outstanding convertible notes. They convert in the priced round on principal plus simple interest to its closeDate, at the lowest of the pre-money cap price, the discount price and the round price. Pass [] to remove them.'),
   round: obj(
     {
       name: label.optional(),
@@ -137,6 +175,8 @@ const capTableShapeFor = (strict: boolean) => ({
       liquidation: termsObj(strict)
         .optional()
         .describe("Liquidation terms of the round's preferred; omitted means the standard 1x non-participating, so resend them with the round. SAFEs converting in the round get the same terms."),
+      closeDate: isoDate.optional().describe('YYYY-MM-DD the round closes: convertible notes accrue interest to this date.'),
+      proRataPct: proRataPct.describe("Pro rata right of this round's investors in the later rounds (percent of their pro rata share)."),
     },
     strict,
   )

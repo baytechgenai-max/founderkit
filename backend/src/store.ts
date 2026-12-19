@@ -19,8 +19,9 @@ import type {
   PricedRound,
   RunwayInput,
   Safe,
+  ConvertibleNote,
 } from '@founderkit/core';
-import { isStage, MAX_LATER_ROUNDS } from '@founderkit/core';
+import { dayNumber, isStage, MAX_LATER_ROUNDS } from '@founderkit/core';
 import sample from '../../data/sample-workspace.json';
 
 export interface Workspace {
@@ -163,7 +164,8 @@ export const ROW_LISTS = {
 export type RowList = keyof typeof ROW_LISTS;
 export const ROW_LIST_NAMES = Object.keys(ROW_LISTS) as RowList[];
 
-const ID_PREFIX: Record<RowList | 'investors', string> = {
+const ID_PREFIX: Record<RowList | 'investors' | 'notes', string> = {
+  notes: 'note',
   holders: 'holder',
   safes: 'safe',
   hires: 'hire',
@@ -221,6 +223,20 @@ function repairPreferred(input: unknown): PreferredTerms | undefined {
   return { invested: Math.min(invested, 1e12), ...(series ? { series } : {}), ...repairTerms(p) };
 }
 
+/**
+ * A pro rata take-up (percent), stored only when above 0, so a file without pro rata rights (every file before
+ * 2026-12-19) repairs to the same JSON and keeps its revisions.
+ */
+const proRata = (v: unknown): { proRataPct?: number } => {
+  const pct = clamp(numOr(v), 0, 100);
+  return pct > 0 ? { proRataPct: pct } : {};
+};
+/** A real YYYY-MM-DD date, or nothing (a hand-edited "2026-02-30" is dropped rather than rolled over). */
+const date = (key: string, v: unknown): Record<string, string> => {
+  const d = strOr(v).trim();
+  return dayNumber(d) !== null ? { [key]: d } : {};
+};
+
 function repairHolder(input: unknown): Holder | null {
   const h = dict(input);
   if (typeof h.name !== 'string') return null;
@@ -231,6 +247,7 @@ function repairHolder(input: unknown): Holder | null {
     kind: (HOLDER_KINDS.includes(strOr(h.kind) as HolderKind) ? strOr(h.kind) : 'other') as HolderKind,
     shares: shareCount(h.shares),
     ...(preferred ? { preferred } : {}),
+    ...proRata(h.proRataPct),
   };
 }
 
@@ -244,6 +261,24 @@ function repairSafe(input: unknown): Safe | null {
     kind: s.kind === 'pre-money' ? ('pre-money' as const) : ('post-money' as const),
     cap: Math.max(0, numOr(s.cap)),
     discountPct: clamp(numOr(s.discountPct), 0, 90),
+    ...proRata(s.proRataPct),
+  };
+}
+
+/** A convertible note as stored (2026-12-19): dates only when they are real dates, pro rata only when set. */
+export function repairNote(input: unknown): ConvertibleNote | null {
+  const n = dict(input);
+  if (typeof n.investor !== 'string') return null;
+  return {
+    id: strOr(n.id) || undefined,
+    investor: strOr(n.investor, 'Note').slice(0, 80),
+    principal: clamp(numOr(n.principal), 0, 1e12),
+    interestRatePct: clamp(numOr(n.interestRatePct), 0, 100),
+    ...date('issueDate', n.issueDate),
+    ...date('maturityDate', n.maturityDate),
+    cap: clamp(numOr(n.cap), 0, 1e12),
+    discountPct: clamp(numOr(n.discountPct), 0, 90),
+    ...proRata(n.proRataPct),
   };
 }
 
@@ -267,7 +302,7 @@ export function repairRow(list: RowList, input: unknown): Record<string, unknown
  * them, and the section revisions must not move between loads), until the next save
  * writes them to the file.
  */
-export function withRowIds<T extends { id?: string }>(rows: T[], list: RowList | 'investors'): T[] {
+export function withRowIds<T extends { id?: string }>(rows: T[], list: RowList | 'investors' | 'notes'): T[] {
   const seen = new Set<string>();
   const fresh: number[] = [];
   const out = rows.map((row, index) => {
@@ -298,6 +333,9 @@ export function withRowIds<T extends { id?: string }>(rows: T[], list: RowList |
 export function assignRowIds(ws: Workspace): void {
   ws.capTable.holders = withRowIds(ws.capTable.holders ?? [], 'holders');
   ws.capTable.safes = withRowIds(ws.capTable.safes ?? [], 'safes');
+  // Notes (2026-12-19) are kept only when there are some, as the repair does.
+  if (ws.capTable.notes?.length) ws.capTable.notes = withRowIds(ws.capTable.notes, 'notes');
+  else delete ws.capTable.notes;
   ws.runway.hires = withRowIds(ws.runway.hires ?? [], 'hires');
   ws.runway.raises = withRowIds(ws.runway.raises ?? [], 'raises');
   ws.runway.oneOffs = withRowIds(ws.runway.oneOffs ?? [], 'oneOffs');
@@ -337,6 +375,7 @@ function repairRound(input: unknown): PricedRound | null {
   };
   const liquidation = repairTerms(round.liquidation);
   if (liquidation) out.liquidation = liquidation;
+  Object.assign(out, proRata(round.proRataPct));
   return out;
 }
 
@@ -359,6 +398,9 @@ function repairCapTable(input: unknown, base: CapTableInput): CapTableInput {
       : null;
   const liquidation = repairTerms(round.liquidation);
   if (repairedRound && liquidation) repairedRound.liquidation = liquidation;
+  // Close date and pro rata (2026-12-19): only stored when set, so older files keep their revisions.
+  if (repairedRound) Object.assign(repairedRound, date('closeDate', round.closeDate), proRata(round.proRataPct));
+  const notes = withRowIds(list(c.notes, repairNote), 'notes').slice(0, 100);
   // Later rounds (2026-12-17): only stored when there are some, so files without them keep their revisions.
   const laterRounds = (Array.isArray(c.laterRounds) ? c.laterRounds : [])
     .map(repairRound)
@@ -369,6 +411,7 @@ function repairCapTable(input: unknown, base: CapTableInput): CapTableInput {
     optionsGranted: shareCount(c.optionsGranted, base.optionsGranted ?? 0),
     optionPoolAvailable: shareCount(c.optionPoolAvailable, base.optionPoolAvailable ?? 0),
     safes,
+    ...(notes.length ? { notes } : {}),
     round: repairedRound,
     ...(laterRounds.length ? { laterRounds } : {}),
   };

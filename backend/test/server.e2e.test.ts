@@ -1152,3 +1152,67 @@ describe('field-level saves: a stale field edit lands when that field is unchang
     expect((await tool('fk_get_state')).structuredContent.revisions.capTable).not.toBe(revWith);
   });
 });
+
+describe('convertible notes and pro rata rights through the tool (2026-12-19)', () => {
+  // Case 1 of code/test/captable.notes.test.ts: a 500,000 note at 8% for 365 days (40,000 interest) converts at its
+  // 5,000,000 pre-money cap into 1,080,000 of 13,850,000 shares (7.8%).
+  const holders = [{ name: 'Founders', kind: 'founder', shares: 9_000_000 }];
+  const note = { investor: 'Angel note', principal: 500_000, interestRatePct: 8, issueDate: '2025-01-01', maturityDate: '2027-01-01', cap: 5_000_000, discountPct: 20 };
+  const round = { name: 'Seed', preMoney: 12_000_000, investment: 3_000_000, closeDate: '2026-01-01' };
+
+  it('models a note in the text, saves it with an id, and removes it with []', async () => {
+    const whatIf = await tool('cap_table_modeler', { holders, optionPoolAvailable: 1_000_000, safes: [], notes: [note], round, save: false });
+    expect(whatIf.isError).toBeFalsy();
+    const text = whatIf.content[0].text as string;
+    expect(text).toContain('Convertible notes of $500K plus $40K interest convert into 7.8% of the company.');
+    expect(text).toContain('Founders go from 90% to 65% fully diluted');
+    expect(onDisk().capTable.notes ?? []).toEqual([]);
+
+    const saved = await tool('cap_table_modeler', { holders, optionPoolAvailable: 1_000_000, safes: [], notes: [note], round });
+    expect(saved.isError).toBeFalsy();
+    const disk = onDisk().capTable;
+    expect(disk.notes).toHaveLength(1);
+    expect(disk.notes[0]).toMatchObject(note);
+    expect(disk.notes[0].id).toMatch(/^note-/);
+    expect(disk.round.closeDate).toBe('2026-01-01');
+
+    // Past maturity: a warning, never a refusal.
+    const late = await tool('cap_table_modeler', { round: { ...round, closeDate: '2027-03-01' }, save: false });
+    expect(late.content[0].text).toContain("Warning: Angel note: the round closes after this note's maturity date (2027-01-01).");
+
+    const removed = await tool('cap_table_modeler', { notes: [] });
+    expect(removed.isError).toBeFalsy();
+    expect(onDisk().capTable).not.toHaveProperty('notes');
+  });
+
+  it('refuses a date that is not on the calendar, a misspelled note field and a take-up over 100%', async () => {
+    const badDate = await tool('cap_table_modeler', { notes: [{ ...note, issueDate: '2026-02-30' }], save: false });
+    expect(badDate.isError).toBe(true);
+    expect(badDate.content[0].text).toContain('Not a calendar date');
+    const typo = await tool('cap_table_modeler', { notes: [{ ...note, rate: 8 }], save: false });
+    expect(typo.isError).toBe(true);
+    expect(typo.content[0].text).toContain('Unknown field rate');
+    const over = await tool('cap_table_modeler', { holders: [{ ...holders[0], proRataPct: 150 }], save: false });
+    expect(over.isError).toBe(true);
+    expect(over.content[0].text).toContain('proRataPct');
+  });
+
+  it('shows a pro rata purchase in the round, out of the round', async () => {
+    // Case 6: Angel (2M of 10M) takes its full 20% of a 5M round at 2.00: 1M, 500,000 shares; the lead 4M.
+    const r = await tool('cap_table_modeler', {
+      holders: [
+        { name: 'Founders', kind: 'founder', shares: 8_000_000 },
+        { name: 'Angel', kind: 'investor', shares: 2_000_000, proRataPct: 100 },
+      ],
+      optionPoolAvailable: 0,
+      safes: [],
+      notes: [],
+      round: { name: 'Seed', investor: 'Lead', preMoney: 20_000_000, investment: 5_000_000 },
+      save: false,
+    });
+    expect(r.isError).toBeFalsy();
+    const text = r.content[0].text as string;
+    expect(text).toContain('Pro rata in Seed: Angel $1M; the new investors put in $4M.');
+    expect(text).toContain('Angel (pro rata, Seed) 4%');
+  });
+});
