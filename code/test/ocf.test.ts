@@ -71,7 +71,7 @@ describe('the official schema (OCF 1.2.1) and the fixtures', () => {
 
   it('passes every official sample file, as the OCF repository\'s own CI does', () => {
     for (const { name, doc } of docs(loadDir(SAMPLES))) expect([name, validateOcfFile(doc)]).toEqual([name, []]);
-  }, 60_000);
+  });
 
   it('rejects broken files (the validator is not a rubber stamp)', () => {
     const tx = JSON.parse(readFileSync(path.join(SEED, 'Transactions.ocf.json'), 'utf8'));
@@ -80,7 +80,7 @@ describe('the official schema (OCF 1.2.1) and the fixtures', () => {
     const st = JSON.parse(readFileSync(path.join(SEED, 'Stakeholders.ocf.json'), 'utf8'));
     delete st.items[0].stakeholder_type;
     expect(validateOcfFile(st).join(' ')).toMatch(/stakeholder_type/);
-  }, 60_000);
+  });
 
   it('passes both FounderKit packages and the tutorials (apart from the tutorial manifests\' placeholder version)', () => {
     for (const d of [YC, SEED]) for (const { name, doc } of docs(loadDir(d))) expect([name, validateOcfFile(doc)]).toEqual([name, []]);
@@ -91,7 +91,7 @@ describe('the official schema (OCF 1.2.1) and the fixtures', () => {
         else expect([name, errors]).toEqual([name, []]);
       }
     }
-  }, 60_000);
+  });
 
   it('records where the OCF-Tools sample (written for OCF 1.1.1-alpha) differs from 1.2.1', () => {
     const byName = Object.fromEntries(docs(loadDir(ACME)).map(({ name, doc }) => [name, validateOcfFile(doc)]));
@@ -100,7 +100,7 @@ describe('the official schema (OCF 1.2.1) and the fixtures', () => {
     expect(byName['Manifest.ocf.json']!.join(' ')).toMatch(/ocf_version/);
     // split_transaction_id on a stock issuance (items 25) and valuation_id on three grants (29-31).
     expect(byName['Transactions.ocf.json']!.map((e) => /items\[(\d+)\]/.exec(e)?.[1])).toEqual(['25', '29', '30', '31']);
-  }, 60_000);
+  });
 });
 
 describe('official samples/ (one of every record, not a company)', () => {
@@ -621,7 +621,7 @@ describe('round trip: FounderKit cap table -> OCF (an independent writer) -> imp
     for (let seed = 1; seed <= 12; seed += 1) {
       for (const f of writeOcf(seed).files) expect([seed, f.name, validateOcfFile(f.json)]).toEqual([seed, f.name, []]);
     }
-  }, 60_000);
+  });
 
   it('gets back the same holders, preferred terms, options, pool and SAFEs on 200 seeded cap tables', () => {
     for (let seed = 1; seed <= 200; seed += 1) {
@@ -635,7 +635,7 @@ describe('round trip: FounderKit cap table -> OCF (an independent writer) -> imp
       expect(sortBy(r.capTable!.safes)).toEqual(sortBy(input.safes));
       expect(r.excluded).toEqual([]);
     }
-  }, 60_000);
+  });
 });
 
 describe('zip reader', () => {
@@ -670,13 +670,15 @@ describe('speed', () => {
         }
       },
     );
-    const t0 = performance.now();
+    const t0 = process.cpuUsage();
     const r = importOcf(big);
-    const ms = performance.now() - t0;
+    const spent = process.cpuUsage(t0);
+    const ms = (spent.user + spent.system) / 1000;
     expect(r.errors).toEqual([]);
     expect(r.totals.holderRows).toBe(8 + 990);
-    // About 30 ms on a quiet laptop; the bound allows for a loaded machine.
-    expect(ms).toBeLessThan(3000);
+    // About 30 ms on a quiet laptop. CPU time of this process, not wall-clock time: a loaded machine
+    // makes the import wait for a core without the work growing; a quadratic replay would still fail it.
+    expect(ms, 'ms of CPU').toBeLessThan(3000);
   });
 });
 

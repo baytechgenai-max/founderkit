@@ -14,7 +14,10 @@ import { describe, expect, it } from 'vitest';
 import { Store, lockMachine } from '../src/store';
 
 const tmp = (): string => mkdtempSync(path.join(os.tmpdir(), 'fk-lockclock-'));
-const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+/** Milliseconds since `t0` on the monotonic clock the store's lock ages by (process.hrtime). */
+const msSince = (t0: bigint): number => Number(process.hrtime.bigint() - t0) / 1e6;
+// No sleeps: each test waits for the store to finish (or give up) on its own clock. Elapsed time is
+// only checked as a lower bound, which a slow machine cannot break.
 
 /** A save that holds the lock until `release()` is called. */
 function holdLock(store: Store, edit: (w: Awaited<ReturnType<Store['load']>>) => void) {
@@ -34,19 +37,18 @@ describe('the save lock under clock skew (review 2026-12-13)', () => {
   it('does not break a live lock whose file time looks old (this clock ahead of the file server)', async () => {
     const dir = tmp();
     const a = new Store(dir);
-    const b = new Store(dir);
+    // b waits 400 ms (its own monotonic clock) for the live lock, then gives up instead of breaking it.
+    const b = new Store(dir, { lockWaitMs: 400 });
     await a.load();
     const held = holdLock(a, (w) => void (w.company.name = 'Edited in chat A'));
     await held.inside;
     // The file server stamped the lock 60 s "ago" by this machine's clock.
     const skewed = new Date(Date.now() - 60_000);
     utimesSync(`${a.file}.lock`, skewed, skewed);
-    let bSaved = false;
-    const bDone = b.update((w) => void (w.runway.cash = 777)).then(() => (bSaved = true));
-    await sleep(400);
-    expect(bSaved).toBe(false);
+    await expect(b.update((w) => void (w.runway.cash = 777))).rejects.toThrow(/locked by another FounderKit process/);
     held.release();
-    await Promise.all([held.done, bDone]);
+    await held.done;
+    await b.update((w) => void (w.runway.cash = 777));
     const ws = await a.load();
     expect(ws.company.name).toBe('Edited in chat A');
     expect(ws.runway.cash).toBe(777);
@@ -62,13 +64,16 @@ describe('the save lock under clock skew (review 2026-12-13)', () => {
     // The file server's clock is an hour ahead of this one.
     const future = new Date(Date.now() + 3_600_000);
     utimesSync(lock, future, future);
-    let saved = false;
-    const pending = store.update((w) => void (w.runway.cash = 61)).then(() => (saved = true));
-    await sleep(300);
-    expect(saved).toBe(false);
-    await pending;
+    // Taken over once this waiter has seen it for the stale time, and not before (a lower bound).
+    const t0 = process.hrtime.bigint();
+    let tookOverAfter = 0;
+    await store.update((w) => {
+      tookOverAfter = msSince(t0);
+      w.runway.cash = 61;
+    });
+    expect(tookOverAfter).toBeGreaterThanOrEqual(599); // the store ages in whole milliseconds
     expect((await store.load()).runway.cash).toBe(61);
-  }, 20_000);
+  });
 
   it('refuses the write of a holder whose lock was taken over while it ran, so the newer save is kept', async () => {
     const dir = tmp();
@@ -80,7 +85,7 @@ describe('the save lock under clock skew (review 2026-12-13)', () => {
     // Hung long enough by any measure (the round 1 rule read the file time).
     const old = new Date(Date.now() - 60_000);
     utimesSync(`${a.file}.lock`, old, old);
-    await sleep(400);
+    // b waits until a's lock is 300 ms old on the monotonic clock (the file time is not trusted), then takes it over.
     await b.update((w) => void (w.runway.cash = 3));
     held.release();
     await expect(held.done).rejects.toThrow(/another FounderKit process took over/);

@@ -16,18 +16,20 @@ const base = `http://127.0.0.1:${port}`;
 
 let child: ChildProcessWithoutNullStreams;
 
-async function waitForHealth(): Promise<void> {
-  const deadline = Date.now() + 15_000;
-  while (Date.now() < deadline) {
-    try {
-      const res = await fetch(`${base}/health`);
-      if (res.ok) return;
-    } catch {
-      // not listening yet
-    }
-    await new Promise((r) => setTimeout(r, 150));
-  }
-  throw new Error('HTTP server did not become healthy');
+/**
+ * Resolves when the server says it is listening (index.ts prints that after listen() returns), or
+ * fails at once if it exits first. No deadline of its own: starting from source (tsx) is slow on a
+ * loaded machine, and a server that hangs is caught by the hook timeout in vitest.config.mjs.
+ */
+function listening(proc: ChildProcessWithoutNullStreams): Promise<void> {
+  return new Promise((resolve, reject) => {
+    let err = '';
+    proc.stderr.on('data', (chunk: Buffer) => {
+      err = (err + chunk.toString('utf8')).slice(-4000);
+      if (/listening on http:\/\//.test(err)) resolve();
+    });
+    proc.on('exit', (code, signal) => reject(new Error(`the HTTP server exited (${signal ?? code}) before listening. stderr: ${err.trim()}`)));
+  });
 }
 
 async function rpc(method: string, params: unknown, version = '2025-06-18'): Promise<any> {
@@ -65,9 +67,10 @@ beforeAll(async () => {
     cwd: repoRoot,
     env: { ...process.env, FOUNDERKIT_HOME: home },
   });
-  child.stderr.on('data', () => undefined);
-  await waitForHealth();
-}, 30_000);
+  await listening(child);
+  const health = await fetch(`${base}/health`);
+  expect(health.ok).toBe(true);
+});
 
 afterAll(() => {
   child?.kill();

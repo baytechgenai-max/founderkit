@@ -24,15 +24,18 @@ let buffer = '';
 let nextId = 1;
 const pending = new Map<number, (msg: RpcMessage) => void>();
 
-// Starting the server from source (tsx) took over 10 s at load averages of 30 to 40 (review 2026-12-13).
-const INIT_TIMEOUT_MS = 28_000;
+// No per-request clock: starting the server from source (tsx) took over 10 s at load averages of 30 to
+// 40 (review 2026-12-13), and a 10 s reply deadline turned the gate red on a busy machine. A server that
+// exits fails every pending request at once (with its exit code and stderr); a server that hangs is
+// caught by the test timeout in vitest.config.mjs, a ceiling for hangs, not a speed budget.
+let exited: Error | null = null;
+let stderr = '';
 
 function rpc(method: string, params?: unknown): Promise<any> {
   const id = nextId++;
   return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error(`timeout waiting for ${method}`)), method === 'initialize' ? INIT_TIMEOUT_MS : 10_000);
+    if (exited) return reject(exited);
     pending.set(id, (msg) => {
-      clearTimeout(timer);
       if (msg.error) reject(new Error(msg.error.message));
       else resolve(msg.result);
     });
@@ -48,6 +51,15 @@ beforeAll(async () => {
   child = spawn(process.execPath, ['--import', 'tsx', entry], {
     cwd: repoRoot,
     env: { ...process.env, FOUNDERKIT_HOME: home },
+  });
+  child.stderr.on('data', (chunk: Buffer) => void (stderr = (stderr + chunk.toString('utf8')).slice(-4000)));
+  child.on('exit', (code, signal) => {
+    const err = new Error(`the server exited (${signal ?? code}) before answering. stderr: ${stderr.trim().slice(-1000)}`);
+    exited = err;
+    for (const [id, settle] of pending) {
+      pending.delete(id);
+      settle({ error: { message: err.message } });
+    }
   });
   child.stdout.on('data', (chunk: Buffer) => {
     buffer += chunk.toString('utf8');
@@ -71,7 +83,7 @@ beforeAll(async () => {
   });
   expect(init.serverInfo.name).toBe('founderkit');
   child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' })}\n`);
-}, 30_000);
+});
 
 afterAll(() => {
   child?.kill();

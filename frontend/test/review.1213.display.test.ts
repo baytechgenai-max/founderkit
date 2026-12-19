@@ -87,5 +87,5 @@ describe('ownership figures: the view and the text agree (review 2026-12-13)', (
       }
     }
     expect(compared).toBeGreaterThan(400);
-  }, 30_000);
+  });
 });

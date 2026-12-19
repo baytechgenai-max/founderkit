@@ -223,7 +223,7 @@ function stableOutcomes(m: ReturnType<typeof refModel>, exit: number, relTol: nu
 
 describe('exit waterfall properties', () => {
   // Seconds of CPU; on a machine at load 100+ (the shared build machine) the 5 s default is too short.
-  it('matches a stable outcome of the brute-force reference, sums to the exit, never negative, never falls', { timeout: 60_000 }, () => {
+  it('matches a stable outcome of the brute-force reference, sums to the exit, never negative, never falls', () => {
     const rng = mulberry32(SEED);
     const bad: string[] = [];
     let checked = 0;
@@ -290,7 +290,7 @@ describe('exit waterfall properties', () => {
     expect(unstable).toBeLessThan(40);
   });
 
-  it('is pro rata by as-converted ownership once every series has converted', { timeout: 60_000 }, () => {
+  it('is pro rata by as-converted ownership once every series has converted', () => {
     const rng = mulberry32(SEED ^ 0xbeef);
     const bad: string[] = [];
     let checked = 0;
@@ -317,7 +317,7 @@ describe('exit waterfall properties', () => {
     expect(checked).toBeGreaterThan(100);
   });
 
-  it('a breakpoint is where the series changes its choice', { timeout: 60_000 }, () => {
+  it('a breakpoint is where the series changes its choice', () => {
     const rng = mulberry32(SEED ^ 0x5eed);
     const bad: string[] = [];
     let checked = 0;

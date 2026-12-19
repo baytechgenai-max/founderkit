@@ -23,6 +23,17 @@ import { computeMetrics } from '@founderkit/core';
 
 const tmp = (): string => mkdtempSync(path.join(os.tmpdir(), 'fk-store-'));
 
+/**
+ * "Taken over at once" without a stopwatch: a store that never treats a lock as stale by age
+ * (an hour) and does not wait for a live one at all (0 ms). Its save succeeds only if it judged
+ * the lock dead on first sight; a lock it had to age or wait for makes it throw "locked by
+ * another FounderKit process". (These tests once asserted "under 1 s" of wall-clock time, which
+ * a loaded machine can exceed without anything waiting.)
+ */
+const noWaiting = (dir: string): Store => new Store(dir, { lockStaleMs: 3_600_000, lockWaitMs: 0 });
+/** Milliseconds since `t0` on the monotonic clock the store's lock ages by (process.hrtime). */
+const msSince = (t0: bigint): number => Number(process.hrtime.bigint() - t0) / 1e6;
+
 describe('store', () => {
   it('creates the sample workspace on first load', async () => {
     const store = new Store(tmp());
@@ -314,9 +325,7 @@ describe('two servers on one workspace (each chat runs its own server process)',
     await store.load();
     // No process has this pid (pids are far below 2^30 on macOS and Linux).
     writeFileSync(`${store.file}.lock`, JSON.stringify({ pid: 2 ** 30 + 7, token: 'gone', at: Date.now() }));
-    const started = Date.now();
-    await store.update((w) => void (w.runway.cash = 9));
-    expect(Date.now() - started).toBeLessThan(1_000);
+    await noWaiting(dir).update((w) => void (w.runway.cash = 9));
     expect((await store.load()).runway.cash).toBe(9);
     expect(readdirSync(dir).filter((f) => f.endsWith('.lock'))).toEqual([]);
   });
@@ -395,12 +404,15 @@ describe('a lock written on another machine (a workspace on a shared drive)', ()
     await store.load();
     const lock = `${store.file}.lock`;
     writeFileSync(lock, JSON.stringify({ pid: 2 ** 30 + 7, host: 'some-other-host.invalid', token: 'remote', at: Date.now() }));
-    let saved = false;
-    const pending = store.update((w) => void (w.runway.cash = 21)).then(() => (saved = true));
-    await new Promise((r) => setTimeout(r, 300));
-    expect(saved).toBe(false);
-    // Once this waiter has seen it unchanged for the stale time, the age rule takes it over.
-    await pending;
+    // Once this waiter has seen it unchanged for the stale time, the age rule takes it over; not before.
+    // A lower bound on elapsed time, so a slow machine cannot fail it (it only makes the wait longer).
+    const t0 = process.hrtime.bigint();
+    let tookOverAfter = 0;
+    await store.update((w) => {
+      tookOverAfter = msSince(t0);
+      w.runway.cash = 21;
+    });
+    expect(tookOverAfter).toBeGreaterThanOrEqual(599); // the store ages in whole milliseconds
     expect((await store.load()).runway.cash).toBe(21);
   });
 });
@@ -488,12 +500,10 @@ describe('a server killed while it holds the lock (a crashed chat)', () => {
       child.kill('SIGKILL');
     }
     await new Promise((r) => child.on('exit', r));
-    const started = Date.now();
-    await store.update((w) => void (w.runway.cash = 42));
-    expect(Date.now() - started).toBeLessThan(1_000);
+    await noWaiting(dir).update((w) => void (w.runway.cash = 42));
     expect((await store.load()).runway.cash).toBe(42);
     expect(readdirSync(dir)).toEqual(['workspace.json']);
-  }, 20_000);
+  });
 });
 
 // Round 3: the lock names the boot it was written in, not the host name, which on macOS follows the network.
@@ -537,15 +547,13 @@ describe('lock identity', () => {
     expect(sameBoot(held.machine, lockMachine())).toBe(true);
     const hostname = vi.spyOn(os, 'hostname').mockReturnValue('10.0.0.12');
     try {
-      const started = Date.now();
-      await store.update((w) => void (w.runway.cash = 52));
-      expect(Date.now() - started).toBeLessThan(1_000);
+      await noWaiting(dir).update((w) => void (w.runway.cash = 52));
     } finally {
       hostname.mockRestore();
     }
     expect((await store.load()).runway.cash).toBe(52);
     expect(readdirSync(dir)).toEqual(['workspace.json']);
-  }, 20_000);
+  });
 
   it('leaves a lock from another boot or machine to the age rule, even with this host name', async () => {
     const dir = tmp();
@@ -554,11 +562,13 @@ describe('lock identity', () => {
     const lock = `${store.file}.lock`;
     const other = lockMachine().startsWith('boot:') ? `boot:${Number(lockMachine().slice(5)) - 3_600}` : 'linux:00000000deadbeef';
     writeFileSync(lock, JSON.stringify({ pid: 2 ** 30 + 7, machine: other, host: os.hostname(), token: 'remote', at: Date.now() }));
-    let saved = false;
-    const pending = store.update((w) => void (w.runway.cash = 53)).then(() => (saved = true));
-    await new Promise((r) => setTimeout(r, 300));
-    expect(saved).toBe(false);
-    await pending;
+    const t0 = process.hrtime.bigint();
+    let tookOverAfter = 0;
+    await store.update((w) => {
+      tookOverAfter = msSince(t0);
+      w.runway.cash = 53;
+    });
+    expect(tookOverAfter).toBeGreaterThanOrEqual(599);
     expect((await store.load()).runway.cash).toBe(53);
   });
 
@@ -591,9 +601,7 @@ describe('lock identity', () => {
     const store = new Store(dir);
     await store.load();
     writeFileSync(`${store.file}.lock`, JSON.stringify({ pid: 2 ** 30 + 7, host: os.hostname(), token: 'v0', at: Date.now() }));
-    const started = Date.now();
-    await store.update((w) => void (w.runway.cash = 54));
-    expect(Date.now() - started).toBeLessThan(1_000);
+    await noWaiting(dir).update((w) => void (w.runway.cash = 54));
     expect((await store.load()).runway.cash).toBe(54);
   });
 });

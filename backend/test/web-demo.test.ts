@@ -83,7 +83,7 @@ describe('web demo: nothing private ships', () => {
     // The real server and store are in it, not a mock.
     expect(js.includes('fk_save_section')).toBe(true);
     expect(js.includes('The workspace is locked by another FounderKit process')).toBe(true);
-  }, 60_000);
+  });
 
   it('the built view has no leak (when built)', () => {
     const app = path.join(repo, 'frontend', 'dist', 'app.html');

@@ -279,10 +279,12 @@ describe('the fixed-point solve at its limits', () => {
   it('still refuses terms with no price, and does so quickly', () => {
     for (const ratio of [1, 1.0001, 1.5, 3]) {
       const safes = Array.from({ length: 100 }, (_, i) => ({ id: `s${i}`, investor: `S${i}`, amount: 100_000 * ratio }));
-      const started = performance.now();
+      const started = process.cpuUsage();
       expect(() => computeCapTable({ holders, safes, round: { preMoney: 10_000_000, investment: 2_000_000 } })).toThrow(/cannot be priced consistently/);
-      // Generous bound: a divergence is detected within a few hundred steps.
-      expect(performance.now() - started, `ratio ${ratio}`).toBeLessThan(1000);
+      // Generous bound: a divergence is detected within a few hundred steps. CPU time of this process,
+      // not wall-clock time, which a loaded machine stretches without the work growing.
+      const spent = process.cpuUsage(started);
+      expect((spent.user + spent.system) / 1000, `ratio ${ratio} (ms of CPU)`).toBeLessThan(1000);
     }
   });
 });

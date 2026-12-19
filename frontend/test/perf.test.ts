@@ -322,7 +322,7 @@ describe('render budget', () => {
       expect(g.output, `${c.name} output growth for ${SCALE}x the rows`).toBeLessThan(MAX_OUTPUT_GROWTH);
       expect(g.busy, `${c.name} rendering-time growth for ${SCALE}x the rows`).toBeLessThan(MAX_GROWTH);
     }
-  }, 60_000); // The check is on rendering time; wall time under load (review 2026-12-13) only needs a generous cap.
+  }); // The check is on rendering time; wall time only has the hang ceiling in vitest.config.mjs.
 
   it(`would catch a quadratic join: the same measurement of one grows over ${MAX_GROWTH}x`, () => {
     if (!perfNow || !cpuNow) throw new Error('a clock is unavailable; refusing to report unmeasured render budgets');
@@ -347,7 +347,7 @@ describe('render budget', () => {
     const large = scaled(SCALE_BASE * SCALE);
     const g = scaling('canary', () => quadratic(small), () => quadratic(large), cpuNow, perfNow);
     expect(g.busy, 'a quadratic join must fail the scaling bound').toBeGreaterThan(MAX_GROWTH);
-  }, 60_000);
+  });
 
   it('keeps cap table HTML under 200 KB on sample data', () => {
     const html = captable.render(states.captable, ctx);

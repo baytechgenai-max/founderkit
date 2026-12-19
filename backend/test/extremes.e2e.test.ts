@@ -23,15 +23,18 @@ let buffer = '';
 let nextId = 1;
 const pending = new Map<number, (msg: { result?: any; error?: { message: string } }) => void>();
 
-// Starting the server from source (tsx) took over 10 s at load averages of 30 to 40 (review 2026-12-13).
-const INIT_TIMEOUT_MS = 28_000;
+// No per-request clock: starting the server from source (tsx) took over 10 s at load averages of 30 to
+// 40 (review 2026-12-13), and a 10 s reply deadline turned the gate red on a busy machine. A server that
+// exits fails every pending request at once (with its exit code and stderr); a server that hangs is
+// caught by the test timeout in vitest.config.mjs, a ceiling for hangs, not a speed budget.
+let exited: Error | null = null;
+let stderr = '';
 
 function rpc(method: string, params?: unknown): Promise<any> {
   const id = nextId++;
   return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error(`timeout waiting for ${method}`)), method === 'initialize' ? INIT_TIMEOUT_MS : 10_000);
+    if (exited) return reject(exited);
     pending.set(id, (msg) => {
-      clearTimeout(timer);
       if (msg.error) reject(new Error(msg.error.message));
       else resolve(msg.result);
     });
@@ -58,6 +61,15 @@ function garbageLines(label: string, text: string): string[] {
 
 beforeAll(async () => {
   child = spawn(process.execPath, ['--import', 'tsx', entry], { cwd: repoRoot, env: { ...process.env, FOUNDERKIT_HOME: home } });
+  child.stderr.on('data', (chunk: Buffer) => void (stderr = (stderr + chunk.toString('utf8')).slice(-4000)));
+  child.on('exit', (code, signal) => {
+    const err = new Error(`the server exited (${signal ?? code}) before answering. stderr: ${stderr.trim().slice(-1000)}`);
+    exited = err;
+    for (const [id, settle] of pending) {
+      pending.delete(id);
+      settle({ error: { message: err.message } });
+    }
+  });
   child.stdout.on('data', (chunk: Buffer) => {
     buffer += chunk.toString('utf8');
     let nl = buffer.indexOf('\n');
@@ -75,7 +87,7 @@ beforeAll(async () => {
   });
   await rpc('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'e2e-extremes', version: '0' } });
   child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' })}\n`);
-}, 30_000);
+});
 
 afterAll(() => {
   child?.kill();
@@ -120,7 +132,7 @@ describe('text fallback on extreme workspaces (stdio)', () => {
     }
     expect(calls).toBe(240);
     expect(bad.slice(0, 8)).toEqual([]);
-  }, 120_000);
+  });
 
   it('refuses a fractional share count from the model, naming the field (round 5, call 9)', async () => {
     writeFileSync(workspaceFile, JSON.stringify(extremeWorkspace(mulberry32(5))));
@@ -173,7 +185,7 @@ describe('text fallback on extreme workspaces (stdio)', () => {
     }
     expect(tools.size).toBe(13);
     expect(bad.slice(0, 8)).toEqual([]);
-  }, 120_000);
+  });
 
   it('imports a semicolon CSV with European numbers: exact shares, or a line-numbered error', async () => {
     const csv = '﻿Name;Shares;Role\r\nAda;1.234.567;founder\r\nGrace;12.500;founder\r\n\r\n"Lin; Ltd";7,175,132;investor\r\nBo;1,500;employee\r\n';

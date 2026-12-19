@@ -12,9 +12,9 @@ import captable, { nextLaterRound } from '../src/ui/views/captable';
 /**
  * A correctness sweep (hundreds of full view renders), not a speed test: speed is measured in CPU time in
  * perf.test.ts. Vitest's 5 s default is wall-clock, and on a shared machine at load 100+ this sweep took
- * 5.2 to 18.8 s on main as well (2026-12-17), so it gets its own bound.
+ * 5.2 to 18.8 s on main as well (2026-12-17). Since 2026-12-19 every test has only the hang ceiling in
+ * vitest.config.mjs.
  */
-const AGREEMENT_TIMEOUT_MS = 120_000;
 
 const wsOf = (capTable: unknown): Workspace =>
   ({
@@ -127,7 +127,7 @@ describe('later rounds in the cap table view', () => {
       }
     }
     expect(compared).toBeGreaterThan(150);
-  }, AGREEMENT_TIMEOUT_MS);
+  });
 });
 
 describe('read-only link in the footer', () => {

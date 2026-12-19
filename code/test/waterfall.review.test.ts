@@ -246,7 +246,7 @@ describe('engine vs independent calculator, seeded random sweep', () => {
     }
     expect(cases).toBeGreaterThan(2500);
     expect(bad.slice(0, 5).join('\n\n'), `${bad.length} disagreements of ${cases}, ${unstable} unstable, ${noEq} without equilibrium`).toBe('');
-  }, 180_000);
+  }); // A CPU-bound sweep: wall time only has the hang ceiling in vitest.config.mjs (it took 230 s at load 50 to 77 with the suite's own workers, 2026-12-19).
 });
 
 describe('YC user guide, Appendix II example 2 (a pre-money safe next to a post-money safe), questions 3 and 4', () => {
