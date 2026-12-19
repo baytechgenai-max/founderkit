@@ -30,8 +30,9 @@ export function ocfPreviewHtml(r: OcfImport, opts: { source: string; workspaceCu
   parts.push(
     `<p>Will import <strong>${t.holderRows}</strong> shareholder row${t.holderRows === 1 ? '' : 's'} (${fmtNum(t.shares)} shares), ` +
       `<strong>${fmtNum(t.options)}</strong> granted options, an unissued pool of <strong>${t.pool === null ? 'unknown (saved as 0)' : fmtNum(t.pool)}</strong> ` +
-      `and <strong>${t.safes}</strong> SAFE${t.safes === 1 ? '' : 's'}${t.safes ? ` (${esc(fmtMoney(t.safeAmount, cur))})` : ''}. ` +
-      `Fully diluted before SAFEs convert: ${fmtNum(t.fullyDiluted)} shares.</p>`,
+      `<strong>${t.safes}</strong> SAFE${t.safes === 1 ? '' : 's'}${t.safes ? ` (${esc(fmtMoney(t.safeAmount, cur))})` : ''} ` +
+      `and <strong>${t.notes}</strong> convertible note${t.notes === 1 ? '' : 's'}${t.notes ? ` (${esc(fmtMoney(t.noteAmount, cur))} principal)` : ''}. ` +
+      `Fully diluted before SAFEs and notes convert: ${fmtNum(t.fullyDiluted)} shares.</p>`,
   );
   if (t.classes.length) {
     const rows = t.classes
@@ -58,7 +59,7 @@ export function ocfPreviewHtml(r: OcfImport, opts: { source: string; workspaceCu
     parts.push(`<p class='ocf-alert' role='alert'>${esc(blocker)}</p><div class='csv-bar'><button data-act='ocf-cancel'>Close</button></div></div>`);
     return parts.join('');
   }
-  const replaces = opts.existingHolders > 0 ? `Replaces your ${opts.existingHolders} shareholder${opts.existingHolders === 1 ? '' : 's'}, options, pool and SAFEs` : 'Sets the shareholders, options, pool and SAFEs';
+  const replaces = opts.existingHolders > 0 ? `Replaces your ${opts.existingHolders} shareholder${opts.existingHolders === 1 ? '' : 's'}, options, pool, SAFEs and notes` : 'Sets the shareholders, options, pool, SAFEs and notes';
   parts.push(
     `<p class='muted'>${replaces}. A priced round you model is kept.</p>`,
     `<div class='csv-bar'><button data-act='import-ocf'>Replace cap table</button><button data-act='ocf-cancel'>Cancel</button></div></div>`,

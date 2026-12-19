@@ -16,6 +16,9 @@ const TAKES = { common: 'Common', preference: 'Preference', converted: 'Converts
 const termsText = (s: { multiple: number; participating: boolean; capMultiple: number | null; seniority: number }): string =>
   `${s.multiple}x ${s.participating ? (s.capMultiple === null ? 'participating' : `participating capped at ${s.capMultiple}x`) : 'non-participating'}${s.seniority ? `, seniority ${s.seniority}` : ''}`;
 
+/** Row kinds as words: "pro-rata" reads "pro rata". */
+const kindLabel = (kind: string): string => (kind === 'pro-rata' ? 'pro rata' : kind);
+
 const HOLDER_KINDS = ['founder', 'investor', 'employee', 'advisor', 'other'] as const;
 const SAFE_KINDS = ['post-money', 'pre-money'] as const;
 
@@ -55,7 +58,7 @@ function safeTable(r: ReturnType<typeof computeCapTable>, c: string, after: Map<
 }
 
 function holdersEditor(ws: Workspace): string {
-  const holders = (ws.capTable.holders ?? []) as Array<{ id?: string; name: string; kind?: string; shares: number }>;
+  const holders = (ws.capTable.holders ?? []) as Array<{ id?: string; name: string; kind?: string; shares: number; proRataPct?: number }>;
   const rows =
     holders
       .map(
@@ -63,12 +66,13 @@ function holdersEditor(ws: Workspace): string {
           <label class='f'><span>Name</span><input type='text' maxlength='80' data-l='holders' data-i='${i}' data-k='name' value='${esc(h.name)}' aria-label='Name, shareholder ${i + 1}'></label>
           <label class='f'><span>Kind</span><select data-l='holders' data-i='${i}' data-k='kind' aria-label='Kind, shareholder ${i + 1}'>${HOLDER_KINDS.map((k) => `<option value='${k}'${(h.kind ?? 'other') === k ? ' selected' : ''}>${titleCase(k)}</option>`).join('')}</select></label>
           <label class='f'><span>Shares</span><input type='number' min='0' step='1' data-l='holders' data-i='${i}' data-k='shares' value='${Number(h.shares) || 0}' aria-label='Shares, shareholder ${i + 1}'></label>
+          <label class='f'><span>Pro rata %</span><input type='number' min='0' max='100' step='any' data-l='holders' data-i='${i}' data-k='proRataPct' value='${Number(h.proRataPct) || 0}' aria-label='Pro rata take-up %, shareholder ${i + 1}'></label>
           <button data-act='del-row' data-l='holders' data-i='${i}' aria-label='Remove shareholder ${esc(h.name)}'>×</button>
         </div>`,
       )
       .join('') || `<div class='row empty'>No shareholders yet.</div>`;
   return `<h2>Shareholders</h2>
-    <p class='muted'>Every row is added up; the order does not matter. Preferred shares from an earlier priced round keep their liquidation terms (set through the assistant); edits here do not change them.</p>
+    <p class='muted'>Every row is added up; the order does not matter. Preferred shares from an earlier priced round keep their liquidation terms (set through the assistant); edits here do not change them. Pro rata % is how much of its pro rata right a holder uses in each priced round (100 = all, 0 = none): its shares over the cap table before the round, bought at the round price out of the round's investment.</p>
     <div class='list cap' tabindex='0' role='region' aria-label='Shareholders editor, scrollable'>
       ${rows}
       <button data-act='add-row' data-l='holders'>+ Add shareholder</button>
@@ -85,7 +89,7 @@ function holdersEditor(ws: Workspace): string {
     </details>
     <details class='detail csv' data-keep='ocf'>
       <summary>Import a whole cap table (Open Cap Table Format)</summary>
-      <p class='muted'>OCF is the open standard cap table systems export. Choose the package's .ocf.zip, or all of its JSON files. Shareholders with preferred terms, options, the pool and SAFEs come in together; you see what will be imported, and what is left out and why, before anything is replaced.</p>
+      <p class='muted'>OCF is the open standard cap table systems export. Choose the package's .ocf.zip, or all of its JSON files. Shareholders with preferred terms, options, the pool, SAFEs and convertible notes come in together; you see what will be imported, and what is left out and why, before anything is replaced.</p>
       <div class='csv-bar'>
         <input type='file' id='ocf-file' accept='.zip,.json,application/zip,application/json' multiple aria-label='Choose an OCF package (.ocf.zip or its JSON files)'>
       </div>
@@ -101,6 +105,7 @@ function safesEditor(ws: Workspace, c: string): string {
     kind?: string;
     cap?: number;
     discountPct?: number;
+    proRataPct?: number;
   }>;
   const rows =
     safes
@@ -111,16 +116,82 @@ function safesEditor(ws: Workspace, c: string): string {
           <label class='f'><span>Type</span><select data-l='safes' data-i='${i}' data-k='kind' aria-label='Type, SAFE ${i + 1}'>${SAFE_KINDS.map((k) => `<option value='${k}'${(s.kind ?? 'post-money') === k ? ' selected' : ''}>${titleCase(k)}</option>`).join('')}</select></label>
           <label class='f'><span>Cap (${esc(c)})</span><input type='number' min='0' step='any' data-l='safes' data-i='${i}' data-k='cap' value='${Number(s.cap) || 0}' aria-label='Cap (${esc(c)}), SAFE ${i + 1}'></label>
           <label class='f'><span>Discount %</span><input type='number' min='0' max='90' step='any' data-l='safes' data-i='${i}' data-k='discountPct' value='${Number(s.discountPct) || 0}' aria-label='Discount %, SAFE ${i + 1}'></label>
+          <label class='f'><span>Pro rata %</span><input type='number' min='0' max='100' step='any' data-l='safes' data-i='${i}' data-k='proRataPct' value='${Number(s.proRataPct) || 0}' aria-label='Pro rata take-up %, SAFE ${i + 1}'></label>
           <button data-act='del-row' data-l='safes' data-i='${i}' aria-label='Remove SAFE from ${esc(s.investor)}'>×</button>
         </div>`,
       )
       .join('') || `<div class='row empty'>No SAFEs.</div>`;
   return `<h2>SAFEs</h2>
-    <p class='muted'>A cap is the valuation the SAFE converts at: post-money for a post-money SAFE, pre-money for a pre-money SAFE (which is not diluted by the round's option pool top-up). A discount is a percentage off the round price. Leave either at 0 if the SAFE has neither.</p>
+    <p class='muted'>A cap is the valuation the SAFE converts at: post-money for a post-money SAFE, pre-money for a pre-money SAFE (which is not diluted by the round's option pool top-up). A discount is a percentage off the round price. Leave either at 0 if the SAFE has neither. Pro rata % is a pro rata side letter: the share of the round it converts in that the holder buys (its conversion shares over the cap table before the round); the right ends with that round.</p>
     <div class='list cap' tabindex='0' role='region' aria-label='SAFEs editor, scrollable'>
       ${rows}
       <button data-act='add-row' data-l='safes'>+ Add SAFE</button>
     </div>`;
+}
+
+/** Convertible notes (`ws.capTable.notes`), saved as one list. Fields wrap instead of scrolling sideways. */
+function notesEditor(ws: Workspace, c: string): string {
+  const notes = ws.capTable.notes ?? [];
+  const num = (i: number, k: string, label: string, v: unknown, attrs: string, aria: string): string =>
+    `<label class='f'><span>${label}</span><input type='number' ${attrs} step='any' data-s='notes' data-i='${i}' data-k='${k}' value='${Number(v) || 0}' aria-label='${aria}, note ${i + 1}'></label>`;
+  const day = (i: number, k: string, label: string, v: unknown): string =>
+    `<label class='f'><span>${label}</span><input type='date' data-s='notes' data-i='${i}' data-k='${k}' value='${esc(typeof v === 'string' ? v : '')}' aria-label='${label}, note ${i + 1}'></label>`;
+  const rows =
+    notes
+      .map(
+        (n, i) => `<div class='noterow' role='group' aria-label='Note ${i + 1}: ${esc(n.investor)}'>
+          <label class='f wide'><span>Investor</span><input type='text' maxlength='80' data-s='notes' data-i='${i}' data-k='investor' value='${esc(n.investor)}' aria-label='Investor, note ${i + 1}'></label>
+          ${num(i, 'principal', `Principal (${esc(c)})`, n.principal, "min='0'", `Principal (${esc(c)})`)}
+          ${num(i, 'interestRatePct', 'Interest %/yr', n.interestRatePct, "min='0' max='100'", 'Simple interest % per year')}
+          ${day(i, 'issueDate', 'Issued', n.issueDate)}
+          ${day(i, 'maturityDate', 'Matures', n.maturityDate)}
+          ${num(i, 'cap', `Pre-money cap (${esc(c)})`, n.cap, "min='0'", `Pre-money cap (${esc(c)})`)}
+          ${num(i, 'discountPct', 'Discount %', n.discountPct, "min='0' max='90'", 'Discount %')}
+          ${num(i, 'proRataPct', 'Pro rata %', n.proRataPct, "min='0' max='100'", 'Pro rata take-up %')}
+          <button data-act='del-note' data-i='${i}' aria-label='Remove note from ${esc(n.investor)}'>×</button>
+        </div>`,
+      )
+      .join('') || `<div class='row empty'>No convertible notes.</div>`;
+  return `<h2>Convertible notes</h2>
+    <p class='muted'>A note converts in the priced round on its principal plus simple interest (Actual/365) from its issue date to the round's close date, at the lowest of its cap price, its discount price and the round price. The cap is a pre-money cap: it divides by the shares before the round plus the round's pool top-up, as a pre-money SAFE does. A round after the maturity date is flagged; what the note does at maturity is not modelled. Leave cap or discount at 0 if the note has neither.</p>
+    <div class='list cap notes' role='region' aria-label='Convertible notes editor'>
+      ${rows}
+      <button data-act='add-note'>+ Add note</button>
+    </div>`;
+}
+
+function notesTable(r: ReturnType<typeof computeCapTable>, c: string, after: Map<string, number>): string {
+  if (r.noteConversions.length === 0) return '';
+  const rows = r.noteConversions
+    .map(
+      (n) => `<tr><th scope='row'>${esc(n.investor)}${n.pastMaturity ? ` <span class='muted'>past maturity</span>` : ''}</th><td>${fmtMoney(n.principal, c)}</td>
+        <td>${n.days === null ? '–' : `${fmtMoney(n.interest, c)} <span class='muted'>${fmtNum(n.days)} days</span>`}</td><td>${fmtMoney(n.amount, c)}</td>
+        <td>${n.shares > 0 ? (n.shares < 0.5 ? esc('<1') : fmtNum(n.shares)) : '–'}</td>
+        <td>${n.price === null ? '–' : esc(fmtSharePrice(n.price, c))}</td>
+        <td>${BASIS_LABELS[n.basis]}</td><td>${n.shares > 0 ? stakePct(after.get(n.id) ?? n.pctAfter) : '–'}</td></tr>`,
+    )
+    .join('');
+  const noRound = r.hasRound ? '' : ' Without a priced round notes do not convert; in a sale they are repaid their principal ahead of all stock.';
+  return `<h2>Convertible notes</h2>
+    <p class='muted'>Each note converts its principal plus simple interest to the round's close date (Actual/365) at the lowest of its pre-money cap price, its discount price and the round price.${noRound}</p>
+    <div class='scroll' tabindex='0' role='region' aria-label='Note conversions, scrollable'><table><caption class='sr-only'>Convertible note conversions</caption><tr><th scope='col'>Investor</th><th scope='col'>Principal</th><th scope='col'>Interest</th><th scope='col'>Converts</th>
+      <th scope='col'>Shares</th><th scope='col'>Price</th><th scope='col'>Converts at</th><th scope='col'>Ownership</th></tr>${rows}</table></div>`;
+}
+
+/** Who buys the round: pro rata purchases first, then the new investors. */
+function allocationTable(r: ReturnType<typeof computeCapTable>, c: string, roundLabel: string): string {
+  if (r.proRata.length === 0) return '';
+  const lead = r.rows.find((x) => x.kind === 'new-investor');
+  const rows = r.proRata
+    .map(
+      (t) => `<tr><th scope='row'>${esc(t.name)} <span class='muted'>pro rata</span></th><td>${stakePct(t.sharePct)}</td><td>${esc(fmtPct(t.takePct))}</td>
+        <td>${fmtMoney(t.amount, c)}</td><td>${fmtNum(t.shares)}</td></tr>`,
+    )
+    .join('');
+  const leadRow = lead ? `<tr><th scope='row'>${esc(lead.name)}</th><td>–</td><td>–</td><td>${fmtMoney(lead.invested, c)}</td><td>${fmtNum(lead.sharesAfter)}</td></tr>` : '';
+  return `<h2>Who buys ${esc(roundLabel)}</h2>
+    <p class='muted'>Pro rata share = the holder's shares over the cap table just before the round (issued shares, options, the unissued pool and converting SAFEs and notes; not the round's new shares or pool top-up). Each buys its take-up of that share of the round at the round price; the new investors buy the rest. The round's price and size do not change.</p>
+    <div class='scroll' tabindex='0' role='region' aria-label='Round allocation, scrollable'><table><caption class='sr-only'>Round allocation</caption><tr><th scope='col'>Buyer</th><th scope='col'>Pro rata share</th><th scope='col'>Takes up</th><th scope='col'>Invests</th><th scope='col'>Shares</th></tr>${rows}${leadRow}</table></div>`;
 }
 
 /** The round's liquidation terms (standard 1x non-participating unless changed). */
@@ -143,11 +214,12 @@ function laterRoundsSection(ws: Workspace, c: string, roundLabel: string, path: 
   const later = ws.capTable.laterRounds ?? [];
   const editor = later
     .map(
-      (r, i) => `<div class='saferow' role='group' aria-label='Later round ${i + 1}: ${esc(r.name ?? '')}'>
+      (r, i) => `<div class='saferow laterrow' role='group' aria-label='Later round ${i + 1}: ${esc(r.name ?? '')}'>
           <label class='f'><span>Round name</span><input type='text' maxlength='80' data-s='later' data-i='${i}' data-k='name' value='${esc(r.name ?? '')}' aria-label='Round name, later round ${i + 1}'></label>
           <label class='f'><span>Pre-money (${esc(c)})</span><input type='number' min='1' step='any' data-s='later' data-i='${i}' data-k='preMoney' value='${Number(r.preMoney) || 0}' aria-label='Pre-money valuation (${esc(c)}), later round ${i + 1}'></label>
           <label class='f'><span>Investment (${esc(c)})</span><input type='number' min='1' step='any' data-s='later' data-i='${i}' data-k='investment' value='${Number(r.investment) || 0}' aria-label='New investment (${esc(c)}), later round ${i + 1}'></label>
           <label class='f'><span>Pool after, %</span><input type='number' min='0' max='50' step='any' data-s='later' data-i='${i}' data-k='targetPoolPct' value='${Number(r.targetPoolPct) || 0}' aria-label='Post-round option pool %, later round ${i + 1}'></label>
+          <label class='f'><span>Its pro rata %</span><input type='number' min='0' max='100' step='any' data-s='later' data-i='${i}' data-k='proRataPct' value='${Number(r.proRataPct) || 0}' aria-label='Pro rata take-up % of its investors in later rounds, later round ${i + 1}'></label>
           <button data-act='del-later' data-i='${i}' aria-label='Remove later round ${esc(r.name || String(i + 1))}'>×</button>
         </div>`,
     )
@@ -164,7 +236,7 @@ function laterRoundsSection(ws: Workspace, c: string, roundLabel: string, path: 
     const body = pathRows(path)
       .map(
         (row) =>
-          `<tr><th scope='row'>${esc(row.name)} <span class='muted'>${esc(row.kind === 'new-investor' ? 'investor' : row.kind)}</span></th>${row.pcts
+          `<tr><th scope='row'>${esc(row.name)} <span class='muted'>${esc(row.kind === 'new-investor' ? 'investor' : kindLabel(row.kind))}</span></th>${row.pcts
             .map((p, i) => `<td>${p === null ? '–' : i === row.pcts.length - 1 ? `<b>${stakePct(p)}</b>` : stakePct(p)}</td>`)
             .join('')}</tr>`,
       )
@@ -177,7 +249,7 @@ function laterRoundsSection(ws: Workspace, c: string, roundLabel: string, path: 
     table = list(path.warnings.map((w) => `Warning: ${w}`));
   }
   return `<h2>Later rounds</h2>
-    <p class='muted'>Rounds after ${esc(roundLabel)}, in order: how much each holder owns after each one. Each round starts from the cap table the round before it leaves: SAFEs and earlier investors keep their shares and liquidation preferences, and the pool is topped up again. Pro rata rights, anti-dilution and secondary sales are not modelled.</p>
+    <p class='muted'>Rounds after ${esc(roundLabel)}, in order: how much each holder owns after each one. Each round starts from the cap table the round before it leaves: SAFEs, notes and earlier investors keep their shares and liquidation preferences, and the pool is topped up again. Holders with a pro rata % (and a round's investors, by its pro rata %) buy their share of each later round out of it. Anti-dilution and secondary sales are not modelled.</p>
     ${table}
     <div class='list cap' tabindex='0' role='region' aria-label='Later rounds editor, scrollable'>
       ${editor}
@@ -218,9 +290,13 @@ const captable: ViewDefinition = {
         ${field('round', 'investment', 'New investment', round?.investment, c)}
         ${field('round', 'targetPoolPct', 'Post-round option pool', round?.targetPoolPct, '% unissued')}
       </div>
+      <div class='fields'>
+        <label class='f'><span>Close date</span><input type='date' data-s='round' data-k='closeDate' value='${esc(round?.closeDate ?? '')}'><em>notes accrue interest to it</em></label>
+        ${field('round', 'proRataPct', "Its investors' pro rata", round?.proRataPct, '% in later rounds')}
+      </div>
       ${roundComplete ? liquidationFields(round?.liquidation, c) : `<p class='muted'>Both a pre-money valuation and an investment are needed before the round is modelled; until then, only capped SAFEs convert.</p>`}`;
     // Keep the editor available even when the table is empty or the current numbers cannot be priced.
-    const editors = `<details class='detail' data-keep='cap-editors'${noHolders ? ' open' : ''}><summary>Edit shareholders, option pool and SAFEs</summary>
+    const editors = `<details class='detail' data-keep='cap-editors'${noHolders ? ' open' : ''}><summary>Edit shareholders, option pool, SAFEs and notes</summary>
       ${holdersEditor(ws)}
       <h2>Option pool</h2>
       <p class='muted'>Granted options count as fully diluted shares today. The unissued pool is reserved for future hires; a priced round can top it up to the target percentage, and that top-up dilutes existing holders and post-money SAFEs (pre-money SAFEs count it in their cap price, so it does not dilute them).</p>
@@ -229,6 +305,7 @@ const captable: ViewDefinition = {
         ${field('capTable', 'optionPoolAvailable', 'Unissued option pool', ws.capTable.optionPoolAvailable ?? 0, 'shares')}
       </div>
       ${safesEditor(ws, c)}
+      ${notesEditor(ws, c)}
     </details>`;
     if (noHolders) {
       return `<h2>Start the cap table</h2>
@@ -261,6 +338,7 @@ const captable: ViewDefinition = {
         : '';
     const diluters = [
       ...(r.safePctAfter > 0 ? ['SAFE conversions'] : []),
+      ...(r.notePctAfter > 0 ? ['note conversions'] : []),
       ...(r.poolTopUp > 0 ? ['the option pool top-up'] : []),
       "the new investor's shares",
     ];
@@ -274,7 +352,7 @@ const captable: ViewDefinition = {
     const afterById = new Map(r.rows.map((row) => [row.id, row.pctAfter]));
     const rows = r.rows
       .map(
-        (row) => `<tr><th scope='row'>${esc(row.name)} <span class='muted'>${esc(row.kind)}</span></th>
+        (row) => `<tr><th scope='row'>${esc(row.name)} <span class='muted'>${esc(kindLabel(row.kind))}</span></th>
         <td>${row.pctBefore > 0 ? stakePct(row.pctBefore) : '–'}</td><td><b>${stakePct(row.pctAfter)}</b></td>
         <td style='text-align:left' aria-hidden='true'><span class='bar' style='width:${Math.max(1, row.pctAfter * 1.4).toFixed(0)}px'></span></td>
         <td>${row.value === null ? '–' : fmtMoney(row.value, c)}</td></tr>`,
@@ -317,6 +395,8 @@ const captable: ViewDefinition = {
     <div class='scroll' tabindex='0' role='region' aria-label='Ownership table, scrollable'><table><caption class='sr-only'>Ownership before and after</caption><tr><th scope='col'>Holder</th><th scope='col'>Before</th><th scope='col'>After</th><th scope='col'><span class='sr-only'>Bar</span></th><th scope='col'>Value</th></tr>${rows}${ownershipTotal}</table></div>
     <p class='muted'>Each figure is rounded on its own, as in the assistant's summary, so the rows can add up to 99.9% or 100.1%; the Total row is the exact sum.</p>
     ${safeTable(r, c, afterById)}
+    ${notesTable(r, c, afterById)}
+    ${r.hasRound ? allocationTable(r, c, roundLabel) : ''}
     ${roundFields}
     ${later}
     ${editors}

@@ -444,6 +444,43 @@ function addOrDeleteLaterRound(el: HTMLElement): void {
   save('capTable', { laterRounds: rounds }, note, null, base);
 }
 
+/** Adds a convertible note (a default to edit) or removes one; the notes are saved as one list, like later rounds. */
+function addOrDeleteNote(el: HTMLElement): void {
+  if (!state) return;
+  if (state.draft) {
+    setStatus('What-if scenario: changes are not saved.', 'warn');
+    return;
+  }
+  const ws = state.workspace;
+  const base = fieldBases(ws.capTable, { notes: true });
+  const notes = [...(ws.capTable.notes ?? [])];
+  let note: string;
+  let focus: string;
+  if (el.dataset.act === 'add-note') {
+    if (notes.length >= 100) {
+      setStatus('Up to 100 convertible notes.', 'warn');
+      return;
+    }
+    notes.push({ id: newNoteId(), investor: 'New note', principal: 0, interestRatePct: 0, cap: 0, discountPct: 0 });
+    note = 'Added a convertible note: enter its principal, rate and dates';
+    focus = `[data-s='notes'][data-i='${notes.length - 1}'][data-k='investor']`;
+  } else {
+    const index = Number(el.dataset.i);
+    const [gone] = notes.splice(index, 1);
+    if (!gone) return;
+    note = `Removed the note from ${gone.investor || 'an investor'}`;
+    focus = notes.length ? `[data-act='del-note'][data-i='${Math.min(index, notes.length - 1)}']` : `[data-act='add-note']`;
+  }
+  dropFieldMessages(`[data-s='notes']`);
+  forceFocus = { selector: focus, select: el.dataset.act === 'add-note' };
+  ws.capTable.notes = notes;
+  requestRender();
+  save('capTable', { notes }, note, null, base);
+}
+
+/** A note id the server keeps (the store derives one only for rows that come without). */
+const newNoteId = (): string => `note-${Math.random().toString(36).slice(2, 10)}`;
+
 function selectorOf(el: HTMLElement): string | null {
   if (el.id) return `#${CSS.escape(el.id)}`;
   const d = el.dataset;
@@ -817,7 +854,7 @@ async function readOcf(chosen: File[]): Promise<void> {
     render();
     const blocker = state ? ocfBlocker(result, state.workspace.company.currency) : null;
     if (blocker) setStatus(blocker, 'error');
-    else setStatus(`Read ${source}: ${result.totals.holderRows} shareholder rows, ${fmtNum(result.totals.options)} options, ${result.totals.safes} SAFEs${result.excluded.length ? `, ${result.excluded.length} item(s) not imported` : ''}. Check the summary, then Replace cap table.`, 'warn');
+    else setStatus(`Read ${source}: ${result.totals.holderRows} shareholder rows, ${fmtNum(result.totals.options)} options, ${result.totals.safes} SAFEs, ${result.totals.notes} notes${result.excluded.length ? `, ${result.excluded.length} item(s) not imported` : ''}. Check the summary, then Replace cap table.`, 'warn');
   } catch (err) {
     ocfPreview = null;
     const text = `Could not read that package: ${err instanceof Error ? err.message : String(err)}`;
@@ -840,7 +877,7 @@ function applyOcf(): void {
     return;
   }
   undo = null;
-  const summary = `Imported the cap table from OCF: ${result.totals.holderRows} shareholder rows, ${fmtNum(result.totals.options)} options, ${result.totals.safes} SAFEs${result.excluded.length ? `; ${result.excluded.length} item(s) were not imported` : ''}`;
+  const summary = `Imported the cap table from OCF: ${result.totals.holderRows} shareholder rows, ${fmtNum(result.totals.options)} options, ${result.totals.safes} SAFEs, ${result.totals.notes} notes${result.excluded.length ? `; ${result.excluded.length} item(s) were not imported` : ''}`;
   if (demo) {
     state.workspace.capTable = { ...state.workspace.capTable, ...structuredClone(result.capTable) };
     ocfPreview = null;
@@ -957,6 +994,7 @@ root.addEventListener('click', (ev) => {
   }
   if (act === 'add-row' || act === 'del-row') return addOrDeleteRow(el);
   if (act === 'add-later' || act === 'del-later') return addOrDeleteLaterRound(el);
+  if (act === 'add-note' || act === 'del-note') return addOrDeleteNote(el);
   if (act === 'share' || act === 'share-copy' || act === 'share-close') return shareAction(act);
   if (act === 'add') return addInvestor();
   if (act === 'undo' && undo) {
@@ -1143,12 +1181,14 @@ root.addEventListener('change', (ev) => {
       if (n === null) return refuse(el, `${fieldLabel(el)}: enter a number (0 is fine).`, NOT_A_NUMBER);
       value =
         key === 'discountPct' ? Math.min(90, Math.max(0, n))
+        : key === 'proRataPct' ? Math.min(100, Math.max(0, n))
         : key === 'month' ? Math.min(120, Math.max(1, Math.round(n)))
         : key === 'shares' ? Math.min(SHARES.max, Math.max(0, Math.round(n)))
         : Math.max(0, n);
       if (value !== n) {
         inline =
           key === 'discountPct' ? `Discounts are limited to 0 to 90%; saved ${value}.`
+          : key === 'proRataPct' ? `Pro rata take-up is 0 to 100%; saved ${value}.`
           : key === 'month' ? `Months run from 1 to 120 (whole months); saved ${value}.`
           : key === 'shares' && n > SHARES.max ? `Shares are limited to 0 to ${SHARES.max}; saved ${value}.`
           : key === 'shares' && n >= 0 ? `Shares are whole numbers; saved ${value}.`
@@ -1166,7 +1206,12 @@ root.addEventListener('change', (ev) => {
   let value: string | number = el.value;
   let note: string | undefined;
   let inline: string | undefined;
-  if (!(el instanceof HTMLInputElement && el.type === 'text')) {
+  // Text and date inputs (a note's dates, the round's close date) are saved as strings; '' clears a date.
+  const isDate = el instanceof HTMLInputElement && el.type === 'date';
+  if (section === 'notes' && key === 'investor' && value.trim() === '') {
+    return refuse(el, "A name can't be empty.", "A name can't be empty. The previous name is kept.");
+  }
+  if (!(el instanceof HTMLInputElement && (el.type === 'text' || isDate))) {
     const n = numberFrom(el);
     if (n === null && section === 'metrics' && isEmptied(el)) {
       // An optional metric input emptied: back to "Not entered" (not refused, not 0).
@@ -1193,6 +1238,18 @@ root.addEventListener('change', (ev) => {
     exitValue = value as number;
     requestRender();
     if (note) setStatus(note, 'warn');
+  } else if (section === 'notes') {
+    // The notes are saved as one list; its base is the whole list before this edit.
+    const index = Number(el.dataset.i);
+    const notes = [...(ws.capTable.notes ?? [])];
+    if (!notes[index]) return;
+    const base = fieldBases(ws.capTable, { notes: true });
+    const next: Record<string, unknown> = { ...notes[index]!, [key]: value };
+    if (isDate && value === '') delete next[key];
+    notes[index] = next as unknown as (typeof notes)[number];
+    ws.capTable.notes = notes;
+    requestRender();
+    save('capTable', { notes }, note, sel, base);
   } else if (section === 'later') {
     // The later rounds are saved as one list; its base is the whole list before this edit.
     const index = Number(el.dataset.i);
@@ -1218,6 +1275,7 @@ root.addEventListener('change', (ev) => {
       round = { ...current, liquidation: terms };
     } else {
       round = { ...current, [key]: value };
+      if (isDate && value === '') delete (round as unknown as Record<string, unknown>)[key];
     }
     ws.capTable.round = round;
     requestRender();

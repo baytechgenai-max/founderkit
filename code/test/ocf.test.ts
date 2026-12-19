@@ -127,6 +127,7 @@ describe('OCF tutorial "Getting Started with Issuances" (Aperture Science)', () 
       optionsGranted: 0,
       optionPoolAvailable: 0,
       safes: [],
+      notes: [],
     });
     // The class gives no multiple and no participation: both assumptions are said.
     expect(r.notes.join(' ')).toMatch(/no liquidation_preference_multiple, read as 1x; non-participating/);
@@ -266,6 +267,7 @@ describe('FounderKit package: YC safe user guide Example 2 as OCF', () => {
         { investor: 'Investor A', amount: 200_000, kind: 'pre-money', cap: 3_800_000 },
         { investor: 'Investor B', amount: 800_000, kind: 'post-money', cap: 8_000_000 },
       ],
+      notes: [],
     });
   });
 
@@ -367,16 +369,28 @@ describe('FounderKit package: seed to Series A', () => {
     ]);
   });
 
-  it('lists the warrant, the note and the SAR, with their size', () => {
+  it('lists the warrant and the SAR, with their size', () => {
     expect(r.excluded.map((e) => [e.kind, e.shares, e.amount])).toEqual([
       ['sar', 5000, null],
-      ['note', null, 150_000],
       ['warrant', 50_000, null],
     ]);
     const text = describeOcfImport(r);
-    expect(text).toContain('Not imported (3, 55,000 shares)');
+    expect(text).toContain('Not imported (2, 55,000 shares)');
     expect(text).toContain("Venture Bank's warrant \"w-1\" over 50,000 shares");
-    expect(text).toContain('convertible note "note-1" (USD 150,000)');
+  });
+
+  it('imports the convertible note (simple 6%, Actual/365, from 2025-08-01) and says it has no maturity date', () => {
+    // Until 2026-12-19 this note was listed as not imported; its terms are exactly the ones FounderKit models.
+    expect(r.capTable!.notes).toEqual([{ investor: 'Note Lender', principal: 150_000, interestRatePct: 6, issueDate: '2025-08-01' }]);
+    expect(r.totals.notes).toBe(1);
+    expect(r.totals.noteAmount).toBe(150_000);
+    const text = describeOcfImport(r);
+    expect(text).toContain('and 1 convertible note (USD 150,000 principal).');
+    expect(text).toContain('OCF 1.2.1 has no maturity date for a convertible note');
+    // Converting it in a round closing 2026-08-01 (365 days): 150,000 + 9,000 at the round price (no cap, no discount).
+    const cap = computeCapTable({ ...r.capTable!, round: { name: 'Series B', preMoney: 60_000_000, investment: 15_000_000, closeDate: '2026-08-01' } });
+    expect(cap.noteConversions[0]!.amount).toBeCloseTo(159_000, 9);
+    expect(cap.noteConversions[0]!.basis).toBe('round');
   });
 
   it('runs a priced round and an exit on the imported cap table', () => {
@@ -663,5 +677,42 @@ describe('speed', () => {
     expect(r.totals.holderRows).toBe(8 + 990);
     // About 30 ms on a quiet laptop; the bound allows for a loaded machine.
     expect(ms).toBeLessThan(3000);
+  });
+});
+
+describe('convertible notes in OCF: imported only on the terms FounderKit models (2026-12-19)', () => {
+  // seed-to-a's note: simple 6%, Actual/365, deferred interest from 2025-08-01. Each variant changes one term.
+  const variant = (edit: (mech: Record<string, unknown>) => void): ReturnType<typeof importOcf> => {
+    const files = loadDir(SEED).map((f) => {
+      if (f.name !== 'Transactions.ocf.json') return f;
+      const json = JSON.parse(f.text!);
+      const note = json.items.find((t: { convertible_type?: string }) => t.convertible_type === 'NOTE');
+      edit(note.conversion_triggers[0].conversion_right.conversion_mechanism);
+      return { name: f.name, text: JSON.stringify(json) };
+    });
+    return importOcf(files);
+  };
+  const excludedNote = (r: ReturnType<typeof importOcf>): string => r.excluded.find((e) => e.kind === 'note')?.text ?? '';
+
+  it('lists compounding interest, other day counts, several rates and an end date as not imported, with the reason', () => {
+    expect(excludedNote(variant((m) => (m.compounding_type = 'COMPOUNDING')))).toContain('its interest compounds (COMPOUNDING); FounderKit models simple interest, so it is not imported.');
+    expect(excludedNote(variant((m) => (m.day_count_convention = '30_360')))).toContain('its day count is 30_360; FounderKit counts Actual/365');
+    expect(excludedNote(variant((m) => (m.interest_rates = [{ rate: '0.06', accrual_start_date: '2025-08-01' }, { rate: '0.08', accrual_start_date: '2026-08-01' }])))).toContain('it has 2 interest rates over time');
+    expect(excludedNote(variant((m) => ((m.interest_rates as Array<Record<string, string>>)[0]!.accrual_end_date = '2026-01-31')))).toContain('its interest stops accruing on 2026-01-31');
+    for (const r of [variant((m) => (m.compounding_type = 'COMPOUNDING'))]) {
+      expect(r.ok).toBe(true);
+      expect(r.capTable!.notes).toEqual([]);
+      expect(r.excluded.find((e) => e.kind === 'note')!.amount).toBe(150_000);
+    }
+  });
+
+  it('reads a cap and a discount, and interest paid in cash as no interest to convert', () => {
+    const r = variant((m) => {
+      m.conversion_valuation_cap = { amount: '6000000', currency: 'USD' };
+      m.conversion_discount = '0.2';
+      m.interest_payout = 'CASH';
+    });
+    expect(r.capTable!.notes).toEqual([{ investor: 'Note Lender', principal: 150_000, interestRatePct: 0, cap: 6_000_000, discountPct: 20 }]);
+    expect(r.notes.join(' ')).toContain('its interest is paid in cash, so it converts on its principal only');
   });
 });

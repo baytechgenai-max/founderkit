@@ -12,6 +12,10 @@
  * - option and RSU grants -> `optionsGranted`; stock plans -> `optionPoolAvailable`;
  * - SAFEs (convertible_type SAFE with a SAFE conversion mechanism) -> `safes`, with cap,
  *   discount and pre- or post-money timing.
+ * - Convertible notes (a CONVERTIBLE_NOTE_CONVERSION mechanism) -> `notes`, when the interest is one simple
+ *   Actual/365 rate: principal (the amount outstanding), rate, accrual start date, cap, discount. OCF 1.2.1 has
+ *   no maturity date field; compounding or other day counts, several rates and rates with an end date are not
+ *   imported (each listed with its reason).
  *
  * Cancellations, repurchases, transfers, retractions, reissuances (splits included, when every
  * pre-split certificate was reissued), consolidations, conversions and exercises are applied,
@@ -28,7 +32,7 @@
  *
  * Pure and dependency-free: the view previews an import with it, and the server saves with it.
  */
-import type { Holder, HolderKind, Safe } from './captable';
+import { dayNumber, type ConvertibleNote, type Holder, type HolderKind, type Safe } from './captable';
 
 /** One file of an OCF package: its name (optional, used in messages) and its JSON text or parsed JSON. */
 export interface OcfFileInput {
@@ -73,6 +77,8 @@ export interface OcfCapTable {
   optionsGranted: number;
   optionPoolAvailable: number;
   safes: Safe[];
+  /** Convertible notes; always present, so an import replaces the notes too. */
+  notes: ConvertibleNote[];
 }
 
 export interface OcfImport {
@@ -101,6 +107,9 @@ export interface OcfImport {
     pool: number | null;
     safes: number;
     safeAmount: number;
+    notes: number;
+    /** Principal of the imported notes. */
+    noteAmount: number;
     /** Shares of the outstanding securities FounderKit does not model (warrants, SARs), where known. */
     excludedShares: number;
     /** Shares transactions moved to securities the package does not contain: to check by hand. */
@@ -388,6 +397,52 @@ function safeTerms(raw: Dict, ctx: Ctx, where: string): { kind: 'post-money' | '
     mfn: read.some((r) => r.mfn),
     timingStated: first.timing === 'PRE_MONEY' || first.timing === 'POST_MONEY',
   };
+}
+
+/**
+ * A convertible note's terms, or why they are not imported. FounderKit models one simple interest rate on the
+ * Actual/365 day count; anything else would be a different number, so it is listed rather than approximated.
+ */
+function noteTerms(raw: Dict, ctx: Ctx, where: string): { ratePct: number; start: string | null; cap: bigint | null; discount: number | null; cashInterest: boolean; said: string[] } | { not: string } {
+  const triggers = Array.isArray(raw.conversion_triggers) ? raw.conversion_triggers.filter(isDict) : [];
+  const mechs = triggers
+    .map((t) => (isDict(t.conversion_right) && isDict(t.conversion_right.conversion_mechanism) ? t.conversion_right.conversion_mechanism : null))
+    .filter((m): m is Dict => m !== null)
+    .filter((m) => str(m.type) === 'CONVERTIBLE_NOTE_CONVERSION');
+  if (mechs.length === 0) return { not: 'it has no convertible note conversion terms' };
+  const same = mechs.every((m) => JSON.stringify(m) === JSON.stringify(mechs[0]));
+  if (!same) return { not: 'its conversion triggers give different note terms, so FounderKit cannot tell which apply' };
+  const m = mechs[0]!;
+  const compounding = str(m.compounding_type);
+  if (compounding && compounding !== 'SIMPLE') return { not: `its interest compounds (${compounding}); FounderKit models simple interest` };
+  const dayCount = str(m.day_count_convention);
+  if (dayCount && dayCount !== 'ACTUAL_365') return { not: `its day count is ${dayCount}; FounderKit counts Actual/365` };
+  const rates = Array.isArray(m.interest_rates) ? m.interest_rates.filter(isDict) : [];
+  if (rates.length > 1) return { not: `it has ${rates.length} interest rates over time; FounderKit models one rate` };
+  const r0 = rates[0];
+  if (r0 && r0.accrual_end_date !== undefined) return { not: `its interest stops accruing on ${str(r0.accrual_end_date)}, which FounderKit does not model` };
+  let ratePct = 0;
+  if (r0) {
+    const d = parseOcfNumeric(r0.rate);
+    if (d === null || d < ZERO || d > ONE_DEC) return { not: `its interest rate "${String(r0.rate)}" is not a fraction between 0 and 1` };
+    ratePct = toNum(d) * 100;
+  }
+  const start = r0 && dayNumber(str(r0.accrual_start_date)) !== null ? str(r0.accrual_start_date) : null;
+  const cap = isDict(m.conversion_valuation_cap) ? ctx.money(m.conversion_valuation_cap, `${where}: valuation cap`) : null;
+  let discount: number | null = null;
+  if (m.conversion_discount !== undefined) {
+    const d = parseOcfNumeric(m.conversion_discount);
+    if (d === null || d < ZERO || d > ONE_DEC) return { not: `its discount "${String(m.conversion_discount)}" is not a fraction between 0 and 1` };
+    discount = toNum(d) * 100;
+  }
+  const said: string[] = [];
+  const cashInterest = str(m.interest_payout) === 'CASH';
+  if (cashInterest) said.push('its interest is paid in cash, so it converts on its principal only');
+  if (str(m.capitalization_definition)) said.push(`its capitalization is defined as "${str(m.capitalization_definition).slice(0, 160)}"; FounderKit reads the cap as pre-money over the shares before the round plus the round's pool increase`);
+  if (m.exit_multiple !== undefined) said.push('its exit multiple (what it takes in a sale) is not modelled: in a sale before a round it is repaid its principal');
+  if (m.conversion_mfn === true) said.push('it is an MFN note; imported with its own terms');
+  if (r0 && start === null) said.push('its interest start date is not a date, so no interest is counted');
+  return { ratePct: cashInterest ? 0 : ratePct, start, cap, discount, cashInterest, said };
 }
 
 /** Removal-type transactions by family; everything else is handled by name below. */
@@ -1058,9 +1113,11 @@ export function importOcf(files: OcfFileInput[]): OcfImport {
     if (plans.size === unknownPlans.length) pool = null;
   }
 
-  // SAFEs and other convertibles.
+  // SAFEs, notes and other convertibles.
   const safes: Safe[] = [];
   let safeAmount = 0;
+  const notes: ConvertibleNote[] = [];
+  let noteAmount = 0;
   for (const s of open.filter((x) => x.family === 'convertible')) {
     const who = stakeholderName(s.stakeholderId);
     const rem = s.remaining ?? ZERO;
@@ -1080,14 +1137,34 @@ export function importOcf(files: OcfFileInput[]): OcfImport {
       if (safe.discountPct !== undefined && safe.discountPct > 90) ctx.error(`${where}: a discount of ${safe.discountPct}% is above the 90% FounderKit accepts.`);
       safes.push(safe);
       safeAmount += safe.amount;
+    } else if (s.subtype === 'NOTE') {
+      const what = `convertible note "${s.id}" of ${who}`;
+      const terms = noteTerms(s.raw, ctx, what);
+      if ('not' in terms) {
+        ctx.excluded.push({ kind: 'note', text: `${who}'s convertible note "${s.id}" (${fmtAmt(rem, currency)}): ${terms.not}, so it is not imported.`, shares: null, amount: toNum(rem) });
+        continue;
+      }
+      const note: ConvertibleNote = { investor: who.slice(0, MAX_NAME), principal: Math.round(toNum(rem) * 100) / 100, interestRatePct: Math.round(terms.ratePct * 1e6) / 1e6 };
+      if (terms.start && terms.ratePct > 0) note.issueDate = terms.start;
+      if (terms.cap !== null && terms.cap > ZERO) note.cap = toNum(terms.cap);
+      if (terms.discount !== null && terms.discount > 0) note.discountPct = Math.round(terms.discount * 1e6) / 1e6;
+      if (note.discountPct !== undefined && note.discountPct > 90) ctx.error(`The ${what}: a discount of ${note.discountPct}% is above the 90% FounderKit accepts.`);
+      for (const line of terms.said) ctx.note(`The ${what}: ${line}.`);
+      if (s.raw.pro_rata !== undefined) ctx.note(`The ${what} has a pro_rata value; read and not used (set the note's pro rata % by hand).`);
+      notes.push(note);
+      noteAmount += note.principal;
     } else {
       ctx.excluded.push({
         kind: s.subtype === 'NOTE' ? 'note' : 'convertible',
-        text: `${who}'s ${s.subtype === 'NOTE' ? 'convertible note' : s.subtype ? `convertible (${s.subtype})` : 'convertible'} "${s.id}" (${fmtAmt(rem, currency)}): FounderKit models SAFEs, not convertible notes with interest or other convertibles.`,
+        text: `${who}'s ${s.subtype ? `convertible (${s.subtype})` : 'convertible'} "${s.id}" (${fmtAmt(rem, currency)}): FounderKit models SAFEs and convertible notes, not other convertibles.`,
         shares: null,
         amount: toNum(rem),
       });
     }
+  }
+
+  if (notes.length) {
+    ctx.note(`OCF 1.2.1 has no maturity date for a convertible note, so ${notes.length === 1 ? 'the imported note has' : 'the imported notes have'} none: set ${notes.length === 1 ? 'it' : 'them'} by hand to be warned when a round closes after maturity. Interest accrues from each note's interest start date to the round's close date.`);
   }
 
   for (const s of open.filter((x) => x.family === 'warrant')) {
@@ -1103,6 +1180,8 @@ export function importOcf(files: OcfFileInput[]): OcfImport {
   // Bounds of the tools' schemas.
   if (holders.length > MAX_HOLDERS) ctx.error(`The package has ${holders.length} shareholder rows; FounderKit holds up to ${MAX_HOLDERS}.`);
   if (safes.length > MAX_SAFES) ctx.error(`The package has ${safes.length} SAFEs; FounderKit holds up to ${MAX_SAFES}.`);
+  if (notes.length > MAX_SAFES) ctx.error(`The package has ${notes.length} convertible notes; FounderKit holds up to ${MAX_SAFES}.`);
+  for (const n of notes) if (n.principal > MAX_MONEY || (n.cap ?? 0) > MAX_MONEY) ctx.error(`Convertible note of ${n.investor}: an amount above 1 trillion.`);
   for (const h of holders) {
     if (h.shares > MAX_SHARES) ctx.error(`${h.name} holds ${h.shares.toLocaleString('en-US')} shares, above FounderKit's 10 trillion.`);
     if ((h.preferred?.invested ?? 0) > MAX_MONEY) ctx.error(`${h.name} paid more than 1 trillion for its preferred shares.`);
@@ -1139,7 +1218,7 @@ export function importOcf(files: OcfFileInput[]): OcfImport {
     asOf,
     version,
     currency,
-    capTable: ok ? { holders, optionsGranted: optionsWhole, optionPoolAvailable: poolWhole, safes } : null,
+    capTable: ok ? { holders, optionsGranted: optionsWhole, optionPoolAvailable: poolWhole, safes, notes } : null,
     totals: {
       stakeholders: stakeholders.size,
       stakeholdersWithHoldings: holdingIds.size,
@@ -1151,6 +1230,8 @@ export function importOcf(files: OcfFileInput[]): OcfImport {
       pool: pool === null ? null : poolWhole,
       safes: safes.length,
       safeAmount,
+      notes: notes.length,
+      noteAmount,
       excludedShares,
       missingShares,
       fullyDiluted: sharesTotal + optionsWhole + poolWhole,
@@ -1172,7 +1253,7 @@ export function describeOcfImport(r: OcfImport): string {
   const t = r.totals;
   lines.push(
     '',
-    `Imports ${t.holderRows} shareholder row${t.holderRows === 1 ? '' : 's'} (${n(t.shares)} shares), ${t.options ? `${n(t.options)} granted options from ${t.optionHolders} holder${t.optionHolders === 1 ? '' : 's'}` : 'no options'}, an unissued pool of ${t.pool === null ? 'unknown (saved as 0)' : n(t.pool)}, and ${t.safes ? `${t.safes} SAFE${t.safes === 1 ? '' : 's'} (${money(t.safeAmount)})` : 'no SAFEs'}.`,
+    `Imports ${t.holderRows} shareholder row${t.holderRows === 1 ? '' : 's'} (${n(t.shares)} shares), ${t.options ? `${n(t.options)} granted options from ${t.optionHolders} holder${t.optionHolders === 1 ? '' : 's'}` : 'no options'}, an unissued pool of ${t.pool === null ? 'unknown (saved as 0)' : n(t.pool)}, ${t.safes ? `${t.safes} SAFE${t.safes === 1 ? '' : 's'} (${money(t.safeAmount)})` : 'no SAFEs'} and ${t.notes ? `${t.notes} convertible note${t.notes === 1 ? '' : 's'} (${money(t.noteAmount)} principal)` : 'no convertible notes'}.`,
     `Fully diluted before any SAFE converts: ${n(t.fullyDiluted)} shares.`,
   );
   if (t.classes.length) {
@@ -1192,6 +1273,6 @@ export function describeOcfImport(r: OcfImport): string {
     lines.push('', `Check by hand (${missing.length}${t.missingShares ? `, ${n(t.missingShares)} shares` : ''}): transactions name securities the package does not contain.`, ...missing.map((e) => `- ${e.text}`));
   }
   if (r.notes.length) lines.push('', 'Read this way:', ...r.notes.map((x) => `- ${x}`));
-  lines.push('', 'Replaces the shareholders, options, pool and SAFEs. A priced round you model is kept.');
+  lines.push('', 'Replaces the shareholders, options, pool, SAFEs and notes. A priced round you model is kept.');
   return lines.join('\n');
 }
