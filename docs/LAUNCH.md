@@ -113,8 +113,8 @@ reproduced in the web demo's "two term sheets" question once the demo is redeplo
 Title: `Show HN: FounderKit – compare term sheets on your own cap table, inside your AI chat`
 
 > Two term sheets: $6M at $30M pre with a 15% pool and a 2x participating preference, or $6M at $24M pre with a 10%
-> pool, 1x non-participating. The first looks better. On a cap table with two founders and two SAFEs, the second
-> pays the founders more at every sale from $7.5M to $461M, up to $8.8M more; to match it at a $72M sale the first
+> pool, 1x non-participating. The first looks better. On a cap table with two founders, an advisor, options and two
+> SAFEs, the second pays the founders more at every sale from $7.5M to $461M, about $8.8M more at its peak; to match it at a $72M sale the first
 > would need a $396M pre-money, or a preference of at most 0.31x instead of 2x.
 >
 > FounderKit is an MCP App (a tool with a view inside the chat). `compare_term_sheets` puts two to four offers on
@@ -124,8 +124,9 @@ Title: `Show HN: FounderKit – compare term sheets on your own cap table, insid
 >
 > - The crossover is computed, not sampled: payouts are piecewise linear in the sale price, so the difference is
 >   split until each piece is linear and its zero is exact.
-> - Every number is checked against a separately written brute-force waterfall on random cap tables, against YC's
->   safe user guide examples, and against 1984 Ventures' open-source cap table engine.
+> - The cap table math is checked against YC's safe user guide examples and 1984 Ventures' open-source engine; the
+>   waterfall, the crossovers and the counter-offers against a separately written brute-force waterfall on random
+>   cap tables.
 > - Local only: one JSON file, no account. Term sheets are never put in the read-only share links. MIT.
 > - Tested in a local MCP Apps test host built on the official SDK, not yet in Claude or ChatGPT.
 >
