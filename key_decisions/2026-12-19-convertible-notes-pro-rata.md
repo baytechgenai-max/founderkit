@@ -62,12 +62,17 @@ the view, the tool description, `docs/ACCURACY.md` and the code (`ConvertibleNot
 3. **Out of the round, not on top of it**: the round's price, size and pool are unchanged; the new investors buy
    the rest. Rights that add up to more than the round (only possible when every share has 100% take-up and
    nothing is left) are cut back in proportion, with a warning.
+   - *Not YC's way* (added after QA, 2026-12-19): YC's SAFE User Guide puts pro rata **on top of** the new
+     investors' stake (its first-page example, "Safe Pro Rata Allocation %", grows the round from 25% to 29.41%).
+     Out of the round is FounderKit's choice; ACCURACY.md says so. Open for the owner (QA owner item 3).
 4. **Who has a right, and when**:
    - shareholders (`holders[].proRataPct`): in the priced round and every later round, on all the rows of their
      group (their earlier pro rata purchases count too);
    - a round's investors (`round.proRataPct`, `laterRounds[].proRataPct`): in the rounds after it;
    - a SAFE or note (`proRataPct`): in the round it converts in, on its conversion shares; the right ends there (the
-     YC side letter "shall automatically terminate upon ... the initial closing of the Equity Financing").
+     YC side letter "shall automatically terminate upon ... the initial closing of the Equity Financing"). YC's side
+     letter is for post-money SAFEs only (User Guide p. 14); using the same rule for pre-money SAFEs and notes is
+     FounderKit's choice (added after QA, 2026-12-19).
 5. **Purchases are the round's series** (same preference and price as the new investors), shown as their own rows
    ("Angel (pro rata, Seed)") and in a "Who buys the round" table.
 

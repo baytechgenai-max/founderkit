@@ -8,7 +8,7 @@
  * a field added there must not break saving.
  */
 import { z } from 'zod';
-import { STAGES, dayNumber } from '@founderkit/core';
+import { DATE_MAX, DATE_MIN, STAGES, dayNumber, plausibleDate } from '@founderkit/core';
 
 type Shape = Record<string, z.ZodType>;
 
@@ -42,12 +42,22 @@ const label = z.string().max(80);
 const shareCount = z.number().int('Use a whole number of shares (0 or more).').min(0).max(1e13);
 
 const rowId = z.string().max(60).optional().describe('Row id; keep it when you resend a row. Omit for a new row.');
-/** A calendar date, YYYY-MM-DD, that exists (2026-02-30 is refused, not rolled over). */
+/**
+ * A calendar date, YYYY-MM-DD, that exists (2026-02-30 is refused, not rolled over), from 1970 to 2100: a typo'd
+ * year gave a note centuries of interest (QA 2026-12-19, B2).
+ */
 const isoDate = z
   .string()
   .max(10)
   .regex(/^\d{4}-\d{2}-\d{2}$/, 'Use YYYY-MM-DD')
-  .refine((v) => dayNumber(v) !== null, 'Not a calendar date');
+  .refine((v) => dayNumber(v) !== null, 'Not a calendar date')
+  .refine((v) => dayNumber(v) === null || plausibleDate(v), `Use a date from ${DATE_MIN} to ${DATE_MAX} (check the year)`);
+/**
+ * Money that must be more than 0 for the model: a SAFE or note of 0 was accepted, saved and left out of the result
+ * without a word (QA 2026-12-19, B5). The view keeps 0 for a row it just added and is still being filled in.
+ */
+const amountFor = (strict: boolean, what: string) =>
+  strict ? z.number().gt(0, `${what} must be more than 0; to remove the row, leave it out of the list`).max(1e12) : posMoney;
 const proRataPct = z
   .number()
   .min(0)
@@ -97,12 +107,12 @@ const safeRow = (strict: boolean) =>
     {
       id: rowId,
       investor: z.string().min(1).max(80),
-      amount: posMoney,
+      amount: amountFor(strict, 'A SAFE amount'),
       kind: z.enum(['post-money', 'pre-money']).optional().describe('Default post-money (YC standard).'),
       cap: posMoney.optional().describe('Valuation cap. Omit for an uncapped SAFE.'),
       discountPct: z.number().min(0).max(90).optional().describe('Discount to the round price in percent (20 means 20%).'),
       proRataPct: proRataPct.describe(
-        'Pro rata side letter: percent of its pro rata share (conversion shares over the Company Capitalization) of the round the SAFE converts in that the holder buys (100 = all). The right ends with that round.',
+        "Pro rata right in the round the SAFE converts in: percent of its pro rata share (conversion shares over the Company Capitalization) that the holder buys (100 = all), out of the round's investment. The right ends with that round. YC's Pro Rata Side Letter is for post-money SAFEs; FounderKit applies the same rule to pre-money SAFEs.",
       ),
     },
     strict,
@@ -112,15 +122,22 @@ const noteRow = (strict: boolean) =>
     {
       id: rowId,
       investor: z.string().min(1).max(80),
-      principal: posMoney.describe('Money lent.'),
+      principal: amountFor(strict, 'A note principal').describe('Money lent.'),
       interestRatePct: z.number().min(0).max(100).optional().describe('Simple interest per year in percent (8 means 8%), Actual/365, accrued to the round\'s closeDate.'),
       issueDate: isoDate.optional().describe('YYYY-MM-DD the note was issued; interest accrues from it.'),
       maturityDate: isoDate.optional().describe('YYYY-MM-DD the note is due. A round closing later is flagged; the note is still shown converting.'),
       cap: posMoney.optional().describe('Pre-money valuation cap (cap / cap table before the round plus its pool increase). Omit for an uncapped note.'),
       discountPct: z.number().min(0).max(90).optional().describe('Discount to the round price in percent.'),
-      proRataPct: proRataPct.describe('Pro rata right in the round the note converts in, as for a SAFE.'),
+      proRataPct: proRataPct.describe('Pro rata right in the round the note converts in, by the same rule as a SAFE (FounderKit\'s choice; YC\'s side letter is for SAFEs).'),
     },
     strict,
+  ).refine(
+    (n) => {
+      const issued = dayNumber(n.issueDate);
+      const due = dayNumber(n.maturityDate);
+      return issued === null || due === null || due >= issued;
+    },
+    { message: 'The maturity date is before the issue date; check the dates', path: ['maturityDate'] },
   );
 
 const runwayShapeFor = (strict: boolean) => ({

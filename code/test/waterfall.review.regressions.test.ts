@@ -21,14 +21,18 @@ describe('R1: many separate preferred holders do not freeze the server or the vi
   for (let i = 0; i < 300; i++) holders.push({ id: `p${i}`, name: `Angel ${i}`, kind: 'investor', shares: 1e5, preferred: { invested: 1e5 * (0.5 + i * 0.1) } });
   const r = computeCapTable({ holders });
 
-  it('1000 series (the schema limit) in a sale where every series converts: payouts in under a second of CPU (before: about 30 s)', () => {
+  it('1000 series (the schema limit) in a sale where every series converts: payouts in well under the 30 s CPU it took before (about 0.1 s alone)', () => {
     const many: CapTableInput['holders'] = [holders[0]!];
     for (let i = 0; i < 1000; i++) many.push({ id: `p${i}`, name: `Angel ${i}`, kind: 'investor', shares: 1e5, preferred: { invested: 1e5 * (0.5 + i * 0.1) } });
     const big = computeCapTable({ holders: many });
     let w!: ReturnType<typeof exitWaterfall>;
     const ms = cpuMs(() => (w = exitWaterfall(big, 1e11, { breakpoints: false })));
     expect(w.series.every((s) => s.converts)).toBe(true);
-    expect(ms).toBeLessThan(1000);
+    // CPU time still grows with load on this machine: 80 to 150 ms alone at load 37, but 1.3 to 1.8 s with the
+    // suite's own workers at load 106 (QA 2026-12-19, B7: process CPU includes the GC and compiler threads, and
+    // the slower cores and clocks a loaded machine runs on). 10 s keeps a 60x margin and still fails the 30 s
+    // quadratic code this guards against.
+    expect(ms).toBeLessThan(10_000);
   });
 
   it('with breakpoints: bounded work; the ones it gives are right, the rest are left out', () => {

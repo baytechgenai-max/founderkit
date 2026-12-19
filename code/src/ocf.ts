@@ -32,7 +32,7 @@
  *
  * Pure and dependency-free: the view previews an import with it, and the server saves with it.
  */
-import { dayNumber, type ConvertibleNote, type Holder, type HolderKind, type Safe } from './captable';
+import { DATE_MAX, DATE_MIN, dayNumber, plausibleDate, type ConvertibleNote, type Holder, type HolderKind, type Safe } from './captable';
 
 /** One file of an OCF package: its name (optional, used in messages) and its JSON text or parsed JSON. */
 export interface OcfFileInput {
@@ -401,7 +401,10 @@ function safeTerms(raw: Dict, ctx: Ctx, where: string): { kind: 'post-money' | '
 
 /**
  * A convertible note's terms, or why they are not imported. FounderKit models one simple interest rate on the
- * Actual/365 day count; anything else would be a different number, so it is listed rather than approximated.
+ * Actual/365 day count, accrued daily; anything else would be a different number, so it is listed rather than
+ * approximated. A note whose interest converts must say so in full (compounding, day count, accrual period are
+ * required in OCF): one that leaves any of them out is listed too, not read as FounderKit's own convention (QA
+ * 2026-12-19, B3; key_decisions/2026-12-19-qa-fixes.md).
  */
 function noteTerms(raw: Dict, ctx: Ctx, where: string): { ratePct: number; start: string | null; cap: bigint | null; discount: number | null; cashInterest: boolean; said: string[] } | { not: string } {
   const triggers = Array.isArray(raw.conversion_triggers) ? raw.conversion_triggers.filter(isDict) : [];
@@ -437,6 +440,18 @@ function noteTerms(raw: Dict, ctx: Ctx, where: string): { ratePct: number; start
   }
   const said: string[] = [];
   const cashInterest = str(m.interest_payout) === 'CASH';
+  // How interest accrues matters only when interest converts (a rate above 0, not paid in cash).
+  if (ratePct > 0 && !cashInterest) {
+    const missing = ['compounding_type', 'day_count_convention', 'interest_accrual_period'].filter((k) => !str(m[k]));
+    if (missing.length) {
+      return { not: `its terms leave out ${missing.join(', ')} (required in OCF), so FounderKit cannot tell whether its interest is simple, Actual/365 and daily as it counts it` };
+    }
+    const period = str(m.interest_accrual_period);
+    if (period !== 'DAILY') {
+      return { not: `its interest accrues ${period} (added once per period); FounderKit accrues it daily, which gives a different amount unless the round closes on a whole period` };
+    }
+    if (start !== null && !plausibleDate(start)) return { not: `its interest start date ${start} is outside ${DATE_MIN} to ${DATE_MAX}` };
+  }
   if (cashInterest) said.push('its interest is paid in cash, so it converts on its principal only');
   if (str(m.capitalization_definition)) said.push(`its capitalization is defined as "${str(m.capitalization_definition).slice(0, 160)}"; FounderKit reads the cap as pre-money over the shares before the round plus the round's pool increase`);
   if (m.exit_multiple !== undefined) said.push('its exit multiple (what it takes in a sale) is not modelled: in a sale before a round it is repaid its principal');

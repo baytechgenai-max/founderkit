@@ -64,3 +64,27 @@ describe('notes and pro rata in the store', () => {
     expect(r.noteConversions[0]!.shares).toBeCloseTo(1_080_000, 6);
   });
 });
+
+describe('dates the engine refuses are dropped on load (QA 2026-12-19, B2 and B4)', () => {
+  it('drops a year outside 1970 to 2100 and a maturity before the issue date, so the cap table still computes', () => {
+    const ws = repairWorkspace({
+      capTable: {
+        holders: [{ id: 'f', name: 'F', kind: 'founder', shares: 1_000_000 }],
+        notes: [
+          { id: 'a', investor: 'A', principal: 100_000, interestRatePct: 8, issueDate: '0202-01-01', maturityDate: '2026-01-01' },
+          { id: 'b', investor: 'B', principal: 100_000, interestRatePct: 8, issueDate: '2025-06-01', maturityDate: '2024-01-01' },
+          { id: 'c', investor: 'C', principal: 100_000, interestRatePct: 8, issueDate: '1970-01-01', maturityDate: '2100-12-31' },
+        ],
+        round: { preMoney: 1e7, investment: 2e6, closeDate: '2202-01-01' },
+      },
+    });
+    const [a, b, c] = ws.capTable.notes!;
+    expect(a).not.toHaveProperty('issueDate');
+    expect(a!.maturityDate).toBe('2026-01-01');
+    expect(b!.issueDate).toBe('2025-06-01');
+    expect(b).not.toHaveProperty('maturityDate');
+    expect(c).toMatchObject({ issueDate: '1970-01-01', maturityDate: '2100-12-31' });
+    expect(ws.capTable.round).not.toHaveProperty('closeDate');
+    expect(() => computeCapTable(ws.capTable)).not.toThrow();
+  });
+});

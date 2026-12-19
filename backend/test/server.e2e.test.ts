@@ -1232,3 +1232,57 @@ describe('convertible notes and pro rata rights through the tool (2026-12-19)', 
     expect(text).toContain('Angel (pro rata, Seed) 4%');
   });
 });
+
+describe('QA 2026-12-19 fixes through cap_table_modeler', () => {
+  // QA's exact repro of B1 (portfolio/docs/plan/qa3-2026-12-19.md): a holder and a SAFE both sent with id "1", saved.
+  // Hand numbers in code/test/qa3.fixes.test.ts: Angel buys 196,000 and the SAFE 40,000 of the 2M round.
+  const holders = [
+    { id: '1', name: 'Angel', shares: 1e6, proRataPct: 100 },
+    { id: '2', name: 'F', kind: 'founder', shares: 9e6 },
+  ];
+  const safes = [{ id: '1', investor: 'S', amount: 1e5, cap: 5e6, proRataPct: 100 }];
+
+  it('B1: a holder and a SAFE with the same id both keep their pro rata, and the SAFE\'s ends with its round', async () => {
+    const saved = await tool('cap_table_modeler', { holders, safes, optionsGranted: 0, optionPoolAvailable: 0, notes: [], laterRounds: [], round: { preMoney: 10e6, investment: 2e6 } });
+    expect(saved.isError).toBeFalsy();
+    const text = saved.content[0].text as string;
+    // Before: "Pro rata in Priced round: S $40K; the new investors put in $1.96M."
+    expect(text).toContain('Pro rata in Priced round: Angel $196K, S $40K; the new investors put in $1.76M.');
+    // Both rows are saved under the ids that were sent.
+    expect(onDisk().capTable.holders.map((h: { id: string }) => h.id)).toEqual(['1', '2']);
+    expect(onDisk().capTable.safes.map((s: { id: string }) => s.id)).toEqual(['1']);
+
+    // Series A: the angel's right continues (980,000); the SAFE's does not (before: S bought $983K of Series A).
+    const later = await tool('cap_table_modeler', { laterRounds: [{ name: 'Series A', preMoney: 40e6, investment: 10e6 }], save: false });
+    expect(later.isError).toBeFalsy();
+    const path = later.content[0].text as string;
+    expect(path).toContain('Angel (pro rata, Series A) 2%');
+    expect(path).not.toContain('S (pro rata, Series A)');
+  });
+
+  const round = { preMoney: 20e6, investment: 2e6, closeDate: '2025-01-01' };
+
+  it("B2: a typo'd year is refused with a clear message (before: year 0202 gave a $100K note 66.8% of the company)", async () => {
+    const year = await tool('cap_table_modeler', { notes: [{ investor: 'N', principal: 1e5, interestRatePct: 8, issueDate: '0202-01-01' }], round, save: false });
+    expect(year.isError).toBe(true);
+    expect(year.content[0].text).toContain('Use a date from 1970-01-01 to 2100-12-31 (check the year)');
+    const close = await tool('cap_table_modeler', { round: { ...round, closeDate: '2202-01-01' }, save: false });
+    expect(close.isError).toBe(true);
+    expect(close.content[0].text).toContain('Use a date from 1970-01-01 to 2100-12-31');
+  });
+
+  it('B4: a maturity date before the issue date is refused', async () => {
+    const order = await tool('cap_table_modeler', { notes: [{ investor: 'N', principal: 1e5, issueDate: '2025-06-01', maturityDate: '2024-01-01' }], save: false });
+    expect(order.isError).toBe(true);
+    expect(order.content[0].text).toContain('The maturity date is before the issue date');
+  });
+
+  it('B5: a note principal or SAFE amount of 0 is refused (before: saved, then left out of the result without a word)', async () => {
+    const zeroNote = await tool('cap_table_modeler', { notes: [{ investor: 'N', principal: 0, cap: 100 }], save: false });
+    expect(zeroNote.isError).toBe(true);
+    expect(zeroNote.content[0].text).toContain('A note principal must be more than 0');
+    const zeroSafe = await tool('cap_table_modeler', { safes: [{ investor: 'S', amount: 0 }], save: false });
+    expect(zeroSafe.isError).toBe(true);
+    expect(zeroSafe.content[0].text).toContain('A SAFE amount must be more than 0');
+  });
+});

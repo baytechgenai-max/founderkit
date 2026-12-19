@@ -48,7 +48,7 @@ describe('cap table view: convertible notes', () => {
   it('edits each note in place, dates as date inputs, with the round close date and pro rata fields', () => {
     const html = render(ws);
     expect(html).toContain("data-s='notes' data-i='0' data-k='issueDate' value='2025-01-01'");
-    expect(html).toMatch(/type='date' data-s='notes' data-i='0' data-k='maturityDate'/);
+    expect(html).toMatch(/type='date' min='1970-01-01' max='2100-12-31' data-s='notes' data-i='0' data-k='maturityDate'/);
     expect(html).toContain("data-act='add-note'");
     expect(html).toContain("data-act='del-note' data-i='0'");
     expect(html).toContain("data-s='round' data-k='closeDate' value='2026-01-01'");
@@ -82,5 +82,30 @@ describe('cap table view: pro rata', () => {
     expect(t).toContain('Lead (Seed) – – $4M 2,000,000');
     // In the ownership table the purchase is its own row, read as "pro rata".
     expect(t).toContain('Angel (pro rata, Seed) pro rata – 4%');
+  });
+});
+
+describe('cap table view: the exit note says what it does with debt (QA 2026-12-19)', () => {
+  const base = {
+    holders: [{ id: 'f', name: 'Founders', kind: 'founder', shares: 9_000_000 }],
+    optionsGranted: 0,
+    optionPoolAvailable: 0,
+    safes: [],
+  };
+
+  it('with notes and no round, the notes are repaid as debt, so it no longer says "ignores debt"', () => {
+    const t = text(render(wsOf({ ...base, notes: [{ id: 'n', investor: 'Note', principal: 1_000_000 }], round: null })));
+    expect(t).toContain('The convertible notes are debt here: repaid their principal first, without interest. Ignores option strike prices, taxes, other debt and deal costs.');
+    expect(t).not.toContain('taxes, debt and deal costs');
+  });
+
+  it('without notes, or once they convert in a round, the old line stands', () => {
+    expect(text(render(wsOf({ ...base, round: null })))).toContain('Ignores option strike prices, taxes, debt and deal costs.');
+    const converted = text(render(wsOf({ ...base, notes: [{ id: 'n', investor: 'Note', principal: 1_000_000 }], round: { preMoney: 10_000_000, investment: 2_000_000 } })));
+    expect(converted).toContain('Ignores option strike prices, taxes, debt and deal costs.');
+  });
+
+  it('date inputs are bounded to the dates the tools accept', () => {
+    expect(render(wsOf({ ...base, round: { preMoney: 10_000_000, investment: 2_000_000 } }))).toContain("type='date' min='1970-01-01' max='2100-12-31' data-s='round' data-k='closeDate'");
   });
 });

@@ -43,7 +43,9 @@ rights not modelled). Decisions: `key_decisions/2026-12-19-convertible-notes-pro
 - Store (3), e2e over stdio (3 new + 1 extended), view (4), OCF (3 new/rewritten + 2 updated): **all 17 fail on the
   old code** (run against 2a55d33 in a /tmp export).
 - Gate, from a fresh /tmp copy after the 10:00 reboot: `npm run verify` green, **613 tests / 48 files** (was 587 /
-  45); view **410.55 kB / 117.71 kB gzip** (2a55d33 rebuilt the same way: 391.62 / 113.00, so +18.9 kB / +4.7 kB).
+  45). Correction (QA, 2026-12-19): green at the load of that run; the QA pass at load 30 to 100 saw the default
+  parallel run fail on 5 s timeouts (all tests pass one file at a time). Since 67ff67e the ceilings are 600 s and
+  `logs/2026-12-19-r4-qa-fix.md` has 2/2 green runs at load 25 to 55; view **410.55 kB / 117.71 kB gzip** (2a55d33 rebuilt the same way: 391.62 / 113.00, so +18.9 kB / +4.7 kB).
 - Web demo check: **25/25** twice in a row (2 new: a note typed into the editor shows $40K interest over 365 days and
   $540K converting at the cap, saved in localStorage; a note row wraps at 390 px). The read-only-link check failed
   in 2 of 5 runs of this build and 1 of 3 runs of 2a55d33's build (the share link input never appears within

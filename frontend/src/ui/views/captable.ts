@@ -1,4 +1,4 @@
-import { computeCapTable, computeRoundPath, exitWaterfall, fmtMoney, fmtNum, fmtPct, fmtSharePrice, fmtStakePct, MAX_LATER_ROUNDS, pathRows, type RoundPath, type SafeBasis } from '@founderkit/core';
+import { computeCapTable, computeRoundPath, DATE_MAX, DATE_MIN, exitWaterfall, fmtMoney, fmtNum, fmtPct, fmtSharePrice, fmtStakePct, MAX_LATER_ROUNDS, pathRows, type RoundPath, type SafeBasis } from '@founderkit/core';
 import { esc, field, list, tile } from '../components';
 import type { Brief, State, UiContext, ViewDefinition } from '../types';
 import type { Workspace } from '../types';
@@ -122,7 +122,7 @@ function safesEditor(ws: Workspace, c: string): string {
       )
       .join('') || `<div class='row empty'>No SAFEs.</div>`;
   return `<h2>SAFEs</h2>
-    <p class='muted'>A cap is the valuation the SAFE converts at: post-money for a post-money SAFE, pre-money for a pre-money SAFE (which is not diluted by the round's option pool top-up). A discount is a percentage off the round price. Leave either at 0 if the SAFE has neither. Pro rata % is a pro rata side letter: the share of the round it converts in that the holder buys (its conversion shares over the cap table before the round); the right ends with that round.</p>
+    <p class='muted'>A cap is the valuation the SAFE converts at: post-money for a post-money SAFE, pre-money for a pre-money SAFE (which is not diluted by the round's option pool top-up). A discount is a percentage off the round price. Leave either at 0 if the SAFE has neither. Pro rata % is a pro rata right: the share of the round it converts in that the holder buys (its conversion shares over the cap table before the round); the right ends with that round. YC's pro rata side letter is for post-money SAFEs; FounderKit uses the same rule for pre-money ones.</p>
     <div class='list cap' tabindex='0' role='region' aria-label='SAFEs editor, scrollable'>
       ${rows}
       <button data-act='add-row' data-l='safes'>+ Add SAFE</button>
@@ -135,7 +135,7 @@ function notesEditor(ws: Workspace, c: string): string {
   const num = (i: number, k: string, label: string, v: unknown, attrs: string, aria: string): string =>
     `<label class='f'><span>${label}</span><input type='number' ${attrs} step='any' data-s='notes' data-i='${i}' data-k='${k}' value='${Number(v) || 0}' aria-label='${aria}, note ${i + 1}'></label>`;
   const day = (i: number, k: string, label: string, v: unknown): string =>
-    `<label class='f'><span>${label}</span><input type='date' data-s='notes' data-i='${i}' data-k='${k}' value='${esc(typeof v === 'string' ? v : '')}' aria-label='${label}, note ${i + 1}'></label>`;
+    `<label class='f'><span>${label}</span><input type='date' min='${DATE_MIN}' max='${DATE_MAX}' data-s='notes' data-i='${i}' data-k='${k}' value='${esc(typeof v === 'string' ? v : '')}' aria-label='${label}, note ${i + 1}'></label>`;
   const rows =
     notes
       .map(
@@ -291,7 +291,7 @@ const captable: ViewDefinition = {
         ${field('round', 'targetPoolPct', 'Post-round option pool', round?.targetPoolPct, '% unissued')}
       </div>
       <div class='fields'>
-        <label class='f'><span>Close date</span><input type='date' data-s='round' data-k='closeDate' value='${esc(round?.closeDate ?? '')}'><em>notes accrue interest to it</em></label>
+        <label class='f'><span>Close date</span><input type='date' min='${DATE_MIN}' max='${DATE_MAX}' data-s='round' data-k='closeDate' value='${esc(round?.closeDate ?? '')}'><em>notes accrue interest to it</em></label>
         ${field('round', 'proRataPct', "Its investors' pro rata", round?.proRataPct, '% in later rounds')}
       </div>
       ${roundComplete ? liquidationFields(round?.liquidation, c) : `<p class='muted'>Both a pre-money valuation and an investment are needed before the round is modelled; until then, only capped SAFEs convert.</p>`}`;
@@ -404,7 +404,7 @@ const captable: ViewDefinition = {
     <div class='fields'>${field('exit', 'value', 'Exit value (planning figure, not saved)', ctx.exitValue, c)}</div>
     <p class='muted'>${esc(exitNote)}</p>
     <div class='scroll' tabindex='0' role='region' aria-label='Exit payouts, scrollable'><table><caption class='sr-only'>Exit payouts</caption><tr><th scope='col'>Holder</th><th scope='col'>Ownership</th><th scope='col'>Takes</th><th scope='col'>Payout</th></tr>${payouts}</table></div>
-    <p class='muted'>Ownership is as converted, without the unissued pool. Ignores option strike prices, taxes, debt and deal costs. A planning model, not legal or tax advice.</p>`;
+    <p class='muted'>Ownership is as converted, without the unissued pool. ${exitTable.exit.some((x) => x.kind === 'note' && x.shares === 0) ? 'The convertible notes are debt here: repaid their principal first, without interest. Ignores option strike prices, taxes, other debt and deal costs.' : 'Ignores option strike prices, taxes, debt and deal costs.'} A planning model, not legal or tax advice.</p>`;
   },
   brief(s: State): Brief | null {
     const ws = s.workspace;

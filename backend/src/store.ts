@@ -21,7 +21,7 @@ import type {
   Safe,
   ConvertibleNote,
 } from '@founderkit/core';
-import { dayNumber, isStage, MAX_LATER_ROUNDS } from '@founderkit/core';
+import { dayNumber, isStage, MAX_LATER_ROUNDS, plausibleDate } from '@founderkit/core';
 import sample from '../../data/sample-workspace.json';
 
 export interface Workspace {
@@ -231,10 +231,20 @@ const proRata = (v: unknown): { proRataPct?: number } => {
   const pct = clamp(numOr(v), 0, 100);
   return pct > 0 ? { proRataPct: pct } : {};
 };
-/** A real YYYY-MM-DD date, or nothing (a hand-edited "2026-02-30" is dropped rather than rolled over). */
+/**
+ * A real YYYY-MM-DD date from 1970 to 2100, or nothing (a hand-edited "2026-02-30" is dropped rather than rolled
+ * over; so is a year the engine refuses, such as 0202: QA 2026-12-19, B2).
+ */
 const date = (key: string, v: unknown): Record<string, string> => {
   const d = strOr(v).trim();
-  return dayNumber(d) !== null ? { [key]: d } : {};
+  return plausibleDate(d) ? { [key]: d } : {};
+};
+
+/** Both dates are real and the maturity comes before the issue date. */
+const maturityFirst = (issue: unknown, maturity: unknown): boolean => {
+  const a = dayNumber(strOr(issue).trim());
+  const b = dayNumber(strOr(maturity).trim());
+  return a !== null && b !== null && b < a;
 };
 
 function repairHolder(input: unknown): Holder | null {
@@ -275,7 +285,8 @@ export function repairNote(input: unknown): ConvertibleNote | null {
     principal: clamp(numOr(n.principal), 0, 1e12),
     interestRatePct: clamp(numOr(n.interestRatePct), 0, 100),
     ...date('issueDate', n.issueDate),
-    ...date('maturityDate', n.maturityDate),
+    // A maturity before the issue date is refused by the tools and the engine; a hand-edited one is dropped.
+    ...(maturityFirst(n.issueDate, n.maturityDate) ? {} : date('maturityDate', n.maturityDate)),
     cap: clamp(numOr(n.cap), 0, 1e12),
     discountPct: clamp(numOr(n.discountPct), 0, 90),
     ...proRata(n.proRataPct),

@@ -708,6 +708,39 @@ describe('convertible notes in OCF: imported only on the terms FounderKit models
     }
   });
 
+  it('lists interest added monthly or yearly, and terms that leave out how interest accrues, as not imported (QA 2026-12-19, B3)', () => {
+    // Before: imported exactly like the DAILY note (6% from 2025-08-01), with no note. A simple note that adds its
+    // interest once a year accrues nothing before its first anniversary; FounderKit accrues daily.
+    for (const period of ['ANNUAL', 'MONTHLY', 'QUARTERLY', 'SEMI_ANNUAL']) {
+      const r = variant((m) => (m.interest_accrual_period = period));
+      expect(r.ok).toBe(true);
+      expect(r.capTable!.notes).toEqual([]);
+      expect(excludedNote(r)).toContain(`its interest accrues ${period} (added once per period); FounderKit accrues it daily`);
+      expect(r.excluded.find((e) => e.kind === 'note')!.amount).toBe(150_000);
+    }
+    for (const key of ['compounding_type', 'day_count_convention', 'interest_accrual_period']) {
+      const r = variant((m) => delete m[key]);
+      expect(r.capTable!.notes).toEqual([]);
+      expect(excludedNote(r)).toContain(`its terms leave out ${key} (required in OCF)`);
+    }
+    // A year FounderKit refuses is listed, not imported into a cap table it could not compute.
+    expect(excludedNote(variant((m) => ((m.interest_rates as Array<Record<string, string>>)[0]!.accrual_start_date = '0202-08-01')))).toContain('its interest start date 0202-08-01 is outside 1970-01-01 to 2100-12-31');
+    // Where no interest converts, how it would accrue does not matter: still imported.
+    const zero = variant((m) => {
+      m.interest_accrual_period = 'ANNUAL';
+      delete m.compounding_type;
+      m.interest_rates = [{ rate: '0', accrual_start_date: '2025-08-01' }];
+    });
+    expect(zero.capTable!.notes).toEqual([{ investor: 'Note Lender', principal: 150_000, interestRatePct: 0 }]);
+    const cash = variant((m) => {
+      m.interest_accrual_period = 'MONTHLY';
+      m.interest_payout = 'CASH';
+    });
+    expect(cash.capTable!.notes).toHaveLength(1);
+    // The package's own DAILY note is unchanged.
+    expect(variant(() => {}).capTable!.notes).toEqual([{ investor: 'Note Lender', principal: 150_000, interestRatePct: 6, issueDate: '2025-08-01' }]);
+  });
+
   it('reads a cap and a discount, and interest paid in cash as no interest to convert', () => {
     const r = variant((m) => {
       m.conversion_valuation_cap = { amount: '6000000', currency: 'USD' };

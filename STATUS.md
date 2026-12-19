@@ -27,6 +27,23 @@ no telemetry. MIT.
 
 ## Working now
 
+- **QA fixes for notes and pro rata** (2026-12-19, branch `r4/qa-fix`, not merged, not deployed).
+  [log](logs/2026-12-19-r4-qa-fix.md), [record](key_decisions/2026-12-19-qa-fixes.md) (owner may overturn), from the
+  independent QA pass (`portfolio/docs/plan/qa3-2026-12-19.md`; its 3,287 numbers agreed). Fixed: (B1) a holder and a
+  SAFE or note sent with the same id lost or swapped a pro rata right and shared a dilution-path row: claims are
+  keyed by list, and a SAFE's or note's id a holder already uses gets a prefix (`safe:1`); QA's repro through
+  `cap_table_modeler` now gives Angel $196K and S $40K, and only the angel buys in Series A ($980K). (B2) note and
+  round dates outside 1970-01-01 to 2100-12-31 are refused (year 0202 had given a $100K note 66.8% of the company);
+  notes over half the company get the SAFE-style warning. (B3) OCF notes whose interest is added monthly, quarterly
+  or yearly, or whose terms leave out compounding, day count or accrual period, are listed as not imported.
+  (B4) maturity before issue refused; (B5) principal or SAFE amount 0 refused for the model (the view keeps 0 on a
+  row it just added); (B6) debt before a round is above preferred at any seniority. Docs: pro rata out of the round
+  is FounderKit's choice (YC's guide puts it on top); YC's side letter is for post-money SAFEs only; the exit note
+  no longer says "ignores debt" when notes are repaid. 17 new tests; 16 fail on 0089494 (the 17th checks the
+  unchanged case). Gate on the final tree (load 27 to 37; earlier builds of the branch also 2/2 at 33 to 55):
+  `npm run verify` **2/2** green, **630 tests / 49 files**; main (0089494) was also 2/2 before any change; view
+  **412.97 kB / 118.48 kB gzip**; web demo check **25/25**; browser-check **45/45**; view-e2e **14/14**;
+  `mcp-app-check --render --allow-destructive` **38 passed, 1 warning** (16 passed, 9 skipped without the flag).
 - **Flaky read-only-link check fixed; no wall-clock pass/fail bounds** (2026-12-19, branch `r4/flaky`, not merged).
   [log](logs/2026-12-19-r4-flaky.md). Cause: the check clicked "Share" in the frame in which the host resized the
   view's iframe; Chrome routes clicks into the out-of-process view by hit-test data that lags a resize by a painted
@@ -52,9 +69,12 @@ no telemetry. MIT.
   revisions) and OCF import (simple Actual/365 notes; others listed with the reason; OCF 1.2.1 has no maturity).
   Checks: 9 hand-computed cases and 200 @1984vc/cap-table scenarios (notes entered there as pre-money safes of
   principal + interest; 1 part in 10^9); pro rata by hand only (that engine rejects pro rata). Every new test fails
-  on the old code. Gate: `npm run verify` green, **613 tests / 48 files**; view **410.55 kB / 117.71 kB gzip**
+  on the old code. Gate: `npm run verify` green, **613 tests / 48 files** (on a quieter machine; at QA's load of 30
+  to 100 the default parallel run failed on 5 s timeouts, since replaced by 600 s hang ceilings: see the QA fixes
+  above); view **410.55 kB / 117.71 kB gzip**
   (+18.9 / +4.7); web demo check **25/25** (its read-only-link check is flaky on this build and on 2a55d33's);
-  390 px checks pass with a note on screen; `mcp-app-check --render` **38 passed, 1 warning** (unchanged);
+  390 px checks pass with a note on screen; `mcp-app-check --render --allow-destructive` **38 passed, 1 warning** (unchanged; without the flag 16 passed,
+  9 skipped);
   browser harness **45/45**. Not modelled: compounding, other day counts, exit multiples, maturity terms, MFN.
 - **Import from the Open Cap Table Format** (2026-12-17, branch `hexagon3/ocf-import`, not merged, not deployed).
   [record](key_decisions/2026-12-17-ocf-import.md), [log](logs/2026-12-17-ocf-import.md), mapping and limits in
@@ -722,7 +742,7 @@ Details: `logs/2026-12-11-engine-stream.md`, `logs/2026-12-11-ui-stream.md`.
 ## Verify it
 
 ```bash
-npm run verify     # typecheck, all 613 tests, both builds, the web demo build
+npm run verify     # typecheck, all 630 tests, both builds, the web demo build
 npm test           # tests only
 npm run dev        # HTTP server from source on http://127.0.0.1:3333/mcp
 ```

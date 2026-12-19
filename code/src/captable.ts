@@ -322,6 +322,19 @@ export const SAFE_MAJORITY_PCT = 50;
 /** Day count for note interest: Actual/365 Fixed (actual calendar days over a 365-day year, leap years too). */
 export const NOTE_DAY_COUNT = 365;
 
+/**
+ * Note and round dates outside this range are refused: a typo'd year (0202 for 2025) gave a $100K note centuries of
+ * interest and two thirds of the company (QA 2026-12-19, B2). Decided in key_decisions/2026-12-19-qa-fixes.md.
+ */
+export const DATE_MIN = '1970-01-01';
+export const DATE_MAX = '2100-12-31';
+
+/** A real YYYY-MM-DD date from `DATE_MIN` to `DATE_MAX`. */
+export function plausibleDate(date: string | undefined | null): boolean {
+  const d = dayNumber(date);
+  return d !== null && d >= dayNumber(DATE_MIN)! && d <= dayNumber(DATE_MAX)!;
+}
+
 /** A calendar date "YYYY-MM-DD" as days since 1970-01-01 (UTC), or null when it is not a real date. */
 export function dayNumber(date: string | undefined | null): number | null {
   if (typeof date !== 'string') return null;
@@ -377,6 +390,17 @@ export function computeCapTable(raw: CapTableInput): CapTableResult {
       discountPct: clamp(num(s.discountPct), 0, 90),
       proRataPct: clamp(num(s.proRataPct), 0, 100),
     }));
+  // Row ids are unique within each list only (the store's withRowIds; a model may send "1" for a holder and for a
+  // SAFE). Rows, pro rata claims, exit classes and the dilution path are keyed by id, so a SAFE's or note's id that
+  // a holder (or an earlier SAFE or note) already uses gets its list's prefix: "safe:1", "note:1" (QA 2026-12-19, B1).
+  const taken = new Set<string>(['options-granted', 'option-pool', 'new-investors', ...holders.map((h) => h.id)]);
+  const uniqueId = (list: 'safe' | 'note' | 'pro-rata', id: string): string => {
+    let out = id;
+    for (let n = 1; taken.has(out); n++) out = n === 1 ? `${list}:${id}` : `${list}:${id}#${n}`;
+    taken.add(out);
+    return out;
+  };
+  for (const s of safes) s.id = uniqueId('safe', s.id);
   const round =
     raw.round && num(raw.round.preMoney) > 0 && num(raw.round.investment) > 0
       ? {
@@ -389,6 +413,24 @@ export function computeCapTable(raw: CapTableInput): CapTableResult {
           closeDate: typeof raw.round.closeDate === 'string' ? raw.round.closeDate : undefined,
         }
       : null;
+  // Dates out of range or out of order are refused, not read (QA 2026-12-19, B2 and B4).
+  const refuseDate = (what: string, date: string | undefined): void => {
+    if (dayNumber(date) !== null && !plausibleDate(date)) {
+      throw new Error(`${what} ${date!.trim()} is outside ${DATE_MIN} to ${DATE_MAX}. Check the year.`);
+    }
+  };
+  if (round) refuseDate("The round's close date", round.closeDate);
+  for (const [i, n] of (raw.notes ?? []).entries()) {
+    if (!n) continue;
+    const who = n.investor || `Note ${i + 1}`;
+    refuseDate(`${who}: the note's issue date`, n.issueDate);
+    refuseDate(`${who}: the note's maturity date`, n.maturityDate);
+    const issued = dayNumber(n.issueDate);
+    const due = dayNumber(n.maturityDate);
+    if (issued !== null && due !== null && due < issued) {
+      throw new Error(`${who}: the note's maturity date (${n.maturityDate!.trim()}) is before its issue date (${n.issueDate!.trim()}). Check the dates.`);
+    }
+  }
   const notes = (raw.notes ?? [])
     .filter((n) => n && num(n.principal) > 0)
     .map((n, i) => {
@@ -398,7 +440,7 @@ export function computeCapTable(raw: CapTableInput): CapTableResult {
       const maturity = dayNumber(n.maturityDate);
       const close = round ? dayNumber(round.closeDate) : null;
       return {
-        id: n.id || `note-${i + 1}`,
+        id: uniqueId('note', n.id || `note-${i + 1}`),
         investor: n.investor || `Note ${i + 1}`,
         principal,
         rate,
@@ -544,22 +586,25 @@ export function computeCapTable(raw: CapTableInput): CapTableResult {
   const proRata: ProRataTake[] = [];
   if (round && price) {
     type Claim = { group: string; name: string; shares: number; takePct: number; continues: boolean };
+    // Keyed by list and id, never by a bare id: a holder and a SAFE may share an id, and one claim then took the
+    // other's place (QA 2026-12-19, B1). Holder rows of one group are one claim.
     const claims = new Map<string, Claim>();
     for (const h of holders) {
-      const g = claims.get(h.proRataGroup);
+      const key = `holder\u0000${h.proRataGroup}`;
+      const g = claims.get(key);
       if (g) {
         g.shares += h.shares;
         if (h.id === h.proRataGroup) g.name = h.name;
         g.takePct = Math.max(g.takePct, h.proRataPct);
       } else {
-        claims.set(h.proRataGroup, { group: h.proRataGroup, name: h.name, shares: h.shares, takePct: h.proRataPct, continues: true });
+        claims.set(key, { group: h.proRataGroup, name: h.name, shares: h.shares, takePct: h.proRataPct, continues: true });
       }
     }
     safes.forEach((s, i) => {
-      if (s.proRataPct > 0) claims.set(s.id, { group: s.id, name: s.investor, shares: safeShares[i]!, takePct: s.proRataPct, continues: false });
+      if (s.proRataPct > 0) claims.set(`safe\u0000${s.id}`, { group: s.id, name: s.investor, shares: safeShares[i]!, takePct: s.proRataPct, continues: false });
     });
     notes.forEach((n, i) => {
-      if (n.proRataPct > 0) claims.set(n.id, { group: n.id, name: n.investor, shares: noteShares[i]!, takePct: n.proRataPct, continues: false });
+      if (n.proRataPct > 0) claims.set(`note\u0000${n.id}`, { group: n.id, name: n.investor, shares: noteShares[i]!, takePct: n.proRataPct, continues: false });
     });
     const takers = [...claims.values()].filter((c) => c.takePct > 0 && c.shares > 0);
     const asked = takers.map((c) => (c.shares / companyCap) * round.investment * (c.takePct / 100));
@@ -574,7 +619,7 @@ export function computeCapTable(raw: CapTableInput): CapTableResult {
     takers.forEach((c, i) => {
       const amount = asked[i]! * cut;
       proRata.push({
-        id: `pro-rata:${c.group}`,
+        id: uniqueId('pro-rata', `pro-rata:${c.group}`),
         group: c.group,
         name: c.name,
         sharePct: pct(c.shares, companyCap),
@@ -749,6 +794,11 @@ export function computeCapTable(raw: CapTableInput): CapTableResult {
       `SAFEs convert into ${fmtPct(safePctAfter)} of the company, more than half. That is rare; check the SAFE amounts and caps for a typo (an extra zero, say).`,
     );
   }
+  if (notePctAfter > SAFE_MAJORITY_PCT + 1e-9) {
+    warnings.push(
+      `Convertible notes convert into ${fmtPct(notePctAfter)} of the company, more than half. That is rare; check the note principals, interest rates, dates (a wrong year adds years of interest) and caps for a typo.`,
+    );
+  }
   if (round && founderPctAfter > 0 && founderPctAfter < 50) {
     warnings.push('Founders hold less than 50% after this round.');
   }
@@ -896,7 +946,9 @@ export function computeCapTable(raw: CapTableInput): CapTableResult {
         kind: 'note',
         shares: 0,
         invested: n.principal,
-        terms: normalizeTerms({ multiple: 1, seniority: debtLevel }),
+        // Not through normalizeTerms: it clamps seniority to 100, which tied the debt with preferred at 100 (QA
+        // 2026-12-19, B6). Debt is strictly above every preferred level.
+        terms: { multiple: 1, participating: false, capMultiple: Infinity, seniority: debtLevel },
         series: `debt:${n.id}`,
       });
     }

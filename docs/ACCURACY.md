@@ -118,6 +118,14 @@ single public standard to check against, so each rule below is FounderKit's stat
 - Compounding interest, 30/360 or Actual/360 day counts, several rates over time, a rate with an end date, exit
   multiples, MFN notes, a note's own maturity conversion terms, notes issued between priced rounds. Interest paid in
   cash is imported from OCF as 0% (the note converts its principal), with a note.
+- Interest added once per period (OCF `interest_accrual_period` MONTHLY, QUARTERLY, SEMI_ANNUAL, ANNUAL) is not
+  imported from OCF: FounderKit accrues daily, which matches only when the round closes on a whole period, and the
+  close date is not known at import. A note whose interest converts and whose terms leave out the compounding type,
+  day count or accrual period (all required in OCF) is also listed as not imported, not read as simple Actual/365.
+- Refused (QA 2026-12-19): note and round dates outside 1970-01-01 to 2100-12-31 (a typo'd year gave a $100K note
+  two thirds of the company), a maturity date before the issue date, and from the model a principal or SAFE amount
+  of 0 (the view keeps 0 on a row it has just added). Notes that convert into more than half of the company get a
+  warning, as SAFEs do.
 
 ## Pro rata rights (`ProRataTake`)
 
@@ -125,8 +133,9 @@ single public standard to check against, so each rule below is FounderKit's stat
 |---|---|---|---|
 | Pro rata share | Holder's shares / Company Capitalization just before the round (issued shares, options, unissued pool, converting SAFEs and notes; not the round's new shares or pool increase) | YC Pro Rata Side Letter (the safe's conversion shares over the Company Capitalization) | Checked for a SAFE's side letter; **the same denominator for shareholders and round investors is FounderKit's choice**. An NVCA investors' rights agreement is commonly read as leaving out the unissued pool (a slightly larger share); not checked, nvca.org refused automated access |
 | What it buys | `take-up % x share x round investment`, at the round price, in the round's series | Definition of a pro rata purchase | Own convention |
-| Round size | Unchanged: pro rata comes out of the round, the new investors buy the rest | Convention (the lead's allocation shrinks) | Own convention; rights over the round are cut back in proportion, with a warning |
-| Who, when | Shareholders: the priced round and every later round, on all their rows; a round's investors: later rounds; a SAFE or note: the round it converts in only | YC side letter (right in the Equity Financing, ends at its initial closing) for SAFEs; the rest is FounderKit's model | Checked for SAFEs |
+| Round size | Unchanged: pro rata comes out of the round, the new investors buy the rest | **FounderKit's choice. YC's SAFE User Guide does it the other way**: its pro rata worked example (first page, "Safe Pro Rata Allocation % = Series A New Investors % / (100% − Safes with Pro Rata %) − Series A New Investors %") puts pro rata **on top of** the new investors' stake, so the round grows (25% to 29.41% in its example). With "the lead wants 25%", FounderKit gives the lead less than 25% and the YC guide gives the lead 25% and a bigger round | Own convention, not YC's; rights over the round are cut back in proportion, with a warning. To model the YC way, raise the round's investment by the pro rata amounts |
+| Who, when | Shareholders: the priced round and every later round, on all their rows; a round's investors: later rounds; a SAFE or note: the round it converts in only | YC Pro Rata Side Letter (right in the Equity Financing, ends at its initial closing). **It is for post-money SAFEs only** ("can only be used with forms of the safe that have a Post-Money Valuation Cap", SAFE User Guide p. 14) | Checked for post-money SAFEs. **Applying the same rule to pre-money SAFEs and to notes is FounderKit's choice**, not checked against a source; the rest is FounderKit's model |
+| Ids | A holder, a SAFE and a note may share an id (ids are unique within each list); claims are kept apart by list, and a SAFE's or note's row gets its list's prefix (`safe:1`) where a holder uses the id | Bug fix (QA 2026-12-19, B1): before, one claim took the other's place and a SAFE inherited a shareholder's right into later rounds | Regression test through `cap_table_modeler` |
 
 ### Independent checks
 
