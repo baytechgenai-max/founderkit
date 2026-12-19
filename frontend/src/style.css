@@ -301,6 +301,7 @@ button.on:focus-visible {
 .legend .o3 { stroke: var(--great); stroke-dasharray: 2 3; }
 .legend .o4 { stroke: var(--poor); stroke-dasharray: 6 3 2 3; }
 .legend .line { fill: none; stroke-width: 2.5; }
+.legend .zero { stroke: var(--muted); stroke-dasharray: 4 4; stroke-width: 1.5; }
 .chart .cross { stroke: var(--muted); stroke-dasharray: 3 3; stroke-width: 1; }
 .legend { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 12px; margin-top: 4px; }
 .legend .lg { display: inline-flex; align-items: center; gap: 4px; }

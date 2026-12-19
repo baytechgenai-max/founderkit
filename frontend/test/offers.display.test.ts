@@ -71,7 +71,8 @@ describe('cap table view: compare term sheets', () => {
     expect([...pay.keys()]).toEqual(['Sale price', '$13M', '$25M', '$50M', '$100M', '$250M']);
     expect(pay.get('$13M')).toEqual(['$2.29M', '$8M best']);
     // The chart names its crossover ($261M is beyond 4x the post-money, so the chart widens to show it).
-    expect(html).toContain('Payout to the founders by sale price, 0 to $500M, one line per term sheet; crossovers at $261M');
+    expect(html).toContain('Difference in payout to the founders against Acme, by sale price from 0 to $500M: Beta pays the founders up to $');
+    expect(html).toContain('; crossovers at $261M');
     expect(html).toContain('What each term costs');
   });
 
@@ -100,7 +101,7 @@ describe('cap table view: compare term sheets', () => {
         expect(cells.join(' / '), `case ${n} at ${exit}`).toBe(values);
       }
       // Every insight sentence in the text is on screen.
-      for (const line of text.split('\n').filter((l) => /^- (Fund \d: \$|In a sale|At every exit)/.test(l))) {
+      for (const line of text.split('\n').filter((l) => /^- (In a sale|At every exit)/.test(l))) {
         expect(html.replace(/&#39;/g, "'").replace(/&#8594;/g, '→'), `case ${n}`).toContain(line.slice(2));
       }
     }

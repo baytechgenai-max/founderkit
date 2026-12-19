@@ -171,6 +171,19 @@ const PROMPTS = [
       { laterRounds: [{ name: 'Series B', investor: 'Series B lead', preMoney: 80000000, investment: 20000000, targetPoolPct: 12 }], exitValue: 60000000, save: false },
     ],
   },
+  {
+    q: "We have two term sheets for our next round: Lead A offers $6M at $30M pre with a 15% pool and a 2x participating preference; Lead B offers $6M at $24M pre with a 10% pool, 1x non-participating. Which is better for us? Don't save it.",
+    run: () => [
+      'compare_term_sheets',
+      {
+        offers: [
+          { name: 'Lead A', preMoney: 30000000, investment: 6000000, targetPoolPct: 15, liquidation: { multiple: 2, participating: true } },
+          { name: 'Lead B', preMoney: 24000000, investment: 6000000, targetPoolPct: 10 },
+        ],
+        save: false,
+      },
+    ],
+  },
   { q: 'Grade my SaaS metrics.', run: () => ['saas_metrics_scorecard', {}] },
   { q: 'Who do I need to follow up with?', run: () => ['fundraising_pipeline', {}] },
 ];

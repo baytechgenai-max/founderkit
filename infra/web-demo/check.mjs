@@ -97,15 +97,36 @@ async function settle(p, target) {
     // host.js: iframe height = max(420, the reported height).
     await p.waitForFunction((h) => document.getElementById('view')?.style.height === `${Math.max(420, h)}px`, height, { timeout: 30000 });
   }
-  if (target) await target.scrollIntoViewIfNeeded({ timeout: 30000 });
+  if (target) {
+    await target.scrollIntoViewIfNeeded({ timeout: 30000 });
+    // Away from the window's edges: on 2026-12-20 headless Chrome lost every click on a target in the bottom
+    // ~70 px of the 900 px window (in the view's iframe, which the host page hit-tests as itself), on this branch
+    // and on a1fd73d alike; centred, the same click arrives. logs/2026-12-20-term-sheets.md.
+    const box = await target.boundingBox();
+    const vh = p.viewportSize()?.height ?? 900;
+    if (box && (box.y < 100 || box.y + box.height > vh - 100)) await p.evaluate((dy) => window.scrollBy(0, dy), Math.round(box.y + box.height / 2 - vh / 2));
+  }
   await afterPaint(p.mainFrame());
   if (frame) await afterPaint(frame);
 }
 /** A click on an element inside the view, once the host page has settled around it (see settle). */
 async function tap(p, target, options) {
   await target.waitFor({ timeout: 30000 });
-  await settle(p, target);
-  await target.click(options);
+  for (let attempt = 1; ; attempt++) {
+    await settle(p, target);
+    // Listen inside the view for the click itself: Playwright reports a click done even when Chrome routed it
+    // to the <iframe> in the host page (stale hit-test data, see settle). On 2026-12-20, at load ~100, that
+    // still happened after settle for clicks near the bottom of the window, on this branch and on a1fd73d
+    // alike. A click that did not arrive is sent again (at most 3 times); one that arrived is never repeated.
+    const arrived = target.evaluate(
+      (el) => new Promise((resolve) => {
+        const t = setTimeout(() => resolve(false), 3000);
+        el.addEventListener('click', () => { clearTimeout(t); resolve(true); }, { once: true, capture: true });
+      }),
+    );
+    await target.click(options);
+    if ((await arrived) || attempt >= 3) return;
+  }
 }
 /** Waits for an event; returns null, or a line saying which wait ran out (for a check's detail). */
 const soft = (label, promise) => promise.then(() => null, (err) => `${label}: ${String(err?.message ?? err).split('\n')[0]}`);
@@ -193,6 +214,21 @@ try {
   const exitH = await view().locator('h2', { hasText: /Exit waterfall/ }).first().innerText().catch(() => '');
   check('a later-round what-if shows the dilution path and the exit after it', /Today/.test(pathText) && /After Series A/.test(pathText) && /After Series B/.test(pathText) && /after Series B/i.test(exitH), { pathText, exitH, pathWait });
   await page.screenshot({ path: path.join(SHOTS, 'later-rounds-1280.png'), fullPage: true });
+
+  // Term sheets: the higher headline valuation (2x participating) against a clean lower one, side by side.
+  const sheetsReply = await ask(page, 'two term sheets');
+  const side = view().locator('table:has(caption:text("Term sheets side by side"))');
+  const sideWait = await soft('waiting for the side-by-side table', side.waitFor({ timeout: 20000 }));
+  const sideText = await side.innerText().catch(() => '');
+  const compareText = await view().locator('#compare-term-sheets + p + .fields + ul.insights').innerText().catch(() => '');
+  const chartLabel = await view().locator('svg.offers-chart').getAttribute('aria-label').catch(() => '');
+  check(
+    'a term sheet what-if compares the offers: effective pre-money, the crossover and the chart',
+    /compare_term_sheets/.test(sheetsReply) && /Lead A\s+Lead B/.test(sideText) && /\$25\.6M\s+\$21\.8M/.test(sideText) && /Lead B pays the founders the most/.test(compareText) && /crossovers at \$461M/.test(chartLabel ?? ''),
+    { sideText: sideText.slice(0, 300), compareText: compareText.slice(0, 400), chartLabel, sideWait },
+  );
+  await view().locator('#compare-term-sheets').scrollIntoViewIfNeeded().catch(() => undefined);
+  await page.screenshot({ path: path.join(SHOTS, 'term-sheets-1280.png'), fullPage: true });
 
   // Reset clears the visitor's copy and brings the sample back. Reset reloads the page; until the new
   // document has loaded, the old one still says data-ready="1", so mark the old one first.
@@ -286,7 +322,10 @@ try {
   await tap(page, view().locator("[data-nav] [data-view='captable']"));
   const editors = view().locator("details[data-keep='cap-editors']");
   if (!(await editors.evaluate((d) => d.open))) await tap(page, editors.locator(':scope > summary'));
-  await tap(page, view().locator("details[data-keep='ocf'] > summary"));
+  const ocfDetails = view().locator("details[data-keep='ocf']");
+  const ocfOpenBefore = await ocfDetails.evaluate((d) => d.open);
+  if (!ocfOpenBefore) await tap(page, ocfDetails.locator(':scope > summary'));
+  const ocfOpen = await ocfDetails.evaluate((d) => d.open);
   const ocfZip = path.join(here, '..', '..', 'code', 'test', 'fixtures', 'ocf', 'spec-1.2.1', 'tutorials', 'options', 'issuance_aperture_science_inc.ocf.zip');
   await view().locator('#ocf-file').setInputFiles(ocfZip);
   const replace = view().locator("[data-act='import-ocf']");
@@ -296,7 +335,7 @@ try {
   check(
     'an OCF package (.ocf.zip) shows a preview with what is left out before anything is replaced',
     /Aperture Science/.test(preview) && /Will import 2 shareholder rows \(30,000 shares\), 75,000 granted options, an unissued pool of 7,900,000/.test(preview) && /Check by hand/.test(preview) && /resultant-security-id-1/.test(preview),
-    { preview: preview.slice(0, 400), ocfWait },
+    { preview: preview.slice(0, 400), ocfWait, ocfOpenBefore, ocfOpen },
   );
   const replaceWait = await soft('clicking Replace cap table', ocfWait ? Promise.reject(new Error('no preview')) : tap(page, replace));
   const importWait = await soft('waiting for the import status', view().locator('[data-status]').filter({ hasText: /Imported the cap table from OCF/ }).waitFor({ timeout: 20000 }));
@@ -363,6 +402,8 @@ try {
   };
   const viewWide = {};
   let noteRowOverflow = null;
+  let offerRowOverflow = null;
+  let offersShown = false;
   for (const tab of ['overview', 'runway', 'captable', 'metrics', 'pipeline']) {
     await vp.goto(new URL('app.html?demo', url).href);
     await vp.locator(`[data-nav] [data-view='${tab}']`).click({ timeout: 30000 });
@@ -377,12 +418,21 @@ try {
         const row = document.querySelector('.noterow');
         return row ? row.scrollWidth - row.clientWidth : null;
       });
+      // Two term sheets: the comparison (tables, chart) and the offer rows must fit too.
+      for (const n of [1, 2]) {
+        await vp.locator("[data-act='add-offer']").click();
+        await vp.locator('.offerrow').nth(n - 1).waitFor({ timeout: 20000 });
+      }
+      offersShown = await vp.locator("table:has(caption:text('Term sheets side by side'))").waitFor({ timeout: 20000 }).then(() => true, () => false);
+      await openAll();
+      offerRowOverflow = await vp.evaluate(() => Math.max(...[...document.querySelectorAll('.offerrow')].map((row) => row.scrollWidth - row.clientWidth)));
     }
     viewWide[tab] = await vp.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
   }
   const wideTabs = Object.entries(viewWide).filter(([, px]) => px > 0);
   check('the view alone fits 390 px on every tab (tables scroll inside their box)', wideTabs.length === 0, viewWide);
   check('a convertible note row wraps to fit 390 px', noteRowOverflow !== null && noteRowOverflow <= 0, noteRowOverflow);
+  check('two term sheets added in the view show the comparison, and their rows wrap to fit 390 px', offersShown && offerRowOverflow !== null && offerRowOverflow <= 0, { offersShown, offerRowOverflow });
   await phone.close();
 
   // Dark mode.

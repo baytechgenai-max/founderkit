@@ -20,7 +20,7 @@ function editor(offers: TermSheetOffer[], c: string): string {
       const t = o.liquidation ?? {};
       const part = t.participating === true;
       const who = `term sheet ${i + 1}`;
-      return `<div class='saferow offerrow' role='group' aria-label='Term sheet ${i + 1}: ${esc(o.name)}'>
+      return `<div class='noterow offerrow' role='group' aria-label='Term sheet ${i + 1}: ${esc(o.name)}'>
         <label class='f'><span>Investor</span><input type='text' maxlength='80' data-s='offer' data-i='${i}' data-k='name' value='${esc(o.name)}' aria-label='Investor, ${who}'></label>
         ${offerField(i, 'preMoney', `Pre-money (${c})`, o.preMoney, '', `Pre-money valuation (${c}), ${who}`, '1')}
         ${offerField(i, 'investment', `Investment (${c})`, o.investment, '', `Investment (${c}), ${who}`, '1')}
@@ -46,34 +46,53 @@ function niceCeil(x: number): number {
   return 10 * p;
 }
 
-/** The focus payout curves, 0 to a sale price that shows the crossovers (or 4x the largest post-money). */
+/**
+ * The difference chart: how much more (above the zero line) or less the focus holder gets under each other offer
+ * than under the first, by sale price, from 0 to a sale price that shows the crossovers (or 4x the largest
+ * post-money). Plotting the difference, not the two payouts, keeps a $7M gap visible next to a $400M sale; a
+ * crossover is where a line crosses zero.
+ */
 function chart(ws: Workspace, offers: TermSheetOffer[], cmp: OfferComparison, focus: string | undefined): string {
   const c = cmp.currency;
   const maxPost = Math.max(...cmp.offers.map((o) => o.postMoney));
-  const cross = cmp.crossovers.map((x) => x.exitValue).filter((x) => x <= 20 * maxPost);
+  const cross = cmp.crossovers.filter((x) => x.below === 0 || x.above === 0).map((x) => x.exitValue).filter((x) => x <= 20 * maxPost);
   const top = niceCeil(Math.max(4 * maxPost, cross.length ? 1.25 * Math.max(...cross) : 0));
-  const N = 120;
+  const N = 160;
   const xs = Array.from({ length: N + 1 }, (_, i) => (top * i) / N);
   const shown = cmp.offers.map((o) => offers[o.index]!);
   const curves = focusCurves({ ...ws.capTable, currency: c }, shown, xs, { focus });
+  const base = curves[0] ?? [];
+  const diffs = curves.slice(1).map((pts) => (pts.length && base.length ? pts.map((v, i) => v - base[i]!) : []));
   const W = 600;
-  const H = 220;
-  const P = 6;
-  const ymax = Math.max(1, ...curves.flat());
+  const H = 200;
+  const P = 8;
+  const all = diffs.flat();
+  const hi = Math.max(1, ...all);
+  const lo = Math.min(-1, ...all);
   const x = (v: number): number => P + (v / top) * (W - 2 * P);
-  const y = (v: number): number => P + (1 - v / ymax) * (H - 2 * P);
-  const lines = curves
-    .map((pts, k) => (pts.length ? `<polyline points='${pts.map((v, i) => `${x(xs[i]!).toFixed(1)},${y(v).toFixed(1)}`).join(' ')}' class='line ${STYLES[k]}'/>` : ''))
+  const y = (v: number): number => P + ((hi - v) / (hi - lo)) * (H - 2 * P);
+  const zero = y(0).toFixed(1);
+  const lines = diffs
+    .map((pts, k) => (pts.length ? `<polyline points='${pts.map((v, i) => `${x(xs[i]!).toFixed(1)},${y(v).toFixed(1)}`).join(' ')}' class='line ${STYLES[k + 1]}'/>` : ''))
     .join('');
   const marks = cross.filter((v) => v <= top).map((v) => `<line x1='${x(v).toFixed(1)}' x2='${x(v).toFixed(1)}' y1='0' y2='${H}' class='cross'/>`).join('');
   const beyond = cmp.crossovers.filter((v) => v.exitValue > top);
   const who = cmp.focusLabel === 'Founders' ? 'the founders' : cmp.focusLabel;
-  const legend = cmp.offers
-    .map((o, k) => `<span class='lg'><svg width='26' height='8' aria-hidden='true'><line x1='0' x2='26' y1='4' y2='4' class='line ${STYLES[k]}'/></svg>${esc(o.name)} <span class='muted'>(${DASH_WORDS[k]})</span></span>`)
-    .join('');
-  const aria = `Payout to ${who} by sale price, 0 to ${fmtMoney(top, c)}, one line per term sheet${cross.length ? `; crossovers at ${cross.map((v) => fmtMoney(v, c)).join(', ')}` : ''}`;
-  return `<svg viewBox='0 0 ${W} ${H}' preserveAspectRatio='none' class='chart offers-chart' role='img' aria-label='${esc(aria)}'>${marks}${lines}</svg>
-    <div class='axis'><span>${esc(fmtMoney(0, c))}</span><span>Sale price → payout to ${esc(who)} (up to ${esc(fmtMoney(ymax, c))})${cross.length ? ' · vertical lines: crossovers' : ''}</span><span>${esc(fmtMoney(top, c))}</span></div>
+  const first = cmp.offers[0]!.name;
+  const legend = [
+    `<span class='lg'><svg width='26' height='8' aria-hidden='true'><line x1='0' x2='26' y1='4' y2='4' class='line zero'/></svg>${esc(first)} <span class='muted'>(the zero line)</span></span>`,
+    ...cmp.offers.slice(1).map((o, k) => `<span class='lg'><svg width='26' height='8' aria-hidden='true'><line x1='0' x2='26' y1='4' y2='4' class='line ${STYLES[k + 1]}'/></svg>${esc(o.name)} <span class='muted'>(${DASH_WORDS[k + 1]})</span></span>`),
+  ].join('');
+  const peak = (k: number): string => {
+    const d = diffs[k] ?? [];
+    if (!d.length) return '';
+    const i = d.reduce((best, v, j) => (Math.abs(v) > Math.abs(d[best]!) ? j : best), 0);
+    return `${cmp.offers[k + 1]!.name} ${d[i]! >= 0 ? 'pays' : 'costs'} ${who} up to ${fmtMoney(Math.abs(d[i]!), c)} ${d[i]! >= 0 ? 'more' : 'less'} (at a ${fmtMoney(xs[i]!, c)} sale)`;
+  };
+  const aria = `Difference in payout to ${who} against ${first}, by sale price from 0 to ${fmtMoney(top, c)}: ${diffs.map((_, k) => peak(k)).filter(Boolean).join('; ')}${cross.length ? `; crossovers at ${cross.map((v) => fmtMoney(v, c)).join(', ')}` : ''}`;
+  return `<p class='muted'>How much more (above the line) or less (below) ${esc(who)} get than under ${esc(first)}, by sale price.</p>
+    <svg viewBox='0 0 ${W} ${H}' preserveAspectRatio='none' class='chart offers-chart' role='img' aria-label='${esc(aria)}'><line x1='0' x2='${W}' y1='${zero}' y2='${zero}' class='zero'/>${marks}${lines}</svg>
+    <div class='axis'><span>${esc(fmtMoney(0, c))}</span><span>Sale price · from ${esc(fmtMoney(lo, c))} to +${esc(fmtMoney(hi, c))}${cross.length ? ' · vertical lines: crossovers' : ''}</span><span>${esc(fmtMoney(top, c))}</span></div>
     <div class='legend'>${legend}</div>
     ${beyond.length ? `<p class='muted'>Also a crossover beyond the chart: ${esc(beyond.map((v) => `${fmtMoney(v.exitValue, c)} (${cmp.offers[v.above]!.name} overtakes ${cmp.offers[v.below]!.name})`).join('; '))}.</p>` : ''}`;
 }
@@ -161,7 +180,7 @@ export function offersSection(ws: Workspace, ctx: UiContext): string {
   const enough = cmp.offers.length >= 2;
   return `${intro}
     <div class='fields'>${focusMenu}</div>
-    ${list([...cmp.insights, ...errors, ...cmp.warnings.map((w) => `Warning: ${w}`)])}
+    ${list([...cmp.insights.filter((i) => /^(In a sale|At every exit)/.test(i)), ...errors, ...cmp.warnings.map((w) => `Warning: ${w}`)])}
     ${enough ? sideBySide(cmp) : ''}
     ${enough ? chart(ws, offers, cmp, ctx.compareFocus) : ''}
     ${enough ? `<h2>Payout by sale price</h2>${payoutTable(cmp)}` : ''}
