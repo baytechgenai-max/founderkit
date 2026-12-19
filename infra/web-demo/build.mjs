@@ -104,7 +104,7 @@ export const PAGE = `<!doctype html>
   </section>
 </main>
 <footer class='foot'>
-  <p>MIT licensed. Local-first: in real use the workspace is one JSON file on your machine. No account, no cloud, no telemetry.</p>
+  <p>MIT licensed: <a href='https://github.com/baytechgenai-max/founderkit' rel='noopener'>FounderKit on GitHub</a>. Local-first: in real use the workspace is one JSON file on your machine. No account, no cloud, no telemetry.</p>
 </footer>
 <script type='module' src='host.js'></script>
 </body>
