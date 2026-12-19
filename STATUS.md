@@ -1,6 +1,6 @@
 # FounderKit — status
 
-Last updated: **2026-12-17** (hexagon push, branch `hexagon/2026-12-17`: later rounds, a second-engine check, read-only links; branch `hexagon3/ocf-import`: OCF import). This is the single progress/status file for the product.
+Last updated: **2026-12-19** (round 4, branch `r4/founder`: convertible notes and pro rata rights). Before: 2026-12-17 (hexagon push, branch `hexagon/2026-12-17`: later rounds, a second-engine check, read-only links; branch `hexagon3/ocf-import`: OCF import). This is the single progress/status file for the product.
 Keep it current after each work loop; dated detail lives in `logs/`.
 
 ## What this is
@@ -27,6 +27,21 @@ no telemetry. MIT.
 
 ## Working now
 
+- **Convertible notes and pro rata rights** (2026-12-19, branch `r4/founder`, not merged, not deployed).
+  [record](key_decisions/2026-12-19-convertible-notes-pro-rata.md) (pending owner review), [log](logs/2026-12-19-r4-notes-prorata.md),
+  rules in `docs/ACCURACY.md`. Notes: principal, simple interest (Actual/365, issue date to the round's close date),
+  a pre-money cap (cap over the shares before the round plus its pool top-up, as a pre-money SAFE), discount,
+  maturity (a warning when the round closes later; still shown converting, as if extended); post-money SAFEs count
+  them; before a round a note is debt in a sale. Pro rata: a take-up % on shareholders, SAFEs and notes (their
+  conversion round only, per YC's side letter) and round investors (later rounds), bought out of the round and shown
+  in "Who buys the round". In `cap_table_modeler` (strict, bounded), the view, the store (older files keep their
+  revisions) and OCF import (simple Actual/365 notes; others listed with the reason; OCF 1.2.1 has no maturity).
+  Checks: 9 hand-computed cases and 200 @1984vc/cap-table scenarios (notes entered there as pre-money safes of
+  principal + interest; 1 part in 10^9); pro rata by hand only (that engine rejects pro rata). Every new test fails
+  on the old code. Gate: `npm run verify` green, **613 tests / 48 files**; view **410.55 kB / 117.71 kB gzip**
+  (+18.9 / +4.7); web demo check **25/25** (its read-only-link check is flaky on this build and on 2a55d33's);
+  390 px checks pass with a note on screen; `mcp-app-check --render` **38 passed, 1 warning** (unchanged);
+  browser harness **45/45**. Not modelled: compounding, other day counts, exit multiples, maturity terms, MFN.
 - **Import from the Open Cap Table Format** (2026-12-17, branch `hexagon3/ocf-import`, not merged, not deployed).
   [record](key_decisions/2026-12-17-ocf-import.md), [log](logs/2026-12-17-ocf-import.md), mapping and limits in
   `docs/ACCURACY.md`. The cap table view reads an OCF package (`.ocf.zip` or its JSON files), replays its transaction
@@ -693,7 +708,7 @@ Details: `logs/2026-12-11-engine-stream.md`, `logs/2026-12-11-ui-stream.md`.
 ## Verify it
 
 ```bash
-npm run verify     # typecheck, all 485 tests, both builds, the web demo build
+npm run verify     # typecheck, all 613 tests, both builds, the web demo build
 npm test           # tests only
 npm run dev        # HTTP server from source on http://127.0.0.1:3333/mcp
 ```
