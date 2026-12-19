@@ -23,6 +23,7 @@ real host yet. [MP4](docs/screenshots/demo-clip.mp4); remake it with `infra/web-
 |---|---|
 | **Runway** | Months of cash, cash-out date, default alive or dead, breakeven, hiring and fundraising what-ifs, four scenarios side by side |
 | **Cap table** | Ownership before and after, post-money and pre-money SAFE conversion (caps and discounts), convertible notes (simple interest to the round's close date, pre-money cap, discount, a maturity warning), pro rata rights in each round, a priced round with option pool top-up, later rounds ("how much will we own after the seed and the Series A?"), founder dilution, exit payouts. **Import a whole cap table in one step from an Open Cap Table Format export** (`.ocf.zip` or its JSON files): shareholders with preferred terms, options, the pool, SAFEs and simple-interest convertible notes, with a preview of what comes in and what is left out (warrants, notes with compounding interest) before anything is replaced. CSV import (comma, semicolon or tab) for a plain list of holders |
+| **Compare term sheets** | Two to four offers for your next round, each on your own cap table (SAFEs, notes, pool and pro rata included): ownership and price per share, the **effective pre-money** once the option pool top-up comes out of it, what you get in a sale at several prices under each offer's liquidation preference, the **exact sale price where one offer overtakes another**, what each term costs you one term at a time, and a **counter-offer**: the pre-money at which the weaker offer would pay you as much at the sale you think likely. A higher headline valuation with a 2x participating preference can pay you less than a lower clean one at every sale below hundreds of millions; this shows where, by how much, and what to ask for |
 | **Metrics** | A graded SaaS scorecard: MoM growth, burn multiple, LTV:CAC, CAC payback, quick ratio, churn, net revenue retention, magic number. A metric whose inputs were left blank shows "No data", never a grade; emptying an entered input sets it back to blank |
 | **Pipeline** | Investor board from target to committed, committed versus target, weighted coverage, follow-up nudges for stale conversations and overdue next steps |
 
@@ -40,7 +41,7 @@ real host yet. [MP4](docs/screenshots/demo-clip.mp4); remake it with `infra/web-
 Everything is local. Your workspace is one readable JSON file at `~/.founderkit/workspace.json`. No account, no
 cloud, no telemetry. To show a co-founder or an investor, **Share a read-only link** (at the bottom of the view):
 the runway, cap table and metrics travel inside the link after the `#`, which browsers never send to a website, and
-open in the browser demo as a copy that saves nothing. The investor pipeline is never included. Current test results, the next queue and the work log live in [STATUS.md](STATUS.md).
+open in the browser demo as a copy that saves nothing. The investor pipeline and the term sheets you are comparing are never included. Current test results, the next queue and the work log live in [STATUS.md](STATUS.md).
 
 ## Quick start
 
@@ -161,6 +162,7 @@ result, are calls from the view to the server, and the plugin denies those by de
 - "Model a $6M Series A at $24M pre-money with a 10% post-round option pool."
 - "Our SAFEs convert in a $3M seed at $12M pre. Then a $10M Series A at $40M pre. How much will we own after each?"
 - "We have a $500K note at 8% from January 2025 with a $5M cap. If the seed closes on 1 January 2026 at $12M pre, what does it convert into? Our angel has pro rata: what if she takes all of it?"
+- "We have two term sheets: $6M at $30M pre with a 15% pool and a 2x participating preference, or $6M at $24M pre with a 10% pool, 1x. Which is better for us, and what valuation would make the first one as good at a $72M sale?"
 - "Import my shareholders from the Cap table tab's CSV box."
 - In the Cap table tab, "Import a whole cap table (Open Cap Table Format)": choose your system's OCF export.
 - "I met Priya from Northwind today, she wants the data room. Cheque is about $500K."
@@ -176,6 +178,7 @@ next question you ask is answered from current numbers.
 | `founder_dashboard` | Overview of all four areas |
 | `runway_simulator` | Runway and burn; `save: false` for what-ifs |
 | `cap_table_modeler` | Cap table, SAFEs, convertible notes, pro rata, priced round and later rounds, exit split; `save: false` for hypothetical term sheets |
+| `compare_term_sheets` | Two to four offers for the next round side by side on your cap table: effective pre-money, payouts by sale price, crossovers, the cost of each term, a counter-offer pre-money (`matchAt`); `save: false` to compare without saving |
 | `saas_metrics_scorecard` | Graded SaaS metrics from one month of numbers |
 | `fundraising_pipeline` | Investor board; set the round target and name |
 | `upsert_investor`, `remove_investor` | Keep the pipeline current from chat |

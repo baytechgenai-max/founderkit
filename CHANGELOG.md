@@ -26,6 +26,12 @@ of it.
   priced round next to SAFEs and the pool top-up; before a round a note is debt in a sale. Holders, SAFEs, notes and
   round investors can have pro rata rights (a take-up %), bought out of each round and shown in "Who buys the
   round". OCF import brings in simple-interest notes. Rules: `key_decisions/2026-12-19-convertible-notes-pro-rata.md`.
+- **Compare term sheets** (2026-12-20): a 14th tool, `compare_term_sheets`, and a section of the cap table view.
+  Two to four offers for the next round, each on the saved cap table: ownership, price, the effective pre-money
+  (less the option pool top-up), payouts by sale price through each offer's preferences, the exact crossovers, the
+  best offer by range of sale prices, the cost of each term one at a time, and a counter-offer pre-money at a chosen
+  sale price. Offers are saved in the workspace (`capTable.offers`) and never put in read-only links. Rules and
+  checks: `docs/ACCURACY.md`, `key_decisions/2026-12-20-term-sheet-comparison.md`.
 - **What-ifs never borrow sample numbers** (2026-12-17): a `save: false` call on the untouched sample workspace starts
   from blank numbers plus the ones given, as a save does, instead of filling the rest in from the sample company.
 - **Error results are shown** (2026-12-17): a failed tool call the host passes to the view now appears in the status

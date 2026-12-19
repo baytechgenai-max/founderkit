@@ -38,7 +38,7 @@ function fromBase64Url(s: string): Uint8Array {
 
 /**
  * The snapshot of a workspace: company, runway, cap table and metrics; never the pipeline, and never the term sheets
- * being compared (`capTable.offers`): offers are usually confidential to the founder and the investor.
+ * being compared (`capTable.offers`): a founder may not be free to share an investor's terms.
  */
 export function snapshotOf(ws: { company: Snapshot['company']; runway: unknown; capTable: unknown; metrics: unknown }): Snapshot {
   const company = { name: ws.company.name, currency: ws.company.currency, ...(ws.company.stage ? { stage: ws.company.stage } : {}) };

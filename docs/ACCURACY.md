@@ -5,7 +5,7 @@ compare it with something written independently of the code, and what it leaves 
 read for this page; "not checked" means the formula is a common convention that was not compared with a primary
 source. Nothing here is legal, tax or investment advice.
 
-Last reviewed: 2026-12-19 (convertible notes and pro rata rights added; earlier: later rounds, the second-engine check and the OCF import on 2026-12-17). Code: `code/src/` (pure functions, no dependencies).
+Last reviewed: 2026-12-20 (the term sheet comparison added; 2026-12-19: convertible notes and pro rata rights; earlier: later rounds, the second-engine check and the OCF import on 2026-12-17). Code: `code/src/` (pure functions, no dependencies).
 
 ## Sources read for this page
 
@@ -21,6 +21,7 @@ Last reviewed: 2026-12-19 (convertible notes and pro rata rights added; earlier:
 | Open Cap Table Coalition, Open Cap Format (OCF), tag v1.2.1 (commit 44e46814), github.com/Open-Cap-Table-Coalition/Open-Cap-Format-OCF | The JSON schemas of an OCF package (manifest, stakeholders, stock classes, stock plans, transactions), the meaning of each field the import reads (seniority: a higher number is paid first; split, reissuance and balance-security conventions), the two tutorials | Downloaded 2026-12-17; the schemas are vendored unchanged and every fixture is validated against them (`code/test/ocf/schema.ts`) |
 | Open Cap Table Coalition, OCF-Tools (commit ac2dfef7), the coalition's rules project | How the records of a package fit together: transactions on the same day, balance and resulting securities, and how a stock plan's pool is counted (reserve, grants drawn once per security, explicit returns) | Read 2026-12-17 (README and docs/stock-plans.md); two of its sample packages are now tests |
 | Y Combinator, post-money safe (Valuation Cap only) and Pro Rata Side Letter (US), re-read for notes and pro rata | "Converting Securities" names "convertible promissory notes" (so a post-money safe counts a note's shares in its Company Capitalization); Liquidation Priority puts the safe "junior to ... convertible promissory notes" not converted; the side letter's pro rata right is to Standard Preferred "in the Equity Financing", its share is the safe's conversion shares over the Company Capitalization, and it ends at the initial closing | Downloaded 2026-12-19 from ycombinator.com/documents and read in the text |
+| Nivi, "The Option Pool Shuffle", Venture Hacks, April 10, 2007 (venturehacks.com/option-pool-shuffle) | The effective pre-money: a pool counted in the pre-money lowers it by the pool's value. Its example: $2M on $8M pre, 6M shares, a pool of 20% of the post-money gives $1.00 a share and a $6M effective valuation; a 10% pool gives $7M and $1.17 | Read 2026-12-20; both examples are now tests (`code/test/offers.test.ts`) |
 | Paul Graham, "Default Alive or Default Dead?", October 2015 | The default alive / default dead question | Read 2026-12-15 |
 | David Sacks, "The Burn Multiple", April 23, 2020 | Burn multiple = net burn / net new ARR | Read 2026-12-15 (the formula is in the text; the grading table is an image and was not read) |
 
@@ -180,6 +181,57 @@ single public standard to check against, so each rule below is FounderKit's stat
 - **Later rounds start after the priced round.** With only SAFEs and no priced round, set the priced round first.
 - **Series names and terms**: each later round's terms apply to its own investors only. Holders entered by hand with
   preferred terms keep them.
+
+## Term sheet comparison (`code/src/offers.ts`)
+
+"We have two term sheets: which is better for us?" Two to four offers for the next priced round, each modelled as
+that round on today's cap table (same holders, options, pool, SAFEs, notes, pro rata rights; the saved round keeps
+its name and close date). Everything per offer is the cap table and the waterfall above; what is new is listed here.
+
+| Number | In FounderKit | Source | Status |
+|---|---|---|---|
+| Ownership, price, post-money per offer | `computeCapTable` with the offer as the round | Cap table section | Checked there (YC examples, second engine) |
+| Effective pre-money | Pre-money less the pool top-up's value at the round price (`poolTopUp x price`) | Venture Hacks, "The Option Pool Shuffle" | Checked: its two examples, and a closed form (`post x (1 - pool%) - investment` with no pool before) |
+| Payout by sale price | The exit waterfall after the round, under each offer's liquidation terms; SAFEs and notes converting in the round get the offer's terms on their own amounts | Exit waterfall section; YC's Safe Preferred Stock | Checked: closed forms, and the independent waterfall on random cap tables |
+| Crossovers | Sale prices where one offer starts to pay the focus holder more than another. Each payout is a continuous, piecewise-linear function of the sale price; the difference of two is split into pieces until each is linear (checked at two inner points), so the zero inside a piece is exact; above 4x the largest preference, conversion breakpoint or post-money both are linear and a crossing there is solved from the slopes | Follows from the waterfall rules | Checked: a closed form, and an independent search on random cap tables |
+| Best offer by range | Between two consecutive crossovers or tie boundaries (where two offers start or stop paying the same) no pair changes order, so one probe per range decides it | Same | Checked: three probes per range against the independent waterfall |
+| What each term costs | From the first offer to each other one, change one term at a time in this order: pre-money, amount, pool, preference multiple, participation (with its cap), seniority; each step is the change in the focus holder's ownership and payout | A decomposition, not a source: the steps add up to the whole difference by construction; with another order the split between steps can differ (said in the text and the view) | Checked: the steps add up (to 10^-9), one step by hand |
+| Counter-offer | For each offer that is not the best at one sale price (`matchAt`; default the tabled sale nearest 2x the largest post-money), the pre-money at which it, other terms unchanged, pays the focus holder as much as the best one: bisection from its own pre-money up (doubling to a bracket, then halving to 10^-9). The focus payout rises with the pre-money (the same money buys fewer shares; the preference is a multiple of the money). When no pre-money up to $10^12 is enough (the preference takes that sale first, whatever the price), it says so | Follows from the waterfall rules | Checked: a closed form, the impossible case, and on random cap tables the independent waterfall at the solved pre-money (it pays the target; 0.1% lower pays less) |
+
+### Independent checks
+
+- **By hand** (`code/test/offers.test.ts`): two founders (10M shares). Acme: $5M at $20M pre, 15% pool, 2x
+  participating: $1.625 a share, $3.75M pool top-up, $16.25M effective, founders 65%, and founders get
+  `13/17 (x - $10M)` of a sale `x`. Beta: $5M at $16M pre, 10% pool, 1x: founders 139/210, Beta converts above
+  $18.9M, founders get `x - $5M` below that and `139/189 x` above. The crossover is `$10M x 13 x 189 / 94` =
+  $261,382,978.72; nobody pays the founders anything below $5M; Beta leads between. Counter-offer at a $50M sale:
+  Acme would need `5M / s - 5M` pre-money with `s = 0.85 (1 - (139/189 x 50) / 40)`, $67.9M. Beta against Beta at
+  2x non-participating: Beta leads from $5M to $37.8M (`$10M x 189 / 50`), then they pay the same; no pre-money can
+  close that gap below the conversion point (the preference comes first).
+- **Venture Hacks examples**: $8M pre, $2M, 6M shares: a 20% pool gives $1.00 and $6M effective; 10% gives $7/6
+  ($1.17) and $7M. The pool is the only term that differs, worth 10 points of ownership.
+- **Independent waterfall** (`code/test/review/indep-waterfall.ts`, written for the 2026-12-15 review without the
+  engine's code): 120 random cap tables (the review's generator: founders, earlier preferred series with random
+  terms, SAFEs) with two random offers each. Every tabled payout agrees to 10^-6 of the sale price; an independent
+  crossover search (1,500 geometric grid points and a bisection on the reference) finds the same crossovers, 53 of
+  them, to 10^-5; the engine's own payouts at each crossover agree; three probes in each best-offer range agree on
+  the leader (or the tie); every counter-offer (57 of them) pays the target in the reference and a 0.1% lower pre-money pays
+  less. The reference reads each offer as the round itself (not through the engine's `offerRound`); breaking that
+  function, or interpolating crossovers at piece midpoints, fails the sweep.
+- **Text and view agree** (`frontend/test/offers.display.test.ts`): the assistant's payout rows and sale-range
+  sentence and the view's tables on 60 random cap tables.
+
+### Limits
+
+- **One round at a time.** Each offer is compared at its own round; the rounds after it (`laterRounds`) are left out,
+  so "which offer is better after a Series B" is not answered. A sale is just after the round.
+- **The terms modelled are the money terms**: pre-money, amount, pool, preference multiple, participation and its
+  cap, seniority. Board seats, protective provisions, anti-dilution, redemption, dividends, pay-to-play, drag-along
+  and the investors' own pro rata in later rounds are not compared.
+- **The cost of each term depends on the order** of the steps (fixed, stated); the total does not.
+- **Counter-offers move the pre-money only.** Matching by dropping participation or lowering the multiple is visible
+  in the term steps, not solved for.
+- Term sheets are saved in the workspace file and never put in a read-only link (a founder may not be free to share an investor's terms).
 
 ## Exit waterfall (`code/src/waterfall.ts`)
 
