@@ -27,7 +27,7 @@ build them.
   founder's own cap table with an exact crossover. MAASAI-Labs/safe-cap-table-mcp (1 star) has `compare_scenarios`
   for ownership and price only, no exit. prefstack (0 stars) has side-by-side term sheets in an investor mode
   (payout, MOIC, IRR at a few exits), no crossover, no counter-offer, not in a chat. 1984vc/cap-table (149 stars) has
-  no waterfall. Hemrock's Excel tool (51 stars) has a waterfall, one scenario at a time. Carta's and Pulley's pages
+  no waterfall. Hemrock's Excel tool (51 stars) has a waterfall in a spreadsheet. Carta's and Pulley's pages
   could not be read by script (403 / JavaScript only); not compared.
 - A chatbot asked the question can do each step but not reliably all of them (pool shuffle, SAFE conversion, the
   waterfall with conversion choices, then a root search); FounderKit's numbers are checked against an independent
