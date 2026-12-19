@@ -245,6 +245,14 @@ describe('compareOffers after the later rounds (afterLaterRounds)', () => {
     expect(checked).toBeGreaterThanOrEqual(20);
   });
 
+  it('no founders, after the A: "holders before the round" leaves out the seed and Series A investors', () => {
+    const others: CapTableInput = { ...cap, holders: twoFounders.holders.map((h) => ({ ...h, kind: 'other' as const })) };
+    const cmp = compareOffers(others, [acme, beta], { afterLaterRounds: true, exits: [100e6] });
+    expect(cmp.focusLabel).toBe('Holders before the round');
+    close(cmp.offers[0]!.saleFocusPct, (10e6 / (10e6 / 0.65 + 10e6 / 0.65 / 4)) * 100);
+    close(cmp.exits[0]!.focus[0]!, fA * 90e6);
+  });
+
   it('without the flag the later rounds are left out (the sale is just after the offer\'s round)', () => {
     const cmp = compareOffers(cap, [acme, beta]);
     expect(cmp.offers.map((o) => o.saleAfter)).toEqual([null, null]);

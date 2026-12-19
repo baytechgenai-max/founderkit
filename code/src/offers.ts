@@ -265,7 +265,9 @@ function resolveFocus(capTable: CapTableInput, focus: string | undefined, warnin
   warnings.push('No holder is marked as a founder, so the comparison is for everyone who holds shares or SAFEs before the round.');
   return {
     label: 'Holders before the round',
-    ids: (r) => new Set(r.exit.filter((c) => c.kind !== 'new-investor').map((c) => c.id)),
+    // Not the new money: this round's investors, and after later rounds the carried round investors (`round-<n>`) and
+    // their pro rata purchases.
+    ids: (r) => new Set(r.exit.filter((c) => c.kind !== 'new-investor' && !/^round-\d+$/.test(c.id) && !c.id.startsWith('pro-rata:round-')).map((c) => c.id)),
   };
 }
 
