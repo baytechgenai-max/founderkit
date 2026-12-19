@@ -196,13 +196,14 @@ import maps, assumes, lists as not imported and refuses is in [docs/ACCURACY.md]
 
 ## Prompts
 
-Hosts that show a prompt menu get three ready-made starting points:
+Hosts that show a prompt menu get four ready-made starting points:
 
 | Prompt | What it does |
 |---|---|
 | `startup-review` | Reviews runway, cap table, metrics and pipeline, and ends with three actions |
 | `raise-readiness` | Checks whether the numbers and pipeline support the next round |
 | `term-sheet-what-if` | Models a term sheet with `save=false` and compares it with the saved round |
+| `compare-term-sheets` | Asks for every money term of your offers, compares them with `compare_term_sheets`, and explains the crossovers and the counter-offer |
 
 ## How the model works, and its limits
 

@@ -104,6 +104,33 @@ part of the post.]
 > Happy to answer anything about the SAFE and option-pool fixed-point solve, or how the exit waterfall decides
 > which preferred converts.
 
+### Show HN, draft B (2026-12-20): lead with the term sheet comparison
+
+[OWNER: an alternative to the draft above, built around the comparison; pick one. Same rule for the first person:
+keep only what is true for you. Every number below is from the bundled fictional sample company and can be
+reproduced in the web demo's "two term sheets" question once the demo is redeployed from this build.]
+
+Title: `Show HN: FounderKit – compare term sheets on your own cap table, inside your AI chat`
+
+> Two term sheets: $6M at $30M pre with a 15% pool and a 2x participating preference, or $6M at $24M pre with a 10%
+> pool, 1x non-participating. The first looks better. On a cap table with two founders and two SAFEs, the second
+> pays the founders more at every sale from $7.5M to $461M, up to $8.8M more; to match it at a $72M sale the first
+> would need a $396M pre-money, or a preference of at most 0.31x instead of 2x.
+>
+> FounderKit is an MCP App (a tool with a view inside the chat). `compare_term_sheets` puts two to four offers on
+> your own cap table (SAFEs, convertible notes, option pool, pro rata), shows the effective pre-money after the
+> option pool shuffle, the payout by sale price through each offer's preferences, the exact sale price where one
+> offer overtakes another, what each term costs you one at a time, and the counter-offer.
+>
+> - The crossover is computed, not sampled: payouts are piecewise linear in the sale price, so the difference is
+>   split until each piece is linear and its zero is exact.
+> - Every number is checked against a separately written brute-force waterfall on random cap tables, against YC's
+>   safe user guide examples, and against 1984 Ventures' open-source cap table engine.
+> - Local only: one JSON file, no account. Term sheets are never put in the read-only share links. MIT.
+> - Tested in a local MCP Apps test host built on the official SDK, not yet in Claude or ChatGPT.
+>
+> It is a planning model, not legal advice; board seats, protective provisions and anti-dilution are not compared.
+
 First comment: the honest limits (one priced round at a time, exit payouts ignore option strike prices and taxes,
 benchmarks are rules of thumb), plus a short explanation of how post-money SAFEs are modeled.
 

@@ -22,7 +22,7 @@ So far it has run only in the local dev host built on the official SDK's AppBrid
 
 | Directory | Role | Depends on |
 |---|---|---|
-| `code/` | Pure domain math: runway simulation, cap table and SAFE conversion, SaaS metrics, pipeline stats. No I/O, no framework. | nothing |
+| `code/` | Pure domain math: runway simulation, cap table and SAFE conversion, the term sheet comparison (`offers.ts`), SaaS metrics, pipeline stats. No I/O, no framework. | nothing |
 | `backend/` | MCP server, tool schemas and summaries, workspace store, stdio and HTTP transports. | `code/`, MCP SDKs, zod (build time only: esbuild bundles them into `dist/index.js`, so the published package has no runtime dependencies) |
 | `frontend/` | The view: one `index.html` + TypeScript, bundled into a single self-contained HTML file. | `code/`, `@modelcontextprotocol/ext-apps` (App class) |
 | `data/` | The bundled sample workspace (fictional company). | nothing |
@@ -33,7 +33,8 @@ same functions, and tests check that they agree.
 
 ## Two directions of data
 
-The server also registers three MCP prompts (`startup-review`, `raise-readiness`, `term-sheet-what-if`) so hosts
+The server also registers four MCP prompts (`startup-review`, `raise-readiness`, `term-sheet-what-if`,
+`compare-term-sheets`) so hosts
 can offer FounderKit starting points from a menu; a prompt is just a user message that names the tools to call.
 
 **Model to server.** Tools such as `runway_simulator` take partial input. Omitted fields keep their saved values,

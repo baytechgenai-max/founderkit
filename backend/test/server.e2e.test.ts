@@ -159,6 +159,12 @@ describe('founderkit server over stdio', () => {
     });
     expect(sheet.messages[0].content.text).toContain('pre-money 30000000');
     expect(sheet.messages[0].content.text).toContain('save=false');
+    // 2026-12-20: the comparison prompt points at compare_term_sheets and asks for every money term.
+    expect(names).toContain('compare-term-sheets');
+    const compare = await rpc('prompts/get', { name: 'compare-term-sheets' });
+    const text = compare.messages[0].content.text as string;
+    expect(text).toContain('compare_term_sheets');
+    for (const term of ['liquidation preference multiple', 'participating', 'option pool after the round', 'counter-offer']) expect(text).toContain(term);
   });
 
   it('starts on sample data and says so to the model', async () => {

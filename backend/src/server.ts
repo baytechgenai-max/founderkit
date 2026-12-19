@@ -247,5 +247,21 @@ export function createFounderKitServer({ store, html }: ServerDeps): McpServer {
     },
   );
 
+  server.registerPrompt(
+    'compare-term-sheets',
+    {
+      title: 'Compare term sheets',
+      description: 'Which of my term sheets is better for us, where that changes with the sale price, and what to counter with.',
+    },
+    async () =>
+      userPrompt(
+        [
+          'Help me compare the term sheets I have for my next round. For each one I need: the investor, the pre-money (or post-money) valuation, the amount, the option pool after the round, the liquidation preference multiple, participating or not (and any cap), and seniority. Ask me for anything missing; do not assume a term I did not give.',
+          'Then call compare_term_sheets with all of them (save=false unless I say to keep them). If my cap table is not set up, ask for the shareholders, SAFEs and notes and pass them in the same call.',
+          'Explain in plain words: the effective pre-money of each (after the option pool top-up), which offer pays the founders the most in which range of sale prices and where that flips, what each differing term costs us, and the counter-offer (the pre-money, or the lower preference, that would make the weaker offer as good) at the sale price I think is likely; ask me for it if I have not said. Say that this is a planning model, not legal advice, and that terms such as board seats, protective provisions and anti-dilution are not compared.',
+        ].join('\n'),
+      ),
+  );
+
   return server;
 }
