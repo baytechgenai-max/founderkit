@@ -38,7 +38,9 @@ no telemetry. MIT.
   each offer's preferences, the exact crossovers (piecewise-linear split, not sampling), the best offer by range,
   what each term costs one term at a time, and a counter-offer: the pre-money at which the weaker offer pays as much
   at a chosen sale (or "no valuation can": a preference that takes that sale first). A chart of the difference
-  against the first offer; a focus menu (founders, any holder, the option holders). Offers are saved
+  against the first offer; a focus menu (founders, any holder, the option holders); the sale just after the round or
+  after the saved later rounds (`afterLaterRounds`). A `compare-term-sheets` prompt; Show HN draft B in `docs/LAUNCH.md`;
+  a term sheet task in the interview kit; a README screenshot. Offers are saved
   (`capTable.offers`) and never put in read-only links. On the sample: a $30M-pre 2x participating offer pays the
   founders less than a $24M-pre clean one at every sale from $7.5M to $461M, and valuation alone barely fixes it: to
   match at a $72M sale it would need a $396M pre-money, or a preference of at most 0.31x instead of 2x (the demo's

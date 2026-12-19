@@ -44,7 +44,9 @@ build them.
    "what each term costs" gives each term's cost in the founder's own numbers).
 2. **What is compared**: the money terms (pre-money or post-money, amount, pool after the round, preference multiple,
    participation and its cap, seniority). Governance terms, anti-dilution, dividends and redemption are not modelled
-   and are said not to be. One round at a time: later rounds are left out of the comparison.
+   and are said not to be. The sale is just after the offer's round by default; `afterLaterRounds` (a Sale menu in the view) follows each
+   offer with the saved later rounds and compares the sale after the last of them (added the same night, once the
+   single-round version was checked).
 3. **Crossovers are found exactly, not sampled**: payouts are piecewise linear in the sale price, so the difference
    is split until each piece is linear and its zero is interpolated; the linear tail is solved from the slopes. A
    grid would miss crossings between points and be off by up to a grid step.
@@ -70,4 +72,5 @@ build them.
 
 - A founder interview where the comparison does not match a lawyer's or Carta's numbers (the interview kit's
   question works as is: "compare your two term sheets; do the numbers match?").
-- Founders asking for the comparison after the next round (then: carry each offer through `laterRounds`).
+- Founders asking for different later rounds per offer (an investor who would lead the A, say): today every offer
+  is followed by the same saved later rounds.
