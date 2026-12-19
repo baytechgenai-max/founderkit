@@ -598,7 +598,7 @@ describe('OCF import through fk_import_holders', () => {
     expect(res.isError).toBeFalsy();
     const text = res.content[0].text as string;
     expect(text).toContain('Imported from OCF.');
-    expect(text).toContain('Imports 8 shareholder rows (11,687,656 shares), 380,000 granted options from 2 holders, an unissued pool of 1,025,000, and 2 SAFEs (USD 600,000).');
+    expect(text).toContain('Imports 8 shareholder rows (11,687,656 shares), 380,000 granted options from 2 holders, an unissued pool of 1,025,000, 2 SAFEs (USD 600,000) and 1 convertible note (USD 150,000 principal).');
     expect(text).toContain("Venture Bank's warrant");
     expect(text).toContain('The company is now named Analytical Engines, Inc.');
     const ws = onDisk();
@@ -606,6 +606,8 @@ describe('OCF import through fk_import_holders', () => {
     expect(ws.capTable.round).toMatchObject({ name: 'Series B', preMoney: 60_000_000 });
     expect(ws.capTable.holders).toHaveLength(8);
     expect(ws.capTable.holders.every((h: { id?: string }) => typeof h.id === 'string')).toBe(true);
+    // The convertible note comes in too (2026-12-19), with an id.
+    expect(ws.capTable.notes).toEqual([{ id: expect.stringMatching(/^note-/), investor: 'Note Lender', principal: 150_000, interestRatePct: 6, issueDate: '2025-08-01' }]);
     expect(ws.capTable.holders.find((h: { name: string }) => h.name === 'Northwind Ventures (Series Seed Preferred)').preferred).toEqual({
       invested: 2_000_000,
       series: 'Series Seed Preferred',
@@ -1161,14 +1163,14 @@ describe('convertible notes and pro rata rights through the tool (2026-12-19)', 
   const round = { name: 'Seed', preMoney: 12_000_000, investment: 3_000_000, closeDate: '2026-01-01' };
 
   it('models a note in the text, saves it with an id, and removes it with []', async () => {
-    const whatIf = await tool('cap_table_modeler', { holders, optionPoolAvailable: 1_000_000, safes: [], notes: [note], round, save: false });
+    const whatIf = await tool('cap_table_modeler', { holders, optionsGranted: 0, optionPoolAvailable: 1_000_000, safes: [], notes: [note], laterRounds: [], round, save: false });
     expect(whatIf.isError).toBeFalsy();
     const text = whatIf.content[0].text as string;
     expect(text).toContain('Convertible notes of $500K plus $40K interest convert into 7.8% of the company.');
     expect(text).toContain('Founders go from 90% to 65% fully diluted');
     expect(onDisk().capTable.notes ?? []).toEqual([]);
 
-    const saved = await tool('cap_table_modeler', { holders, optionPoolAvailable: 1_000_000, safes: [], notes: [note], round });
+    const saved = await tool('cap_table_modeler', { holders, optionsGranted: 0, optionPoolAvailable: 1_000_000, safes: [], notes: [note], laterRounds: [], round });
     expect(saved.isError).toBeFalsy();
     const disk = onDisk().capTable;
     expect(disk.notes).toHaveLength(1);
@@ -1204,9 +1206,11 @@ describe('convertible notes and pro rata rights through the tool (2026-12-19)', 
         { name: 'Founders', kind: 'founder', shares: 8_000_000 },
         { name: 'Angel', kind: 'investor', shares: 2_000_000, proRataPct: 100 },
       ],
+      optionsGranted: 0,
       optionPoolAvailable: 0,
       safes: [],
       notes: [],
+      laterRounds: [],
       round: { name: 'Seed', investor: 'Lead', preMoney: 20_000_000, investment: 5_000_000 },
       save: false,
     });
