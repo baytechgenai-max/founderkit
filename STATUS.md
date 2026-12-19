@@ -1,6 +1,6 @@
 # FounderKit — status
 
-Last updated: **2026-12-19** (round 4, branch `r4/founder`: convertible notes and pro rata rights). Before: 2026-12-17 (hexagon push, branch `hexagon/2026-12-17`: later rounds, a second-engine check, read-only links; branch `hexagon3/ocf-import`: OCF import). This is the single progress/status file for the product.
+Last updated: **2026-12-19** (round 4, branch `r4/flaky`: the flaky web demo check and wall-clock test bounds; branch `r4/founder`: convertible notes and pro rata rights). Before: 2026-12-17 (hexagon push, branch `hexagon/2026-12-17`: later rounds, a second-engine check, read-only links; branch `hexagon3/ocf-import`: OCF import). This is the single progress/status file for the product.
 Keep it current after each work loop; dated detail lives in `logs/`.
 
 ## What this is
@@ -26,6 +26,20 @@ no telemetry. MIT.
 | Not verified | axe-core; a Docker rebuild since 12-11; any live MCP host (Claude, ChatGPT, VS Code): FounderKit has only run in the local AppBridge test host; a screen reader; Windows; two containers sharing one workspace volume (the lock's `/proc` branch itself passes on CI's ubuntu runners); a founder's own data; the YC sources marked "not checked" in `docs/ACCURACY.md` |
 
 ## Working now
+
+- **Flaky read-only-link check fixed; no wall-clock pass/fail bounds** (2026-12-19, branch `r4/flaky`, not merged).
+  [log](logs/2026-12-19-r4-flaky.md). Cause: the check clicked "Share" in the frame in which the host resized the
+  view's iframe; Chrome routes clicks into the out-of-process view by hit-test data that lags a resize by a painted
+  frame, so the click landed on the `<iframe>` in the host page and was lost (Playwright still reported it done). Not
+  an app bug. `check.mjs` now waits for the host to show the view's height and for both documents to paint before
+  clicking into the view; Reset waits for the reloaded document; every fixed sleep became the event it stood for.
+  A/B with the check's own processes paused at random: old 4 failures in 12, fixed 0 in 12. Tests: hang ceilings
+  only (600 s, `vitest.config.mjs`); lock tests use "no waiting" stores and lower bounds instead of stopwatches; e2e
+  replies have no deadline (a server exit fails them at once); two speed bounds are CPU time. `view-e2e` and
+  `browser-check` wait on events. Also fixed: on Node 24 a damaged OCF zip gave an empty error message (ocf.test.ts
+  failed there). Gate under the machine's own load (60 to 116): web demo check **10/10** (25/25 each); `npm run
+  verify` **3/3** on Node 24.22 (613 tests / 48 files); browser-check **45/45**; view-e2e **14/14**. Left: the dev
+  host `?selftest` keeps its sleeps; `browser-check --host` converted but not run; not yet on CI.
 
 - **Convertible notes and pro rata rights** (2026-12-19, branch `r4/founder`, not merged, not deployed).
   [record](key_decisions/2026-12-19-convertible-notes-pro-rata.md) (pending owner review), [log](logs/2026-12-19-r4-notes-prorata.md),
