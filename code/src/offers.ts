@@ -254,7 +254,8 @@ interface Modelled {
   settled: number;
 }
 
-function model(capTable: CapTableInput, offer: TermSheetOffer, index: number, focus: Focus, currency: string): Modelled {
+/** `full: false` skips the conversion breakpoints (`settled` is then 0): the term steps and counter-offers only need payouts. */
+function model(capTable: CapTableInput, offer: TermSheetOffer, index: number, focus: Focus, currency: string, full = true): Modelled {
   const input = { ...inputFor(capTable, offer), currency };
   const result = computeCapTable(input);
   if (!result.hasRound || result.pricePerShare === null || result.postMoney === null) {
@@ -274,11 +275,22 @@ function model(capTable: CapTableInput, offer: TermSheetOffer, index: number, fo
     }
     return last;
   };
+  // The pairwise searches ask each offer for the same exit values (the shared grid): remember its focus payouts.
+  const memo = new Map<number, number>();
+  const focusAt = (x: number): number => {
+    let v = memo.get(x);
+    if (v === undefined) {
+      const pay = at(x);
+      v = sum(focusIdx.map((i) => pay[i]!));
+      if (memo.size < 100_000) memo.set(x, v);
+    }
+    return v;
+  };
   const price = result.pricePerShare;
   const rowPct = (pred: (id: string, kind: string) => boolean) => sum(result.rows.filter((r) => pred(r.id, r.kind)).map((r) => r.pctAfter));
   const focusShares = sum(result.rows.filter((r) => ids.has(r.id)).map((r) => r.sharesAfter));
-  const w = exitWaterfall(result, result.postMoney);
-  const settled = Math.max(result.postMoney, w.totalPreference, ...w.series.map((s) => s.breakpoint ?? 0), ...w.series.map((s) => (s.capMultiple !== null && s.multiple > 0 ? (s.capMultiple * s.preference) / s.multiple : 0)));
+  const w = exitWaterfall(result, result.postMoney, { breakpoints: full });
+  const settled = !full ? 0 : Math.max(result.postMoney, w.totalPreference, ...w.series.map((s) => s.breakpoint ?? 0), ...w.series.map((s) => (s.capMultiple !== null && s.multiple > 0 ? (s.capMultiple * s.preference) / s.multiple : 0)));
   const poolTopUpValue = result.poolTopUp * price;
   return {
     outcome: {
@@ -300,7 +312,7 @@ function model(capTable: CapTableInput, offer: TermSheetOffer, index: number, fo
       result,
       warnings: result.warnings.filter((x) => !x.startsWith('No holder is marked as a founder')),
     },
-    focusAt: (x) => sum(focusIdx.map((i) => at(x)[i]!)),
+    focusAt,
     investorsAt: (x) => sum(invIdx.map((i) => at(x)[i]!)),
     settled: 4 * settled,
   };
@@ -555,7 +567,7 @@ const MAX_PRE = 1e12;
  * pays enough, then 200 halvings (to the last representable bit).
  */
 function counterFor(capTable: CapTableInput, offer: TermSheetOffer, k: number, against: number, exitValue: number, target: number, focus: Focus, currency: string): CounterOffer {
-  const pay = (pre: number): number => model(capTable, { ...offer, preMoney: pre }, k, focus, currency).focusAt(exitValue);
+  const pay = (pre: number): number => model(capTable, { ...offer, preMoney: pre }, k, focus, currency, false).focusAt(exitValue);
   const out: CounterOffer = { offer: k, against, exitValue, target, preMoney: null };
   let lo = num(offer.preMoney);
   let hi = lo;
@@ -627,7 +639,7 @@ function stepsBetween(capTable: CapTableInput, base: TermSheetOffer, target: Ter
     changes.push({ key: 'seniority', from: String(bt.seniority), to: String(tt.seniority), apply: (o) => ({ ...o, liquidation: { ...liq(o), seniority: tt.seniority } }) });
   }
   const evalOffer = (o: TermSheetOffer) => {
-    const m = model(capTable, o, 0, focus, currency);
+    const m = model(capTable, o, 0, focus, currency, false);
     return { pct: m.outcome.focusPct, pay: exitValues.map((x) => m.focusAt(x)) };
   };
   let cur: TermSheetOffer = { ...base, liquidation: liq(base) };
