@@ -557,7 +557,7 @@ export function focusCurves(capTable: CapTableInput, offers: TermSheetOffer[], x
   const focus = resolveFocus(capTable, opts.focus, []);
   return offers.slice(0, MAX_OFFERS).map((o, i) => {
     try {
-      const m = model(capTable, o, i, focus, currency);
+      const m = model(capTable, o, i, focus, currency, false);
       return xs.map((x) => m.focusAt(x));
     } catch {
       return [];

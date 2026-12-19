@@ -155,6 +155,9 @@ function stepsTable(cmp: OfferComparison): string {
     .join('');
 }
 
+/** The last comparison drawn, by everything it depends on. */
+let cache: { key: string; cmp: OfferComparison; chartHtml: string } | null = null;
+
 /** The whole section. `ctx.compareFocus` / `ctx.compareExits` come from the assistant's last call, or the focus menu. */
 export function offersSection(ws: Workspace, ctx: UiContext): string {
   const c = ws.company.currency;
@@ -164,11 +167,21 @@ export function offersSection(ws: Workspace, ctx: UiContext): string {
   if (offers.length < 2) {
     return `${intro}<p class='muted'>${offers.length ? 'Add a second term sheet to compare.' : 'Add the offers you have, or ask the assistant: “compare $5M at $20M pre with 2x participating against $5M at $16M pre, 1x”.'}</p>${editor(offers, c)}`;
   }
+  // The comparison and its chart depend only on the cap table and these three choices: a re-render for anything
+  // else (the exit field, a tab switch, a save's reply) reuses them (a few hundred ms on a 200-holder cap table).
+  const key = JSON.stringify([ws.capTable, c, ctx.compareExits ?? null, ctx.compareFocus ?? null, ctx.compareMatchAt ?? null]);
   let cmp: OfferComparison;
-  try {
-    cmp = compareOffers({ ...ws.capTable, currency: c }, offers, { exits: ctx.compareExits, focus: ctx.compareFocus, matchAt: ctx.compareMatchAt });
-  } catch (err) {
-    return `${intro}<div class='banner'>${esc(err instanceof Error ? err.message : String(err))}</div>${editor(offers, c)}`;
+  let chartHtml: string;
+  if (cache && cache.key === key) {
+    ({ cmp, chartHtml } = cache);
+  } else {
+    try {
+      cmp = compareOffers({ ...ws.capTable, currency: c }, offers, { exits: ctx.compareExits, focus: ctx.compareFocus, matchAt: ctx.compareMatchAt });
+    } catch (err) {
+      return `${intro}<div class='banner'>${esc(err instanceof Error ? err.message : String(err))}</div>${editor(offers, c)}`;
+    }
+    chartHtml = cmp.offers.length >= 2 ? chart(ws, offers, cmp, ctx.compareFocus) : '';
+    cache = { key, cmp, chartHtml };
   }
   // Holders, and the option holders as one group (what employees' options would get).
   const people = [...(ws.capTable.holders ?? []).map((h) => h.name), ...((ws.capTable.optionsGranted ?? 0) > 0 ? ['Options granted'] : [])].filter((n, i, a) => n && a.indexOf(n) === i);
@@ -185,7 +198,7 @@ export function offersSection(ws: Workspace, ctx: UiContext): string {
     <div class='fields'>${focusMenu}${matchField}</div>
     ${list([...cmp.insights.filter((i) => /^(In a sale|At every exit|Counter-offer|Or, at its|Lowering)/.test(i)), ...errors, ...cmp.warnings.map((w) => `Warning: ${w}`)])}
     ${enough ? sideBySide(cmp) : ''}
-    ${enough ? chart(ws, offers, cmp, ctx.compareFocus) : ''}
+    ${chartHtml}
     ${enough ? `<h2>Payout by sale price</h2>${payoutTable(cmp)}` : ''}
     ${enough && cmp.termSteps.some((t) => t.steps.length) ? `<h2>What each term costs</h2>${stepsTable(cmp)}` : ''}
     <h2>Term sheets</h2>
