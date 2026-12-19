@@ -53,6 +53,63 @@ function serve(dir) {
 const results = [];
 const check = (name, pass, detail) => results.push({ name, pass: !!pass, ...(pass ? {} : { detail }) });
 
+// --- Waiting on events, not on the clock -------------------------------------------------
+// No fixed sleeps here: each step waits for the event it depends on (a status line, a stored value,
+// a frame painted). The timeouts below are ceilings for those events on a loaded machine, not
+// performance budgets. A wait that does not end with its event is reported in the check's detail
+// (`soft`), so a failure names the step that stalled instead of a later, unrelated symptom.
+
+/** Resolves after `frame` has run two animation frames: the layout and paint it had queued are done. */
+const afterPaint = (frame) => frame.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+/** The view's frame in a host page (the web demo puts the built app.html in an iframe). */
+const viewFrame = (p) => p.frames().find((f) => f !== p.mainFrame() && /\/app\.html/.test(f.url()));
+
+/**
+ * Settles the view's size before a click into it. The view runs in a sandboxed iframe, which Chrome puts
+ * in its own process; the browser routes a click into that process by the compositor's hit-test data,
+ * which is only updated with the next painted frame. After each render that changes its height the view
+ * tells the host (ui/notifications/size-changed, measured on the next animation frame) and the host resizes
+ * the iframe. A click sent in the frame after that resize (and the scroll that brings the target into view)
+ * landed on the <iframe> element in the host page, never reached the view, and Playwright still reported
+ * the click as done: it checks the hit target only inside the target's own frame. That made the
+ * read-only-link check flaky under load (2026-12-19, logs/2026-12-19-r4-flaky.md). So: wait until the host
+ * shows the height the view measures now, scroll the target into view, and let both documents paint.
+ */
+async function settle(p, target) {
+  const frame = viewFrame(p);
+  if (frame) {
+    // The same measure as the MCP Apps App's size-changed notification, after it has had its frame to send.
+    const height = await frame.evaluate(
+      () =>
+        new Promise((resolve) =>
+          requestAnimationFrame(() =>
+            requestAnimationFrame(() => {
+              const el = document.documentElement;
+              const was = el.style.height;
+              el.style.height = 'max-content';
+              const h = Math.ceil(el.getBoundingClientRect().height);
+              el.style.height = was;
+              resolve(h);
+            }),
+          ),
+        ),
+    );
+    // host.js: iframe height = max(420, the reported height).
+    await p.waitForFunction((h) => document.getElementById('view')?.style.height === `${Math.max(420, h)}px`, height, { timeout: 30000 });
+  }
+  if (target) await target.scrollIntoViewIfNeeded({ timeout: 30000 });
+  await afterPaint(p.mainFrame());
+  if (frame) await afterPaint(frame);
+}
+/** A click on an element inside the view, once the host page has settled around it (see settle). */
+async function tap(p, target, options) {
+  await target.waitFor({ timeout: 30000 });
+  await settle(p, target);
+  await target.click(options);
+}
+/** Waits for an event; returns null, or a line saying which wait ran out (for a check's detail). */
+const soft = (label, promise) => promise.then(() => null, (err) => `${label}: ${String(err?.message ?? err).split('\n')[0]}`);
+
 const { chromium } = await loadPlaywright();
 let server = null;
 let url = flag('--url');
@@ -91,7 +148,7 @@ try {
   await page.screenshot({ path: path.join(SHOTS, 'overview-1280.png'), fullPage: true });
 
   // An edit goes through the real server and store, into localStorage.
-  await view().locator("[data-nav] [data-view='runway']").click();
+  await tap(page, view().locator("[data-nav] [data-view='runway']"));
   const cash = view().locator("input[data-s='runway'][data-k='cash']");
   await cash.fill('2500000');
   await cash.press('Tab');
@@ -99,72 +156,95 @@ try {
   const stored = await page.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith('founderkit-demo:')));
   check('an edit is saved into this browser only (localStorage)', stored.length === 1, stored);
   // The view sends its note to the model 800 ms after the last change (main.ts).
-  await page.waitForFunction(() => !/Nothing yet/.test(document.getElementById('model-context').textContent), null, { timeout: 15000 }).catch(() => undefined);
+  const ctxWait = await soft('waiting for the model context', page.waitForFunction(() => !/Nothing yet/.test(document.getElementById('model-context').textContent), null, { timeout: 20000 }));
   const ctx = await page.locator('#model-context').innerText();
-  check('the assistant panel shows what the view told the model', /runway/i.test(ctx) && !/Nothing yet/.test(ctx), ctx);
+  check('the assistant panel shows what the view told the model', /runway/i.test(ctx) && !/Nothing yet/.test(ctx), { ctx, ctxWait });
 
   await page.reload();
   await ready();
-  await view().locator("[data-nav] [data-view='runway']").click();
+  await tap(page, view().locator("[data-nav] [data-view='runway']"));
   const after = await view().locator("input[data-s='runway'][data-k='cash']").inputValue();
   check('the edit survives a reload', after === '2500000', after);
 
+  // "Try asking": the host adds the assistant's bubble once the tool result has been handed to the view.
+  const ask = async (p, label) => {
+    const replies = p.locator('#chat .msg.assistant');
+    const before = await replies.count();
+    await p.locator('#prompts button', { hasText: label }).click();
+    await replies.nth(before).waitFor({ timeout: 30000 });
+    return replies.nth(before).innerText();
+  };
+
   // A canned question runs a what-if through a model tool.
-  await page.locator('#prompts button', { hasText: 'hire two engineers' }).click();
+  const reply = await ask(page, 'hire two engineers');
   await view().locator('.banner', { hasText: /What-if/ }).waitFor({ timeout: 20000 });
-  const reply = await page.locator('#chat .msg.assistant').last().innerText();
   check('a canned question runs the tool and shows the what-if', /runway_simulator/.test(reply), reply);
   await page.screenshot({ path: path.join(SHOTS, 'whatif-1280.png'), fullPage: true });
 
-  await page.locator('#prompts button', { hasText: 'Series A' }).click();
-  await view().locator('.banner', { hasText: /What-if/ }).waitFor({ timeout: 20000 });
+  await ask(page, 'Series A');
   const capH = await view().locator('h2', { hasText: /Ownership/ }).first().innerText();
   check('the cap table what-if shows the Series A', /Series A/i.test(capH), capH);
 
   // Later rounds: a Series B what-if shows the dilution path and splits the sale after the B.
-  await page.locator('#prompts button', { hasText: 'Series B' }).click();
+  await ask(page, 'Series B');
   const pathHead = view().locator('table:has(caption:text("Fully diluted ownership after each round")) tr').first();
-  await pathHead.filter({ hasText: /After Series B/ }).waitFor({ timeout: 20000 }).catch(() => {});
+  const pathWait = await soft('waiting for the Series B column', pathHead.filter({ hasText: /After Series B/ }).waitFor({ timeout: 20000 }));
   const pathText = await pathHead.innerText().catch(() => '');
   const exitH = await view().locator('h2', { hasText: /Exit waterfall/ }).first().innerText().catch(() => '');
-  check('a later-round what-if shows the dilution path and the exit after it', /Today/.test(pathText) && /After Series A/.test(pathText) && /After Series B/.test(pathText) && /after Series B/i.test(exitH), { pathText, exitH });
+  check('a later-round what-if shows the dilution path and the exit after it', /Today/.test(pathText) && /After Series A/.test(pathText) && /After Series B/.test(pathText) && /after Series B/i.test(exitH), { pathText, exitH, pathWait });
   await page.screenshot({ path: path.join(SHOTS, 'later-rounds-1280.png'), fullPage: true });
 
-  // Reset clears the visitor's copy and brings the sample back.
+  // Reset clears the visitor's copy and brings the sample back. Reset reloads the page; until the new
+  // document has loaded, the old one still says data-ready="1", so mark the old one first.
+  await page.evaluate(() => {
+    window.fkCheckOldDocument = true;
+  });
   await page.locator('#reset').click();
+  await page.waitForFunction(() => !window.fkCheckOldDocument && document.body?.dataset.ready === '1', null, { timeout: 60000 });
   await ready();
   const afterReset = await page.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith('founderkit-demo:')).length);
-  await view().locator("[data-nav] [data-view='runway']").click();
+  await tap(page, view().locator("[data-nav] [data-view='runway']"));
   const cashReset = await view().locator("input[data-s='runway'][data-k='cash']").inputValue();
   check('Reset brings back the sample numbers', cashReset === '1450000', { cashReset, afterReset });
 
   // The exit waterfall: at a $20M sale the Series A keeps its 1x preference; switching the round to
   // participating saves and shows it taking its preference plus a share.
-  await view().locator("[data-nav] [data-view='captable']").click();
+  await tap(page, view().locator("[data-nav] [data-view='captable']"));
   const exitField = view().locator("input[data-s='exit'][data-k='value']");
   await exitField.fill('20000000');
   await exitField.press('Tab');
   const leadRow = view().locator('table:has(caption:text("Exit payouts")) tr', { hasText: 'Lead investor' });
   // Wait for the re-render after the edit; under load the old $100M row is still shown for a moment.
-  await leadRow.filter({ hasText: /\$6M/ }).waitFor({ timeout: 20000 }).catch(() => {});
+  const leadWait = await soft('waiting for the $20M exit', leadRow.filter({ hasText: /\$6M/ }).waitFor({ timeout: 20000 }));
   const leadBefore = await leadRow.innerText();
-  check('the exit waterfall shows the Series A taking its preference in a small exit', /Preference\s+\$6M/.test(leadBefore), leadBefore);
+  check('the exit waterfall shows the Series A taking its preference in a small exit', /Preference\s+\$6M/.test(leadBefore), { leadBefore, leadWait });
   await view().locator("select[data-s='round'][data-k='liquidation.participating']").selectOption('1');
-  await view().locator('[data-status]').filter({ hasText: /Saved/ }).waitFor({ timeout: 20000 });
+  // The status said "Saved" before (the reload), so wait for this save's own reply: not busy, and saved in this browser.
+  await view().locator('[data-status]:not([data-tone="busy"])').filter({ hasText: /Saved/ }).waitFor({ timeout: 20000 });
+  const partWait = await soft('waiting for the participating save', page.waitForFunction(() => Object.values(localStorage).some((v) => /"participating":\s*true/.test(v)), null, { timeout: 20000 }));
   const leadAfter = await leadRow.innerText();
-  check('participating preferred saves and shows preference plus a share', /Preference \+ share/.test(leadAfter), leadAfter);
+  check('participating preferred saves and shows preference plus a share', /Preference \+ share/.test(leadAfter), { leadAfter, partWait });
   await page.screenshot({ path: path.join(SHOTS, 'waterfall-1280.png'), fullPage: true });
 
   // Adding a later round in the view saves it and shows the path.
-  await view().locator("[data-act='add-later']").click();
-  await view().locator('[data-status]').filter({ hasText: /Added Series B/ }).waitFor({ timeout: 20000 }).catch(() => {});
+  await tap(page, view().locator("[data-act='add-later']"));
+  const laterWait = await soft('waiting for "Added Series B"', view().locator('[data-status]').filter({ hasText: /Added Series B/ }).waitFor({ timeout: 20000 }));
   const addedHead = await view().locator('table:has(caption:text("Fully diluted ownership after each round")) tr').first().innerText().catch(() => '');
   const savedLater = await page.evaluate(() => Object.values(localStorage).some((v) => /"laterRounds"/.test(v)));
-  check('adding a later round in the view saves it and shows the path', /After Series B/.test(addedHead) && savedLater, { addedHead, savedLater });
+  check('adding a later round in the view saves it and shows the path', /After Series B/.test(addedHead) && savedLater, { addedHead, savedLater, laterWait });
 
   // A read-only link: made in the view, opened in a fresh browser, it shows the same numbers and saves nothing.
-  await view().locator("[data-act='share']").click();
-  const link = await view().locator('#share-link').inputValue({ timeout: 20000 }).catch(() => '');
+  // The click comes right after the round's table made the view taller: `tap` waits for the host to resize the
+  // iframe first (this step was the flaky one, see settle()).
+  await tap(page, view().locator("[data-act='share']"));
+  let linkWait = null;
+  const link = await view()
+    .locator('#share-link')
+    .inputValue({ timeout: 20000 })
+    .catch((err) => {
+      linkWait = `waiting for the share link: ${String(err?.message ?? err).split('\n')[0]}`;
+      return '';
+    });
   await page.screenshot({ path: path.join(SHOTS, 'share-box-1280.png'), fullPage: true });
   const fragment = link.slice(link.indexOf('#'));
   const reader = await browser.newContext({ viewport: { width: 1280, height: 900 } });
@@ -176,13 +256,13 @@ try {
   await rp.goto(url + fragment);
   await rp.waitForSelector('body[data-ready="1"]', { timeout: 60000 });
   const sharedNote = await rp.locator('#shared').innerText();
-  await rp.frameLocator('#view').locator("[data-nav] [data-view='captable']").click();
+  await tap(rp, rp.frameLocator('#view').locator("[data-nav] [data-view='captable']"));
   const sharedHead = await rp.frameLocator('#view').locator('table:has(caption:text("Fully diluted ownership after each round")) tr').first().innerText().catch(() => '');
   const readerStore = await rp.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith('founderkit-demo:')).length);
   check(
     'a read-only link opens the same numbers in a fresh browser and saves nothing there',
     link.startsWith('https://founderkit-a48.pages.dev/#s=1.') && /Shared snapshot/.test(sharedNote) && /After Series B/.test(sharedHead) && readerStore === 0,
-    { link: link.slice(0, 60), sharedNote, sharedHead, readerStore },
+    { link: link.slice(0, 60), linkWait, sharedNote, sharedHead, readerStore },
   );
   await rp.screenshot({ path: path.join(SHOTS, 'shared-link-1280.png'), fullPage: true });
   await reader.close();
@@ -195,51 +275,54 @@ try {
   await fp.goto(url);
   await fp.waitForSelector('body[data-ready="1"]', { timeout: 60000 });
   await fp.frameLocator('#view').locator('#app header h1').waitFor({ timeout: 30000 });
-  await fp.locator('#prompts button', { hasText: 'Series A' }).click();
-  await fp.frameLocator('#view').locator('.banner', { hasText: /What-if/ }).waitFor({ timeout: 20000 }).catch(() => {});
-  const firstReply = await fp.locator('#chat .msg.assistant').last().innerText().catch(() => '');
+  const firstReply = await ask(fp, 'Series A').catch(() => '');
+  const firstWait = await soft('waiting for the what-if', fp.frameLocator('#view').locator('.banner', { hasText: /What-if/ }).waitFor({ timeout: 20000 }));
   const firstNames = await fp.frameLocator('#view').locator("input[data-l='holders'][data-k='name']").evaluateAll((els) => els.map((e) => e.value)).catch(() => []);
-  check("a first visitor's what-if runs on the sample company", firstNames.includes('Maya (CEO)') && !/blank numbers/.test(firstReply), { firstNames, firstReply: firstReply.slice(0, 200) });
+  check("a first visitor's what-if runs on the sample company", firstNames.includes('Maya (CEO)') && !/blank numbers/.test(firstReply), { firstNames, firstReply: firstReply.slice(0, 200), firstWait });
   await first.close();
 
   // Import a real cap table export: the OCF tutorial's published .ocf.zip (Open Cap Table Coalition).
   // The view previews it (what comes in, what is left out), and replaces the cap table on a click.
-  await view().locator("[data-nav] [data-view='captable']").click();
+  await tap(page, view().locator("[data-nav] [data-view='captable']"));
   const editors = view().locator("details[data-keep='cap-editors']");
-  if (!(await editors.evaluate((d) => d.open))) await editors.locator(':scope > summary').click();
-  await view().locator("details[data-keep='ocf'] > summary").click();
+  if (!(await editors.evaluate((d) => d.open))) await tap(page, editors.locator(':scope > summary'));
+  await tap(page, view().locator("details[data-keep='ocf'] > summary"));
   const ocfZip = path.join(here, '..', '..', 'code', 'test', 'fixtures', 'ocf', 'spec-1.2.1', 'tutorials', 'options', 'issuance_aperture_science_inc.ocf.zip');
   await view().locator('#ocf-file').setInputFiles(ocfZip);
   const replace = view().locator("[data-act='import-ocf']");
-  await replace.waitFor({ timeout: 20000 }).catch(() => {});
+  const ocfWait = await soft('waiting for the OCF preview', replace.waitFor({ timeout: 20000 }));
   const preview = await view().locator('#ocf-preview').innerText().catch(() => '');
   await view().locator('#ocf-preview').screenshot({ path: path.join(SHOTS, 'ocf-preview-1280.png') }).catch(() => {});
   check(
     'an OCF package (.ocf.zip) shows a preview with what is left out before anything is replaced',
     /Aperture Science/.test(preview) && /Will import 2 shareholder rows \(30,000 shares\), 75,000 granted options, an unissued pool of 7,900,000/.test(preview) && /Check by hand/.test(preview) && /resultant-security-id-1/.test(preview),
-    preview.slice(0, 400),
+    { preview: preview.slice(0, 400), ocfWait },
   );
-  await replace.click().catch(() => {});
-  await view().locator('[data-status]').filter({ hasText: /Imported the cap table from OCF/ }).waitFor({ timeout: 20000 }).catch(() => {});
+  const replaceWait = await soft('clicking Replace cap table', ocfWait ? Promise.reject(new Error('no preview')) : tap(page, replace));
+  const importWait = await soft('waiting for the import status', view().locator('[data-status]').filter({ hasText: /Imported the cap table from OCF/ }).waitFor({ timeout: 20000 }));
   const ocfStatus = await view().locator('[data-status]').innerText().catch(() => '');
   const ocfNames = await view().locator("input[data-l='holders'][data-k='name']").evaluateAll((els) => els.map((e) => e.value)).catch(() => []);
   const ocfSaved = await page.evaluate(() => Object.values(localStorage).some((v) => /Jim Jangles/.test(v) && /"optionPoolAvailable":\s*7900000/.test(v)));
   check(
     'Replace cap table saves the imported shareholders, options and pool',
     /Imported the cap table from OCF/.test(ocfStatus) && ocfNames.join('|') === 'Jim Jangles (Preferred Shares)|Jim Jangles (Common Stock)' && ocfSaved,
-    { ocfStatus, ocfNames, ocfSaved },
+    { ocfStatus, ocfNames, ocfSaved, replaceWait, importWait },
   );
   await view().locator("details[data-keep='cap-editors']").screenshot({ path: path.join(SHOTS, 'ocf-imported-1280.png') }).catch(() => {});
 
   // A convertible note typed into the editor (2026-12-19): 500,000 at 8% from 2025-01-01, round closing
   // 2026-01-01 (365 days): 40,000 interest, so 540,000 converts. Saved in this browser, shown in the notes table.
-  await view().locator("[data-act='add-note']").click();
+  await tap(page, view().locator("[data-act='add-note']"));
+  await view().locator("input[data-s='notes'][data-i='0'][data-k='investor']").waitFor({ timeout: 20000 });
+  // Each field saves on Tab (the status goes busy at once, in the change handler); type the next one after that save's reply.
+  const idle = () => view().locator('[data-status]:not([data-tone="busy"])').waitFor({ timeout: 20000 });
   const setNote = async (key, value) => {
     const input = view().locator(`input[data-s='notes'][data-i='0'][data-k='${key}']`);
     await input.fill(value);
     await input.press('Tab');
-    await page.waitForTimeout(250);
+    await idle();
   };
+  await idle();
   await setNote('investor', 'Angel note');
   await setNote('principal', '500000');
   await setNote('interestRatePct', '8');
@@ -260,9 +343,10 @@ try {
     { noteSaved, noteTable, noteStored },
   );
 
-  // Phone width: no horizontal page scroll.
+  // Phone width: no horizontal page scroll. `settle` waits for the view to report its height at the new
+  // width and for the host to apply it.
   await page.setViewportSize({ width: 390, height: 860 });
-  await page.waitForTimeout(300);
+  await settle(page);
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
   check('no horizontal scroll at 390 px', overflow <= 0, overflow);
   await page.screenshot({ path: path.join(SHOTS, 'phone-390.png'), fullPage: true });
@@ -273,20 +357,22 @@ try {
   const phone = await browser.newContext({ viewport: { width: 390, height: 844 } });
   const vp = await phone.newPage();
   vp.on('pageerror', (e) => errors.push(String(e)));
+  const openAll = async () => {
+    await vp.evaluate(() => document.querySelectorAll('details').forEach((d) => (d.open = true)));
+    await afterPaint(vp.mainFrame());
+  };
   const viewWide = {};
   let noteRowOverflow = null;
   for (const tab of ['overview', 'runway', 'captable', 'metrics', 'pipeline']) {
     await vp.goto(new URL('app.html?demo', url).href);
     await vp.locator(`[data-nav] [data-view='${tab}']`).click({ timeout: 30000 });
-    await vp.waitForTimeout(400);
-    await vp.evaluate(() => document.querySelectorAll('details').forEach((d) => (d.open = true)));
-    await vp.waitForTimeout(150);
+    await vp.locator(`[data-nav] [data-view='${tab}'][aria-selected='true']`).waitFor({ timeout: 20000 });
+    await openAll();
     if (tab === 'captable') {
       // With a convertible note in the editor: its eight fields wrap instead of widening the view.
       await vp.locator("[data-act='add-note']").click();
-      await vp.waitForTimeout(300);
-      await vp.evaluate(() => document.querySelectorAll('details').forEach((d) => (d.open = true)));
-      await vp.waitForTimeout(150);
+      await vp.locator('.noterow').first().waitFor({ timeout: 20000 });
+      await openAll();
       noteRowOverflow = await vp.evaluate(() => {
         const row = document.querySelector('.noterow');
         return row ? row.scrollWidth - row.clientWidth : null;
