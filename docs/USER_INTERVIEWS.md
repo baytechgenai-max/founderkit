@@ -43,6 +43,10 @@ Follow-ups:
 3. **Minute 3–7.** They enter their own cap table and next round on the Cap table tab (or import
    a CSV export), then their cash and burn on Runway. Say nothing; note where they hesitate.
 4. **Minute 7–9.** Ask the question, then the three follow-ups. Write their words down.
+   For a founder who has had (or has now) more than one term sheet, ask instead: **"Enter the offers you had in
+   Compare term sheets. Is the one it says pays you more the one you would pick, and does its counter-offer match
+   what you asked for?"** (Needs the demo redeployed from the 2026-12-20 build; until then run it from a clone.)
+   Note whether they had compared offers through the preference before, and how.
 5. **Minute 9–10.** Ask: "Can I check in before your next round to see if you used it?"
 
 Do not write down their numbers, only whether they matched and by how much. A mismatch is the most
