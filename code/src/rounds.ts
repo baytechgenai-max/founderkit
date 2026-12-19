@@ -74,23 +74,61 @@ function carryForward(prev: CapTableResult, prevInput: CapTableInput, roundNo: n
   const round = prevInput.round!;
   const roundName = prev.roundName ?? `Round ${roundNo}`;
   const terms = round.liquidation ?? {};
+  const takes = new Map(prev.proRata.map((t) => [t.id, t]));
+  // The group's right in the next rounds: the take-up of the holder rows in it (a SAFE's or note's right ends here).
+  const groupPct = (group: string): number => {
+    let best = 0;
+    for (const [id, h] of original) if ((h.proRataGroup || id) === group) best = Math.max(best, h.proRataPct ?? 0);
+    return best;
+  };
   const holders: Holder[] = [];
   let optionsGranted = 0;
   let pool = 0;
   for (const row of prev.rows) {
     if (row.kind === 'options') optionsGranted = row.sharesAfter;
     else if (row.kind === 'pool') pool = row.sharesAfter;
-    else if (row.kind === 'safe') {
+    else if (row.kind === 'safe' || row.kind === 'note') {
       // Safe Preferred Stock: the round's terms on the SAFE's purchase amount; its own price keeps it its
       // own series unless it converted at the round price (the series key includes the price per share).
+      // A converted note is the same, on principal + interest.
       if (row.sharesAfter > 0) {
         holders.push({ id: row.id, name: row.name, kind: 'investor', shares: row.sharesAfter, preferred: { ...terms, invested: row.invested, series: roundName } });
       }
+    } else if (row.kind === 'pro-rata') {
+      // Bought at the round price, in the round's series; it stays with its group for the next pro rata.
+      const t = takes.get(row.id);
+      const group = t?.group ?? row.id;
+      const pct = t?.continues ? groupPct(group) : 0;
+      holders.push({
+        id: `${row.id}:${roundNo}`,
+        name: row.name,
+        kind: 'investor',
+        shares: row.sharesAfter,
+        preferred: { ...terms, invested: row.invested, series: roundName },
+        ...(t?.continues ? { proRataGroup: group } : {}),
+        ...(pct > 0 ? { proRataPct: pct } : {}),
+      });
     } else if (row.kind === 'new-investor') {
-      holders.push({ id: `round-${roundNo}`, name: row.name, kind: 'investor', shares: row.sharesAfter, preferred: { ...terms, invested: row.invested, series: roundName } });
+      const pct = round.proRataPct ?? 0;
+      holders.push({
+        id: `round-${roundNo}`,
+        name: row.name,
+        kind: 'investor',
+        shares: row.sharesAfter,
+        preferred: { ...terms, invested: row.invested, series: roundName },
+        ...(pct > 0 ? { proRataPct: pct } : {}),
+      });
     } else {
       const h = original.get(row.id);
-      holders.push({ id: row.id, name: row.name, kind: row.kind as Holder['kind'], shares: row.sharesAfter, ...(h?.preferred ? { preferred: h.preferred } : {}) });
+      holders.push({
+        id: row.id,
+        name: row.name,
+        kind: row.kind as Holder['kind'],
+        shares: row.sharesAfter,
+        ...(h?.preferred ? { preferred: h.preferred } : {}),
+        ...(h?.proRataPct ? { proRataPct: h.proRataPct } : {}),
+        ...(h?.proRataGroup ? { proRataGroup: h.proRataGroup } : {}),
+      });
     }
   }
   return { holders, optionsGranted, optionPoolAvailable: pool, safes: [], round: null, currency: prevInput.currency };
@@ -100,7 +138,7 @@ const stageHolders = (r: CapTableResult, after: boolean, roundNo: number): Stage
   r.rows
     .filter((row) => (after ? row.sharesAfter > 0 : row.sharesBefore > 0))
     .map((row) => ({
-      id: row.kind === 'new-investor' ? `round-${roundNo}` : row.id,
+      id: row.kind === 'new-investor' ? `round-${roundNo}` : row.kind === 'pro-rata' ? `${row.id}:${roundNo}` : row.id,
       name: row.name,
       kind: row.kind,
       shares: after ? row.sharesAfter : row.sharesBefore,

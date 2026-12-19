@@ -56,6 +56,17 @@ export interface Holder {
   shares: number;
   /** Set when the shares are preferred stock; omit for common stock. */
   preferred?: PreferredTerms;
+  /**
+   * Pro rata right: the percent of its pro rata share of each priced round this holder buys (100 = all of
+   * it, 0 or omitted = no right). Its pro rata share is its shares over the Company Capitalization before
+   * the round (see `ProRataTake`).
+   */
+  proRataPct?: number;
+  /**
+   * Rows with the same group are one holder for pro rata (a founder's common and the preferred it bought
+   * pro rata in an earlier round). Set by the dilution path; default the row's id.
+   */
+  proRataGroup?: string;
 }
 
 export interface Safe {
@@ -67,6 +78,51 @@ export interface Safe {
   cap?: number;
   /** Discount to the round price, in percent. */
   discountPct?: number;
+  /**
+   * Pro rata side letter: the percent of its pro rata share of the round it converts in that this SAFE's
+   * holder buys (YC Pro Rata Side Letter: the right is to Standard Preferred in the Equity Financing and ends
+   * at its initial closing).
+   */
+  proRataPct?: number;
+}
+
+/**
+ * A convertible note: a loan that converts into the next priced round, with simple interest.
+ *
+ * - Interest: simple, `principal x rate x days / 365` (Actual/365 Fixed), from `issueDate` to the round's
+ *   `closeDate`. Without both dates (or with a close date before the issue date) no interest is counted, and a
+ *   warning says so.
+ * - Conversion: principal plus accrued interest, at the lowest of the cap price, the discount price and the round
+ *   price. The cap is a pre-money cap: `cap / (shares before the round + the round's pool increase)`, the same
+ *   denominator as a YC pre-money safe, so notes do not dilute each other or pre-money SAFEs, and the pool
+ *   increase does not dilute them. Post-money SAFEs count the note's shares in their Company Capitalization (YC
+ *   post-money safe, "Converting Securities" names convertible promissory notes). The round's pre-money covers the
+ *   note's shares, so they dilute existing holders, not the new investor.
+ * - Maturity: a round after `maturityDate` gets a warning; the note is still converted in the round (as if its
+ *   holder agreed to extend it), with interest to the close date. What a note does at maturity is in its own
+ *   terms (repayment, conversion at a set price, extension) and is not modelled.
+ * - Before any priced round a note does not convert: in a sale it is a debt, repaid its principal ahead of all
+ *   stock (interest and any repayment premium not counted).
+ *
+ * Decided in key_decisions/2026-12-19-convertible-notes-pro-rata.md.
+ */
+export interface ConvertibleNote {
+  id?: string;
+  investor: string;
+  /** Money lent. */
+  principal: number;
+  /** Simple interest per year, in percent (6 means 6%). */
+  interestRatePct?: number;
+  /** YYYY-MM-DD: interest accrues from this date. */
+  issueDate?: string;
+  /** YYYY-MM-DD: the note is due. A round that closes later gets a warning. */
+  maturityDate?: string;
+  /** Pre-money valuation cap. Omit or 0 for an uncapped note. */
+  cap?: number;
+  /** Discount to the round price, in percent. */
+  discountPct?: number;
+  /** Pro rata right in the round the note converts in, as for a SAFE (`Safe.proRataPct`). */
+  proRataPct?: number;
 }
 
 export interface PricedRound {
@@ -81,6 +137,10 @@ export interface PricedRound {
    * terms on their own purchase amount (YC post-money safe, "Safe Preferred Stock").
    */
   liquidation?: LiquidationTerms;
+  /** YYYY-MM-DD the round closes: convertible notes accrue interest to this date. */
+  closeDate?: string;
+  /** Pro rata right of this round's new investors in the rounds after it (percent of their pro rata share). */
+  proRataPct?: number;
 }
 
 export interface CapTableInput {
@@ -90,6 +150,8 @@ export interface CapTableInput {
   /** Unissued option pool. */
   optionPoolAvailable?: number;
   safes?: Safe[];
+  /** Convertible notes; they convert in `round` (see `ConvertibleNote`). */
+  notes?: ConvertibleNote[];
   round?: PricedRound | null;
   /**
    * Priced rounds after `round`, in order (`computeRoundPath` in rounds.ts). `computeCapTable` ignores
@@ -99,7 +161,7 @@ export interface CapTableInput {
   currency?: string;
 }
 
-export type CapRowKind = HolderKind | 'options' | 'pool' | 'safe' | 'new-investor';
+export type CapRowKind = HolderKind | 'options' | 'pool' | 'safe' | 'note' | 'new-investor' | 'pro-rata';
 export type SafeBasis = 'cap' | 'discount' | 'round' | 'unconverted';
 
 export interface CapRow {
@@ -125,9 +187,57 @@ export interface SafeConversion {
   pctAfter: number;
 }
 
+export interface NoteConversion {
+  id: string;
+  investor: string;
+  principal: number;
+  /** Simple interest accrued to the round's close date (0 without the dates). */
+  interest: number;
+  /** Days of interest (Actual/365 Fixed), or null when the dates needed are not set. */
+  days: number | null;
+  /** What converts: principal + interest. */
+  amount: number;
+  shares: number;
+  price: number | null;
+  basis: SafeBasis;
+  pctAfter: number;
+  maturityDate: string | null;
+  /** The round closes after the maturity date. */
+  pastMaturity: boolean;
+}
+
+/**
+ * One holder's pro rata purchase in a priced round. Its pro rata share is its shares (all rows of its group;
+ * a SAFE's or note's conversion shares) over the Company Capitalization just before the round: every issued
+ * share, granted option and unissued share of the pool, and every SAFE and note converting in it, but not the
+ * round's new shares or its pool increase (the YC post-money safe's definition, which its Pro Rata Side Letter
+ * uses). It buys `takePct` of that share of the round's investment, at the round price; the new investors buy
+ * the rest. The round's price, size and pool are unchanged.
+ */
+export interface ProRataTake {
+  /** Row id in `rows`: `pro-rata:<group>`. */
+  id: string;
+  group: string;
+  name: string;
+  /** Its pro rata share of the round, in percent. */
+  sharePct: number;
+  /** Percent of that share it takes up. */
+  takePct: number;
+  /** Money its full pro rata share of the round is. */
+  entitled: number;
+  /** Money it puts in (after any cut when the rights add up to more than the round). */
+  amount: number;
+  shares: number;
+  /** The right carries on to later rounds (a shareholder's or a round investor's); a SAFE's or note's ends with this round. */
+  continues: boolean;
+}
+
 export interface CapTableResult {
   rows: CapRow[];
   safeConversions: SafeConversion[];
+  noteConversions: NoteConversion[];
+  /** Pro rata purchases in the round (empty without a round or rights). */
+  proRata: ProRataTake[];
   hasRound: boolean;
   roundName: string | null;
   pricePerShare: number | null;
@@ -136,12 +246,14 @@ export interface CapTableResult {
   totalBefore: number;
   totalAfter: number;
   poolTopUp: number;
+  /** Every share the round sells (the new investors' and any pro rata purchases). */
   newInvestorShares: number;
   founderPctBefore: number;
   founderPctAfter: number;
   /** Relative dilution of founders, in percent of their starting stake. */
   founderDilutionPct: number;
   safePctAfter: number;
+  notePctAfter: number;
   warnings: string[];
   insights: string[];
   currency: string;
@@ -207,6 +319,36 @@ const pct = (part: number, whole: number): number => (whole > 0 ? (part / whole)
 /** Above this share of the company (after conversion), SAFE terms get a warning, never a refusal. */
 export const SAFE_MAJORITY_PCT = 50;
 
+/** Day count for note interest: Actual/365 Fixed (actual calendar days over a 365-day year, leap years too). */
+export const NOTE_DAY_COUNT = 365;
+
+/** A calendar date "YYYY-MM-DD" as days since 1970-01-01 (UTC), or null when it is not a real date. */
+export function dayNumber(date: string | undefined | null): number | null {
+  if (typeof date !== 'string') return null;
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date.trim());
+  if (!m) return null;
+  const [y, mo, d] = [Number(m[1]), Number(m[2]), Number(m[3])];
+  const t = Date.UTC(y, mo - 1, d);
+  const back = new Date(t);
+  // Date.UTC rolls 2026-02-30 over to March 2; a real date reads back the same.
+  if (back.getUTCFullYear() !== y || back.getUTCMonth() !== mo - 1 || back.getUTCDate() !== d) return null;
+  return Math.round(t / 86_400_000);
+}
+
+/**
+ * Simple interest on a note from `from` to `to` (YYYY-MM-DD), Actual/365 Fixed:
+ * `principal x ratePct / 100 x days / 365`. `days` is null when a date is missing or not a real date;
+ * a `to` before `from` accrues nothing (days 0).
+ */
+export function noteInterest(principal: number, ratePct: number, from: string | undefined, to: string | undefined): { days: number | null; interest: number } {
+  const a = dayNumber(from);
+  const b = dayNumber(to);
+  if (a === null || b === null) return { days: null, interest: 0 };
+  const days = Math.max(0, b - a);
+  const rate = Math.max(0, num(ratePct));
+  return { days, interest: (principal * rate * days) / (100 * NOTE_DAY_COUNT) };
+}
+
 export function computeCapTable(raw: CapTableInput): CapTableResult {
   const currency = raw.currency || 'USD';
   const warnings: string[] = [];
@@ -219,6 +361,8 @@ export function computeCapTable(raw: CapTableInput): CapTableResult {
       kind: (h.kind ?? 'other') as HolderKind,
       shares: num(h.shares),
       preferred: h.preferred && num(h.preferred.invested) > 0 ? h.preferred : undefined,
+      proRataPct: clamp(num(h.proRataPct), 0, 100),
+      proRataGroup: (typeof h.proRataGroup === 'string' && h.proRataGroup) || h.id || `holder-${i + 1}`,
     }));
   const granted = Math.max(0, num(raw.optionsGranted));
   const available = Math.max(0, num(raw.optionPoolAvailable));
@@ -231,6 +375,7 @@ export function computeCapTable(raw: CapTableInput): CapTableResult {
       kind: s.kind === 'pre-money' ? ('pre-money' as const) : ('post-money' as const),
       cap: Math.max(0, num(s.cap)),
       discountPct: clamp(num(s.discountPct), 0, 90),
+      proRataPct: clamp(num(s.proRataPct), 0, 100),
     }));
   const round =
     raw.round && num(raw.round.preMoney) > 0 && num(raw.round.investment) > 0
@@ -241,8 +386,33 @@ export function computeCapTable(raw: CapTableInput): CapTableResult {
           investment: num(raw.round.investment),
           targetPool: clamp(num(raw.round.targetPoolPct), 0, 50) / 100,
           terms: normalizeTerms(raw.round.liquidation),
+          closeDate: typeof raw.round.closeDate === 'string' ? raw.round.closeDate : undefined,
         }
       : null;
+  const notes = (raw.notes ?? [])
+    .filter((n) => n && num(n.principal) > 0)
+    .map((n, i) => {
+      const principal = num(n.principal);
+      const rate = clamp(num(n.interestRatePct), 0, 100);
+      const accrued = round ? noteInterest(principal, rate, n.issueDate, round.closeDate) : { days: null, interest: 0 };
+      const maturity = dayNumber(n.maturityDate);
+      const close = round ? dayNumber(round.closeDate) : null;
+      return {
+        id: n.id || `note-${i + 1}`,
+        investor: n.investor || `Note ${i + 1}`,
+        principal,
+        rate,
+        issueDate: n.issueDate,
+        maturityDate: maturity === null ? null : n.maturityDate!.trim(),
+        cap: Math.max(0, num(n.cap)),
+        discountPct: clamp(num(n.discountPct), 0, 90),
+        proRataPct: clamp(num(n.proRataPct), 0, 100),
+        days: accrued.days,
+        interest: accrued.interest,
+        amount: principal + accrued.interest,
+        pastMaturity: maturity !== null && close !== null && close > maturity,
+      };
+    });
 
   // Options or a pool alone are not a company: the table showed "Option pool 100%" and an exit
   // paid no one, while the message below already said a holder is needed.
@@ -269,13 +439,16 @@ export function computeCapTable(raw: CapTableInput): CapTableResult {
   // error (step x rate / (1 - rate)) is negligible or the steps stopped shrinking (float
   // noise). Without a solution the shares grow without bound; stop as soon as that is certain.
   let safeShares = safes.map(() => 0);
+  let noteShares = notes.map(() => 0);
   let topUp = 0;
   const basis: SafeBasis[] = safes.map(() => 'unconverted');
+  const noteBasis: SafeBasis[] = notes.map(() => 'unconverted');
   let converged = false;
   let lastDelta = Infinity;
   let stalled = 0;
   for (let iter = 0; iter < 50_000; iter++) {
-    const companyCap = sPre + sum(safeShares);
+    // Company Capitalization of the YC post-money safe: every Converting Security, notes included.
+    const companyCap = sPre + sum(safeShares) + sum(noteShares);
     const preFD = companyCap + topUp;
     const p = round ? round.preMoney / preFD : NaN;
     const postFD = round ? preFD + round.investment / p : preFD;
@@ -305,9 +478,39 @@ export function computeCapTable(raw: CapTableInput): CapTableResult {
       basis[i] = why;
       return Number.isFinite(best) && best > 0 ? s.amount / best : 0;
     });
+    // Notes convert only in a priced round, on principal + interest; the cap is a pre-money cap with the
+    // round's pool increase in the denominator, as for a pre-money safe (ConvertibleNote).
+    const nextNoteShares = notes.map((n, i) => {
+      if (!round) {
+        noteBasis[i] = 'unconverted';
+        return 0;
+      }
+      // Same order as a SAFE (a tie keeps the earlier name): cap, discount, round.
+      let best = Infinity;
+      let why: SafeBasis = 'round';
+      if (n.cap > 0) {
+        best = n.cap / (sPre + topUp);
+        why = 'cap';
+      }
+      if (n.discountPct > 0) {
+        const discounted = p * (1 - n.discountPct / 100);
+        if (discounted < best) {
+          best = discounted;
+          why = 'discount';
+        }
+      }
+      if (p < best) {
+        best = p;
+        why = 'round';
+      }
+      noteBasis[i] = why;
+      return Number.isFinite(best) && best > 0 ? n.amount / best : 0;
+    });
     let delta = Math.abs(nextTopUp - topUp);
     for (let i = 0; i < nextShares.length; i++) delta = Math.max(delta, Math.abs(nextShares[i]! - safeShares[i]!));
+    for (let i = 0; i < nextNoteShares.length; i++) delta = Math.max(delta, Math.abs(nextNoteShares[i]! - noteShares[i]!));
     safeShares = nextShares;
+    noteShares = nextNoteShares;
     topUp = nextTopUp;
     const scale = Math.max(1, preFD);
     const rate = delta / lastDelta;
@@ -323,11 +526,11 @@ export function computeCapTable(raw: CapTableInput): CapTableResult {
   }
   if (!converged) {
     throw new Error(
-      'These SAFE and round terms cannot be priced consistently: the SAFEs would have to own more than the round gives them. Raise the pre-money valuation, lower the SAFE amounts, or add (or lower) valuation caps.',
+      `These ${notes.length ? 'SAFE, note' : 'SAFE'} and round terms cannot be priced consistently: the ${notes.length ? 'SAFEs and notes' : 'SAFEs'} would have to own more than the round gives them. Raise the pre-money valuation, lower the ${notes.length ? 'SAFE and note amounts' : 'SAFE amounts'}, or add (or lower) valuation caps.`,
     );
   }
 
-  const companyCap = sPre + sum(safeShares);
+  const companyCap = sPre + sum(safeShares) + sum(noteShares);
   const preFD = companyCap + topUp;
   const price = round ? round.preMoney / preFD : null;
   if (price !== null && (!Number.isFinite(price) || price <= 0)) {
@@ -336,6 +539,58 @@ export function computeCapTable(raw: CapTableInput): CapTableResult {
   const newInvestorShares = round && price ? round.investment / price : 0;
   const totalAfter = preFD + newInvestorShares;
   const valueOf = (shares: number): number | null => (price === null ? null : shares * price);
+
+  // Pro rata purchases (ProRataTake): a share of the round's money, not extra money; price and size unchanged.
+  const proRata: ProRataTake[] = [];
+  if (round && price) {
+    type Claim = { group: string; name: string; shares: number; takePct: number; continues: boolean };
+    const claims = new Map<string, Claim>();
+    for (const h of holders) {
+      const g = claims.get(h.proRataGroup);
+      if (g) {
+        g.shares += h.shares;
+        if (h.id === h.proRataGroup) g.name = h.name;
+        g.takePct = Math.max(g.takePct, h.proRataPct);
+      } else {
+        claims.set(h.proRataGroup, { group: h.proRataGroup, name: h.name, shares: h.shares, takePct: h.proRataPct, continues: true });
+      }
+    }
+    safes.forEach((s, i) => {
+      if (s.proRataPct > 0) claims.set(s.id, { group: s.id, name: s.investor, shares: safeShares[i]!, takePct: s.proRataPct, continues: false });
+    });
+    notes.forEach((n, i) => {
+      if (n.proRataPct > 0) claims.set(n.id, { group: n.id, name: n.investor, shares: noteShares[i]!, takePct: n.proRataPct, continues: false });
+    });
+    const takers = [...claims.values()].filter((c) => c.takePct > 0 && c.shares > 0);
+    const asked = takers.map((c) => (c.shares / companyCap) * round.investment * (c.takePct / 100));
+    const total = sum(asked);
+    // Rights that add up to more than the round are cut back in proportion; the new investors get nothing.
+    const cut = total > round.investment ? round.investment / total : 1;
+    if (cut < 1) {
+      warnings.push(
+        `Pro rata rights add up to ${fmtMoney(total, currency)}, more than the ${fmtMoney(round.investment, currency)} ${round.name}: each is cut back in proportion (to ${fmtPct(cut * 100)}), and the new investors buy nothing. Raise the round or lower the pro rata take-up.`,
+      );
+    }
+    takers.forEach((c, i) => {
+      const amount = asked[i]! * cut;
+      proRata.push({
+        id: `pro-rata:${c.group}`,
+        group: c.group,
+        name: c.name,
+        sharePct: pct(c.shares, companyCap),
+        takePct: c.takePct,
+        entitled: (c.shares / companyCap) * round.investment,
+        amount,
+        shares: amount / price,
+        continues: c.continues,
+      });
+    });
+  }
+  const proRataMoney = sum(proRata.map((t) => t.amount));
+  const proRataShares = sum(proRata.map((t) => t.shares));
+  // Pro rata can take the whole round: then the new investors' row is exactly 0, not float dust.
+  const leadInvestment = round ? Math.max(0, round.investment - proRataMoney) : 0;
+  const leadShares = proRata.length === 0 ? newInvestorShares : price ? leadInvestment / price : 0;
 
   const rows: CapRow[] = [];
   for (const h of holders) {
@@ -390,6 +645,54 @@ export function computeCapTable(raw: CapTableInput): CapTableResult {
       pctAfter: pct(shares, totalAfter),
     };
   });
+  const noteConversions: NoteConversion[] = notes.map((n, i) => {
+    const shares = noteShares[i]!;
+    rows.push({
+      id: n.id,
+      name: n.investor,
+      kind: 'note',
+      sharesBefore: 0,
+      pctBefore: 0,
+      sharesAfter: shares,
+      pctAfter: pct(shares, totalAfter),
+      invested: n.amount,
+      value: valueOf(shares),
+    });
+    return {
+      id: n.id,
+      investor: n.investor,
+      principal: n.principal,
+      interest: n.interest,
+      days: n.days,
+      amount: n.amount,
+      shares,
+      price: shares > 0 ? n.amount / shares : null,
+      basis: noteBasis[i]!,
+      pctAfter: pct(shares, totalAfter),
+      maturityDate: n.maturityDate,
+      pastMaturity: n.pastMaturity,
+    };
+  });
+  if (notes.length && !round) {
+    warnings.push(
+      `${notes.length === 1 ? 'The convertible note converts' : 'Convertible notes convert'} only in a priced round, so ${notes.length === 1 ? 'it is' : 'they are'} not shown as shares yet. In a sale before then a note is a debt: the exit split repays its principal ahead of all stock (interest and any repayment premium in the note are not counted).`,
+    );
+  }
+  for (const n of notes) {
+    if (!round) break;
+    if (n.rate > 0 && n.days === null) {
+      warnings.push(
+        `${n.investor}: no interest is counted on this note, because ${dayNumber(n.issueDate) === null ? 'its issue date' : "the round's close date"} is not set. It converts on its principal only.`,
+      );
+    } else if (n.rate > 0 && n.days === 0 && dayNumber(n.issueDate)! > dayNumber(round.closeDate)!) {
+      warnings.push(`${n.investor}: the round closes before the note's issue date, so no interest is counted.`);
+    }
+    if (n.pastMaturity) {
+      warnings.push(
+        `${n.investor}: the round closes after this note's maturity date (${n.maturityDate}). What a note does at maturity (repayment, conversion at a set price, an extension) is in its own terms and is not modelled; it is shown converting in this round, with interest to the close date, as if extended.`,
+      );
+    }
+  }
   if (available + topUp > 0) {
     rows.push({
       id: 'option-pool',
@@ -404,16 +707,29 @@ export function computeCapTable(raw: CapTableInput): CapTableResult {
     });
   }
   if (round) {
+    for (const t of proRata) {
+      rows.push({
+        id: t.id,
+        name: `${t.name} (pro rata, ${round.name})`,
+        kind: 'pro-rata',
+        sharesBefore: 0,
+        pctBefore: 0,
+        sharesAfter: t.shares,
+        pctAfter: pct(t.shares, totalAfter),
+        invested: t.amount,
+        value: t.amount,
+      });
+    }
     rows.push({
       id: 'new-investors',
       name: `${round.investor} (${round.name})`,
       kind: 'new-investor',
       sharesBefore: 0,
       pctBefore: 0,
-      sharesAfter: newInvestorShares,
-      pctAfter: pct(newInvestorShares, totalAfter),
-      invested: round.investment,
-      value: round.investment,
+      sharesAfter: leadShares,
+      pctAfter: pct(leadShares, totalAfter),
+      invested: leadInvestment,
+      value: leadInvestment,
     });
   }
 
@@ -422,6 +738,7 @@ export function computeCapTable(raw: CapTableInput): CapTableResult {
   const founderPctAfter = pct(founderShares, totalAfter);
   const founderDilutionPct = founderPctBefore > 0 ? (1 - founderPctAfter / founderPctBefore) * 100 : 0;
   const safePctAfter = pct(sum(safeShares), totalAfter);
+  const notePctAfter = pct(sum(noteShares), totalAfter);
 
   if (founderShares === 0) warnings.push('No holder is marked as a founder, so founder dilution is not tracked.');
   // Terms like these are priced, never refused (key_decisions/2026-12-11-safe-edge-cases.md,
@@ -450,10 +767,21 @@ export function computeCapTable(raw: CapTableInput): CapTableResult {
       `SAFEs totalling ${fmtMoney(sum(safes.map((s) => s.amount)), currency)} convert into ${fmtPct(safePctAfter)} of the company.`,
     );
   }
+  if (notes.length > 0 && notePctAfter > 0) {
+    const interest = sum(notes.map((n) => n.interest));
+    insights.push(
+      `Convertible notes of ${fmtMoney(sum(notes.map((n) => n.principal)), currency)}${interest > 0 ? ` plus ${fmtMoney(interest, currency)} interest` : ''} convert into ${fmtPct(notePctAfter)} of the company.`,
+    );
+  }
   if (round && price !== null) {
     insights.push(
       `${round.name}: ${fmtMoney(round.investment, currency)} at ${fmtMoney(round.preMoney, currency)} pre-money buys ${fmtPct(pct(newInvestorShares, totalAfter))}; post-money is ${fmtMoney(round.preMoney + round.investment, currency)}.`,
     );
+    if (proRata.length) {
+      insights.push(
+        `Pro rata in ${round.name}: ${proRata.map((t) => `${t.name} ${fmtMoney(t.amount, currency)}`).join(', ')}; the new investors put in ${fmtMoney(leadInvestment, currency)}.`,
+      );
+    }
     if (topUp > 0) {
       insights.push(
         `The option pool top-up adds ${fmtPct(pct(topUp, totalAfter))} of dilution that lands on existing holders, not the new investor.`,
@@ -538,21 +866,48 @@ export function computeCapTable(raw: CapTableInput): CapTableResult {
     }
   });
   if (round) {
+    // Converted notes: preferred of the round on the amount converted (principal + interest), at their own
+    // price; a note converting at the round price buys the round's own series (as a SAFE does).
+    notes.forEach((n, i) => {
+      const shares = noteShares[i]!;
+      const key = noteBasis[i] === 'round' ? 'round' : seriesKey('note', round.terms, n.amount / shares);
+      exit.push({ id: n.id, name: n.investor, kind: 'note', shares, invested: n.amount, terms: round.terms, series: key });
+    });
+    for (const t of proRata) {
+      exit.push({ id: t.id, name: `${t.name} (pro rata, ${round.name})`, kind: 'pro-rata', shares: t.shares, invested: t.amount, terms: round.terms, series: 'round' });
+    }
     exit.push({
       id: 'new-investors',
       name: `${round.investor} (${round.name})`,
       kind: 'new-investor',
-      shares: newInvestorShares,
-      invested: round.investment,
+      shares: leadShares,
+      invested: leadInvestment,
       terms: round.terms,
       series: 'round',
     });
+  } else if (notes.length) {
+    // A sale before the round: a note is debt, repaid its principal ahead of every share and SAFE (the YC
+    // safe ranks "junior to ... convertible promissory notes" not converted). It never converts here.
+    const debtLevel = Math.max(safeLevel, ...preferredLevels) + 1;
+    for (const n of notes) {
+      exit.push({
+        id: n.id,
+        name: n.investor,
+        kind: 'note',
+        shares: 0,
+        invested: n.principal,
+        terms: normalizeTerms({ multiple: 1, seniority: debtLevel }),
+        series: `debt:${n.id}`,
+      });
+    }
   }
 
   return {
     exit,
     rows,
     safeConversions,
+    noteConversions,
+    proRata,
     hasRound: round !== null,
     roundName: round ? round.name : null,
     pricePerShare: price,
@@ -566,6 +921,7 @@ export function computeCapTable(raw: CapTableInput): CapTableResult {
     founderPctAfter,
     founderDilutionPct,
     safePctAfter,
+    notePctAfter,
     warnings,
     insights,
     currency,
