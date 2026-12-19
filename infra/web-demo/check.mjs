@@ -231,6 +231,35 @@ try {
   );
   await view().locator("details[data-keep='cap-editors']").screenshot({ path: path.join(SHOTS, 'ocf-imported-1280.png') }).catch(() => {});
 
+  // A convertible note typed into the editor (2026-12-19): 500,000 at 8% from 2025-01-01, round closing
+  // 2026-01-01 (365 days): 40,000 interest, so 540,000 converts. Saved in this browser, shown in the notes table.
+  await view().locator("[data-act='add-note']").click();
+  const setNote = async (key, value) => {
+    const input = view().locator(`input[data-s='notes'][data-i='0'][data-k='${key}']`);
+    await input.fill(value);
+    await input.press('Tab');
+    await page.waitForTimeout(250);
+  };
+  await setNote('investor', 'Angel note');
+  await setNote('principal', '500000');
+  await setNote('interestRatePct', '8');
+  await setNote('issueDate', '2025-01-01');
+  await setNote('cap', '5000000');
+  const closeDate = view().locator("input[data-s='round'][data-k='closeDate']");
+  await closeDate.fill('2026-01-01');
+  await closeDate.press('Tab');
+  const noteSaved = await page
+    .waitForFunction(() => Object.values(localStorage).some((v) => [/"investor":\s*"Angel note"/, /"principal":\s*500000\b/, /"interestRatePct":\s*8\b/, /"issueDate":\s*"2025-01-01"/, /"closeDate":\s*"2026-01-01"/].every((re) => re.test(v))), null, { timeout: 20000 })
+    .then(() => true)
+    .catch(() => false);
+  const noteTable = await view().locator("table:has(caption:text('Convertible note conversions'))").innerText().catch(() => '');
+  const noteStored = await page.evaluate(() => Object.values(localStorage).map((v) => (/"notes":\s*\[[^\]]*\]/.exec(v) || [''])[0].replace(/\s+/g, ' ') + ' ' + (/"closeDate":\s*"[^"]*"/.exec(v) || [''])[0]).join(' | '));
+  check(
+    'a convertible note typed into the editor converts with interest to the round close date, and is saved here',
+    noteSaved && /Angel note/.test(noteTable) && /\$40K/.test(noteTable) && /365 days/.test(noteTable) && /\$540K/.test(noteTable) && /Valuation cap/.test(noteTable),
+    { noteSaved, noteTable, noteStored },
+  );
+
   // Phone width: no horizontal page scroll.
   await page.setViewportSize({ width: 390, height: 860 });
   await page.waitForTimeout(300);
@@ -245,16 +274,29 @@ try {
   const vp = await phone.newPage();
   vp.on('pageerror', (e) => errors.push(String(e)));
   const viewWide = {};
+  let noteRowOverflow = null;
   for (const tab of ['overview', 'runway', 'captable', 'metrics', 'pipeline']) {
     await vp.goto(new URL('app.html?demo', url).href);
     await vp.locator(`[data-nav] [data-view='${tab}']`).click({ timeout: 30000 });
     await vp.waitForTimeout(400);
     await vp.evaluate(() => document.querySelectorAll('details').forEach((d) => (d.open = true)));
     await vp.waitForTimeout(150);
+    if (tab === 'captable') {
+      // With a convertible note in the editor: its eight fields wrap instead of widening the view.
+      await vp.locator("[data-act='add-note']").click();
+      await vp.waitForTimeout(300);
+      await vp.evaluate(() => document.querySelectorAll('details').forEach((d) => (d.open = true)));
+      await vp.waitForTimeout(150);
+      noteRowOverflow = await vp.evaluate(() => {
+        const row = document.querySelector('.noterow');
+        return row ? row.scrollWidth - row.clientWidth : null;
+      });
+    }
     viewWide[tab] = await vp.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
   }
   const wideTabs = Object.entries(viewWide).filter(([, px]) => px > 0);
   check('the view alone fits 390 px on every tab (tables scroll inside their box)', wideTabs.length === 0, viewWide);
+  check('a convertible note row wraps to fit 390 px', noteRowOverflow !== null && noteRowOverflow <= 0, noteRowOverflow);
   await phone.close();
 
   // Dark mode.

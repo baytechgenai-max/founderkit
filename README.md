@@ -22,7 +22,7 @@ real host yet. [MP4](docs/screenshots/demo-clip.mp4); remake it with `infra/web-
 | View | What you get |
 |---|---|
 | **Runway** | Months of cash, cash-out date, default alive or dead, breakeven, hiring and fundraising what-ifs, four scenarios side by side |
-| **Cap table** | Ownership before and after, post-money and pre-money SAFE conversion (caps and discounts), a priced round with option pool top-up, later rounds ("how much will we own after the seed and the Series A?"), founder dilution, exit payouts. **Import a whole cap table in one step from an Open Cap Table Format export** (`.ocf.zip` or its JSON files): shareholders with preferred terms, options, the pool and SAFEs, with a preview of what comes in and what is left out (warrants, notes) before anything is replaced. CSV import (comma, semicolon or tab) for a plain list of holders |
+| **Cap table** | Ownership before and after, post-money and pre-money SAFE conversion (caps and discounts), convertible notes (simple interest to the round's close date, pre-money cap, discount, a maturity warning), pro rata rights in each round, a priced round with option pool top-up, later rounds ("how much will we own after the seed and the Series A?"), founder dilution, exit payouts. **Import a whole cap table in one step from an Open Cap Table Format export** (`.ocf.zip` or its JSON files): shareholders with preferred terms, options, the pool, SAFEs and simple-interest convertible notes, with a preview of what comes in and what is left out (warrants, notes with compounding interest) before anything is replaced. CSV import (comma, semicolon or tab) for a plain list of holders |
 | **Metrics** | A graded SaaS scorecard: MoM growth, burn multiple, LTV:CAC, CAC payback, quick ratio, churn, net revenue retention, magic number. A metric whose inputs were left blank shows "No data", never a grade; emptying an entered input sets it back to blank |
 | **Pipeline** | Investor board from target to committed, committed versus target, weighted coverage, follow-up nudges for stale conversations and overdue next steps |
 
@@ -160,6 +160,7 @@ result, are calls from the view to the server, and the plugin denies those by de
 - "What if we hire two engineers in March at $16K a month each? Don't save it."
 - "Model a $6M Series A at $24M pre-money with a 10% post-round option pool."
 - "Our SAFEs convert in a $3M seed at $12M pre. Then a $10M Series A at $40M pre. How much will we own after each?"
+- "We have a $500K note at 8% from January 2025 with a $5M cap. If the seed closes on 1 January 2026 at $12M pre, what does it convert into? Our angel has pro rata: what if she takes all of it?"
 - "Import my shareholders from the Cap table tab's CSV box."
 - In the Cap table tab, "Import a whole cap table (Open Cap Table Format)": choose your system's OCF export.
 - "I met Priya from Northwind today, she wants the data room. Cheque is about $500K."
@@ -174,7 +175,7 @@ next question you ask is answered from current numbers.
 |---|---|
 | `founder_dashboard` | Overview of all four areas |
 | `runway_simulator` | Runway and burn; `save: false` for what-ifs |
-| `cap_table_modeler` | Cap table, SAFEs, priced round and later rounds, exit split; `save: false` for hypothetical term sheets |
+| `cap_table_modeler` | Cap table, SAFEs, convertible notes, pro rata, priced round and later rounds, exit split; `save: false` for hypothetical term sheets |
 | `saas_metrics_scorecard` | Graded SaaS metrics from one month of numbers |
 | `fundraising_pipeline` | Investor board; set the round target and name |
 | `upsert_investor`, `remove_investor` | Keep the pipeline current from chat |
@@ -209,9 +210,23 @@ Carta-class tooling keep the official records.
 - **A SAFE converts** at the lowest of its cap price, its discount price and the round price.
 - **The pre-money valuation covers** converted SAFEs and the pool top-up, so both dilute existing holders and
   not the new investor.
+- **Convertible notes** convert in the priced round on principal plus simple interest (Actual/365, from the issue
+  date to the round's close date), at the lowest of the cap price, the discount price and the round price. The cap
+  is read as a **pre-money cap** with the same denominator as a pre-money SAFE (shares before the round plus the
+  round's pool top-up), so notes do not dilute each other or pre-money SAFEs; post-money SAFEs count the notes'
+  shares, as YC's form says. A round after the maturity date gets a warning and the note is still shown converting,
+  as if extended; what a note does at maturity is in its own terms and is not modelled. Before a round a note is
+  debt, repaid its principal ahead of all stock in a sale. Compounding interest and other day counts are not
+  modelled. Note forms vary: check yours against these rules
+  ([record](key_decisions/2026-12-19-convertible-notes-pro-rata.md)).
+- **Pro rata rights**: a holder's pro rata % is how much of its pro rata share of each round it buys; the share is
+  its shares over the cap table just before the round (the YC side letter's Company Capitalization). It buys at the
+  round price, out of the round's investment: the round's price and size do not change, the new investors buy the
+  rest. A SAFE's or note's right is in the round it converts in only; a round's investors can have one in the
+  rounds after it.
 - **The priced round, then up to four later rounds.** Each later round starts from the cap table the round before it
   left: SAFEs and earlier investors keep their shares and preferences, and the pool is topped up again. An exit is
-  split after the last round. Pro rata rights, anti-dilution and new SAFEs between rounds are not modelled. Model an
+  split after the last round. Anti-dilution and new SAFEs or notes between rounds are not modelled. Model an
   earlier closed round by entering the resulting share counts as holders.
 - **Exit payouts** follow the liquidation waterfall: each preferred series (the round's, the SAFEs converting in
   it, and earlier preferred you mark on a shareholder) takes its preference first, by seniority, then the greater
@@ -233,7 +248,8 @@ Carta-class tooling keep the official records.
 
 The math lives in `code/` with no dependencies and is covered by tests with hand-checked numbers, YC's worked
 examples, and a second, independently written engine (@1984vc/cap-table) that agrees to 1 part in 10^9 on 250 cap
-tables with SAFEs and 510 later rounds.
+tables with SAFEs, 510 later rounds and 200 cap tables with convertible notes (entered there as pre-money safes of
+principal plus interest, because that engine has no notes). Pro rata has hand-computed checks only.
 
 ## Repository layout
 

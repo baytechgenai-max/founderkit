@@ -21,6 +21,11 @@ of it.
   options, pool, SAFEs), what is left out with its size (warrants, notes, SARs) and what was assumed, before it
   replaces the cap table. Packages whose records do not add up are refused with every problem listed.
   `fk_import_holders` takes `ocf` next to `csv`. Mapping and limits in `docs/ACCURACY.md`.
+- **Convertible notes and pro rata rights** (2026-12-19): notes (principal, simple interest Actual/365 to the round's
+  close date, pre-money cap, discount, maturity date with a warning when the round closes later) convert in the
+  priced round next to SAFEs and the pool top-up; before a round a note is debt in a sale. Holders, SAFEs, notes and
+  round investors can have pro rata rights (a take-up %), bought out of each round and shown in "Who buys the
+  round". OCF import brings in simple-interest notes. Rules: `key_decisions/2026-12-19-convertible-notes-pro-rata.md`.
 - **What-ifs never borrow sample numbers** (2026-12-17): a `save: false` call on the untouched sample workspace starts
   from blank numbers plus the ones given, as a save does, instead of filling the rest in from the sample company.
 - **Error results are shown** (2026-12-17): a failed tool call the host passes to the view now appears in the status

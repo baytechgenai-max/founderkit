@@ -5,7 +5,7 @@ compare it with something written independently of the code, and what it leaves 
 read for this page; "not checked" means the formula is a common convention that was not compared with a primary
 source. Nothing here is legal, tax or investment advice.
 
-Last reviewed: 2026-12-17 (later rounds, the second-engine check and the OCF import added). Code: `code/src/` (pure functions, no dependencies).
+Last reviewed: 2026-12-19 (convertible notes and pro rata rights added; earlier: later rounds, the second-engine check and the OCF import on 2026-12-17). Code: `code/src/` (pure functions, no dependencies).
 
 ## Sources read for this page
 
@@ -20,6 +20,7 @@ Last reviewed: 2026-12-17 (later rounds, the second-engine check and the OCF imp
 | @1984vc/cap-table 0.4.0 (npm, MIT), the engine behind 1984 Ventures' free cap table worksheet | A second, independently written implementation of the YC safe conversion and a priced round with a pool target; its README says to chain rounds by starting each from the shares the last one left | Run 2026-12-17 with its rounding turned off; 250 scenarios and 510 later rounds are now a test (`code/test/ref-1984vc.test.ts`) |
 | Open Cap Table Coalition, Open Cap Format (OCF), tag v1.2.1 (commit 44e46814), github.com/Open-Cap-Table-Coalition/Open-Cap-Format-OCF | The JSON schemas of an OCF package (manifest, stakeholders, stock classes, stock plans, transactions), the meaning of each field the import reads (seniority: a higher number is paid first; split, reissuance and balance-security conventions), the two tutorials | Downloaded 2026-12-17; the schemas are vendored unchanged and every fixture is validated against them (`code/test/ocf/schema.ts`) |
 | Open Cap Table Coalition, OCF-Tools (commit ac2dfef7), the coalition's rules project | How the records of a package fit together: transactions on the same day, balance and resulting securities, and how a stock plan's pool is counted (reserve, grants drawn once per security, explicit returns) | Read 2026-12-17 (README and docs/stock-plans.md); two of its sample packages are now tests |
+| Y Combinator, post-money safe (Valuation Cap only) and Pro Rata Side Letter (US), re-read for notes and pro rata | "Converting Securities" names "convertible promissory notes" (so a post-money safe counts a note's shares in its Company Capitalization); Liquidation Priority puts the safe "junior to ... convertible promissory notes" not converted; the side letter's pro rata right is to Standard Preferred "in the Equity Financing", its share is the safe's conversion shares over the Company Capitalization, and it ends at the initial closing | Downloaded 2026-12-19 from ycombinator.com/documents and read in the text |
 | Paul Graham, "Default Alive or Default Dead?", October 2015 | The default alive / default dead question | Read 2026-12-15 |
 | David Sacks, "The Burn Multiple", April 23, 2020 | Burn multiple = net burn / net new ARR | Read 2026-12-15 (the formula is in the text; the grading table is an image and was not read) |
 
@@ -74,10 +75,66 @@ that cannot be priced (SAFEs that would need more than the round gives them).
 - **Promised Options** (post-money safe) have no separate field: enter them as granted options.
 - **No rounding to closing documents.** Shares and the price are exact; the view shows whole shares and a 4-decimal
   price and says the math is not rounded. A lawyer's pro forma can differ by a share per row.
-- **Not modelled**: convertible notes (interest, maturity), MFN-only safes, pro rata side letters (enter the pro rata
-  money as part of the round), a pre-money that excludes the SAFEs or the pool by negotiation (the YC guide's footnote
-  1 case), and the Liquidity Event and Dissolution Event cases of a safe. Rounds after the priced round are the
-  dilution path below.
+- **Not modelled**: MFN-only safes, a pre-money that excludes the SAFEs or the pool by negotiation (the YC guide's
+  footnote 1 case), and the Liquidity Event and Dissolution Event cases of a safe. Convertible notes and pro rata rights have their own
+  sections below. Rounds after the priced round are the dilution path below.
+
+## Convertible notes (`code/src/captable.ts`, `ConvertibleNote`)
+
+A note is a loan that converts in the next priced round. Note forms vary much more than YC's safe and there is no
+single public standard to check against, so each rule below is FounderKit's stated reading
+(`key_decisions/2026-12-19-convertible-notes-pro-rata.md`); check your note's own terms.
+
+| Number | Formula in FounderKit | Source | Status |
+|---|---|---|---|
+| Interest | Simple: `principal x rate x days / 365` (Actual/365 Fixed), from the issue date to the round's close date; actual calendar days, so a leap year counts 366/365 | Convention; OCF's `DayCountType` ACTUAL_365 and `CompoundingType` SIMPLE name the same terms | Own convention. Without both dates no interest is counted, with a warning |
+| What converts | Principal + interest | Convention | Own convention |
+| Cap price | `cap / (S + pool increase for the round)`: a pre-money cap with the same denominator as a YC pre-money safe; other SAFEs and notes are not in it | Same rule as the pre-money safe row above (YC user guide) | Checked for the safe; **applying it to notes is FounderKit's choice**. A note whose "fully diluted capitalization" leaves out the pool increase gives fewer shares |
+| Discount price, which price | `round price x (1 - discount)`; the lowest of cap, discount and round price | As for a SAFE | As for a SAFE |
+| Next to SAFEs | A post-money SAFE's Company Capitalization includes the notes' conversion shares | YC post-money safe, "Converting Securities" ("convertible promissory notes and other convertible debt instruments") | Checked |
+| Round price | `pre-money / (S + SAFE shares + note shares + pool increase)`: notes dilute existing holders, not the new investor | As for SAFEs (YC user guide examples) | Checked for SAFEs; same rule |
+| After the round | The round's preferred on principal + interest, at the note's own price | As for Safe Preferred Stock | Own convention for notes |
+| Maturity | A round closing after the maturity date is warned about; the note is still shown converting, as if extended | Not a formula: what a note does at maturity is in its own terms | Stated as an assumption, never a default conversion |
+| Sale before a round | Debt: repaid its principal ahead of every SAFE and share; interest and any premium not counted | YC safe, Liquidation Priority (junior to unconverted convertible notes) | Ranking checked; the amount (principal only) is a stated simplification |
+
+### Independent checks
+
+- **By hand** (`code/test/captable.notes.test.ts`, arithmetic in the comments): 365 and 184 days of interest; a
+  leap year; impossible dates; a note at its cap (540,000 converting at 0.50 = 1,080,000 shares, round price
+  12M / 11.08M); a note at its discount (`N = A x 10^7 / (9,600,000 - A)` = 567,011.86 shares); **a note, a
+  post-money SAFE and a 10% pool solved together** (pool increase 666,666.67, note 1,400,000 shares at 0.75, SAFE
+  1,266,666.67, price 1.50, founders 48%); past maturity and missing dates; a sale before the round (3M: note 1M,
+  SAFE 500K, founders 1.5M).
+- **A second engine**: @1984vc/cap-table has no notes, so `fixtures/gen-ref-1984vc-notes.mjs` enters each note as a
+  pre-money safe of principal + interest (interest computed there from the calendar dates). 200 seeded scenarios,
+  1 to 3 notes each, 142 with SAFEs beside them, all three conversion prices represented (201 cap, 154 discount, 15
+  round): FounderKit agrees to 1 part in 10^9 on what converts, every note's and SAFE's shares and price, the round
+  price, the pool increase and the totals. This checks the conversion and the interaction with SAFEs and the pool,
+  not the interest convention itself (the hand cases do). The generator reproduces the file byte for byte.
+- 12 of the 13 tests in that file fail on the code before 2026-12-19 (the 13th checks the fixture's coverage).
+
+### Limits
+
+- Compounding interest, 30/360 or Actual/360 day counts, several rates over time, a rate with an end date, exit
+  multiples, MFN notes, a note's own maturity conversion terms, notes issued between priced rounds. Interest paid in
+  cash is imported from OCF as 0% (the note converts its principal), with a note.
+
+## Pro rata rights (`ProRataTake`)
+
+| Rule | In FounderKit | Source | Status |
+|---|---|---|---|
+| Pro rata share | Holder's shares / Company Capitalization just before the round (issued shares, options, unissued pool, converting SAFEs and notes; not the round's new shares or pool increase) | YC Pro Rata Side Letter (the safe's conversion shares over the Company Capitalization) | Checked for a SAFE's side letter; **the same denominator for shareholders and round investors is FounderKit's choice**. An NVCA investors' rights agreement is commonly read as leaving out the unissued pool (a slightly larger share); not checked, nvca.org refused automated access |
+| What it buys | `take-up % x share x round investment`, at the round price, in the round's series | Definition of a pro rata purchase | Own convention |
+| Round size | Unchanged: pro rata comes out of the round, the new investors buy the rest | Convention (the lead's allocation shrinks) | Own convention; rights over the round are cut back in proportion, with a warning |
+| Who, when | Shareholders: the priced round and every later round, on all their rows; a round's investors: later rounds; a SAFE or note: the round it converts in only | YC side letter (right in the Equity Financing, ends at its initial closing) for SAFEs; the rest is FounderKit's model | Checked for SAFEs |
+
+### Independent checks
+
+- **By hand** (`code/test/captable.notes.test.ts`): an angel with 20% takes 1M of a 5M round at 2.00 and keeps 20%,
+  with the exit split of the round's series 1:4; a seed fund takes half its pro rata in a Series A (founders 27/47.5,
+  seed 8.5/47.5); a SAFE's side letter in its conversion round and none after; every holder at 100% leaves the new
+  investors exactly 0.
+- No second engine: @1984vc/cap-table rejects pro rata side letters ("not yet represented").
 
 ## Dilution path: later rounds (`code/src/rounds.ts`)
 
@@ -108,9 +165,9 @@ that cannot be priced (SAFEs that would need more than the round gives them).
 
 ### Limits
 
-- **No pro rata rights, anti-dilution adjustments, secondary sales or new SAFEs between rounds.** Enter pro rata money
-  as part of a round's investment. A down round gets a warning; earlier investors' extra shares from anti-dilution
-  are not added.
+- **No anti-dilution adjustments, secondary sales or new SAFEs or notes between rounds.** Pro rata rights are
+  modelled (section above). A down round gets a warning; earlier investors' extra shares from anti-dilution are not
+  added.
 - **Later rounds start after the priced round.** With only SAFEs and no priced round, set the priced round first.
 - **Series names and terms**: each later round's terms apply to its own investors only. Holders entered by hand with
   preferred terms keep them.
@@ -321,10 +378,12 @@ rather than guesses when the records do not fit together.
 | `TX_EQUITY_COMPENSATION_ISSUANCE` OPTION / OPTION_ISO / OPTION_NSO / RSU, net | `optionsGranted` | RSUs are counted with options (both fully diluted), with a note |
 | Stock plans | `optionPoolAvailable` = reserve (the last pool adjustment replaces it) - grants and plan stock issued, once per security - explicit `TX_STOCK_PLAN_RETURN_TO_POOL` | OCF-Tools' rule. A plan over its reserve counts 0, with a note; grants naming a plan the package lacks leave the pool unknown (saved as 0) |
 | `TX_CONVERTIBLE_ISSUANCE` with `convertible_type` SAFE and a SAFE conversion mechanism | A SAFE: outstanding amount, `conversion_valuation_cap`, `conversion_discount` (0.2 = 20%), `conversion_timing` PRE_MONEY / POST_MONEY | No timing: post-money, with a note. Triggers that disagree on the terms refuse the import. MFN: imported with its own terms, with a note |
+| `TX_CONVERTIBLE_ISSUANCE` with `convertible_type` NOTE and a CONVERTIBLE_NOTE_CONVERSION mechanism (2026-12-19) | A note: outstanding amount as principal, the one `interest_rates` entry's `rate` and `accrual_start_date` (as the issue date), `conversion_valuation_cap`, `conversion_discount` | Imported only when interest is SIMPLE on ACTUAL_365 with one rate and no `accrual_end_date`; otherwise listed as not imported with the reason. `interest_payout` CASH: 0% interest (converts on principal), with a note. A stated `capitalization_definition`, an `exit_multiple`, MFN and `pro_rata` are said in notes, not used. **OCF 1.2.1 has no maturity date field**: imported notes have none, and a note says so. Tested on the seed-to-a package and five variants of its note |
 | Stakeholder `current_relationships` | Kind: FOUNDER first, then INVESTOR, employee types, advisor types, else other | |
 
-**Listed as not imported, with their size** (never dropped silently): warrants, convertible notes and other
-non-SAFE convertibles, stock appreciation rights, and a "SAFE" whose conversion terms are a note's. **Listed to check
+**Listed as not imported, with their size** (never dropped silently): warrants, convertible notes whose
+interest FounderKit does not model (above), other convertibles, stock appreciation rights, and a "SAFE" whose
+conversion terms are a note's. **Listed to check
 by hand**: shares a transaction moves to a security the package does not contain (the OCF options tutorial and the
 OCF-Tools Acme sample both do this: the exercised shares are issued under another id, or not at all). Nothing is
 added for them; if they were issued under another id, they are already counted there.
@@ -362,7 +421,7 @@ the workspace's), a preferred conversion that is not a share ratio, bounds of th
   not read (an anti-dilution formula, a valuation-based conversion) is refused or noted, not interpreted.
 - OCF cannot say "participating without a cap"; such stock imports as non-participating (said in a note). Fix it in
   the cap table after the import.
-- Option split adjustments, vesting, exercise prices, pro rata rights and MFN side letters are not modelled.
+- Option split adjustments, vesting, exercise prices and MFN side letters are not modelled. OCF's `pro_rata` on a convertible is read and not used (its unit is not defined); set pro rata % by hand.
 - Manifest checksums are not verified (the official samples carry placeholder values).
 
 ## What would raise confidence further

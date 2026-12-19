@@ -1131,6 +1131,7 @@ export function importOcf(files: OcfFileInput[]): OcfImport {
       if (!terms.timingStated) ctx.note(`${where} does not say pre- or post-money; imported as post-money (the YC standard since 2018).`);
       if (terms.mfn) ctx.note(`${where} is an MFN SAFE; imported with its own terms (FounderKit does not apply MFN).`);
       if (terms.cap === null && terms.discount === null) ctx.note(`${where} has no cap and no discount: it converts at the round price.`);
+      if (s.raw.pro_rata !== undefined) ctx.note(`${where} has a pro_rata value; read and not used (set the SAFE's pro rata % by hand).`);
       const safe: Safe = { investor: who.slice(0, MAX_NAME), amount: Math.round(toNum(rem) * 100) / 100, kind: terms.kind };
       if (terms.cap !== null && terms.cap > ZERO) safe.cap = toNum(terms.cap);
       if (terms.discount !== null && terms.discount > 0) safe.discountPct = Math.round(terms.discount * 1e6) / 1e6;
