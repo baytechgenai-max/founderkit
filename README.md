@@ -27,6 +27,12 @@ real host yet. [MP4](docs/screenshots/demo-clip.mp4); remake it with `infra/web-
 | **Metrics** | A graded SaaS scorecard: MoM growth, burn multiple, LTV:CAC, CAC payback, quick ratio, churn, net revenue retention, magic number. A metric whose inputs were left blank shows "No data", never a grade; emptying an entered input sets it back to blank |
 | **Pipeline** | Investor board from target to committed, committed versus target, weighted coverage, follow-up nudges for stale conversations and overdue next steps |
 
+![Compare term sheets on the fictional sample company: Lead A offers $6M at $30M pre with a 15% pool and a 2x participating preference, Lead B $6M at $24M pre with a 10% pool, 1x. Lead B pays the founders more at every sale from $7.5M to $461M (up to $8.77M more), and Lead A would need a $396M pre-money to match it at a $72M sale; the effective pre-money is $25.6M against $21.8M once the pool top-up comes out](docs/screenshots/term-sheets.png)
+
+_Compare term sheets, on the sample company: the higher headline valuation pays the founders less at every sale
+below $461M, and no realistic valuation makes up for its 2x participating preference. Every number here is checked
+against an independently written waterfall ([docs/ACCURACY.md](docs/ACCURACY.md#term-sheet-comparison-codesrcoffersts))._
+
 <details>
 <summary>More screenshots (sample data)</summary>
 
