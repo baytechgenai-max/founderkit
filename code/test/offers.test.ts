@@ -235,7 +235,8 @@ describe('compareOffers against the independent waterfall, seeded random sweep',
       }
       if (cmp.offers.length !== 2) continue;
       cases++;
-      const inputs = offers.map((o) => ({ ...base, laterRounds: undefined, round: offerRound(o, base.round) }));
+      // The reference's own reading of an offer as the round (not offerRound): the offer's money, pool and terms.
+      const inputs = offers.map((o) => ({ ...base, laterRounds: undefined, round: { preMoney: o.preMoney, investment: o.investment, targetPoolPct: o.targetPoolPct, liquidation: o.liquidation } }));
       const ids = new Set(cmp.focusIds);
       const f = inputs.map((inp) => indepFocus(inp, ids));
       // 1. Tabled exits.
