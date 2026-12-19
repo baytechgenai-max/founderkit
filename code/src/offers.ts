@@ -484,6 +484,23 @@ export function compareOffers(capTable: CapTableInput, offers: TermSheetOffer[],
   return comparison;
 }
 
+/**
+ * The focus payout of each offer at each of `xs` (for a chart): `curves[k][i]` is offer k at xs[i]. Offers that
+ * cannot be modelled give an empty curve. Same focus rules as `compareOffers`.
+ */
+export function focusCurves(capTable: CapTableInput, offers: TermSheetOffer[], xs: number[], opts: Pick<OfferCompareOptions, 'focus'> = {}): number[][] {
+  const currency = capTable.currency || 'USD';
+  const focus = resolveFocus(capTable, opts.focus, []);
+  return offers.slice(0, MAX_OFFERS).map((o, i) => {
+    try {
+      const m = model(capTable, o, i, focus, currency);
+      return xs.map((x) => m.focusAt(x));
+    } catch {
+      return [];
+    }
+  });
+}
+
 /** The first exit value at which the offers' focus payouts differ (null: they never do). */
 function firstLead(modelled: Modelled[], hi: number): number | null {
   const spread = (x: number): number => {

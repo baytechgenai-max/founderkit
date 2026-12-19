@@ -12,6 +12,7 @@ import {
   fmtNum,
   importOcf,
   looksLikeZip,
+  MAX_OFFERS,
   parseHoldersCsv,
   unzipJsonFiles,
   type OcfImport,
@@ -54,6 +55,7 @@ import {
 import { ocfBlocker, ocfPreviewHtml } from './ui/ocf';
 import { readToolResult } from './ui/tool-result';
 import { nextLaterRound } from './ui/views/captable';
+import { nextOffer } from './ui/views/offers';
 import { draftSectionFor } from './ui/whatif'; // also registers the what-if Keep / Discard actions
 
 const root = document.getElementById('app')!;
@@ -69,6 +71,9 @@ let state: State | null = null;
 let status = '';
 let statusTone: StatusTone = 'info';
 let exitValue = 100_000_000;
+/** Term sheet comparison: whose payout ('' = the founders) and the sale prices to table (the assistant's last ask). */
+let compareFocus = '';
+let compareExits: number[] | undefined;
 let contextTimer: ReturnType<typeof setTimeout> | undefined;
 /** Half-typed CSV survives tab switches and re-renders. */
 let csvDraft = '';
@@ -241,6 +246,12 @@ function accept(payload: unknown, fromView = false): string | null {
   // The model asked about one sale price (cap_table_modeler's exitValue): show the same one.
   const asked = (p as { exitValue?: unknown }).exitValue;
   if (!fromView && typeof asked === 'number' && Number.isFinite(asked) && asked >= 0) exitValue = asked;
+  // compare_term_sheets: show the comparison for the same holder and sale prices the assistant used.
+  const compare = (p as { compare?: { focus?: unknown; exits?: unknown } }).compare;
+  if (!fromView && compare && typeof compare === 'object') {
+    compareFocus = typeof compare.focus === 'string' ? compare.focus : '';
+    compareExits = Array.isArray(compare.exits) && compare.exits.every((x) => typeof x === 'number' && Number.isFinite(x) && x >= 0) ? (compare.exits as number[]) : undefined;
+  }
   const requested = typeof p.view === 'string' && viewRegistry.has(p.view) ? p.view : undefined;
   const draft = p.draft === true;
   state = {
@@ -444,6 +455,59 @@ function addOrDeleteLaterRound(el: HTMLElement): void {
   save('capTable', { laterRounds: rounds }, note, null, base);
 }
 
+/** Adds a term sheet (a copy to edit), removes one, or makes one the priced round. Saved as one list, like later rounds. */
+function offerAction(el: HTMLElement): void {
+  if (!state) return;
+  if (state.draft) {
+    setStatus('What-if scenario: changes are not saved.', 'warn');
+    return;
+  }
+  const ws = state.workspace;
+  const offers = [...(ws.capTable.offers ?? [])];
+  const index = Number(el.dataset.i);
+  if (el.dataset.act === 'use-offer') {
+    const o = offers[index];
+    if (!o) return;
+    const base = fieldBases(ws.capTable, { round: true });
+    const current = ws.capTable.round;
+    // The round keeps its name, close date and its investors' pro rata; the offer brings its money and terms.
+    const round: PricedRound = {
+      ...(current ?? {}),
+      investor: o.name,
+      preMoney: o.preMoney,
+      investment: o.investment,
+      targetPoolPct: o.targetPoolPct ?? 0,
+      ...(o.liquidation ? { liquidation: { ...o.liquidation } } : {}),
+    };
+    if (!o.liquidation) delete round.liquidation;
+    ws.capTable.round = round;
+    forceFocus = { selector: `[data-act='use-offer'][data-i='${index}']` };
+    requestRender();
+    save('capTable', { round }, `The priced round now uses ${o.name}'s terms`, null, base);
+    return;
+  }
+  const base = fieldBases(ws.capTable, { offers: true });
+  let note: string;
+  let focus: string;
+  if (el.dataset.act === 'add-offer') {
+    if (offers.length >= MAX_OFFERS) return;
+    const next = nextOffer(ws);
+    offers.push(next);
+    note = `Added ${next.name}: edit its terms`;
+    focus = `[data-s='offer'][data-i='${offers.length - 1}'][data-k='name']`;
+  } else {
+    const [gone] = offers.splice(index, 1);
+    if (!gone) return;
+    note = `Removed ${gone.name}`;
+    focus = offers.length ? `[data-act='del-offer'][data-i='${Math.min(index, offers.length - 1)}']` : `[data-act='add-offer']`;
+  }
+  dropFieldMessages(`[data-s='offer']`);
+  forceFocus = { selector: focus, select: el.dataset.act === 'add-offer' };
+  ws.capTable.offers = offers;
+  requestRender();
+  save('capTable', { offers }, note, null, base);
+}
+
 /** Adds a convertible note (a default to edit) or removes one; the notes are saved as one list, like later rounds. */
 function addOrDeleteNote(el: HTMLElement): void {
   if (!state) return;
@@ -500,7 +564,7 @@ function safeSelection(el: HTMLInputElement | HTMLTextAreaElement): [number, num
 }
 
 function uiContext(): UiContext {
-  return { config: uiConfig, exitValue, demo, undoLabel: undo?.label, shareLink: shareLink ?? undefined };
+  return { config: uiConfig, exitValue, demo, undoLabel: undo?.label, shareLink: shareLink ?? undefined, compareFocus: compareFocus || undefined, compareExits };
 }
 
 /** Where read-only links open: the public web demo, which reads the numbers from the link in the reader's browser. */
@@ -995,6 +1059,7 @@ root.addEventListener('click', (ev) => {
   if (act === 'add-row' || act === 'del-row') return addOrDeleteRow(el);
   if (act === 'add-later' || act === 'del-later') return addOrDeleteLaterRound(el);
   if (act === 'add-note' || act === 'del-note') return addOrDeleteNote(el);
+  if (act === 'add-offer' || act === 'del-offer' || act === 'use-offer') return offerAction(el);
   if (act === 'share' || act === 'share-copy' || act === 'share-close') return shareAction(act);
   if (act === 'add') return addInvestor();
   if (act === 'undo' && undo) {
@@ -1164,7 +1229,7 @@ root.addEventListener('change', (ev) => {
   const list = el.dataset.l;
   // A what-if workspace is read-only: block the mutation itself, not just the save.
   // (`exit` is a view-only number and stays editable.)
-  if (state.draft && (list !== undefined || (section !== undefined && section !== 'exit'))) {
+  if (state.draft && (list !== undefined || (section !== undefined && section !== 'exit' && section !== 'compare'))) {
     setStatus('What-if scenario: changes are not saved.', 'warn');
     requestRender();
     return;
@@ -1203,6 +1268,15 @@ root.addEventListener('change', (ev) => {
     return;
   }
   if (!section || !key) return;
+  if (section === 'compare') {
+    // View-only, like the exit value: whose payout the comparison shows.
+    compareFocus = el.value;
+    requestRender();
+    return;
+  }
+  if (section === 'offer' && key === 'name' && el.value.trim() === '') {
+    return refuse(el, "A name can't be empty.", "A name can't be empty. The previous name is kept.");
+  }
   let value: string | number = el.value;
   let note: string | undefined;
   let inline: string | undefined;
@@ -1250,6 +1324,27 @@ root.addEventListener('change', (ev) => {
     ws.capTable.notes = notes;
     requestRender();
     save('capTable', { notes }, note, sel, base);
+  } else if (section === 'offer') {
+    // The term sheets are saved as one list; its base is the whole list before this edit.
+    const index = Number(el.dataset.i);
+    const offers = [...(ws.capTable.offers ?? [])];
+    if (!offers[index]) return;
+    const base = fieldBases(ws.capTable, { offers: true });
+    const current = offers[index]!;
+    if (key.startsWith('liquidation.')) {
+      // As for the round: a 0 cap is "no cap", so it is not stored.
+      const term = key.slice('liquidation.'.length);
+      const terms: Record<string, unknown> = { ...(current.liquidation ?? {}) };
+      if (term === 'participating') terms.participating = value === 1;
+      else if (term === 'participationCap' && value === 0) delete terms.participationCap;
+      else terms[term] = value;
+      offers[index] = { ...current, liquidation: terms };
+    } else {
+      offers[index] = { ...current, [key]: key === 'name' ? String(value).trim().slice(0, 80) : value };
+    }
+    ws.capTable.offers = offers;
+    requestRender();
+    save('capTable', { offers }, note, sel, base);
   } else if (section === 'later') {
     // The later rounds are saved as one list; its base is the whole list before this edit.
     const index = Number(el.dataset.i);

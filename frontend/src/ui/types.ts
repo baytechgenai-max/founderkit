@@ -57,6 +57,9 @@ export interface UiContext {
   undoLabel?: string;
   /** A read-only snapshot link the founder asked for; the footer shows it until closed. */
   shareLink?: string;
+  /** Term sheet comparison: whose payout (a holder's name; empty = founders) and the sale prices to table. */
+  compareFocus?: string;
+  compareExits?: number[];
 }
 
 export interface BriefStat {

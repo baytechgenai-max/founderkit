@@ -2,6 +2,7 @@ import { computeCapTable, computeRoundPath, DATE_MAX, DATE_MIN, exitWaterfall, f
 import { esc, field, list, tile } from '../components';
 import type { Brief, State, UiContext, ViewDefinition } from '../types';
 import type { Workspace } from '../types';
+import { offersSection } from './offers';
 
 const BASIS_LABELS: Record<SafeBasis, string> = {
   cap: 'Valuation cap',
@@ -399,6 +400,7 @@ const captable: ViewDefinition = {
     ${r.hasRound ? allocationTable(r, c, roundLabel) : ''}
     ${roundFields}
     ${later}
+    ${offersSection(ws, ctx)}
     ${editors}
     <h2>Exit waterfall${exitAfter ? ` after ${esc(exitAfter)}` : ''}</h2>
     <div class='fields'>${field('exit', 'value', 'Exit value (planning figure, not saved)', ctx.exitValue, c)}</div>

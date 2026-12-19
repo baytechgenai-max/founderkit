@@ -1,0 +1,133 @@
+/**
+ * The "Compare term sheets" section of the cap table view: what it shows for the hand-computed case of
+ * code/test/offers.test.ts, agreement with the assistant's text (compareLines) on random cap tables, the focus menu,
+ * and the defaults a new term sheet starts from.
+ */
+import { describe, expect, it } from 'vitest';
+import { compareLines } from '../../backend/src/summaries';
+import { randomInput, rng } from '../../code/test/review/random';
+import { fmtMoney } from '@founderkit/core';
+import type { State, UiContext, Workspace } from '../src/ui/types';
+import captable from '../src/ui/views/captable';
+import { nextOffer, offersSection } from '../src/ui/views/offers';
+
+const wsOf = (capTable: unknown): Workspace =>
+  ({
+    isSample: false,
+    company: { name: 'Co', currency: 'USD' },
+    runway: { cash: 0, monthlyRevenue: 0, revenueGrowthPct: 0, grossMarginPct: 80, monthlyPayroll: 0, monthlyOpex: 0, hires: [], raises: [], oneOffs: [], horizonMonths: 36 },
+    capTable,
+    metrics: { mrr: 0 },
+    pipeline: { target: null, investors: [] },
+  }) as unknown as Workspace;
+
+const ctx = (extra: Partial<UiContext> = {}): UiContext => ({ config: { profile: 'classic', density: 'comfortable' }, exitValue: 30e6, demo: false, ...extra }) as UiContext;
+
+const cellsOf = (row: string): string[] =>
+  row
+    .split(/<t[hd][^>]*>/)
+    .slice(1)
+    .map((c) => c.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim());
+
+function table(html: string, caption: string): Map<string, string[]> {
+  const start = html.indexOf(`${caption}</caption>`);
+  if (start < 0) return new Map();
+  const body = html.slice(start, html.indexOf('</table>', start));
+  const out = new Map<string, string[]>();
+  for (const row of body.split(/<tr[^>]*>/).slice(1)) {
+    const cells = cellsOf(row);
+    out.set(cells[0]!, cells.slice(1));
+  }
+  return out;
+}
+
+const hand = {
+  holders: [
+    { id: 'ann', name: 'Ann', kind: 'founder', shares: 6_000_000 },
+    { id: 'bo', name: 'Bo', kind: 'founder', shares: 4_000_000 },
+  ],
+  optionsGranted: 0,
+  optionPoolAvailable: 0,
+  safes: [],
+  round: null,
+  offers: [
+    { name: 'Acme', preMoney: 20e6, investment: 5e6, targetPoolPct: 15, liquidation: { multiple: 2, participating: true } },
+    { name: 'Beta', preMoney: 16e6, investment: 5e6, targetPoolPct: 10 },
+  ],
+};
+
+describe('cap table view: compare term sheets', () => {
+  it('shows the offers side by side with the closed-form numbers (code/test/offers.test.ts)', () => {
+    const html = captable.render({ view: 'captable', today: '2026-12-20', month: '2026-12', workspace: wsOf(hand), draft: false } as State, ctx());
+    expect(html).toContain("id='compare-term-sheets'");
+    const side = table(html, 'Term sheets side by side');
+    expect(side.get('Term')).toEqual(['Acme', 'Beta']);
+    expect(side.get('Price per share')).toEqual(['USD 1.6250', 'USD 1.3900']);
+    expect(side.get('Effective pre-money less the pool top-up')).toEqual(['$16.3M', '$13.9M']);
+    expect(side.get('Founders own after')).toEqual(['65%', '66.2%']);
+    expect(side.get('Liquidation terms')).toEqual(['2x participating', '1x non-participating']);
+    const pay = table(html, 'Payout to Founders by sale price');
+    // Default sale prices: 0.5x to 10x the largest post-money ($25M).
+    expect([...pay.keys()]).toEqual(['Sale price', '$13M', '$25M', '$50M', '$100M', '$250M']);
+    expect(pay.get('$13M')).toEqual(['$2.29M', '$8M best']);
+    // The chart names its crossover ($261M is beyond 4x the post-money, so the chart widens to show it).
+    expect(html).toContain('Payout to the founders by sale price, 0 to $500M, one line per term sheet; crossovers at $261M');
+    expect(html).toContain('What each term costs');
+  });
+
+  it('agrees with the assistant\'s text on 60 random cap tables (every offer line and every payout row)', () => {
+    const r = rng(2026_12_20);
+    const pick = <T,>(xs: T[]): T => xs[Math.floor(r() * xs.length)]!;
+    let checked = 0;
+    for (let n = 0; n < 200 && checked < 60; n++) {
+      const base = randomInput(r);
+      const offers = [0, 1].map((k) => ({
+        name: `Fund ${k}`,
+        preMoney: pick([4e6, 8e6, 20e6]),
+        investment: pick([1e6, 3e6]),
+        targetPoolPct: pick([0, 10, 15]),
+        liquidation: { multiple: pick([1, 2]), participating: r() < 0.4 },
+      }));
+      const ws = wsOf({ ...base, offers });
+      const text = compareLines(ws).join('\n');
+      if (text.includes('cannot be compared')) continue;
+      checked++;
+      const html = offersSection(ws, ctx());
+      const pay = table(html, `Payout to ${text.includes('compared for the founders') ? 'Founders' : 'Holders before the round'} by sale price`);
+      for (const line of text.split('\n').filter((l) => /^- \$[\d.]+[KMB]?: /.test(l))) {
+        const [, exit, values] = line.match(/^- (\$[\d.]+[KMB]?): (.*?) \(/)!;
+        const cells = pay.get(exit!)!.map((c) => c.replace(' best', ''));
+        expect(cells.join(' / '), `case ${n} at ${exit}`).toBe(values);
+      }
+      // Every insight sentence in the text is on screen.
+      for (const line of text.split('\n').filter((l) => /^- (Fund \d: \$|In a sale|At every exit)/.test(l))) {
+        expect(html.replace(/&#39;/g, "'").replace(/&#8594;/g, '→'), `case ${n}`).toContain(line.slice(2));
+      }
+    }
+    expect(checked).toBeGreaterThanOrEqual(50);
+  });
+
+  it('the focus menu: the comparison for one holder, from the menu or the assistant', () => {
+    const html = offersSection(wsOf(hand), ctx({ compareFocus: 'Bo' }));
+    expect(html).toContain("<option value='Bo' selected>Bo</option>");
+    expect(table(html, 'Term sheets side by side').get('Bo own after')).toEqual(['26%', '26.5%']);
+  });
+
+  it('one term sheet: asks for a second; none: an example to ask the assistant', () => {
+    expect(offersSection(wsOf({ ...hand, offers: hand.offers.slice(0, 1) }), ctx())).toContain('Add a second term sheet to compare.');
+    expect(offersSection(wsOf({ ...hand, offers: [] }), ctx())).toContain('ask the assistant');
+  });
+
+  it('a new term sheet starts from the priced round, then copies the last one', () => {
+    const withRound = wsOf({ ...hand, offers: [], round: { name: 'Seed', investor: 'Lead', preMoney: 9e6, investment: 1e6, targetPoolPct: 10, liquidation: { multiple: 1.5 } } });
+    expect(nextOffer(withRound)).toEqual({ name: 'Lead', preMoney: 9e6, investment: 1e6, targetPoolPct: 10, liquidation: { multiple: 1.5 } });
+    expect(nextOffer(wsOf(hand))).toMatchObject({ name: 'Offer C', preMoney: 16e6 });
+    expect(nextOffer(wsOf({ ...hand, offers: [] }))).toEqual({ name: 'Offer A', preMoney: 10e6, investment: 2e6, targetPoolPct: 10 });
+  });
+
+  it('escapes names (a term sheet called <script> is text)', () => {
+    const html = offersSection(wsOf({ ...hand, offers: [{ ...hand.offers[0], name: '<script>x</script>' }, hand.offers[1]] }), ctx());
+    expect(html).not.toContain('<script>');
+    expect(fmtMoney(1)).toBe('$1');
+  });
+});
