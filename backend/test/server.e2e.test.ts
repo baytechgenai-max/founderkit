@@ -1360,6 +1360,19 @@ describe('compare_term_sheets over stdio (2026-12-20)', () => {
     expect(both.content[0].text).toContain('is not postMoney');
   });
 
+  it('afterLaterRounds: the sale after the saved Series A (code/test/offers.test.ts: the crossover moves to $385M)', async () => {
+    await tool('cap_table_modeler', { laterRounds: [{ name: 'Series A', preMoney: 40e6, investment: 10e6 }] });
+    const just = await tool('compare_term_sheets', { save: false });
+    expect(just.content[0].text).toContain('pass afterLaterRounds=true to compare after the saved later rounds');
+    const res = await tool('compare_term_sheets', { afterLaterRounds: true, save: false });
+    const text = res.content[0].text as string;
+    expect(text).toContain('Payout to the founders by sale price after Series A');
+    expect(text).toContain('Founders own 65% after it and 52% after Series A.');
+    expect(text).toContain('at $385M Acme overtakes Beta');
+    expect(res.structuredContent.compare).toEqual({ afterLaterRounds: true });
+    await tool('cap_table_modeler', { laterRounds: [] });
+  });
+
   it('with no arguments it compares the saved offers; read-only links never carry them', async () => {
     const res = await tool('compare_term_sheets', {});
     expect(res.content[0].text).toContain('Term sheets compared for the founders');

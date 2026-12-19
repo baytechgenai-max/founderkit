@@ -88,12 +88,13 @@ export function registerCapTableTools(server: McpServer, deps: ToolDeps): void {
         optionPoolAvailable,
         safes,
         notes,
+        afterLaterRounds: z.boolean().optional().describe('true = the sale is after the saved later rounds (each offer followed by them, e.g. "which seed offer is better once we raise the A"). Default false: just after the offer\'s round. Not saved.'),
         save: z.boolean().optional().describe('Default true. false = compare without saving anything.'),
       }),
       annotations: OVERWRITE,
       _meta: { ui },
     },
-    async ({ save, exits, focus, matchAt, offers, ...fields }) => {
+    async ({ save, exits, focus, matchAt, afterLaterRounds, offers, ...fields }) => {
       const patch: Record<string, unknown> = defined(fields);
       // The file keeps the pre-money: a post-money quote becomes post - investment.
       if (offers) {
@@ -105,7 +106,7 @@ export function registerCapTableTools(server: McpServer, deps: ToolDeps): void {
           ...(o.liquidation ? { liquidation: o.liquidation } : {}),
         }));
       }
-      const opts = defined({ exits, focus, matchAt });
+      const opts = defined({ exits, focus, matchAt, afterLaterRounds });
       const extra = { compare: opts };
       const text = (ws: Parameters<typeof compareLines>[0], note?: string) => [compareLines(ws, opts).join('\n'), note].filter(Boolean).join('\n\n');
       if (Object.keys(patch).length === 0) {

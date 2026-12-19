@@ -26,6 +26,7 @@
  */
 import { computeCapTable, exitPayoutFn, exitWaterfall, normalizeTerms, type CapTableInput, type CapTableResult, type LiquidationTerms, type PricedRound } from './captable';
 import { fmtMoney, fmtPct, fmtSharePrice } from './format';
+import { computeRoundPath, laterRoundsOf } from './rounds';
 
 /** At most this many offers are compared. */
 export const MAX_OFFERS = 4;
@@ -46,8 +47,13 @@ export interface TermSheetOffer {
 }
 
 export interface OfferCompareOptions {
-  /** Exit values to table (default: 0.5x, 1x, 2x, 4x and 10x the largest post-money). */
+  /** Exit values to table (default: 0.5x, 1x, 2x, 4x and 10x the largest post-money of the round the sale follows). */
   exits?: number[];
+  /**
+   * Model the sale after the cap table's later rounds (`laterRounds`, each offer's round followed by them) instead of
+   * just after the offer's round. Default false. Ignored without later rounds.
+   */
+  afterLaterRounds?: boolean;
   /** Whose payout is compared: "founders" (default), or a holder's, SAFE's or note's id or name. */
   focus?: string;
   /**
@@ -97,8 +103,14 @@ export interface OfferOutcome {
   focusPct: number;
   /** The focus holder's stake at the round price. */
   focusValue: number;
-  /** Every liquidation preference after the round (paid before common). */
+  /** Every liquidation preference when the company is sold (after the round, or after the later rounds). */
   totalPreference: number;
+  /** The round after which the sale is modelled: null = just after this offer's round; else the last later round. */
+  saleAfter: string | null;
+  /** Post-money of the round the sale follows. */
+  salePostMoney: number;
+  /** The focus holder's ownership when the company is sold (after the later rounds, if they are included). */
+  saleFocusPct: number;
   /** "1x non-participating", "2x participating, capped at 3x", ... */
   termsText: string;
   result: CapTableResult;
@@ -203,7 +215,7 @@ export function offerRound(offer: TermSheetOffer, base: PricedRound | null | und
   };
 }
 
-/** The cap table with this offer as its priced round (later rounds dropped: the comparison is at this round). */
+/** The cap table with this offer as its priced round (later rounds are added back by `model` when they are compared). */
 function inputFor(capTable: CapTableInput, offer: TermSheetOffer): CapTableInput {
   const { laterRounds: _later, offers: _offers, ...rest } = capTable as CapTableInput & { offers?: unknown };
   return { ...rest, round: offerRound(offer, capTable.round) };
@@ -219,7 +231,12 @@ interface Focus {
 function resolveFocus(capTable: CapTableInput, focus: string | undefined, warnings: string[]): Focus {
   const want = (focus ?? '').trim();
   const lc = want.toLowerCase();
-  const proRataOf = (r: CapTableResult, groups: Set<string>): string[] => r.proRata.filter((t) => groups.has(t.group)).map((t) => t.id);
+  // Pro rata purchases: this round's (`pro-rata:<group>`) and, after later rounds, the carried ones
+  // (`pro-rata:<group>:<round>`, computeRoundPath).
+  const proRataOf = (r: CapTableResult, groups: Set<string>): string[] => [
+    ...r.proRata.filter((t) => groups.has(t.group)).map((t) => t.id),
+    ...r.rows.filter((row) => [...groups].some((g) => row.id.startsWith(`pro-rata:${g}:`))).map((row) => row.id),
+  ];
   const own = (kind: string) => kind !== 'new-investor' && kind !== 'pool' && kind !== 'pro-rata';
   // Ids as the engine assigns them (a SAFE's id a holder already uses becomes "safe:<id>").
   const named = (r: CapTableResult): Set<string> => {
@@ -269,9 +286,15 @@ function model(capTable: CapTableInput, offer: TermSheetOffer, index: number, fo
     throw new Error('needs a positive pre-money valuation and investment');
   }
   const ids = focus.ids(result);
-  const payout = exitPayoutFn(result);
-  const focusIdx = result.exit.map((c, i) => (ids.has(c.id) ? i : -1)).filter((i) => i >= 0);
-  const invIdx = result.exit.map((c, i) => (c.kind === 'new-investor' ? i : -1)).filter((i) => i >= 0);
+  // With the later rounds (`afterLaterRounds`), a sale is after the last of them: every series keeps its own
+  // preference, the offer's investors are `round-1` (computeRoundPath's carry-forward).
+  const later = (capTable.laterRounds ?? []).length > 0;
+  const path = later ? computeRoundPath({ ...input, laterRounds: capTable.laterRounds }) : null;
+  const sale = path && path.results.length > 1 ? path.final : result;
+  const saleIds = sale === result ? ids : focus.ids(sale);
+  const payout = exitPayoutFn(sale);
+  const focusIdx = sale.exit.map((c, i) => (saleIds.has(c.id) ? i : -1)).filter((i) => i >= 0);
+  const invIdx = sale.exit.map((c, i) => ((sale === result ? c.kind === 'new-investor' : c.id === 'round-1') ? i : -1)).filter((i) => i >= 0);
   // One evaluation serves both curves at the same exit value (the scan asks for one, then the other).
   let lastX = NaN;
   let last: number[] = [];
@@ -296,8 +319,8 @@ function model(capTable: CapTableInput, offer: TermSheetOffer, index: number, fo
   const price = result.pricePerShare;
   const rowPct = (pred: (id: string, kind: string) => boolean) => sum(result.rows.filter((r) => pred(r.id, r.kind)).map((r) => r.pctAfter));
   const focusShares = sum(result.rows.filter((r) => ids.has(r.id)).map((r) => r.sharesAfter));
-  const w = exitWaterfall(result, result.postMoney, { breakpoints: full });
-  const settled = !full ? 0 : Math.max(result.postMoney, w.totalPreference, ...w.series.map((s) => s.breakpoint ?? 0), ...w.series.map((s) => (s.capMultiple !== null && s.multiple > 0 ? (s.capMultiple * s.preference) / s.multiple : 0)));
+  const w = exitWaterfall(sale, sale.postMoney ?? result.postMoney, { breakpoints: full });
+  const settled = !full ? 0 : Math.max(sale.postMoney ?? result.postMoney, w.totalPreference, ...w.series.map((s) => s.breakpoint ?? 0), ...w.series.map((s) => (s.capMultiple !== null && s.multiple > 0 ? (s.capMultiple * s.preference) / s.multiple : 0)));
   const poolTopUpValue = result.poolTopUp * price;
   return {
     outcome: {
@@ -315,6 +338,9 @@ function model(capTable: CapTableInput, offer: TermSheetOffer, index: number, fo
       focusPct: rowPct((id) => ids.has(id)),
       focusValue: focusShares * price,
       totalPreference: w.totalPreference,
+      saleAfter: sale === result ? null : sale.roundName,
+      salePostMoney: sale.postMoney ?? result.postMoney,
+      saleFocusPct: sum(sale.rows.filter((r) => saleIds.has(r.id)).map((r) => r.pctAfter)),
       termsText: offerTermsText(offer.liquidation),
       result,
       warnings: result.warnings.filter((x) => !x.startsWith('No holder is marked as a founder')),
@@ -323,6 +349,13 @@ function model(capTable: CapTableInput, offer: TermSheetOffer, index: number, fo
     investorsAt: (x) => sum(invIdx.map((i) => at(x)[i]!)),
     settled: 4 * settled,
   };
+}
+
+/** The cap table the comparison models: its later rounds only when they are asked for (and there are some). */
+function withLater(capTable: CapTableInput, after: boolean | undefined): CapTableInput {
+  if (after && laterRoundsOf(capTable).length) return { ...capTable, laterRounds: laterRoundsOf(capTable) };
+  const { laterRounds: _later, ...rest } = capTable;
+  return rest;
 }
 
 /** Within this much (money), two payouts are the same: a billionth of the exit value, and a thousandth of a cent. */
@@ -430,7 +463,8 @@ function pairCrossovers(a: (x: number) => number, b: (x: number) => number, hi: 
  * Compares the offers on `capTable` (its own `round` stands for the round being negotiated: its name and close date
  * are kept; its terms are replaced by each offer's). Offers that cannot be modelled are listed in `errors`.
  */
-export function compareOffers(capTable: CapTableInput, offers: TermSheetOffer[], opts: OfferCompareOptions = {}): OfferComparison {
+export function compareOffers(table: CapTableInput, offers: TermSheetOffer[], opts: OfferCompareOptions = {}): OfferComparison {
+  const capTable = withLater(table, opts.afterLaterRounds);
   const currency = capTable.currency || 'USD';
   const warnings: string[] = [];
   const focus = resolveFocus(capTable, opts.focus, warnings);
@@ -448,7 +482,8 @@ export function compareOffers(capTable: CapTableInput, offers: TermSheetOffer[],
   // Results index into `offers` (the outcomes): keep the outcome's own index for names.
   const firstIds = modelled.length ? [...focus.ids(modelled[0]!.outcome.result)] : [];
 
-  const maxPost = Math.max(0, ...outcomes.map((o) => o.postMoney));
+  // The default sale prices follow the round the sale comes after (the last later round, when they are included).
+  const maxPost = Math.max(0, ...outcomes.map((o) => o.salePostMoney));
   const given = (opts.exits ?? []).filter((x) => Number.isFinite(x) && x >= 0);
   const exitValues = (given.length ? [...new Set(given)].sort((a, b) => a - b) : [0.5, 1, 2, 4, 10].map((k) => round2(k * maxPost))).slice(0, MAX_COMPARE_EXITS);
   const pickBest = (vals: number[], x: number): number | null => {
@@ -552,7 +587,8 @@ export function compareOffers(capTable: CapTableInput, offers: TermSheetOffer[],
  * The focus payout of each offer at each of `xs` (for a chart): `curves[k][i]` is offer k at xs[i]. Offers that
  * cannot be modelled give an empty curve. Same focus rules as `compareOffers`.
  */
-export function focusCurves(capTable: CapTableInput, offers: TermSheetOffer[], xs: number[], opts: Pick<OfferCompareOptions, 'focus'> = {}): number[][] {
+export function focusCurves(table: CapTableInput, offers: TermSheetOffer[], xs: number[], opts: Pick<OfferCompareOptions, 'focus' | 'afterLaterRounds'> = {}): number[][] {
+  const capTable = withLater(table, opts.afterLaterRounds);
   const currency = capTable.currency || 'USD';
   const focus = resolveFocus(capTable, opts.focus, []);
   return offers.slice(0, MAX_OFFERS).map((o, i) => {
@@ -695,10 +731,13 @@ function compareInsights(cmp: OfferComparison): string[] {
   const out: string[] = [];
   const names = cmp.offers.map((o) => o.name);
   const who = cmp.focusLabel === 'Founders' ? 'the founders' : cmp.focusLabel;
+  // With the later rounds included, every sale is after the last of them (the same round for every offer).
+  const after = cmp.offers.find((o) => o.saleAfter)?.saleAfter ?? null;
+  const sale = after ? ` sale after ${after}` : ' sale';
   for (const o of cmp.offers) {
     const shuffle = o.poolTopUp > 0 ? `; the pool top-up (${fmtMoney(o.poolTopUpValue, c)} at the round price) comes out of the pre-money, so it is ${fmtMoney(o.effectivePreMoney, c)} effective` : '';
     out.push(
-      `${o.name}: ${fmtMoney(o.investment, c)} at ${fmtMoney(o.preMoney, c)} pre-money (${fmtMoney(o.postMoney, c)} post, ${fmtSharePrice(o.pricePerShare, c)} a share), ${o.termsText}${shuffle}. ${cmp.focusLabel} own ${fmtPct(o.focusPct)} after it.`,
+      `${o.name}: ${fmtMoney(o.investment, c)} at ${fmtMoney(o.preMoney, c)} pre-money (${fmtMoney(o.postMoney, c)} post, ${fmtSharePrice(o.pricePerShare, c)} a share), ${o.termsText}${shuffle}. ${cmp.focusLabel} own ${fmtPct(o.focusPct)} after it${o.saleAfter ? ` and ${fmtPct(o.saleFocusPct)} after ${o.saleAfter}` : ''}.`,
     );
   }
   if (cmp.offers.length >= 2) {
@@ -708,9 +747,9 @@ function compareInsights(cmp: OfferComparison): string[] {
       return `${span} ${names[r.best]} pays ${who} the most`;
     });
     if (cmp.bestRanges.length === 1 && cmp.bestRanges[0]!.best !== null) {
-      out.push(`At every exit value ${names[cmp.bestRanges[0]!.best]} pays ${who} at least as much as the other offers.`);
+      out.push(`At every exit value${after ? ` after ${after}` : ''} ${names[cmp.bestRanges[0]!.best]} pays ${who} at least as much as the other offers.`);
     } else if (ranges.length) {
-      out.push(`In a sale: ${ranges.join('; ')}.`);
+      out.push(`In a${sale}: ${ranges.join('; ')}.`);
     }
     for (const t of cmp.termSteps) {
       const name = names[t.offer];
@@ -720,7 +759,7 @@ function compareInsights(cmp: OfferComparison): string[] {
         (s) => {
           // Preference terms do not move ownership: say only what they do to the payout.
           const pts = Math.abs(s.focusPctDelta) >= 0.05 ? `${s.focusPctDelta > 0 ? '+' : ''}${s.focusPctDelta.toFixed(1)} pts of ownership` : '';
-          const pay = k >= 0 ? `${signedMoney(s.payoutDelta[k]!, c)} at a ${fmtMoney(head!.exitValue, c)} sale` : '';
+          const pay = k >= 0 ? `${signedMoney(s.payoutDelta[k]!, c)} at a ${fmtMoney(head!.exitValue, c)}${sale}` : '';
           return `${s.label.toLowerCase()} ${s.from} → ${s.to}: ${[pts, pay].filter(Boolean).join(', ') || 'no change'}`;
         },
       );
@@ -730,8 +769,8 @@ function compareInsights(cmp: OfferComparison): string[] {
       const o = cmp.offers[k.offer]!;
       out.push(
         k.preMoney === null
-          ? `Counter-offer: ${o.name} cannot match ${names[k.against]} for ${who} at a ${fmtMoney(k.exitValue, c)} sale by valuation alone (${k.reason}).`
-          : `Counter-offer: to pay ${who} as much as ${names[k.against]} at a ${fmtMoney(k.exitValue, c)} sale (${fmtMoney(k.target, c)}), ${o.name} would need a ${fmtMoney(k.preMoney, c)} pre-money (now ${fmtMoney(o.preMoney, c)}), its other terms unchanged.`,
+          ? `Counter-offer: ${o.name} cannot match ${names[k.against]} for ${who} at a ${fmtMoney(k.exitValue, c)}${sale} by valuation alone (${k.reason}).`
+          : `Counter-offer: to pay ${who} as much as ${names[k.against]} at a ${fmtMoney(k.exitValue, c)}${sale} (${fmtMoney(k.target, c)}), ${o.name} would need a ${fmtMoney(k.preMoney, c)} pre-money (now ${fmtMoney(o.preMoney, c)}), its other terms unchanged.`,
       );
       const m = normalizeTerms(offers0(cmp, k.offer)).multiple;
       if (k.multiple !== null) {

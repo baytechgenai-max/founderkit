@@ -128,6 +128,18 @@ describe('cap table view: compare term sheets', () => {
     expect(table(html, 'Term sheets side by side').has('Options granted own after')).toBe(true);
   });
 
+  it('after the later rounds: a sale menu, ownership after the Series A, and the payout heading', () => {
+    const ws = wsOf({ ...hand, laterRounds: [{ name: 'Series A', preMoney: 40e6, investment: 10e6 }] });
+    const just = offersSection(ws, ctx());
+    expect(just).toContain("<option value='0' selected>Just after this round</option>");
+    expect(just).not.toContain('Founders own after Series A');
+    const after = offersSection(ws, ctx({ compareAfterLater: true }));
+    expect(after).toContain("<option value='1' selected>After Series A (the later rounds)</option>");
+    expect(table(after, 'Term sheets side by side').get('Founders own after Series A')).toEqual(['52%', '53%']);
+    expect(after).toContain('Payout by sale price after Series A');
+    expect(after).toContain('In a sale after Series A:');
+  });
+
   it('one term sheet: asks for a second; none: an example to ask the assistant', () => {
     expect(offersSection(wsOf({ ...hand, offers: hand.offers.slice(0, 1) }), ctx())).toContain('Add a second term sheet to compare.');
     expect(offersSection(wsOf({ ...hand, offers: [] }), ctx())).toContain('ask the assistant');

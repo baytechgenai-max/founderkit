@@ -6,6 +6,7 @@
 import { describe, expect, it } from 'vitest';
 import { compareOffers, offerRound, type TermSheetOffer } from '../src/offers';
 import { computeCapTable, exitPayouts, type CapTableInput } from '../src/captable';
+import { computeRoundPath } from '../src/rounds';
 import { indepWaterfall } from './review/indep-waterfall';
 import { scenarioOf } from './review/compare';
 import { randomInput, rng } from './review/random';
@@ -188,6 +189,66 @@ describe('compareOffers: the Venture Hacks option pool shuffle (Nivi, 2007-04-10
     expect(cmp.crossovers).toEqual([]);
     expect(cmp.bestRanges.at(-1)!.best).toBe(1);
     expect(cmp.insights.join('\n')).toContain('$6M effective');
+  });
+});
+
+describe('compareOffers after the later rounds (afterLaterRounds)', () => {
+  // The same two seed offers, then a Series A of $10M at $40M pre (no pool target), 1x non-participating.
+  // After Acme: T = 10M / 0.65 shares (founders 65%), seed 0.2 T, pool 0.15 T; the A buys 10M / (40M / T) = T / 4.
+  // A sale leaves out the unissued pool: founders own 10M / (10M + 0.2 T + T / 4) = 13/22 of the as-converted shares;
+  // Acme's 2x participating seed takes $10M first and then shares; above its conversion point the A converts.
+  // After Beta: T' = 10M / (139/210), seed 5/21 T', A buys T' / 4; founders own 10M / (10M + 5/21 T' + T' / 4).
+  // Where both A's have converted and Beta's seed too: Acme pays 13/22 (x - 10M), Beta pays fB x; they cross at
+  // x = 10M x (13/22) / (13/22 - fB).
+  const cap: CapTableInput = { ...twoFounders, laterRounds: [{ name: 'Series A', preMoney: 40e6, investment: 10e6 }] };
+  const T2 = 10e6 / (139 / 210);
+  const fA = 13 / 22;
+  const fB = 10e6 / (10e6 + (5 / 21) * T2 + T2 / 4);
+
+  it('splits a sale after the Series A, and the crossover moves', () => {
+    const cmp = compareOffers(cap, [acme, beta], { afterLaterRounds: true, exits: [100e6, 500e6] });
+    expect(cmp.offers.map((o) => o.saleAfter)).toEqual(['Series A', 'Series A']);
+    close(cmp.offers[0]!.saleFocusPct, (10e6 / (10e6 / 0.65 + 10e6 / 0.65 / 4)) * 100);
+    // Ownership right after the seed is unchanged by the later round.
+    close(cmp.offers[0]!.focusPct, 65);
+    close(cmp.exits[0]!.focus[0]!, fA * 90e6);
+    close(cmp.exits[0]!.focus[1]!, fB * 100e6);
+    const x = (10e6 * fA) / (fA - fB);
+    expect(cmp.crossovers).toHaveLength(1);
+    close(cmp.crossovers[0]!.exitValue, x, 1e-8);
+    expect(cmp.insights.join('\n')).toContain('after Series A');
+  });
+
+  it('agrees with the dilution path engine (computeRoundPath) at every tabled sale, on random cap tables', () => {
+    const r = rng(77);
+    let checked = 0;
+    for (let n = 0; n < 60 && checked < 25; n++) {
+      const base = randomInput(r);
+      const table: CapTableInput = { ...base, laterRounds: [{ name: 'A', preMoney: 60e6, investment: 12e6, targetPoolPct: 10, liquidation: { multiple: 1, seniority: 1 } }] };
+      let cmp;
+      try {
+        cmp = compareOffers(table, [acme, beta], { afterLaterRounds: true });
+      } catch {
+        continue;
+      }
+      if (cmp.offers.length !== 2) continue;
+      checked++;
+      const ids = new Set(cmp.focusIds);
+      [acme, beta].forEach((o, k) => {
+        const path = computeRoundPath({ ...table, round: { preMoney: o.preMoney, investment: o.investment, targetPoolPct: o.targetPoolPct, liquidation: o.liquidation }, currency: 'USD' });
+        for (const e of cmp.exits) {
+          const want = exitPayouts(path.final, e.exitValue).filter((p) => ids.has(p.id)).reduce((a, p) => a + p.payout, 0);
+          expect(Math.abs(e.focus[k]! - want), `case ${n}`).toBeLessThanOrEqual(1e-6 * Math.max(1, e.exitValue));
+        }
+      });
+    }
+    expect(checked).toBeGreaterThanOrEqual(20);
+  });
+
+  it('without the flag the later rounds are left out (the sale is just after the offer\'s round)', () => {
+    const cmp = compareOffers(cap, [acme, beta]);
+    expect(cmp.offers.map((o) => o.saleAfter)).toEqual([null, null]);
+    close(cmp.crossovers[0]!.exitValue, (1e7 * 13 * 189) / 94);
   });
 });
 

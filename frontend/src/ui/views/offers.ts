@@ -54,13 +54,13 @@ function niceCeil(x: number): number {
  */
 function chart(ws: Workspace, offers: TermSheetOffer[], cmp: OfferComparison, focus: string | undefined): string {
   const c = cmp.currency;
-  const maxPost = Math.max(...cmp.offers.map((o) => o.postMoney));
+  const maxPost = Math.max(...cmp.offers.map((o) => o.salePostMoney));
   const cross = cmp.crossovers.filter((x) => x.below === 0 || x.above === 0).map((x) => x.exitValue).filter((x) => x <= 20 * maxPost);
   const top = niceCeil(Math.max(4 * maxPost, cross.length ? 1.25 * Math.max(...cross) : 0));
   const N = 160;
   const xs = Array.from({ length: N + 1 }, (_, i) => (top * i) / N);
   const shown = cmp.offers.map((o) => offers[o.index]!);
-  const curves = focusCurves({ ...ws.capTable, currency: c }, shown, xs, { focus });
+  const curves = focusCurves({ ...ws.capTable, currency: c }, shown, xs, { focus, afterLaterRounds: cmp.offers.some((o) => o.saleAfter !== null) });
   const base = curves[0] ?? [];
   const diffs = curves.slice(1).map((pts) => (pts.length && base.length ? pts.map((v, i) => v - base[i]!) : []));
   const W = 600;
@@ -115,6 +115,7 @@ function sideBySide(cmp: OfferComparison): string {
     ${row('Liquidation terms', cmp.offers.map((o) => esc(o.termsText)))}
     ${row('Preferences after the round', money((o) => o.totalPreference))}
     ${row(`${who} own after`, cmp.offers.map((o) => `<b>${esc(fmtStakePct(o.focusPct))}</b>`))}
+    ${cmp.offers[0]?.saleAfter ? row(`${who} own after ${cmp.offers[0].saleAfter}`, cmp.offers.map((o) => esc(fmtStakePct(o.saleFocusPct)))) : ''}
     ${row('New investors own', cmp.offers.map((o) => esc(fmtStakePct(o.newInvestorPct))))}
     ${row(`Stake of ${who === 'Founders' ? 'the founders' : who} at the round price`, money((o) => o.focusValue))}
   </table></div>`;
@@ -169,14 +170,14 @@ export function offersSection(ws: Workspace, ctx: UiContext): string {
   }
   // The comparison and its chart depend only on the cap table and these three choices: a re-render for anything
   // else (the exit field, a tab switch, a save's reply) reuses them (a few hundred ms on a 200-holder cap table).
-  const key = JSON.stringify([ws.capTable, c, ctx.compareExits ?? null, ctx.compareFocus ?? null, ctx.compareMatchAt ?? null]);
+  const key = JSON.stringify([ws.capTable, c, ctx.compareExits ?? null, ctx.compareFocus ?? null, ctx.compareMatchAt ?? null, !!ctx.compareAfterLater]);
   let cmp: OfferComparison;
   let chartHtml: string;
   if (cache && cache.key === key) {
     ({ cmp, chartHtml } = cache);
   } else {
     try {
-      cmp = compareOffers({ ...ws.capTable, currency: c }, offers, { exits: ctx.compareExits, focus: ctx.compareFocus, matchAt: ctx.compareMatchAt });
+      cmp = compareOffers({ ...ws.capTable, currency: c }, offers, { exits: ctx.compareExits, focus: ctx.compareFocus, matchAt: ctx.compareMatchAt, afterLaterRounds: ctx.compareAfterLater });
     } catch (err) {
       return `${intro}<div class='banner'>${esc(err instanceof Error ? err.message : String(err))}</div>${editor(offers, c)}`;
     }
@@ -193,13 +194,17 @@ export function offersSection(ws: Workspace, ctx: UiContext): string {
   const errors = cmp.errors.map((e) => `Warning: ${e.name} is left out: ${e.error}.`);
   const enough = cmp.offers.length >= 2;
   const matchAt = cmp.counters[0]?.exitValue ?? ctx.compareMatchAt ?? 0;
+  const laterNames = (ws.capTable.laterRounds ?? []).map((r) => r.name).filter(Boolean);
+  const afterField = laterNames.length
+    ? `<label class='f'><span>Sale</span><select data-s='compare' data-k='after' aria-label='When the sale happens'><option value='0'${ctx.compareAfterLater ? '' : ' selected'}>Just after this round</option><option value='1'${ctx.compareAfterLater ? ' selected' : ''}>After ${esc(laterNames[laterNames.length - 1])} (the later rounds)</option></select></label>`
+    : '';
   const matchField = `<label class='f'><span>Counter-offer at a sale of</span><input type='number' min='0' step='any' data-s='compare' data-k='matchAt' value='${Number(matchAt) || 0}' aria-label='Sale price the counter-offer is worked out at (${esc(c)})'><em>${esc(c)}, not saved</em></label>`;
   return `${intro}
-    <div class='fields'>${focusMenu}${matchField}</div>
+    <div class='fields'>${focusMenu}${matchField}${afterField}</div>
     ${list([...cmp.insights.filter((i) => /^(In a sale|At every exit|Counter-offer|Or, at its|Lowering)/.test(i)), ...errors, ...cmp.warnings.map((w) => `Warning: ${w}`)])}
     ${enough ? sideBySide(cmp) : ''}
     ${chartHtml}
-    ${enough ? `<h2>Payout by sale price</h2>${payoutTable(cmp)}` : ''}
+    ${enough ? `<h2>Payout by sale price${cmp.offers[0]?.saleAfter ? ` after ${esc(cmp.offers[0].saleAfter)}` : ''}</h2>${payoutTable(cmp)}` : ''}
     ${enough && cmp.termSteps.some((t) => t.steps.length) ? `<h2>What each term costs</h2>${stepsTable(cmp)}` : ''}
     <h2>Term sheets</h2>
     ${editor(offers, c)}`;

@@ -122,7 +122,7 @@ export function exitLines(ws: Workspace, exitValue: number): string[] {
  * The term sheet comparison for the model (compare_term_sheets): each offer, who gets the most in which range of
  * sale prices, the crossovers, a table of payouts at the exit values, and what each term costs.
  */
-export function compareLines(ws: Workspace, opts: { exits?: number[]; focus?: string; matchAt?: number } = {}): string[] {
+export function compareLines(ws: Workspace, opts: { exits?: number[]; focus?: string; matchAt?: number; afterLaterRounds?: boolean } = {}): string[] {
   const offers = ws.capTable.offers ?? [];
   const c = ws.company.currency;
   if (offers.length < 2) return ['Term sheets: fewer than two saved; pass two to four offers to compare them.'];
@@ -134,7 +134,8 @@ export function compareLines(ws: Workspace, opts: { exits?: number[]; focus?: st
     const lines = [`Term sheets compared for ${who === 'Founders' ? 'the founders' : who} (planning model, not legal advice):`, ...cmp.insights.map((i) => `- ${i}`)];
     for (const e of cmp.errors) lines.push(`- ${e.name} is left out: ${e.error}.`);
     if (cmp.offers.length >= 2 && cmp.exits.length) {
-      lines.push(`Payout to ${who.toLowerCase() === 'founders' ? 'the founders' : who} by sale price (${names.join(' / ')}):`);
+      const after = cmp.offers.find((o) => o.saleAfter)?.saleAfter;
+      lines.push(`Payout to ${who.toLowerCase() === 'founders' ? 'the founders' : who} by sale price${after ? ` after ${after}` : ''} (${names.join(' / ')}):`);
       for (const e of cmp.exits) {
         const best = e.best === null ? 'same' : `${names[e.best]} best`;
         lines.push(`- ${fmtMoney(e.exitValue, c)}: ${e.focus.map((v) => fmtMoney(v, c)).join(' / ')} (${best}); new investors ${e.newInvestors.map((v) => fmtMoney(v, c)).join(' / ')}.`);
@@ -144,6 +145,7 @@ export function compareLines(ws: Workspace, opts: { exits?: number[]; focus?: st
       }
       if (cmp.termSteps.some((t) => t.steps.length > 1)) lines.push('- The one-term-at-a-time steps are taken in a fixed order (valuation, amount, pool, preference, participation, seniority); another order can split the difference differently, but the steps always add up to the whole difference.');
     }
+    if ((ws.capTable.laterRounds ?? []).length && !opts.afterLaterRounds) lines.push('- The sale is just after the offer\'s round; pass afterLaterRounds=true to compare after the saved later rounds.');
     for (const o of cmp.offers) for (const w of o.warnings) lines.push(`- ${o.name}: warning: ${w}`);
     for (const w of cmp.warnings) lines.push(`- Warning: ${w}`);
     return lines;

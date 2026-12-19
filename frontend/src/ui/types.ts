@@ -62,6 +62,8 @@ export interface UiContext {
   compareExits?: number[];
   /** The sale price the counter-offers are worked out at (undefined: the engine's default). */
   compareMatchAt?: number;
+  /** Compare the sale after the saved later rounds, not just after the offer's round. */
+  compareAfterLater?: boolean;
 }
 
 export interface BriefStat {
