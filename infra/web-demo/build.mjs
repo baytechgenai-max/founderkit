@@ -82,7 +82,7 @@ export const PAGE = `<!doctype html>
 <body>
 <header class='top'>
   <h1>FounderKit <span>live demo</span></h1>
-  <p class='lede'>Runway, cap table, SaaS metrics and a fundraising pipeline as an interactive view inside your AI chat.</p>
+  <p class='lede'>Runway, cap table, term sheet comparison, SaaS metrics and a fundraising pipeline as an interactive view inside your AI chat.</p>
 </header>
 <aside class='notice' role='note' aria-label='About this demo'>
   <p><strong>This is a demo; real use runs locally in your AI chat.</strong> FounderKit is an MCP App: in an MCP Apps host (such as Claude or VS Code) the assistant opens this view and reads the same numbers. It has been tested in a local test host built on the official MCP Apps SDK, not yet tested in a live host. Here, this page plays the host and the assistant is simulated.</p>
