@@ -32,6 +32,16 @@ of it.
   recorded as sent, what investors will notice (a cash-out month that moved earlier or appeared, MRR that fell),
   highlights, lowlights and asks written by the assistant from the conversation, the email text, and a record of
   every update sent (`updates` in the workspace, never in read-only links). Checks: `docs/ACCURACY.md`.
+- **What became of last month's goals and asks** (2026-12-20, round 6b): the update takes goals for next month; the
+  next update lists the last one's goals and asks, the assistant says what became of each from the conversation
+  (`follow_up`: done, partly, not done, dropped, with a note in the founder's words), and only those go into the email
+  ("Goals from our November 2026 update"); open ones are flagged. Shown in the view, the tool's text and the web demo.
+- **`npm run demo`** (2026-12-20): builds and serves the web demo on 127.0.0.1, so the quick start ends with something
+  to look at. At phone width the demo brings the changed view into sight after a question and offers a button to
+  the reply.
+- **Tool annotations** (2026-12-20): `destructiveHint` only on tools that remove data (`remove_investor`,
+  `reset_workspace`, `fk_import_holders`); every hint written out and pinned per tool
+  (`key_decisions/2026-12-20-tool-annotations-revisited.md`).
 - **Compare term sheets** (2026-12-20): a 14th tool, `compare_term_sheets`, and a section of the cap table view.
   Two to four offers for the next round, each on the saved cap table: ownership, price, the effective pre-money
   (less the option pool top-up), payouts by sale price through each offer's preferences, the exact crossovers, the

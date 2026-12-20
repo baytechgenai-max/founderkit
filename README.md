@@ -7,20 +7,23 @@ opens the update right in the conversation with every number taken from your own
 and the month cash runs out, MRR and growth, customers, burn multiple, the round's commitments. Each comes with
 **the change since the update you last sent**, and FounderKit says **what investors will notice** ("your November
 update showed no cash-out on the plan; now cash runs out in January 2028"). Your assistant writes the highlights,
-lowlights and asks from what you said, in your words; you edit them in the view, copy the email, and **record it as
-sent**, so next month's update is compared with it and "what did we tell investors about runway last month?" has an
-answer. A spreadsheet has the numbers but cannot write the update; an assistant on its own writes well but has
+lowlights, asks and **next month's goals** from what you said, in your words; you edit them in the view, copy the
+email, and **record it as sent**, so next month's update is compared with it, **opens with what you promised and asked
+for** ("Last month you said: hire our first account executive by January; ship SSO. Did they happen? You asked for
+intros to heads of finance: did any come in?") and reports what became of each, in your words. "What did we tell
+investors about runway last month?" has an answer too. A spreadsheet has the numbers but cannot write the update; an assistant on its own writes well but has
 to be handed the numbers, does the arithmetic itself and does not know what you sent last month. It is built for MCP Apps hosts; so far it is tested in our own
 AppBridge host, not yet in a live host such as Claude or VS Code.
 
-![The FounderKit web demo after the founder's message "Draft this month's investor update. Good news: we signed Northwind Freight, our biggest customer yet, and shipped SSO. Bad news: the account executive hire slipped a month. Ask: intros to heads of finance at logistics companies." The view shows the December update of the fictional sample company: a warning that the November update showed no cash-out but cash now runs out in January 2028, the key numbers with last month's values and the change (cash $1.45M, -$130K; MRR $42K, +$4,400, +11.7%; Series A $1M committed, +$750K), the founder's highlights, lowlights and ask in editable boxes, and the email text ready to copy; the simulated assistant's reply names the same warning](docs/screenshots/investor-update.png)
+![The FounderKit web demo after "Draft this month's investor update." The simulated assistant quoted the fictional sample company's November update ("Last month you said: hire our first account executive by January; ship SSO. Did they happen? You asked for intros to heads of finance: did any come in?") and the founder answered: "SSO shipped. The account executive hire slipped: the offer goes out in January. Two intros to heads of finance came in..." The view shows the December update: a warning that the November update showed no cash-out but cash now runs out in January 2028, the key numbers with last month's values and the change (cash $1.45M, -$130K; MRR $42K, +$4,400, +11.7%; Series A $1M committed, +$750K), a "Since your November 2026 update" table with each goal and ask, what happened (not done, done, answered) and the founder's note, then the highlights, lowlights, goals for next month and asks in editable boxes, and the email text ready to copy](docs/screenshots/investor-update.png)
 
 _The browser demo on the fictional sample company, whose update from last month is on file; the assistant is simulated
 there (its question maps to the tool call an assistant would make). How every number is worked out:
 [docs/ACCURACY.md](docs/ACCURACY.md#investor-update-codesrcupdatets)._
 
 **Try it in your browser:** [founderkit-a48.pages.dev](https://founderkit-a48.pages.dev/) runs the real view and
-server in the page, on a fictional sample company (ask it to draft the investor update); your edits stay in your browser. Real use runs locally in your AI
+server in the page, on a fictional sample company (ask it to draft the investor update); your edits stay in your browser. From a
+clone, `npm run demo` serves the same demo on your machine. Real use runs locally in your AI
 chat. How the numbers are worked out, with sources and limits: [docs/ACCURACY.md](docs/ACCURACY.md).
 
 The same workspace gives the rest of a founder's numbers, each as a view the assistant opens and you can click on:
@@ -36,7 +39,7 @@ real host yet. [MP4](docs/screenshots/demo-clip.mp4); remake it with `infra/web-
 
 | View | What you get |
 |---|---|
-| **Investor update** | This month's update to your investors: the key numbers from your workspace, each with the change since the last update you recorded as sent (the cash-out month investors track, not just months of runway), what investors will notice (a cash-out that moved earlier or appeared, MRR that fell, under six months of runway, a long gap since the last update), your highlights, lowlights and asks (written by your assistant from the conversation, editable), the email text to copy, and every update you sent with its numbers and text |
+| **Investor update** | This month's update to your investors: the key numbers from your workspace, each with the change since the last update you recorded as sent (the cash-out month investors track, not just months of runway), what investors will notice (a cash-out that moved earlier or appeared, MRR that fell, under six months of runway, a long gap since the last update), what became of the goals and asks of the update you last sent (done, partly, not done, dropped; answered or not, with your note), your highlights, lowlights, goals for next month and asks (written by your assistant from the conversation, editable), the email text to copy, and every update you sent with its numbers and text |
 | **Runway** | Months of cash, cash-out date, default alive or dead, breakeven, hiring and fundraising what-ifs, four scenarios side by side |
 | **Cap table** | Ownership before and after, post-money and pre-money SAFE conversion (caps and discounts), convertible notes (simple interest to the round's close date, pre-money cap, discount, a maturity warning), pro rata rights in each round, a priced round with option pool top-up, later rounds ("how much will we own after the seed and the Series A?"), founder dilution, exit payouts. **Import a whole cap table in one step from an Open Cap Table Format export** (`.ocf.zip` or its JSON files): shareholders with preferred terms, options, the pool, SAFEs and simple-interest convertible notes, with a preview of what comes in and what is left out (warrants, notes with compounding interest) before anything is replaced. CSV import (comma, semicolon or tab) for a plain list of holders |
 | **Compare term sheets** | Two to four offers for your next round, each on your own cap table (SAFEs, notes, pool and pro rata included): ownership and price per share, the **effective pre-money** once the option pool top-up comes out of it, what you get in a sale at several prices under each offer's liquidation preference, the **exact sale price where one offer overtakes another**, what each term costs you one term at a time, and a **counter-offer**: the pre-money, or the lower preference multiple, at which the weaker offer would pay you as much at the sale you think likely. The sale can be just after the round or after the later rounds you modelled ("which seed offer is better once we raise the A?"). A higher headline valuation with a 2x participating preference can pay you less than a lower clean one at every sale below hundreds of millions; this shows where, by how much, and what to ask for |
@@ -75,6 +78,10 @@ git clone https://github.com/baytechgenai-max/founderkit.git && cd founderkit
 npm install
 npm run build
 ```
+
+To look before you set up a host, `npm run demo` builds and serves the browser demo on
+[http://127.0.0.1:4173/](http://127.0.0.1:4173/) (the real view and server in your browser, on the fictional sample
+company; your edits stay in that browser; Ctrl+C stops it).
 
 Then add it to an MCP host that supports MCP Apps, such as Claude, VS Code or Goose (not yet tested in a live
 host: so far it runs in a local test host built on the official MCP Apps SDK, see Development). For hosts that launch

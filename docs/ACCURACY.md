@@ -239,9 +239,20 @@ its name and close date). Everything per offer is the cap table and the waterfal
 ## Investor update (`code/src/update.ts`)
 
 "Draft this month's investor update." The numbers come from the engines above, for the current calendar month;
-the words (highlights, lowlights, asks) come from the founder through the assistant and are never computed. Each
-update the founder records as sent keeps its numbers and its text (`updates.sent` in the workspace, the last 36),
-and the next update is compared with the most recent one.
+the words (highlights, lowlights, goals for next month, asks) come from the founder through the assistant and are
+never computed. Each update the founder records as sent keeps its numbers, its text, its goals and its asks
+(`updates.sent` in the workspace, the last 36), and the next update is compared with the most recent one.
+
+**What became of last time's goals and asks** (round 6b). The next draft lists the most recent sent update's goals,
+then its asks, numbered as sent (Goal 1, Ask 1). What became of each is the founder's to say: the assistant passes
+`follow_up: [{ kind, number, status, note }]` from the conversation (`done`, `partly`, `not-done`, `dropped`; for an
+ask they read "answered", "partly answered", "no answer yet", "no longer needed"), merged item by item; `open`
+clears one, `[]` clears all. FounderKit computes nothing here: it keeps the item's text exactly as sent, puts only
+items with a status into the email ("Goals from our November 2026 update:", "Asks from ..."), and flags open ones
+under "what investors will notice" ("1 goal from your November 2026 update has no status yet: ...") so a promise
+is not dropped silently. A follow-up for an item that does not exist, or with an unknown status, is ignored (and
+refused by the tool's schema). Updates recorded before round 6b have no goals or asks, so there is nothing to follow
+up.
 
 | Number | In FounderKit | Source | Status |
 |---|---|---|---|
@@ -251,7 +262,7 @@ and the next update is compared with the most recent one.
 | MRR, MoM growth, customers, burn multiple | MRR and customers as entered; growth and burn multiple from the metrics engine, or left out when their inputs were not entered | SaaS metrics section | Checked: by hand (net new MRR 5,000 on a start of 50,000 is 10%; 60,000 / (5,000 x 12) = 1.0x) |
 | Round | Committed cheques (pipeline stage "committed") of the target, as in the pipeline view | Pipeline section | Checked by hand |
 | Change | Now minus the last update; money also as a percent of the last update's value (one decimal, left out when that was 0); growth in percentage points; a lower burn multiple is good. Money is not compared across a currency change | Arithmetic | Checked by hand (-150,000 is -10.7% of 1,400,000; +4,400 is +11.7% of 37,600) |
-| What investors will notice | A cash-out month earlier (or later) than in the last update; a cash-out that appeared (or went away); MRR lower than in the last update; under 6 months of runway; more than 45 days since the last update; a currency change | Our choice of what an investor reading two updates in a row checks first | Checked by hand, each one |
+| What investors will notice | A cash-out month earlier (or later) than in the last update; a cash-out that appeared (or went away); MRR lower than in the last update; a goal or ask of the last update with no status yet; under 6 months of runway; more than 45 days since the last update; a currency change | Our choice of what an investor reading two updates in a row checks first | Checked by hand, each one |
 
 ### Independent checks
 
@@ -265,7 +276,8 @@ and the next update is compared with the most recent one.
 - **The view and the assistant agree**: on 40 seeded workspaces the email text in the view is the text the
   assistant reads (`frontend/test/update.display.test.ts`).
 - **End to end over stdio** (`backend/test/server.e2e.test.ts`): draft, record, then 200,000 less cash at the same
-  burn reads "-$200K, -16.0%" and "2 months earlier".
+  burn reads "-$200K, -16.0%" and "2 months earlier". Goals and asks recorded, then listed as open, answered one
+  call at a time, cleared one at a time and all at once, and an item that does not exist refused.
 
 ### Limits
 

@@ -69,7 +69,8 @@ assistant's conversation, check which of the 14 tools already do it, and close t
 
 ## Not done
 
-- No tracking of last month's asks and promises (Pitchdrive's skill does this); a next step.
+- ~~No tracking of last month's asks and promises~~: done in round 6b (goals for next month, and `follow_up` on the
+  last update's goals and asks; `logs/2026-12-20-r6b-follow-ups.md`).
 - No quote check for pasted term sheets (the other candidate); no charts in the update; no sending (the founder copies
   the text; FounderKit makes no network requests).
 - Not tried with a founder's real update, nor in a live host.
