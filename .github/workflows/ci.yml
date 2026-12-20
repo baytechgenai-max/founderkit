@@ -65,3 +65,27 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run verify
+
+  # mcp-app-check, the MCP App checker (run from TripCanvas, pinned to a full commit SHA): the
+  # tools and the view against the MCP Apps spec and host rules, the view loaded in the official
+  # AppBridge in headless Chrome; warnings fail too. Every model-facing tool is called once with
+  # the arguments in infra/app-check.calls.json (held to the server by
+  # backend/test/app-check-calls.test.ts), destructive ones included, so the server runs on a
+  # throwaway workspace (infra/app-check-server.mjs). Locally: `npm run build && npm run check:app`.
+  app-check:
+    name: mcp-app-check (ubuntu)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - uses: baytechgenai-max/tripcanvas/tools/mcp-app-check@c6b0c2d104db202d0e951c0efd87ca4b0646766d
+        with:
+          command: node infra/app-check-server.mjs
+          calls: infra/app-check.calls.json
+          strict: 'true'

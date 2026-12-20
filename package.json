@@ -33,6 +33,7 @@
     "demo:build": "node infra/web-demo/build.mjs",
     "demo:check": "node infra/web-demo/check.mjs",
     "check:git": "node infra/git-install-check.mjs",
+    "check:app": "npm exec --yes --package=github:baytechgenai-max/tripcanvas#c6b0c2d -- mcp-app-check --render --strict --calls infra/app-check.calls.json -- node infra/app-check-server.mjs",
     "prepare": "node infra/prepare.mjs"
   },
   "devDependencies": {

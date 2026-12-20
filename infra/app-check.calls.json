@@ -1,0 +1,70 @@
+{
+  "founder_dashboard": {},
+  "runway_simulator": {
+    "cash": 1800000,
+    "monthlyRevenue": 42000,
+    "revenueGrowthPct": 6,
+    "grossMarginPct": 78,
+    "monthlyPayroll": 115000,
+    "monthlyOpex": 28000,
+    "hires": [{ "title": "Account executive", "monthlyCost": 14000, "month": 3 }],
+    "horizonMonths": 24,
+    "save": true
+  },
+  "cap_table_modeler": {
+    "holders": [
+      { "name": "Maya Chen", "kind": "founder", "shares": 4500000 },
+      { "name": "Leo Park", "kind": "founder", "shares": 3500000 }
+    ],
+    "optionsGranted": 400000,
+    "optionPoolAvailable": 600000,
+    "safes": [{ "investor": "Northwind Angels", "amount": 750000, "cap": 9000000, "discountPct": 20 }],
+    "round": { "name": "Seed", "investor": "Harbor Ventures", "preMoney": 18000000, "investment": 4000000, "targetPoolPct": 10 },
+    "save": true
+  },
+  "compare_term_sheets": {
+    "offers": [
+      { "name": "Harbor Ventures", "preMoney": 18000000, "investment": 4000000, "targetPoolPct": 10 },
+      { "name": "Summit Capital", "preMoney": 22000000, "investment": 4000000, "targetPoolPct": 12, "liquidation": { "multiple": 1, "participating": true, "participationCap": 3 } }
+    ],
+    "save": true
+  },
+  "saas_metrics_scorecard": {
+    "mrr": 42000,
+    "newMrr": 5200,
+    "expansionMrr": 1300,
+    "churnedMrr": 900,
+    "contractionMrr": 300,
+    "customers": 140,
+    "newCustomers": 16,
+    "salesMarketingSpend": 38000,
+    "grossMarginPct": 78,
+    "netBurn": 101000,
+    "save": true
+  },
+  "fundraising_pipeline": { "target": 4000000, "roundName": "Seed" },
+  "upsert_investor": {
+    "name": "Priya Raman",
+    "firm": "Harbor Ventures",
+    "stage": "meeting",
+    "checkSize": 1500000,
+    "nextStep": "Send the data room",
+    "intro": "Warm intro from Northwind Angels"
+  },
+  "remove_investor": { "name": "Priya Raman" },
+  "set_company_profile": { "name": "Lumen Labs", "currency": "USD", "stage": "seed" },
+  "reset_workspace": { "mode": "sample" },
+  "investor_update": {
+    "period": "December 2026",
+    "highlights": ["Signed our first enterprise customer", "Shipped the usage-based billing beta"],
+    "lowlights": ["The second engineering hire slipped to February"],
+    "asks": ["Intros to heads of finance at Series B SaaS companies"],
+    "goals": ["Hire an account executive by January"],
+    "signoff": "Maya"
+  },
+  "import_financials": {
+    "csv": "Month,Cash,Revenue,Costs,MRR\n2026-10,\"$412,500.00\",\"18,200.00\",\"41,900.00\",\"17,400\"\n2026-11,\"$389,750.00\",\"19,850.00\",\"42,600.00\",\"19,050\"\n2026-12,\"$366,880.25\",\"21,400.00\",\"44,270.75\",\"20,600\"\n",
+    "save": false
+  },
+  "export_ocf": { "formationDate": "2024-03-12", "country": "US", "subdivision": "DE", "asOf": "2026-12-01", "format": "zip" }
+}
