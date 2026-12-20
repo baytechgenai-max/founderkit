@@ -616,6 +616,8 @@ export function repairUpdates(input: unknown): NonNullable<Workspace['updates']>
     const asks = repairLines(e.asks);
     if (goals && goals.length) entry.goals = goals;
     if (asks && asks.length) entry.asks = asks;
+    const words = repairNarrative(e.words);
+    if (words) entry.words = words;
     if (e.sample === true) entry.sample = true;
     sent.push(entry);
   }

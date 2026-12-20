@@ -109,6 +109,11 @@ export interface SentUpdate {
   /** The goals and asks as sent, so the next update can say what became of them. */
   goals?: string[];
   asks?: string[];
+  /**
+   * All the words as recorded (highlights, lowlights, goals, asks, what became of the update before,
+   * signoff), so a new draft for the same period starts from them instead of from nothing.
+   */
+  words?: UpdateNarrative;
   /** Part of the bundled sample company (dropped when the founder adopts the sample). */
   sample?: boolean;
 }
@@ -155,6 +160,8 @@ export interface InvestorUpdate {
   followUp: FollowUpItem[];
   /** An update already recorded for this same period: recording this one replaces it (it is never the baseline). */
   replaces: SentUpdate | null;
+  /** Set when there was no draft: the words and follow-up statuses are those of `replaces`, to edit, not re-answer. */
+  startedFrom: SentUpdate | null;
 }
 
 const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
@@ -478,6 +485,35 @@ export function addSentUpdate(sent: SentUpdate[], entry: SentUpdate): { sent: Se
   return { sent: [...sent.filter((x) => !samePeriod(x.period, entry.period)), entry], replaced: same.length ? same[same.length - 1]! : null };
 }
 
+/** The most recent update recorded for `period` (the sample's never counts as the founder's). */
+function recordedFor(sent: SentUpdate[], period: string): SentUpdate | null {
+  return [...sent].reverse().find((x) => !x.sample && samePeriod(x.period, period)) ?? null;
+}
+
+/** The words of a recorded update, as a draft (older records kept only their goals and asks). */
+export function recordedNarrative(u: SentUpdate): UpdateNarrative {
+  const w = u.words ?? { goals: u.goals, asks: u.asks };
+  const out: UpdateNarrative = {};
+  if (w.period?.trim()) out.period = w.period;
+  for (const k of ['highlights', 'lowlights', 'goals', 'asks'] as const) {
+    const l = clean(w[k]);
+    if (l.length) out[k] = l;
+  }
+  if (w.followUp?.length) out.followUp = w.followUp.map((f) => ({ ...f }));
+  if (w.signoff?.trim()) out.signoff = w.signoff;
+  return out;
+}
+
+/**
+ * The draft to edit for `month`: the saved draft, or, when there is none and this month's update is
+ * already recorded, that update's words and follow-up statuses (so the founder edits instead of re-answering).
+ */
+export function workingDraft(updates: { draft?: UpdateNarrative | null; sent?: SentUpdate[] } | null | undefined, month: string): UpdateNarrative | null {
+  if (updates?.draft) return updates.draft;
+  const rec = recordedFor(updates?.sent ?? [], periodLabel(month));
+  return rec ? recordedNarrative(rec) : null;
+}
+
 /** Builds the update for `month` (YYYY-MM) against the most recent sent update in `sent` for another period. */
 export function buildInvestorUpdate(
   ws: UpdateWorkspace,
@@ -485,7 +521,9 @@ export function buildInvestorUpdate(
 ): InvestorUpdate {
   const figures = updateFigures(ws, opts.month, opts.today);
   const sent = opts.sent ?? [];
-  const narrative = opts.narrative ?? {};
+  // No draft, but this period's update is already recorded: start from its words and follow-up statuses.
+  const startedFrom = opts.narrative ? null : recordedFor(sent, periodLabel(opts.month));
+  const narrative = opts.narrative ?? (startedFrom ? recordedNarrative(startedFrom) : {});
   const period = narrative.period?.trim() || periodLabel(opts.month);
   const previous = updateBaseline(sent, period);
   const replaces = [...sent].reverse().find((x) => samePeriod(x.period, period)) ?? null;
@@ -543,7 +581,7 @@ export function buildInvestorUpdate(
 
   const daysSince = previous && opts.today ? daysBetween(previous.date, opts.today) : null;
   const monthsSince = previous ? monthsBetween(previous.figures.month, opts.month) : null;
-  return { period, figures, previous, daysSince, monthsSince, rows, flags, subject, text: lines.join('\n'), missing, followUp, replaces };
+  return { period, figures, previous, daysSince, monthsSince, rows, flags, subject, text: lines.join('\n'), missing, followUp, replaces, startedFrom };
 }
 
 /** The sample company's last investor update, as the sample file describes it: last month's numbers. */
@@ -575,11 +613,16 @@ export function sampleSentUpdate(company: { name: string; currency: string }, ro
 }
 
 /** The goals and asks to keep with an update recorded as sent (left out when empty). */
-export function sentLists(n: UpdateNarrative | null | undefined): Pick<SentUpdate, 'goals' | 'asks'> {
-  const out: Pick<SentUpdate, 'goals' | 'asks'> = {};
+export function sentLists(n: UpdateNarrative | null | undefined): Pick<SentUpdate, 'goals' | 'asks' | 'words'> {
+  const out: Pick<SentUpdate, 'goals' | 'asks' | 'words'> = {};
   const goals = clean(n?.goals);
   const asks = clean(n?.asks);
   if (goals.length) out.goals = goals;
   if (asks.length) out.asks = asks;
+  // Every word as recorded, so a new draft for the same period starts from them.
+  if (n) {
+    const words = recordedNarrative({ words: n } as SentUpdate);
+    if (Object.keys(words).length) out.words = words;
+  }
   return out;
 }

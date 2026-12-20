@@ -2,7 +2,7 @@
 import type { McpServer } from '@modelcontextprotocol/server';
 import { registerAppTool } from '@modelcontextprotocol/ext-apps/server';
 import { z } from 'zod';
-import { addSentUpdate, buildInvestorUpdate, FOLLOW_UP_STATUSES, hasWords, NOTHING_TO_RECORD, sentLists, type FollowUp, type UpdateNarrative } from '@founderkit/core';
+import { addSentUpdate, buildInvestorUpdate, FOLLOW_UP_STATUSES, hasWords, NOTHING_TO_RECORD, sentLists, workingDraft, type FollowUp, type UpdateNarrative } from '@founderkit/core';
 import { MAX_SENT_UPDATES, UPDATE_LIMITS, currentMonth, isoDate, newId, repairFollowUp, repairNarrative, sectionRevisions } from '../store';
 import type { ToolDeps } from './deps';
 import { UPSERT } from './annotations';
@@ -73,7 +73,7 @@ export function registerUpdateTools(server: McpServer, deps: ToolDeps): void {
         // The draft is shown on the sample's fictional numbers without saving: words from the founder
         // must not be mixed into the sample, and the sample must not be replaced by a draft.
         const draft = structuredClone(saved);
-        draft.updates = { draft: merge(saved.updates?.draft), sent: saved.updates?.sent ?? [] };
+        draft.updates = { draft: merge(workingDraft(saved.updates, currentMonth())), sent: saved.updates?.sent ?? [] };
         return payload(
           'update',
           draft,
@@ -84,11 +84,12 @@ export function registerUpdateTools(server: McpServer, deps: ToolDeps): void {
       if (!record && Object.keys(words).length === 0 && follow_up === undefined) return payload('update', saved);
       // An update with no words is not an update: recording it would make an empty baseline that the
       // next draft compares with (and would drop the last update's goals and asks from the follow-up).
-      if (record && !hasWords(merge(saved.updates?.draft))) return fail(NOTHING_TO_RECORD);
+      // With no draft, this month's update already recorded is the starting point (its words, its follow-ups).
+      if (record && !hasWords(merge(workingDraft(saved.updates, currentMonth())))) return fail(NOTHING_TO_RECORD);
       let recorded: { date: string; period: string; replaced: string | null } | null = null;
       const ws = await store.update((w) => {
         const updates = w.updates ?? { draft: null, sent: [] };
-        const draft = merge(updates.draft);
+        const draft = merge(workingDraft(updates, currentMonth()));
         if (record && hasWords(draft)) {
           const month = currentMonth();
           const today = isoDate();

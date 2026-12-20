@@ -263,6 +263,11 @@ export function updateLines(ws: Workspace, today: string): string[] {
     prev
       ? `Investor update for ${u.period}, compared with the update recorded as sent on ${prev.date} (${prev.period}).`
       : `Investor update for ${u.period}. No earlier update is recorded, so there is nothing to compare with yet.`,
+    ...(u.startedFrom
+      ? [
+          `The ${u.startedFrom.period} update is already recorded as sent (${u.startedFrom.date}), so this draft starts from it: its words and what became of the earlier goals and asks are filled in. Do not ask the founder again about what it already says; ask what they want to change, and only about goals and asks still without a status. Recording again replaces it.`,
+        ]
+      : []),
     prev ? 'Key numbers (now | at the last update | change):' : 'Key numbers:',
     ...u.rows.map((r) => (prev ? `- ${r.label}: ${r.now} | ${r.before ?? 'not reported'} | ${r.change ?? 'not compared'}` : `- ${r.label}: ${r.now}`)),
   ];
@@ -272,15 +277,21 @@ export function updateLines(ws: Workspace, today: string): string[] {
     lines.push(
       `Since the ${prev.period} update (what the founder said they would do, and asked investors for):`,
       ...u.followUp.map((f) => `- ${f.kind === 'goal' ? 'Goal' : 'Ask'} ${f.number}: "${f.text}": ${f.label ?? 'no status yet'}${f.note ? ` (${f.note})` : ''}`),
-      open
+      open && u.startedFrom
+        ? `${open} still without a status (the others are answered in the recorded ${u.startedFrom.period} update). Ask the founder only about ${open === 1 ? 'that one' : 'those'}, unless they already told you in this conversation, then call investor_update with follow_up: [{ kind, number, status: done | partly | not-done | dropped, note }]; the note in the founder's words, a number only if the founder said it.`
+        : open
         ? `${open} still open. Ask the founder what became of ${open === 1 ? 'it' : 'each'}, unless they already told you in this conversation ("Last month you said you would ... Did it happen?"; "You asked for ...: did any come in?"), then call investor_update with follow_up: [{ kind, number, status: done | partly | not-done | dropped, note }]; the note in the founder's words, a number only if the founder said it.`
-        : 'Every goal and ask has a status; the update reports them.',
+        : u.startedFrom
+          ? `Every goal and ask already has a status from the recorded ${u.startedFrom.period} update; do not ask about them again.`
+          : 'Every goal and ask has a status; the update reports them.',
     );
   }
   lines.push(
     u.missing.length
       ? `Still empty: ${u.missing.join(', ')}${u.missing.includes('goals') ? ' (goals = what the founder will do before the next update; the next update reports on them)' : ''}. Write them from what the founder told you in this conversation, in the founder's words, and call investor_update with them; ask for what you do not know. Never invent a number: every figure comes from the list above.`
-      : 'Highlights, lowlights, goals and asks are filled in. Offer to tighten the wording; keep every number as listed above.',
+      : u.startedFrom
+        ? `Highlights, lowlights, goals and asks are filled in from the recorded ${u.startedFrom.period} update. Ask only whether the founder wants to change anything; keep every number as listed above.`
+        : 'Highlights, lowlights, goals and asks are filled in. Offer to tighten the wording; keep every number as listed above.',
     'When the founder says it was sent, call investor_update with record=true: the next update is then compared with this one, and what was sent stays on file.',
   );
   if (sent.length) {

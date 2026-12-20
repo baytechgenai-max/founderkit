@@ -275,7 +275,7 @@ export function createFounderKitServer({ store, html }: ServerDeps): McpServer {
       userPrompt(
         [
           'Help me write this month\'s investor update. Call investor_update first to open the draft with this month\'s numbers and what changed since the last update I sent.',
-          'Then ask me, in one short message, what became of each goal and ask of my last update (quote them: "Last month you said you would ...: did it happen?"), what went well, what went badly, what I will do before the next update and what I need from investors, unless I already told you in this conversation. Turn my answers into follow_up, highlights, lowlights, goals and asks (one short sentence each, my words, no new numbers) and call investor_update with them.',
+          'Then ask me, in one short message, what became of each goal and ask of my last update (quote them: "Last month you said you would ...: did it happen?"), what went well, what went badly, what I will do before the next update and what I need from investors, unless I already told you in this conversation or the text of investor_update says it is answered (when the update for this month is already recorded, the draft starts from it: ask only about what is still without a status, and what I want to change). Turn my answers into follow_up, highlights, lowlights, goals and asks (one short sentence each, my words, no new numbers) and call investor_update with them.',
           'Point out anything in "what investors will notice" that the update does not explain yet, and suggest one sentence for it. When I say I sent it, call investor_update with record=true.',
         ].join('\n'),
       ),

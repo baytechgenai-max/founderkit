@@ -13,6 +13,7 @@ import {
   NOTHING_TO_RECORD,
   runwayText,
   sentLists,
+  workingDraft,
   type FollowUp,
   type FollowUpItem,
   type FollowUpStatus,
@@ -60,13 +61,13 @@ const update: ViewDefinition = {
   render(s: State): string {
     const ws = s.workspace;
     const u = updateFor(s);
-    const d = ws.updates?.draft ?? {};
+    const d = workingDraft(ws.updates, s.month) ?? {};
     const prev = u.previous;
     const sent = ws.updates?.sent ?? [];
     const intro = prev
-      ? `Compared with the update you recorded as sent on ${esc(prev.date)} (${esc(prev.period)}).${u.replaces ? ` Your ${esc(u.replaces.period)} update is already recorded (${esc(u.replaces.date)}); recording this one replaces it.` : ''}`
+      ? `Compared with the update you recorded as sent on ${esc(prev.date)} (${esc(prev.period)}).${u.replaces ? ` Your ${esc(u.replaces.period)} update is already recorded (${esc(u.replaces.date)}); recording this one replaces it.${u.startedFrom ? ' This draft starts from it: edit what changed.' : ''}` : ''}`
       : u.replaces
-        ? `Your ${esc(u.replaces.period)} update is already recorded (${esc(u.replaces.date)}); recording this one replaces it. No earlier update is recorded to compare with.`
+        ? `Your ${esc(u.replaces.period)} update is already recorded (${esc(u.replaces.date)}); recording this one replaces it.${u.startedFrom ? ' This draft starts from it: edit what changed.' : ''} No earlier update is recorded to compare with.`
         : 'No update recorded yet: once you record one as sent, the next update shows what changed since.';
     // data-col names each value for the narrow layout, where a figure's three values stack under its name.
     const rows = u.rows
@@ -188,7 +189,7 @@ registerAction({
     pendingRecord = false;
     const n = narrativeFromForm(api);
     // Shown at once (also with no host); the server keeps the draft (and its follow-ups, not sent here).
-    setDraft(api.state.workspace, clean({ ...n, followUp: api.state.workspace.updates?.draft?.followUp }));
+    setDraft(api.state.workspace, clean({ ...n, followUp: workingDraft(api.state.workspace.updates, api.state.month)?.followUp }));
     api.render();
     void api.callTool('investor_update', { ...n }, { ok: 'Saved the draft.' });
   },
@@ -214,7 +215,7 @@ registerAction({
     const all = followUpFromForm(api);
     const followUp = all.filter((f): f is FollowUp => f.status !== 'open');
     const ws = api.state.workspace;
-    setDraft(ws, clean({ ...(ws.updates?.draft ?? {}), followUp }));
+    setDraft(ws, clean({ ...(workingDraft(ws.updates, api.state.month) ?? {}), followUp }));
     api.render();
     void api.callTool('investor_update', { follow_up: all }, { ok: 'Saved the draft.' });
   },
@@ -262,7 +263,7 @@ registerAction({
   async run(api) {
     // The founder's words are the update: an empty one is never recorded (it would become the baseline
     // the next update is compared with, and drop the last update's goals and asks).
-    if (!hasWords(api.state.workspace.updates?.draft)) {
+    if (!hasWords(workingDraft(api.state.workspace.updates, api.state.month))) {
       pendingRecord = false;
       api.render();
       api.setStatus(NOTHING_TO_RECORD, 'warn');
@@ -286,7 +287,7 @@ registerAction({
         period: u.period,
         figures: u.figures,
         text: u.text,
-        ...sentLists(ws.updates?.draft),
+        ...sentLists(workingDraft(ws.updates, api.state.month)),
       });
       ws.updates = { draft: null, sent: added.sent };
       api.render();

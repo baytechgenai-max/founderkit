@@ -18,6 +18,7 @@ import {
   sampleSentUpdate,
   sentLists,
   updateFigures,
+  workingDraft,
   type SentUpdate,
   type UpdateFigures,
   type UpdateWorkspace,
@@ -340,7 +341,7 @@ describe('last update\'s goals and asks (follow-up)', () => {
   });
 
   it('keeps the goals and asks with what is sent, and the sample\'s November update carries its own', () => {
-    expect(sentLists({ goals: [' Ship SSO ', ''], asks: [] })).toEqual({ goals: ['Ship SSO'] });
+    expect(sentLists({ goals: [' Ship SSO ', ''], asks: [] })).toEqual({ goals: ['Ship SSO'], words: { goals: ['Ship SSO'] } });
     expect(sentLists(null)).toEqual({});
     const s = sampleSentUpdate(
       { name: 'Acme', currency: 'USD' },
@@ -442,6 +443,28 @@ describe('one update per period: never compared with itself', () => {
     const q = buildInvestorUpdate(base(), { month: '2026-12', today: '2026-12-20', sent: [nov, dec], narrative: { period: 'Q4 2026' } });
     expect(q.previous).toBe(dec);
     expect(q.replaces).toBeNull();
+  });
+
+  it('with no draft, a draft for a month already recorded starts from its words and follow-up statuses', () => {
+    const nov = { ...sent('2026-11-20', { month: '2026-11' }), goals: ['Ship SSO', 'Hire an AE'] };
+    const words = { highlights: ['Closed Globex'], goals: ['Roll out Globex'], followUp: [{ kind: 'goal' as const, number: 1, status: 'done' as const }], signoff: 'Ann' };
+    const dec = { ...sent('2026-12-20', { month: '2026-12' }), ...sentLists(words) };
+    expect(dec.words).toEqual(words);
+    const u = buildInvestorUpdate(base(), { month: '2026-12', today: '2026-12-21', sent: [nov, dec] });
+    expect(u.startedFrom).toBe(dec);
+    expect(u.followUp.map((f) => f.status)).toEqual(['done', null]);
+    expect(u.text).toContain('Highlights:\n- Closed Globex');
+    expect(u.text).toContain('Goals from our November 2026 update:\n- Ship SSO: done');
+    expect(u.text.endsWith('Thank you,\nAnn')).toBe(true);
+    expect(u.missing).toEqual(['lowlights', 'asks']);
+    expect(workingDraft({ draft: null, sent: [nov, dec] }, '2026-12')).toEqual(words);
+    // A saved draft wins; another month, or the sample's update, does not start from a recorded one.
+    expect(buildInvestorUpdate(base(), { month: '2026-12', sent: [nov, dec], narrative: { lowlights: ['x'] } }).startedFrom).toBeNull();
+    expect(workingDraft({ draft: { lowlights: ['x'] }, sent: [nov, dec] }, '2026-12')).toEqual({ lowlights: ['x'] });
+    expect(workingDraft({ draft: null, sent: [nov, dec] }, '2027-01')).toBeNull();
+    expect(workingDraft({ draft: null, sent: [{ ...dec, sample: true }] }, '2026-12')).toBeNull();
+    // An update recorded before words were kept starts from its goals and asks.
+    expect(workingDraft({ draft: null, sent: [{ ...sent('2026-12-20', { month: '2026-12' }), goals: ['Ship SSO'] }] }, '2026-12')).toEqual({ goals: ['Ship SSO'] });
   });
 
   it('addSentUpdate replaces an update of the same period and keeps the others in order', () => {

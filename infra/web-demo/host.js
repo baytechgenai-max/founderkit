@@ -16,9 +16,9 @@
 import { Client, InMemoryTransport } from '@modelcontextprotocol/client';
 import { AppBridge, PostMessageTransport } from '@modelcontextprotocol/ext-apps/app-bridge';
 import { RESOURCE_MIME_TYPE } from '@modelcontextprotocol/ext-apps/server';
-import { decodeSnapshot, hasWords } from '@founderkit/core';
+import { decodeSnapshot, hasWords, workingDraft } from '@founderkit/core';
 import { createFounderKitServer } from '../../backend/src/server';
-import { repairWorkspace, Store } from '../../backend/src/store';
+import { currentMonth, repairWorkspace, Store } from '../../backend/src/store';
 import { keepInMemoryOnly, resetDemoFiles } from './shims/fs.js';
 
 /** Shown to the model as "Workspace file: ..."; it is the localStorage key prefix too. */
@@ -189,6 +189,18 @@ const PROMPTS = [
     run: () => ['investor_update', {}],
     say: (text) => {
       const items = followUps(text);
+      // This month's update is already recorded: the draft starts from it, so ask only what is still open.
+      const recorded = /^The (.+?) update is already recorded as sent \((\d{4}-\d{2}-\d{2})\)/m.exec(text);
+      if (recorded) {
+        const open = items.filter((f) => f.status === 'no status yet').map((f) => lower(f.what));
+        return [
+          `Your ${recorded[1]} update is already recorded (${recorded[2]}), so I opened the draft from it: your words and what became of last month's goals and asks are already in.`,
+          open.length ? `Still without a status: ${open.join('; ')}. What became of ${open.length === 1 ? 'it' : 'them'}?` : '',
+          'Anything you want to change before you send it again?',
+        ]
+          .filter(Boolean)
+          .join(' ');
+      }
       const goals = items.filter((f) => f.kind === 'Goal').map((f) => f.what);
       const asks = items.filter((f) => f.kind === 'Ask').map((f) => f.what);
       if (!items.length) return 'I opened the draft with your numbers. How did the month go, what will you do next, and what do you need from investors?';
@@ -242,7 +254,7 @@ const PROMPTS = [
     // it says so instead of recording an empty update (which the next draft would be compared with).
     before: async () => {
       const state = await client.callTool({ name: 'fk_get_state', arguments: {} });
-      if (hasWords(state.structuredContent?.workspace?.updates?.draft)) return '';
+      if (hasWords(workingDraft(state.structuredContent?.workspace?.updates, currentMonth()))) return '';
       return 'There is nothing written yet, so I did not record anything. Tell me how the month went first (here: tap the founder\'s answer, "SSO shipped. ..."); I write it into the update, and you record it once it is sent.';
     },
     run: () => ['investor_update', { record: true }],

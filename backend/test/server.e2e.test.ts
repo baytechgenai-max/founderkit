@@ -1492,6 +1492,44 @@ describe('investor_update over stdio (round 6)', () => {
     expect(saved.sent[0].text).not.toContain('Key numbers (change since');
   });
 
+  it('drafting again once this month is recorded starts from its words and statuses and asks only what is still open (QA, round 6h)', async () => {
+    await tool('reset_workspace', { mode: 'empty' });
+    await tool('runway_simulator', { cash: 1_250_000, monthlyPayroll: 100_000 });
+    await tool('investor_update', { period: label(monthPlus(-1)), goals: ['Hire an AE by January', 'Ship SSO'], asks: ['Intros to heads of finance'], record: true });
+    // This month: two of the three answered, words given, recorded as sent.
+    await tool('investor_update', {
+      follow_up: [
+        { kind: 'goal', number: 1, status: 'not-done', note: 'Offer goes out in January' },
+        { kind: 'goal', number: 2, status: 'done' },
+      ],
+      highlights: ['Closed Globex'],
+      goals: ['Roll out Globex'],
+      signoff: 'Ann',
+      record: true,
+    });
+    const saved = onDisk().updates;
+    expect(saved.draft).toBeNull();
+    expect(saved.sent[1].words).toMatchObject({ highlights: ['Closed Globex'], goals: ['Roll out Globex'], signoff: 'Ann' });
+
+    // "Draft this month's investor update" again: the draft is the recorded one, the answered items are not asked again.
+    const again = (await tool('investor_update', {})).content[0].text as string;
+    expect(again).toContain(`The ${label(monthPlus(0))} update is already recorded as sent (`);
+    expect(again).toContain('- Goal 1: "Hire an AE by January": not done (Offer goes out in January)');
+    expect(again).toContain('- Goal 2: "Ship SSO": done');
+    expect(again).toContain(`1 still without a status (the others are answered in the recorded ${label(monthPlus(0))} update). Ask the founder only about that one`);
+    expect(again).not.toContain('Last month you said');
+    expect(again).toContain('Highlights:\n- Closed Globex');
+    expect(again).toContain('Goals for next month:\n- Roll out Globex');
+    expect(again).toContain('Thank you,\nAnn');
+
+    // Answering the last open item keeps the recorded words; then nothing is left to ask.
+    const done = (await tool('investor_update', { follow_up: [{ kind: 'ask', number: 1, status: 'done', note: '2 came in' }] })).content[0].text as string;
+    expect(onDisk().updates.draft).toMatchObject({ highlights: ['Closed Globex'], goals: ['Roll out Globex'], signoff: 'Ann' });
+    expect(onDisk().updates.draft.followUp).toHaveLength(3);
+    expect(done).toContain('- Closed Globex');
+    expect(done).not.toContain('still without a status');
+  });
+
   it('next month asks what became of the goals and asks sent, merges the answers item by item, and reports them', async () => {
     await tool('reset_workspace', { mode: 'empty' });
     await tool('runway_simulator', { cash: 1_250_000, monthlyPayroll: 100_000 });

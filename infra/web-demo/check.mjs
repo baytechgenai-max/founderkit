@@ -329,6 +329,16 @@ try {
     sentRows === 3 && /no cash-out in the last update/.test(runwayNow) && !/same cash-out month/.test(runwayNow) && storedSent === 2 && replaceNote,
     { sentRows, runwayNow, storedSent, replaceNote, recWait },
   );
+  // Drafting again after December is recorded starts from December's words: nothing already answered is asked again.
+  const againReply = await ask(page, "Draft this month's investor update");
+  const againWords = await view().locator('#upd-highlights').inputValue().catch(() => '');
+  const againGoal1 = await view().locator('#upd-fu-goal-1-status').inputValue().catch(() => '');
+  check(
+    'drafting again after this month is recorded starts from the recorded words and statuses; the assistant does not ask last month\'s questions again',
+    /is already recorded \(\d{4}-\d{2}-\d{2}\), so I opened the draft from it/.test(againReply) && !/Last month you said|Did they happen|did any come in/.test(againReply) &&
+      againWords === 'Signed Northwind Freight, our biggest customer yet' && againGoal1 === 'done',
+    { againReply: againReply.slice(0, 400), againWords, againGoal1 },
+  );
   // Recording December again (the founder's words given once more) replaces the first one, and says so.
   await ask(page, 'SSO shipped.');
   await soft('waiting for the words again', view().locator('#upd-highlights', { hasText: /Northwind/ }).waitFor({ timeout: 20000 }));
