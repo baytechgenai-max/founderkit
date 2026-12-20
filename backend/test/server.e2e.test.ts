@@ -119,19 +119,37 @@ describe('founderkit server over stdio', () => {
     expect(unbounded).toEqual([]);
   });
 
-  it('annotates every tool accurately: local-only, read-only only where nothing is written', async () => {
+  it('annotates every tool accurately: local-only, read-only only where nothing is written, destructive only where data is removed', async () => {
     const { tools } = await rpc('tools/list');
     expect(tools).toHaveLength(15);
-    const readOnly = new Set(['founder_dashboard', 'fk_get_state']);
+    // [readOnly, destructive, idempotent] per tool. Destructive only where data is removed (an investor, the
+    // workspace, a cap table replaced by an import); a view that saves the numbers given is not.
+    const expected: Record<string, [boolean, boolean, boolean]> = {
+      founder_dashboard: [true, false, true],
+      fk_get_state: [true, false, true],
+      runway_simulator: [false, false, true],
+      cap_table_modeler: [false, false, true],
+      compare_term_sheets: [false, false, true],
+      saas_metrics_scorecard: [false, false, true],
+      fundraising_pipeline: [false, false, true],
+      set_company_profile: [false, false, true],
+      fk_save_section: [false, false, true],
+      upsert_investor: [false, false, false],
+      fk_save_investor: [false, false, false],
+      investor_update: [false, false, false],
+      remove_investor: [false, true, true],
+      reset_workspace: [false, true, true],
+      fk_import_holders: [false, true, false],
+    };
+    const got = Object.fromEntries(
+      tools.map((t: any) => [t.name, [t.annotations?.readOnlyHint, t.annotations?.destructiveHint, t.annotations?.idempotentHint]]),
+    );
+    expect(got).toEqual(expected);
     for (const t of tools) {
       expect(t.annotations?.openWorldHint, t.name).toBe(false);
-      expect(t.annotations?.readOnlyHint, t.name).toBe(readOnly.has(t.name));
-      if (!readOnly.has(t.name)) expect(t.annotations?.destructiveHint, t.name).toBe(true);
       expect(t.title, t.name).toBeTruthy();
     }
     const byName = new Map<string, any>(tools.map((t: any) => [t.name, t]));
-    expect(byName.get('upsert_investor').annotations.idempotentHint).toBe(false);
-    expect(byName.get('reset_workspace').annotations.idempotentHint).toBe(true);
     // Model-facing inputs are closed, so hosts and models see that unknown fields are not accepted.
     expect(byName.get('cap_table_modeler').inputSchema.additionalProperties).toBe(false);
     expect(byName.get('cap_table_modeler').inputSchema.properties.safes.items.additionalProperties).toBe(false);
