@@ -165,23 +165,59 @@ function linesAfter(text, heading) {
   return out;
 }
 
+/** The last update's goals and asks, from the tool's text ("- Goal 1: \"Ship SSO\": done (note)"). */
+function followUps(text) {
+  return linesAfter(text, 'Since the ')
+    .map((l) => /^(Goal|Ask) \d+: "(.*)": (.*?)(?: \((.*)\))?$/.exec(l))
+    .filter(Boolean)
+    .map(([, kind, what, status, note]) => ({ kind, what, status, note }));
+}
+/** "Ship SSO" to "ship SSO" inside a sentence; "SSO for pilots" stays as it is. */
+const lower = (s) => (/^[A-Z][a-z]/.test(s) ? s.charAt(0).toLowerCase() + s.slice(1) : s);
+
 const PROMPTS = [
   { q: 'Show my founder dashboard.', run: () => ['founder_dashboard', {}] },
   {
-    // The founder talks; the assistant turns the words into the update, FounderKit supplies every number.
-    q: "Draft this month's investor update. Good news: we signed Northwind Freight, our biggest customer yet, and shipped SSO. Bad news: the account executive hire slipped a month. Ask: intros to heads of finance at logistics companies. Sign it Maya.",
+    // The assistant opens the draft and asks what became of last month's goals and asks, quoting them.
+    q: "Draft this month's investor update.",
+    run: () => ['investor_update', {}],
+    say: (text) => {
+      const items = followUps(text);
+      const goals = items.filter((f) => f.kind === 'Goal').map((f) => f.what);
+      const asks = items.filter((f) => f.kind === 'Ask').map((f) => f.what);
+      if (!items.length) return 'I opened the draft with your numbers. How did the month go, what will you do next, and what do you need from investors?';
+      return [
+        `I opened the draft with your numbers. Last month you said: ${goals.map(lower).join('; ')}. Did ${goals.length === 1 ? 'it' : 'they'} happen?`,
+        asks.length ? `You asked for ${asks.map(lower).join('; ')}: did any come in?` : '',
+        'And how did the month go, and what will you do next?',
+      ]
+        .filter(Boolean)
+        .join(' ');
+    },
+  },
+  {
+    // The founder answers; the assistant turns the words into the update, FounderKit supplies every number.
+    q: 'SSO shipped. The account executive hire slipped: the offer goes out in January. Two intros to heads of finance came in, thank you. Good news: we signed Northwind Freight, our biggest customer yet. Bad news: one pilot churned. Next month: hire the AE and roll out Northwind. Ask: intros to VPs of operations at logistics companies. Sign it Maya.',
     run: () => [
       'investor_update',
       {
-        highlights: ['Signed Northwind Freight, our biggest customer yet', 'Shipped SSO'],
-        lowlights: ['The account executive hire slipped a month'],
-        asks: ['Intros to heads of finance at logistics companies'],
+        follow_up: [
+          { kind: 'goal', number: 1, status: 'not-done', note: 'The offer goes out in January' },
+          { kind: 'goal', number: 2, status: 'done' },
+          { kind: 'ask', number: 1, status: 'done', note: 'Two intros came in, thank you' },
+        ],
+        highlights: ['Signed Northwind Freight, our biggest customer yet'],
+        lowlights: ['One pilot churned'],
+        goals: ['Hire our first account executive', 'Roll out Northwind Freight'],
+        asks: ['Intros to VPs of operations at logistics companies'],
         signoff: 'Maya',
       },
     ],
     say: (text) => {
+      const items = followUps(text).filter((f) => f.status !== 'no status yet');
       const notice = linesAfter(text, 'What investors will notice:');
-      return `I put your highlights, lowlights and ask into the update in your words; every number in it comes from FounderKit.${notice.length ? ` Before you send it: ${notice[0]}` : ''}`;
+      const said = items.map((f) => `${lower(f.what)}: ${f.status}${f.note ? ` (${f.note})` : ''}`).join('; ');
+      return `${said ? `Since last month: ${said}. ` : ''}I put that and your highlights, lowlights, goals and ask into the update in your words; every number in it comes from FounderKit.${notice.length ? ` Before you send it: ${notice[0]}` : ''}`;
     },
   },
   {

@@ -243,23 +243,37 @@ try {
   const cashReset = await view().locator("input[data-s='runway'][data-k='cash']").inputValue();
   check('Reset brings back the sample numbers', cashReset === '1450000', { cashReset, afterReset });
 
-  // The investor update (round 6): the founder's words become the update's highlights, lowlights and asks;
-  // every number comes from the workspace, compared with the sample's update of last month (default alive
-  // then, a cash-out in month 14 now), and the assistant's reply names what investors will notice.
-  const updReply = await ask(page, "Draft this month's investor update");
+  // The investor update (round 6): the assistant opens the draft and asks what became of the goals and the ask
+  // in the sample's November update (round 6b), quoting them; the founder answers, and the answers, the month's
+  // words and next month's goals go into the update. Every number comes from the workspace, compared with the
+  // sample's update of last month (default alive then, a cash-out in month 14 now).
+  const openReply = await ask(page, "Draft this month's investor update");
+  const followWait = await soft('waiting for the follow-up table', view().locator('h2', { hasText: /^Since your .* update$/ }).waitFor({ timeout: 20000 }));
+  const followIntro = await view().locator('h2', { hasText: /^Since your / }).locator('xpath=following-sibling::p[1]').innerText().catch(() => '');
+  check(
+    'the assistant opens the update by asking what became of last month\'s goals and ask, quoting them',
+    /Last month you said: hire our first account executive by January; ship SSO\. Did they happen\? You asked for intros to heads of finance at mid-market logistics companies: did any come in\?/.test(openReply) &&
+      /Still open: 3\./.test(followIntro),
+    { openReply: openReply.slice(0, 400), followIntro, followWait },
+  );
+  const updReply = await ask(page, 'SSO shipped.');
   const updText = view().locator('#upd-text');
-  const updWait = await soft('waiting for the update text', view().locator('h2', { hasText: /^Investor update, / }).waitFor({ timeout: 20000 }));
+  const updWait = await soft('waiting for the follow-ups in the text', view().locator('#upd-text', { hasText: /Goals from our / }).waitFor({ timeout: 20000 }));
   const draftText = await updText.inputValue().catch(() => '');
   const flagText = await view().locator('ul.upd-flags').innerText().catch(() => '');
   const words = await view().locator('#upd-highlights').inputValue().catch(() => '');
+  const goal1 = await view().locator('#upd-fu-goal-1-status').inputValue().catch(() => '');
   check(
-    'the investor update question fills the words, takes every number from the workspace and says what investors will notice',
-    /investor_update/.test(updReply) && /Before you send it: Your .* update showed no cash-out on the plan; now cash runs out in/.test(updReply) &&
+    'the founder\'s answers fill the follow-ups, the words and next month\'s goals; every number comes from the workspace; the reply says what investors will notice',
+    /investor_update/.test(updReply) && /Since last month: hire our first account executive by January: not done \(The offer goes out in January\); ship SSO: done; intros to heads of finance at mid-market logistics companies: answered \(Two intros came in, thank you\)\./.test(updReply) &&
+      /Before you send it: Your .* update showed no cash-out on the plan; now cash runs out in/.test(updReply) &&
       /^Subject: Lumen Labs \(sample\) investor update, /.test(draftText) && /Key numbers \(change since our .* update\):/.test(draftText) &&
       /- Cash in bank: \$1\.45M \(-\$130K, -8\.2%\)/.test(draftText) && /- Runway: 13\.3 months, cash out in /.test(draftText) &&
-      /- MRR: \$42K \(\+\$4,400, \+11\.7%\)/.test(draftText) && /Highlights:\n- Signed Northwind Freight, our biggest customer yet\n- Shipped SSO/.test(draftText) &&
-      /\nMaya$/.test(draftText) && /showed no cash-out on the plan/.test(flagText) && words === 'Signed Northwind Freight, our biggest customer yet\nShipped SSO',
-    { updReply: updReply.slice(0, 300), draftText: draftText.slice(0, 500), flagText, words, updWait },
+      /- MRR: \$42K \(\+\$4,400, \+11\.7%\)/.test(draftText) &&
+      /Goals from our .* update:\n- Hire our first account executive by January: not done\. The offer goes out in January\n- Ship SSO: done\n\nAsks from our .* update:\n- Intros to heads of finance at mid-market logistics companies: answered\. Two intros came in, thank you\n\nHighlights:\n- Signed Northwind Freight, our biggest customer yet/.test(draftText) &&
+      /Goals for next month:\n- Hire our first account executive\n- Roll out Northwind Freight/.test(draftText) &&
+      /\nMaya$/.test(draftText) && /showed no cash-out on the plan/.test(flagText) && !/no status yet/.test(flagText) && words === 'Signed Northwind Freight, our biggest customer yet' && goal1 === 'not-done',
+    { updReply: updReply.slice(0, 500), draftText: draftText.slice(0, 900), flagText, words, goal1, updWait },
   );
   await view().locator('#upd-text').scrollIntoViewIfNeeded().catch(() => undefined);
   await page.screenshot({ path: path.join(SHOTS, 'investor-update-1280.png'), fullPage: true });
