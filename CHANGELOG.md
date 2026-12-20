@@ -8,6 +8,11 @@ First published release. Not tagged or dated yet: it is published once the GitHu
 are settled (launch checklist in `docs/LAUNCH.md`). Everything that was listed as Unreleased on 2026-12-11 is part
 of it.
 
+- **Exit waterfall: a participation cap at or below the preference pays as non-participating.** Such a series can
+  never participate (the cap counts the preference), but it was counted in a SAFE's Liquidity Capitalization in a
+  sale before a priced round, which paid the SAFE more than the same series written as non-participating ($39.6M
+  instead of $22M in the case the OCF round trip found). The split, the conversion choice and the grouping into
+  series now use the terms as they pay; the cap table keeps the terms as written, with a warning.
 - **Export the cap table as OCF** (`export_ocf`, the cap table view's "Download OCF package", and "Download the
   cap table as OCF" in the web demo's own-company mode): an Open Cap Table Format 1.2.1 package (manifest with MD5s,
   stakeholders, stock classes, stock plan, transactions) of shareholders, preferred terms, options and pool, SAFEs and

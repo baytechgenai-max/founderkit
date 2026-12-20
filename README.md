@@ -278,7 +278,8 @@ Carta-class tooling keep the official records.
   earlier closed round by entering the resulting share counts as holders.
 - **Exit payouts** follow the liquidation waterfall: each preferred series (the round's, the SAFEs converting in
   it, and earlier preferred you mark on a shareholder) takes its preference first, by seniority, then the greater
-  of that or its as-converted share; participating preferred, with or without a cap, is supported. Defaults are
+  of that or its as-converted share; participating preferred, with or without a cap, is supported (a cap at or
+  below the preference counts the preference, so it pays exactly as non-participating). Defaults are
   1x non-participating, pari passu. The view and the assistant give the exit value above which each series
   converts. Option strike prices, taxes and debt are ignored. Rules and sources: [docs/ACCURACY.md](docs/ACCURACY.md).
 - **Share precision**: the cap-table solver stops when a step is under one part in 10^12 of the capitalization,

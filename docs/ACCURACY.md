@@ -5,7 +5,7 @@ compare it with something written independently of the code, and what it leaves 
 read for this page; "not checked" means the formula is a common convention that was not compared with a primary
 source. Nothing here is legal, tax or investment advice.
 
-Last reviewed: 2026-12-20 (the term sheet comparison added; 2026-12-19: convertible notes and pro rata rights; earlier: later rounds, the second-engine check and the OCF import on 2026-12-17). Code: `code/src/` (pure functions, no dependencies).
+Last reviewed: 2026-12-21 (a participation cap at or below the preference pays as non-participating, in the split and in a SAFE's Liquidity Capitalization; 2026-12-20: the term sheet comparison added; 2026-12-19: convertible notes and pro rata rights; earlier: later rounds, the second-engine check and the OCF import on 2026-12-17). Code: `code/src/` (pure functions, no dependencies).
 
 ## Sources read for this page
 
@@ -301,11 +301,12 @@ every series pari passu.
 | Non-participating | The series takes the greater of its preference or what it gets as converted to common | YC safe ("greater of", "standard non-participating Preferred Stock"); Feld and Mendelson; the EDGAR charter | Checked |
 | Participating | Preference, then a pro rata share of the rest with common, as converted | Feld and Mendelson (full participation) | Checked |
 | Participation cap | Stops at `cap x money invested` in total, preference included; above that the series converts when converting pays more | Feld and Mendelson (a 3x cap is the 1x preference plus 2x more; converting is at the holder's election) | Checked |
+| Participation cap at or below the preference multiple (2026-12-21) | Pays exactly as non-participating: the preference or conversion, whichever pays more, and no as-converted share, so a SAFE's Liquidity Capitalization leaves the series out while it takes its preference. The terms stay as written in the cap table, with a warning ("it pays as non-participating"); the split, the conversion choice and the grouping into series use the paying terms (`payingTerms`) | The cap counts the preference (Feld and Mendelson; the NVCA model charter's capped alternative caps the aggregate of the preference and participation), so nothing is left to participate in; YC post-money safe, "Liquidity Capitalization" third bullet (securities paid a liquidation preference "in lieu of" the as-converted payment are left out) | Checked by hand (`code/test/waterfall.capped-participation.test.ts`) and by a property test: 300 seeded workspaces, about 9,600 sale prices, every holder paid the same in both forms. Until 2026-12-21 the series was counted in the Liquidity Capitalization and a SAFE was paid more (below) |
 | Who decides | One decision per series ("had all shares of the series been converted"); holders of one series with the same terms and price are one series; SAFEs that convert at the same price are one series, and a SAFE that converts at the round price joins the round's series; before any round each SAFE decides on its own (it is a contract, not stock) | The EDGAR charter wording; YC user guide B.1 (each safe price is its own series, Series A-1, A-2) | Checked |
 | Several series converting | Start with none converting; walk the series from the lowest conversion threshold (preference per share, or cap per share) up and flip the first that gains by changing its choice; repeat until none gains | FounderKit's method. For pari passu non-participating series it converts them in order of threshold and never undoes a conversion | Own method, checked against a brute force over every combination (below) |
 | SAFE converted in the round | Safe Preferred Stock with the round's multiple, participation and seniority, on the SAFE's purchase amount (its per-share preference is the Safe Price) | YC safe "Safe Preferred Stock"; user guide B.1, B.2 and the version 1.2 note | Checked |
-| SAFE in a sale before any priced round | The greater of its Purchase Amount or its Conversion Amount: shares = amount / (cap / Liquidity Capitalization), where the Liquidity Capitalization counts common, granted options, converting preferred, participating preferred and converting safes, and leaves out the unissued pool and preferred that takes only its preference; senior to common | YC post-money safe, "Liquidity Event", "Liquidation Priority", "Liquidity Capitalization"; user guide Example 1 and Example 2 questions 3 and 4 | Checked for post-money safes, and for a pre-money safe next to a post-money one against Example 2 (review 2026-12-15). Pre-money safes leave every safe out of their capitalization (the guide's Example 2 does this; the original pre-money safe form itself was not read) |
-| Participating preferred in the Liquidity Capitalization | Counted: it takes its preference *and* an as-converted share, and the safe leaves out only securities paid a preference "in lieu of" the as-converted payment | YC post-money safe, "Liquidity Capitalization" third bullet | Reading, not settled by an example (review 2026-12-15, R4) |
+| SAFE in a sale before any priced round | The greater of its Purchase Amount or its Conversion Amount: shares = amount / (cap / Liquidity Capitalization), where the Liquidity Capitalization counts common, granted options, converting preferred, participating preferred (whose cap, if any, is above its preference) and converting safes, and leaves out the unissued pool and preferred that takes only its preference (non-participating, or capped at or below its preference); senior to common | YC post-money safe, "Liquidity Event", "Liquidation Priority", "Liquidity Capitalization"; user guide Example 1 and Example 2 questions 3 and 4 | Checked for post-money safes, and for a pre-money safe next to a post-money one against Example 2 (review 2026-12-15). Pre-money safes leave every safe out of their capitalization (the guide's Example 2 does this; the original pre-money safe form itself was not read) |
+| Participating preferred in the Liquidity Capitalization | Counted: it takes its preference *and* an as-converted share, and the safe leaves out only securities paid a preference "in lieu of" the as-converted payment. Not counted when its cap is at or below its preference (2026-12-21): it never takes an as-converted share | YC post-money safe, "Liquidity Capitalization" third bullet | Reading, not settled by an example (review 2026-12-15, R4) |
 | Where the safe's Cash-Out Amount sits | On par with the most junior preferred series. With one level of preferred (any seniority number) that is on par with all preferred, as the safe says. Until review R2 (2026-12-15) safes sat at seniority 0, so a lone preferred series entered as seniority 1 was paid ahead of them | YC post-money safe 1(d)(ii): "On par with payments for other Safes and/or Preferred Stock" | Checked for one level of preferred. With stacked preferred the safe does not say which level: see limits |
 | Uncapped SAFE before a round | Takes its Purchase Amount (the Cash-Out Amount) | YC safe, "Cash-Out Amount" | Checked for an MFN-only safe (its Liquidity Price is the sale price, so converting pays the same). A discount-only safe can take more: the cap table shows a warning with the range (see limits) |
 | Breakpoint | The exit value above which a series converts, found by bisection on the exit value (60 steps) for the 12 series with the largest preferences, within a fixed amount of work (3 million series evaluations per waterfall; past it the rest are left out) | Own method | Checked by a property test (the choice changes across each breakpoint). Not always a single switch: see limits |
@@ -341,6 +342,15 @@ every series pari passu.
   converting or not and keeps those where no series gains by changing its choice alone. FounderKit's split must be one
   of them. Also: payouts sum to the exit, are never negative, never fall as the exit grows (one exception, below), are
   pro rata once every series has converted, and each breakpoint is where the choice changes.
+- **Cap at or below the preference** (`code/test/waterfall.capped-participation.test.ts`, 2026-12-21): the repro by
+  hand at four sale prices in both forms, and 300 seeded workspaces (1 to 3 series, one row of a series sometimes
+  written the other way, caps equal to, below and far below the multiple, other series with any terms, SAFEs of both
+  kinds, options, a pool, a priced round half the time, with the round's own terms capped low too) compared at about
+  9,600 sale prices: every holder's payout, how it is paid and the common price are the same in both forms. Against
+  the engine before the fix, 655 of those (workspace, sale price) pairs in 89 of the 300 workspaces differed, by up
+  to $99M. The two reference calculators above (the review's and the brute force) count a participating series in
+  the Liquidity Capitalization only when its cap is above its preference since the same day; with the old rule, 24
+  of the review sweep's 7,884 comparisons disagreed with the fixed engine, all of this kind.
 - **Migration** (`backend/test/migration.liquidation.test.ts`): a workspace file written by 0.1 loads to the same cap
   table and the same section revisions that 0.1 computes, and gets the standard terms.
 
@@ -357,6 +367,17 @@ every series pari passu.
   keep their fixed fraction of a larger pool, and common pays for it. Example: in the user guide's cap table, just
   below an $8M sale common gets $6.84M, just above it $6.80M. This follows the safe's definitions; FounderKit shows
   it rather than smoothing it.
+- **A participation cap just above the preference counts the whole series in a safe's Liquidity Capitalization.** A
+  series that takes any as-converted money is counted with all its shares (the safe leaves out only securities paid a
+  preference "in lieu of" the as-converted payment), even when its cap lets it take only a sliver. So where the cap
+  binds, a SAFE converting before a round can be paid much more than with the cap at the preference: in the repro
+  below ($500M sale, 3x preference), the SAFE gets $22M with a cap of 2.5x, 3x, 3.5x or 5x, but $39.6M with 3.0001x
+  (the series takes $13,000 of participation) and $39.1M with 3.01x. This is FounderKit's reading of the safe's text
+  (review R4), not settled by an example; a lawyer may count such a series in part or not at all.
+- **A cap below the preference multiple is read as no participation.** Read literally, the NVCA model charter's
+  capped alternative would then cap the preference itself (the holder gets the cap or the as-converted amount,
+  whichever is more). FounderKit lifts such a cap to the preference, pays the series as non-participating, and warns
+  in the cap table; enter the cap you mean as a lower preference multiple if the charter really cuts the preference.
 - **No stable choice in rare cases.** With safes outstanding next to earlier preferred stock and no new priced round,
   the series' choices can depend on each other in a circle (a safe's conversion lowers the preferred holder's share
   and the other way round). FounderKit then tries every combination for a stable one; if there is none, it shows the
@@ -487,7 +508,7 @@ rather than guesses when the records do not fit together.
 | Cancellation, repurchase (with or without a balance security), transfer, retraction, reissuance, consolidation, conversion, option exercise and RSU release | Applied | A balance or resulting security must hold exactly what the transaction leaves or moves, or the import is refused |
 | `TX_STOCK_CLASS_SPLIT` | Applied through the reissued certificates that name it (OCF's pattern) | Each reissue must be old x ratio; a pre-split certificate that was not reissued refuses the import. Options on a split class that were not reissued are imported as recorded, with a note giving the split-adjusted count |
 | Preferred class: `liquidation_preference_multiple` | `preferred.multiple` | Missing: 1x, with a note |
-| Preferred class: `participation_cap_multiple` | Above the multiple: participating, capped there (total, preference included). At or below it (2026-12-21): participating, capped there, as written (it takes its preference and no share of the rest), with a note; 0: non-participating. Missing: non-participating, with a note | OCF has no participation flag, so uncapped participation cannot be read. Before 2026-12-21 a cap at or below the multiple was read as non-participating, "which pays the same"; FounderKit's waterfall pays the two differently where a SAFE converts in a sale before a priced round (see the export below), so the terms are now kept as written |
+| Preferred class: `participation_cap_multiple` | Above the multiple: participating, capped there (total, preference included). At or below it (2026-12-21): participating, capped there, as written, with a note: it takes its preference and no share of the rest, which pays the same as non-participating; 0: non-participating. Missing: non-participating, with a note | OCF has no participation flag, so uncapped participation cannot be read. Before 2026-12-21 a cap at or below the multiple was read as non-participating, "which pays the same"; the export's round trip found that FounderKit's waterfall did not pay the same where a SAFE converts in a sale before a priced round. The waterfall was fixed the same day (round 13), so the note is true again; the terms stay as written so an export gives back what was entered |
 | Preferred class: `seniority` | Ranks 0, 1, 2... in the same order (higher is paid first, equal is pari passu) | |
 | Preferred class: ratio conversion right, and `TX_STOCK_CLASS_CONVERSION_RATIO_ADJUSTMENT` | Shares counted as converted (shares x ratio) | No conversion right: 1:1, with a note. A conversion that is not a share ratio (custom, valuation based...) refuses the import |
 | Money paid for preferred | `preferred.invested` = shares x the issuance's `share_price` | So SAFE shares carry their conversion price, as YC's Safe Preferred Stock does |
@@ -583,11 +604,15 @@ them again from 0, so a modelled round's seniority compared with them is flagged
   `infra/web-demo/check.mjs`, no request leaves the page).
 
 **Found by the round trip**: a preferred series that participates with a cap at or below its preference (which takes
-its preference and no share of the rest) and the same series non-participating are paid differently by the waterfall
-where a SAFE converts in a sale before a priced round (8M common shares; a 10M-share series that paid $130M, 3x preference, cap 2.5x; a
-$1M post-money SAFE at a $5M cap; a $500M sale: $39.6M to the SAFE against $22M). The numbers fit the SAFE's
-Liquidity Capitalization counting the participating series' shares and not the non-participating series'. The import now keeps such a cap as written, so the
-round trip is exact; which of the two the waterfall should pay is not decided here.
+its preference and no share of the rest) and the same series non-participating were paid differently by the waterfall
+where a SAFE converts in a sale before a priced round (8M common shares; a 10M-share series that paid $130M, 3x
+preference, cap 2.5x; a $1M post-money SAFE at a $5M cap; a $500M sale: $39.6M to the SAFE against $22M). The
+capped form counted the series' 10M shares in the SAFE's Liquidity Capitalization although they took no share of the
+money left. **Settled on 2026-12-21 (round 13): $22M is right**, and the two forms now pay the same (see "Participation
+cap at or below the preference multiple" in the exit waterfall's rules; hand arithmetic in
+`code/test/waterfall.capped-participation.test.ts` and `logs/2026-12-21-r13-waterfall.md`). The import keeps such a
+cap as written (participating, capped there), which is lossless and now pays the same as non-participating; reading
+it as non-participating would also round-trip every payout (checked on the 300 workspaces), but not the terms.
 
 ### Limits
 

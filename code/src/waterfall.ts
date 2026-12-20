@@ -34,7 +34,22 @@
  *
  * Planning model only: ignores option strike prices, taxes, debt, fees and escrow.
  */
-import type { CapRowKind, CapTableResult, ExitClass } from './captable';
+import type { CapRowKind, CapTableResult, ExitClass, Terms } from './captable';
+
+/**
+ * The terms as they pay. A participation cap counts the preference toward the total (the NVCA model charter's capped
+ * alternative caps "the aggregate amount" received under the preference and participation sections together; Feld and
+ * Mendelson: "a 3x cap includes the 1x preference"), so a cap at or below the preference multiple can never add
+ * anything: the series takes its preference or converts, as non-participating preferred does. It also takes no
+ * as-converted share, so a SAFE's Liquidity Capitalization leaves it out like any preferred paid its preference "in
+ * lieu of" an as-converted payment (YC post-money safe, "Liquidity Capitalization"). The split, the conversion choice
+ * and the grouping into series use these terms; the terms as written are kept for display. Before 2026-12-21
+ * (round 13) such a series stayed "participating" here and was counted in the Liquidity Capitalization, which paid a
+ * SAFE more than the same series written as non-participating (logs/2026-12-21-r13-waterfall.md).
+ */
+export function payingTerms(t: Terms): Terms {
+  return t.participating && t.capMultiple <= t.multiple ? { ...t, participating: false, capMultiple: Infinity } : t;
+}
 
 /** How a holder is paid in this exit. */
 export type ExitTake = 'common' | 'preference' | 'converted' | 'participating';
@@ -151,6 +166,7 @@ class Model {
         commonShares += c.shares;
         return;
       }
+      const terms = payingTerms(c.terms);
       let u = byKey.get(c.series);
       if (!u) {
         u = {
@@ -159,8 +175,8 @@ class Model {
           shares: 0,
           preference: 0,
           capTotal: 0,
-          participating: c.terms.participating,
-          seniority: c.terms.seniority,
+          participating: terms.participating,
+          seniority: terms.seniority,
           canConvert: false,
           threshold: 0,
         };
@@ -170,8 +186,8 @@ class Model {
       }
       u.members.push(i);
       u.shares += c.shares;
-      u.preference += c.terms.multiple * c.invested;
-      u.capTotal += Number.isFinite(c.terms.capMultiple) ? c.terms.capMultiple * c.invested : Infinity;
+      u.preference += terms.multiple * c.invested;
+      u.capTotal += Number.isFinite(terms.capMultiple) ? terms.capMultiple * c.invested : Infinity;
     });
     for (const u of units) {
       if (!u.participating) u.capTotal = Infinity;
@@ -409,7 +425,8 @@ export function exitWaterfall(result: CapTableResult, exitValue: number, opts: {
     names: u.members.map((m) => classes[m]!.name),
     preference: u.preference,
     multiple: classes[u.members[0]!]!.terms.multiple,
-    participating: u.participating,
+    // As written (a cap at or below the preference still reads "participating capped at"); the split uses payingTerms.
+    participating: classes[u.members[0]!]!.terms.participating,
     capMultiple: Number.isFinite(classes[u.members[0]!]!.terms.capMultiple) ? classes[u.members[0]!]!.terms.capMultiple : null,
     seniority: u.seniority,
     converts: conv[i]!,

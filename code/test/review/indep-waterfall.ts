@@ -19,7 +19,8 @@
  *    - post-money: shares = (amount/cap) x LC, where LC = every as-converted share that shares in
  *      step 2 (common, options, converting preferred, all converting SAFEs incl. this one);
  *    - pre-money: shares = (amount/cap) x LCpre, where LCpre is the same set without any SAFE.
- *    Participating preferred that keeps its preference is in both (it also takes as-converted money).
+ *    Participating preferred that keeps its preference is in both (it also takes as-converted money), unless its cap
+ *    is at or below its preference multiple (then it never takes as-converted money; round 13).
  */
 
 export interface PrefClass {
@@ -105,10 +106,12 @@ function split(sc: Scenario, conv: Set<string>): Record<string, number> {
   if (convSafes.length) {
     // LCpre: common + options + converting preferred + participating preferred. Participating
     // preferred takes its preference *and* an as-converted share, not one "in lieu of" the other,
-    // so the YC exclusion does not reach it (first draft excluded it; see the review, finding R2).
+    // so the YC exclusion does not reach it (first draft excluded it; see the review, finding R2). Except a cap at or
+    // below the preference multiple (the cap includes the preference): such a series never gets an as-converted share,
+    // it is paid its preference "in lieu of" one, so it is left out (round 13, logs/2026-12-21-r13-waterfall.md).
     const lcPre =
       sc.common.reduce((a, c) => a + c.shares, 0) +
-      sc.preferred.filter((p) => conv.has(p.series) || p.participating).reduce((a, p) => a + p.shares, 0);
+      sc.preferred.filter((p) => conv.has(p.series) || (p.participating && p.cap > p.multiple)).reduce((a, p) => a + p.shares, 0);
     const preShares = convSafes.filter((s) => s.kind === 'pre-money').map((s) => ({ id: s.id, shares: (s.amount / s.cap) * lcPre }));
     const base = lcPre + preShares.reduce((a, s) => a + s.shares, 0);
     const F = convSafes.filter((s) => s.kind === 'post-money').reduce((a, s) => a + s.amount / s.cap, 0);

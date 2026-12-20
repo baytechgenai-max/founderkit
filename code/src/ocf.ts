@@ -1020,11 +1020,12 @@ export function importOcf(files: OcfFileInput[]): OcfImport {
         participationCap = toNum(cap);
         said.push(`participating up to ${toNum(cap)}x in total, preference included (from participation_cap_multiple)`);
       } else if (cap > ZERO) {
-        // Kept as written (2026-12-21): read as non-participating it paid differently from FounderKit's own model of
-        // these terms where a SAFE converts in a sale before a priced round (the export's round trip found it).
+        // Kept as written (2026-12-21), so an export gives back what was entered. It pays exactly as non-participating
+        // (the waterfall's payingTerms, round 13; before that fix the two forms paid a SAFE differently in a sale
+        // before a priced round, which the export's round trip found).
         participating = true;
         participationCap = toNum(cap);
-        said.push(`a participation cap of ${toNum(cap)}x is not above its ${multiple}x preference: imported as written (participating, capped at ${toNum(cap)}x), which takes its preference and no share of the rest`);
+        said.push(`a participation cap of ${toNum(cap)}x is not above its ${multiple}x preference: imported as written (participating, capped at ${toNum(cap)}x); it takes its preference and no share of the rest, which pays the same as non-participating`);
       } else {
         said.push('a participation cap of 0 means no participation: non-participating');
       }

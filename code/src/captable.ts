@@ -20,6 +20,7 @@
  * This is a planning model, not legal or tax advice.
  */
 import { fmtMoney, fmtPct } from './format';
+import { payingTerms } from './waterfall';
 
 export type HolderKind = 'founder' | 'investor' | 'employee' | 'advisor' | 'other';
 
@@ -311,9 +312,14 @@ export function normalizeTerms(t: LiquidationTerms | undefined | null): Terms {
   };
 }
 
-/** Same terms and the same price per share: one series (one conversion decision). */
-const seriesKey = (prefix: string, terms: Terms, pricePerShare: number): string =>
-  `${prefix}|${terms.multiple}|${terms.participating}|${terms.capMultiple}|${terms.seniority}|${pricePerShare.toPrecision(12)}`;
+/**
+ * Same terms as they pay (`payingTerms`: a participation cap at or below the preference pays as non-participating) and
+ * the same price per share: one series (one conversion decision).
+ */
+const seriesKey = (prefix: string, written: Terms, pricePerShare: number): string => {
+  const terms = payingTerms(written);
+  return `${prefix}|${terms.multiple}|${terms.participating}|${terms.capMultiple}|${terms.seniority}|${pricePerShare.toPrecision(12)}`;
+};
 
 const num = (v: unknown, fallback = 0): number =>
   typeof v === 'number' && Number.isFinite(v) ? v : fallback;
@@ -854,7 +860,7 @@ export function computeCapTable(raw: CapTableInput): CapTableResult {
     if (t?.participating !== true) {
       warnings.push(`${who}: a participation cap of ${cap}x has no effect on non-participating preferred.`);
     } else if (cap <= multiple) {
-      warnings.push(`${who}: a participation cap of ${cap}x is not above the ${multiple}x preference (the cap includes it), so it takes its preference and no share of the rest.`);
+      warnings.push(`${who}: a participation cap of ${cap}x is not above the ${multiple}x preference (the cap includes it), so it takes its preference and no share of the rest: it pays as non-participating.`);
     }
   };
   for (const h of holders) if (h.preferred) termsNote(h.name, h.preferred);
@@ -985,5 +991,5 @@ export function computeCapTable(raw: CapTableInput): CapTableResult {
   };
 }
 
-export { exitPayoutFn, exitPayouts, exitWaterfall } from './waterfall';
+export { exitPayoutFn, exitPayouts, exitWaterfall, payingTerms } from './waterfall';
 export type { ExitPayout, ExitSeries, ExitTake, ExitWaterfall } from './waterfall';

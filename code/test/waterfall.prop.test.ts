@@ -145,9 +145,11 @@ function refModel(input: CapTableInput, r: CapTableResult): { common: Map<string
 function refPay(m: ReturnType<typeof refModel>, exit: number, conv: boolean[]): { byRow: Map<string, number>; bySeries: number[] } {
   const { common, series } = m;
   const commonShares = sum([...common.values()]);
-  // As-converted shares; SAFEs before a round use the Liquidity Capitalization (YC post-money safe).
+  // As-converted shares; SAFEs before a round use the Liquidity Capitalization (YC post-money safe). A participating
+  // series counts only if it can take an as-converted share: a cap at or below the preference leaves it nothing to
+  // participate in, so it is paid its preference "in lieu of" an as-converted payment and left out (round 13).
   const shares = series.map((s) => (s.liq ? 0 : s.shares));
-  let base = commonShares + sum(series.map((s, i) => (!s.liq && (conv[i] || s.participating) ? s.shares : 0)));
+  let base = commonShares + sum(series.map((s, i) => (!s.liq && (conv[i] || (s.participating && s.cap > s.pref)) ? s.shares : 0)));
   let pre = 0;
   series.forEach((s, i) => {
     if (s.liq?.kind === 'pre-money' && conv[i]) {

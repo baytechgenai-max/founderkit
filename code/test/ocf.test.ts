@@ -501,11 +501,13 @@ describe('reported, not refused: what FounderKit does not model is listed with i
   });
 
   it('a participation cap at or below the preference is imported as written (participating, capped there), with a note', () => {
-    // Before 2026-12-21 it was read as non-participating, "which pays the same"; FounderKit's waterfall pays the two
-    // differently where a SAFE converts in a sale before a priced round, so the terms are kept as the package says.
+    // Before 2026-12-21 it was read as non-participating, "which pays the same"; FounderKit's waterfall then paid the two
+    // differently where a SAFE converts in a sale before a priced round. The terms are kept as the package says, and
+    // since round 13 the waterfall pays them as non-participating (waterfall.capped-participation.test.ts).
     const r = importOcf(edit(seed, 'StockClasses.ocf.json', (d) => void (d.items[1].participation_cap_multiple = '1')));
     expect(r.capTable!.holders.find((h) => h.name === 'Seed Angel')!.preferred).toEqual({ invested: 250_000, series: 'Series Seed Preferred', multiple: 1, participating: true, participationCap: 1, seniority: 0 });
     expect(r.notes.join('\n')).toContain('a participation cap of 1x is not above its 1x preference: imported as written');
+    expect(r.notes.join('\n')).toContain('which pays the same as non-participating');
   });
 });
 
