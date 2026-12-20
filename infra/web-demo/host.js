@@ -12,6 +12,7 @@
  * visitor's own company ("Use my own company": starts blank, no assistant; they type the numbers and the
  * update's words in the view, export and import the workspace file). Each is its own Store folder, so
  * neither mode's reset touches the other. A shared link (#s=...) opens as a copy in memory, as before.
+ * `?mode=own` (or `?mode=sample`) opens that mode from a link, whatever the visitor chose last.
  *
  * What is simulated: the assistant. The "Try asking" buttons map a canned question to the tool
  * call an assistant would make (for the investor update, the founder's words become its highlights,
@@ -79,9 +80,15 @@ const safely = (fn, fallback = null) => {
     return fallback; // Storage blocked (private mode settings).
   }
 };
-/** A shared link always opens as its read-only copy; otherwise the mode the visitor chose last. */
-const mode = !hash && safely(() => localStorage.getItem(MODE_KEY)) === 'own' ? 'own' : 'sample';
+/** `?mode=own` / `?mode=sample` in the link; anything else is ignored. */
+const asked = new URLSearchParams(location.search).get('mode');
+const linkMode = asked === 'own' || asked === 'sample' ? asked : null;
+/** A shared link always opens as its read-only copy; then the mode the link asks for; then the one the visitor chose last. */
+const mode = hash ? 'sample' : (linkMode ?? (safely(() => localStorage.getItem(MODE_KEY)) === 'own' ? 'own' : 'sample'));
 const own = mode === 'own';
+// A link to the own company is remembered like the button (a blocked store still opens it, unsaved). A link to the
+// sample does not forget the visitor's own choice: the next plain visit opens what they picked.
+if (linkMode === 'own' && !hash) safely(() => localStorage.setItem(MODE_KEY, 'own'));
 const STORE_DIR = own ? OWN_DIR : SAMPLE_DIR;
 document.body.dataset.mode = mode;
 $('mode-sample').setAttribute('aria-pressed', String(!own));
@@ -99,6 +106,14 @@ if (flash && own) {
   safely(() => sessionStorage.removeItem(FLASH_KEY));
 }
 
+/** The page's query string without `mode`. */
+function searchWithoutMode() {
+  const q = new URLSearchParams(location.search);
+  q.delete('mode');
+  const s = q.toString();
+  return s ? `?${s}` : '';
+}
+
 /** Opens the page again in `next` mode (a reload: one server and store per page). */
 function switchTo(next, message) {
   const stored = safely(() => {
@@ -113,8 +128,9 @@ function switchTo(next, message) {
     return;
   }
   if (message) safely(() => sessionStorage.setItem(FLASH_KEY, message));
-  // A navigation, not a hash change: it also leaves a shared link (#s=) for the chosen workspace.
-  location.replace(location.pathname + location.search);
+  // A navigation, not a hash change: it also leaves a shared link (#s=) for the chosen workspace. A ?mode= of the
+  // link that opened the page is dropped, or it would pick the mode again instead of the visitor's choice.
+  location.replace(location.pathname + searchWithoutMode());
 }
 $('mode-sample').addEventListener('click', () => own && switchTo('sample'));
 $('mode-own').addEventListener('click', () => (!own || hash) && switchTo('own'));
@@ -175,11 +191,13 @@ await client.connect(clientSide);
 // --- The view, through the MCP Apps bridge ----------------------------------------------
 
 const dark = window.matchMedia?.('(prefers-color-scheme: dark)').matches;
-// With a client, the bridge forwards the view's own tool calls (saves, reloads) to the server.
+// With a client, the bridge forwards the view's own tool calls (saves, reloads) to the server. With no assistant
+// (own company) the host does not offer `message`, as a host that cannot take one; the view then hides its
+// "ask the assistant" buttons and says to type instead.
 const bridge = new AppBridge(
   client,
   { name: 'founderkit-web-demo', version: '0.1.0' },
-  { openLinks: {}, serverTools: {}, logging: {}, updateModelContext: { text: {} }, message: { text: {} } },
+  { openLinks: {}, serverTools: {}, logging: {}, updateModelContext: { text: {} }, ...(own ? {} : { message: { text: {} } }) },
   { hostContext: { theme: dark ? 'dark' : 'light', platform: 'web', displayMode: 'inline' } },
 );
 bridge.onsizechange = (params) => {
@@ -442,7 +460,7 @@ for (const p of PROMPTS) {
 $('reset').addEventListener('click', () => {
   if (hash) {
     // Leave the shared copy for the visitor's own demo (their localStorage was never touched).
-    location.replace(location.pathname + location.search);
+    location.replace(location.pathname + searchWithoutMode());
     return;
   }
   // Only the sample: the visitor's own company is kept.
@@ -520,10 +538,13 @@ if (own) {
       for (const k of Object.keys(w)) delete w[k];
       Object.assign(w, next);
     });
-    const n = (list) => list?.length ?? 0;
+    const n = (list, one, many) => {
+      const k = list?.length ?? 0;
+      return `${k} ${k === 1 ? one : many}`;
+    };
     switchTo(
       'own',
-      `Imported ${next.company.name} from ${file.name}: ${n(next.capTable.holders)} shareholders, ${n(next.pipeline.investors)} investors, ${n(next.updates?.sent)} updates recorded as sent. It replaced what was here.`,
+      `Imported ${next.company.name} from ${file.name}: ${n(next.capTable.holders, 'shareholder', 'shareholders')}, ${n(next.pipeline.investors, 'investor', 'investors')}, ${n(next.updates?.sent, 'update', 'updates')} recorded as sent. It replaced what was here.`,
     );
   });
 

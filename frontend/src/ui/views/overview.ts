@@ -1,6 +1,6 @@
 import { computeCapTable, computeMetrics, fmtAmount, fmtMetric, fmtPct, pipelineStats, simulateRunway } from '@founderkit/core';
 import { esc, list } from '../components';
-import type { State, ViewDefinition } from '../types';
+import type { State, UiContext, ViewDefinition } from '../types';
 
 /** A short line that says what a card's number means, or how to fill the gap in. */
 const hint = (text: string): string => `<p class='muted'>${esc(text)}</p>`;
@@ -16,7 +16,7 @@ function runwayTone(r: ReturnType<typeof simulateRunway>): string {
 const overview: ViewDefinition = {
   id: 'overview',
   label: 'Overview',
-  render(s: State): string {
+  render(s: State, ctx: UiContext): string {
     const ws = s.workspace;
     const c = ws.company.currency;
     const r = simulateRunway({ ...ws.runway, startMonth: s.month, currency: c });
@@ -67,7 +67,7 @@ const overview: ViewDefinition = {
       ws.pipeline.investors.length === 0 &&
       (ws.capTable.holders ?? []).length === 0;
     const emptyBanner = isEmpty
-      ? `<div class='banner'>Nothing entered yet. Type your cash and monthly costs on <button data-view='runway'>Runway</button> and your MRR on <button data-view='metrics'>Metrics</button>, import your cap table on <button data-view='captable'>Cap table</button>, or tell the assistant your numbers. Or <button data-act='sample'>load the sample company</button> to explore.</div>`
+      ? `<div class='banner'>Nothing entered yet. Type your cash and monthly costs on <button data-view='runway'>Runway</button> and your MRR on <button data-view='metrics'>Metrics</button>, import your cap table on <button data-view='captable'>Cap table</button>${ctx.canAsk === false ? '' : ', or tell the assistant your numbers'}. Or <button data-act='sample'>load the sample company</button> to explore.</div>`
       : '';
     return `${emptyBanner}<div class='cards'>
       <div class='card' data-view='runway' role='link' tabindex='0'><h2>Runway</h2>

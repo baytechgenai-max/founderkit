@@ -1,6 +1,6 @@
 # FounderKit — status
 
-Last updated: **2026-12-20** (round 7c, branch `r7c/founder`: "Use my own company" in the browser demo, for founders with no AI host). Before: 2026-12-20 (round 6h, branch `r6/h-founder`: drafting again once the month is recorded starts from the recorded words and statuses). Before: 2026-12-20 (round 6e, branch `r6e/founder`: the out-of-order record trap and the update table at 390 px, from a stranger QA of the live demo). Before: 2026-12-20 (round 6b, branch `r6b/founder`: what became of last month's goals and asks; tool annotations; `npm run demo`). Before: 2026-12-20 (round 6, branch `r6/founder`: the investor update). Before: 2026-12-20 (round 5, branch `r5/r5-founder`: compare term sheets and counter-offers). Before: 2026-12-19 (round 4, branch `r4/flaky`: the flaky web demo check and wall-clock test bounds; branch `r4/founder`: convertible notes and pro rata rights). Before: 2026-12-17 (hexagon push, branch `hexagon/2026-12-17`: later rounds, a second-engine check, read-only links; branch `hexagon3/ocf-import`: OCF import). This is the single progress/status file for the product.
+Last updated: **2026-12-20** (round 8, branch `r8/founder`: five frictions a stranger found in "Use my own company", and `?mode=own`). Before: 2026-12-20 (round 7c, branch `r7c/founder`: "Use my own company" in the browser demo, for founders with no AI host). Before: 2026-12-20 (round 6h, branch `r6/h-founder`: drafting again once the month is recorded starts from the recorded words and statuses). Before: 2026-12-20 (round 6e, branch `r6e/founder`: the out-of-order record trap and the update table at 390 px, from a stranger QA of the live demo). Before: 2026-12-20 (round 6b, branch `r6b/founder`: what became of last month's goals and asks; tool annotations; `npm run demo`). Before: 2026-12-20 (round 6, branch `r6/founder`: the investor update). Before: 2026-12-20 (round 5, branch `r5/r5-founder`: compare term sheets and counter-offers). Before: 2026-12-19 (round 4, branch `r4/flaky`: the flaky web demo check and wall-clock test bounds; branch `r4/founder`: convertible notes and pro rata rights). Before: 2026-12-17 (hexagon push, branch `hexagon/2026-12-17`: later rounds, a second-engine check, read-only links; branch `hexagon3/ocf-import`: OCF import). This is the single progress/status file for the product.
 Keep it current after each work loop; dated detail lives in `logs/`.
 
 ## What this is
@@ -28,6 +28,13 @@ no telemetry. MIT.
 
 ## Working now
 
+- **"Use my own company" after a stranger's QA** (2026-12-20, round 8, branch `r8/founder`, not merged, not
+  deployed). [log](logs/2026-12-20-r8-own-company-qa.md). With only this month's update recorded the view no longer
+  also says "No update recorded yet" (core, so every host). A host that does not offer `message` (the demo's own
+  mode) gets no "Ask the assistant" buttons and wording that says to type; the empty Runway says where. Runway's
+  revenue and MRR are kept as different figures, labelled as such, with a one-click copy when one is empty. Import
+  counts read "1 update". `https://founderkit-a48.pages.dev/?mode=own` opens own-company mode from a link. Gates:
+  verify **719/719**, demo check **58/58**, browser-check **45/45**, view-e2e **14/14**.
 - **The browser demo works for a founder's own company, with no install and no AI host** (2026-12-20, round 7c,
   branch `r7c/founder`, not merged, not deployed). [log](logs/2026-12-20-r7c-own-company.md). An auditor scored fit
   to the user 4/10: founders who live in Sheets, Visible or Carta won't clone a repo and edit MCP JSON. The demo page

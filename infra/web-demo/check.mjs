@@ -278,6 +278,9 @@ try {
       /Still open: 3\./.test(followIntro),
     { openReply: openReply.slice(0, 400), followIntro, followWait },
   );
+  // With the simulated assistant the update keeps its "Ask the assistant" button (hidden in own-company mode).
+  const sampleAskButtons = await view().locator("[data-act='upd:ask']").count();
+  check('the sample (simulated assistant) keeps "Ask the assistant to write the words"', sampleAskButtons === 1, sampleAskButtons);
   const updReply = await ask(page, 'SSO shipped.');
   // The founder's long answer reads from its start: the chat box shows the question at its top, not its tail.
   const chatTop = await page.evaluate(() => {
@@ -704,10 +707,11 @@ try {
     sampleNoteShown: await op.locator('#sample-note').isVisible(),
     stepsShown: await op.locator('#own').isVisible(),
     keys: await ownKeys(),
+    adviceButtons: await ov().locator("[data-act='ask']").count(),
   };
   check(
     'Use my own company starts blank, says plainly the data stays in this browser, and hides the simulated assistant',
-    /^My company/.test(blank.h1) && /Nothing entered yet/.test(blank.banner) && blank.pressed === 'true' && /stored only in this browser/.test(blank.note) && /nothing is sent anywhere/.test(blank.note) && /export a copy/i.test(blank.note) && !blank.tryShown && !blank.sampleNoteShown && blank.stepsShown && blank.keys.includes('founderkit-demo:my-company/workspace.json') && blank.keys.includes('founderkit-mode'),
+    /^My company/.test(blank.h1) && /Nothing entered yet/.test(blank.banner) && blank.pressed === 'true' && /stored only in this browser/.test(blank.note) && /nothing is sent anywhere/.test(blank.note) && /export a copy/i.test(blank.note) && !blank.tryShown && !blank.sampleNoteShown && blank.stepsShown && blank.keys.includes('founderkit-demo:my-company/workspace.json') && blank.keys.includes('founderkit-mode') && blank.adviceButtons === 0,
     blank,
   );
 
@@ -716,12 +720,34 @@ try {
   await op.locator('#own-save').click();
   const named = await soft('waiting for the company name', ov().locator('#app header h1', { hasText: /Acme Robotics/ }).waitFor({ timeout: 20000 }));
   await openOwn('runway_simulator', "input[data-s='runway'][data-k='cash']");
+  // Round 8 (stranger QA): with no assistant the empty Runway says where to type, not "Tell the assistant".
+  const emptyRunway = await ov().locator('.banner').first().innerText().catch(() => '');
+  check('the empty Runway in own-company mode says to type the numbers below, with no assistant', /Type them under Assumptions below/.test(emptyRunway) && !/assistant/i.test(emptyRunway), emptyRunway);
   await typeIn("input[data-s='runway'][data-k='cash']", '900000');
   await typeIn("input[data-s='runway'][data-k='monthlyRevenue']", '20000');
   await typeIn("input[data-s='runway'][data-k='monthlyPayroll']", '60000');
   await typeIn("input[data-s='runway'][data-k='monthlyOpex']", '15000');
+  const runwayRevenue = {
+    label: await ov().locator("label:has(input[data-s='runway'][data-k='monthlyRevenue']) span").innerText(),
+    note: await ov().locator('.rev-note').innerText(),
+  };
+  // Metrics: MRR is still empty, so the view offers Runway's revenue in one click (never copied by itself).
   await openOwn('saas_metrics_scorecard', "input[data-s='metrics'][data-k='mrr']");
-  await typeIn("input[data-s='metrics'][data-k='mrr']", '20000');
+  const mrrBefore = await ov().locator("input[data-s='metrics'][data-k='mrr']").inputValue();
+  const useRevenue = ov().locator("[data-act='metrics:use-revenue']");
+  const offer = await useRevenue.innerText().catch(() => '');
+  await ownIdle();
+  await tap(op, useRevenue);
+  const copiedWait = await soft('waiting for MRR set from Runway', ov().locator('[data-status]').filter({ hasText: /MRR set to Runway's monthly revenue/ }).waitFor({ timeout: 20000 }));
+  await ownIdle();
+  const mrrAfter = await ov().locator("input[data-s='metrics'][data-k='mrr']").inputValue();
+  const offerGone = await useRevenue.count();
+  check(
+    "Runway's revenue and Metrics' MRR say what each counts; an empty MRR is filled from Runway only by a click, which says so",
+    /Monthly revenue \(all sources\)/.test(runwayRevenue.label) && /MRR on Metrics counts recurring subscriptions only/.test(runwayRevenue.note) && !/Use your MRR/.test(runwayRevenue.note) &&
+      mrrBefore === '0' && /Use Runway's monthly revenue, \$20K/.test(offer) && !copiedWait && mrrAfter === '20000' && offerGone === 0,
+    { runwayRevenue, mrrBefore, offer, copiedWait, mrrAfter, offerGone },
+  );
   const numbersSaved = await op
     .waitForFunction(() => [/"name":\s*"Acme Robotics"/, /"cash":\s*900000\b/, /"monthlyPayroll":\s*60000\b/, /"monthlyOpex":\s*15000\b/, /"mrr":\s*20000\b/].every((re) => re.test(localStorage.getItem('founderkit-demo:my-company/workspace.json') ?? '')), null, { timeout: 20000 })
     .then(() => true, () => false);
@@ -733,6 +759,9 @@ try {
     return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() - 1, 1)).toLocaleString('en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' });
   })();
   await openOwn('investor_update', '#upd-highlights');
+  // Round 8: no assistant here, so no "Ask the assistant" button (its note used to land off-screen); the view says to type.
+  const ownWords = { asks: await ov().locator("[data-act='upd:ask']").count(), hint: await ov().locator('h2', { hasText: /^Your words$/ }).locator('xpath=following-sibling::p[1]').innerText().catch(() => '') };
+  check('own-company mode has no "Ask the assistant" button in the update; it says to type the words, which go into the update', ownWords.asks === 0 && /^Type them here, one item per line: each one goes into the update below/.test(ownWords.hint) && !/assistant/i.test(ownWords.hint), ownWords);
   await typeIn('#upd-period', lastMonth);
   await typeIn('#upd-highlights', 'Signed our first two paying customers');
   await typeIn('#upd-lowlights', 'The pilot with a third customer slipped to January');
@@ -805,6 +834,27 @@ try {
   await opNavigate(() => op.locator('#own-delete').click(), 'own');
   const deleted = { h1: await h1Of(), status: await op.locator('#own-status').innerText(), stored: await op.evaluate(() => localStorage.getItem('founderkit-demo:my-company/workspace.json') ?? '') };
   check('Delete asks for a second click, then leaves a blank workspace', /Click again/.test(confirmText) && /^My company/.test(deleted.h1) && /Deleted your company/.test(deleted.status) && !/Acme/.test(deleted.stored), { confirmText, ...deleted, stored: deleted.stored.slice(0, 80) });
+  // Round 8 (stranger QA): this month's update as the only one recorded. The view says it is already recorded
+  // and must not also say "No update recorded yet".
+  await openOwn('investor_update', '#upd-highlights');
+  await typeIn('#upd-highlights', 'Opened the waitlist');
+  await tap(op, ov().locator("[data-act='upd:record']"));
+  await ov().locator("[data-act='upd:record']", { hasText: /Click again/ }).waitFor({ timeout: 20000 });
+  await tap(op, ov().locator("[data-act='upd:record']"));
+  const onlyWait = await soft('waiting for "Recorded as sent"', ov().locator('[data-status]').filter({ hasText: /Recorded as sent/ }).waitFor({ timeout: 20000 }));
+  await ownIdle();
+  const onlyThisMonth = await ov().locator('#app').innerText();
+  check(
+    'with only this month\'s update recorded, the view says it is recorded and never also "No update recorded yet"',
+    !onlyWait && /update is already recorded \(\d{4}-\d{2}-\d{2}\)/.test(onlyThisMonth) && !/No update recorded yet/i.test(onlyThisMonth),
+    { onlyWait, text: onlyThisMonth.slice(0, 600) },
+  );
+  // Import counts read as English: "1 update", "1 shareholder", "0 investors".
+  const onePath = path.join(SHOTS, 'own-export-one.json');
+  writeFileSync(onePath, JSON.stringify({ ...exported, capTable: { ...exported.capTable, holders: [{ id: 'h1', name: 'Founder', shares: 1000000, role: 'founder' }] }, pipeline: { ...exported.pipeline, investors: [] }, updates: { draft: null, sent: exported.updates.sent.slice(0, 1) } }));
+  await opNavigate(() => op.locator('#own-import').setInputFiles(onePath), 'own');
+  const oneStatus = await op.locator('#own-status').innerText();
+  check('the import message counts in English: 1 shareholder, 0 investors, 1 update', /: 1 shareholder, 0 investors, 1 update recorded as sent\./.test(oneStatus), oneStatus);
   await opNavigate(() => op.locator('#own-import').setInputFiles(exportPath), 'own');
   await openOwn('investor_update', '#upd-highlights');
   const imported = { h1: await h1Of(), status: await op.locator('#own-status').innerText(), sent: await sentRowsOwn() };
@@ -867,6 +917,23 @@ try {
     ownLayouts,
   );
   await ownCtx.close();
+
+  // A link opens own-company mode directly (the landing page links to ?mode=own); choosing the sample from there
+  // drops the parameter, so the choice sticks.
+  const linkCtx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  const lp = await linkCtx.newPage();
+  lp.on('pageerror', (e) => errors.push(`link: ${String(e)}`));
+  await lp.goto(new URL('?mode=own', url).href);
+  await lp.waitForSelector('body[data-ready="1"]', { timeout: 60000 });
+  const viaLink = await lp.evaluate(() => ({ mode: document.body.dataset.mode, pressed: document.getElementById('mode-own')?.getAttribute('aria-pressed'), stored: localStorage.getItem('founderkit-mode') }));
+  await lp.evaluate(() => {
+    window.fkCheckOldDocument = true;
+  });
+  await lp.locator('#mode-sample').click();
+  await lp.waitForFunction(() => !window.fkCheckOldDocument && document.body?.dataset.ready === '1', null, { timeout: 60000 });
+  const afterChoice = await lp.evaluate(() => ({ mode: document.body.dataset.mode, search: location.search }));
+  check('?mode=own opens "Use my own company" directly; choosing the sample from there sticks', viaLink.mode === 'own' && viaLink.pressed === 'true' && viaLink.stored === 'own' && afterChoice.mode === 'sample' && afterChoice.search === '', { viaLink, afterChoice });
+  await linkCtx.close();
 
   check('no request leaves the site', foreign.length === 0, foreign);
   check('no page errors', errors.length === 0, errors.slice(0, 5));

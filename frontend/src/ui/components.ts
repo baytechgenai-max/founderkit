@@ -74,9 +74,9 @@ export function banner(s: State, ctx: Pick<UiContext, 'demo'>): string {
 }
 
 /** The visual status line. Announcements go through the persistent `#live` region in app.html. */
-export function footer(status: string, ctx: Pick<UiContext, 'demo' | 'undoLabel' | 'shareLink'>): string {
+export function footer(status: string, ctx: Pick<UiContext, 'demo' | 'undoLabel' | 'shareLink' | 'canAsk'>): string {
   const undo = ctx.undoLabel ? `<button data-act='undo' aria-label='Undo: ${esc(ctx.undoLabel)}'>Undo</button>` : '';
-  return `<footer><span class='status-line'><span data-status>${esc(status)}</span>${undo}</span><span class='footer-actions'><button data-act='share'>Share a read-only link</button>${ctx.demo ? '' : `<button data-act='ask'>Ask for advice on this view</button>`}</span></footer>${ctx.shareLink ? shareBox(ctx.shareLink) : ''}`;
+  return `<footer><span class='status-line'><span data-status>${esc(status)}</span>${undo}</span><span class='footer-actions'><button data-act='share'>Share a read-only link</button>${ctx.demo || ctx.canAsk === false ? '' : `<button data-act='ask'>Ask for advice on this view</button>`}</span></footer>${ctx.shareLink ? shareBox(ctx.shareLink) : ''}`;
 }
 
 /** The read-only link and what sharing it means, in plain words. */

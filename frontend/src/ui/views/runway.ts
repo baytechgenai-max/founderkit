@@ -1,7 +1,8 @@
 import { fmtMoney, requiredRaise, runwayScenarios, simulateRunway } from '@founderkit/core';
+import { registerAction } from '../actions';
 import { esc, field, list, tile } from '../components';
 import { LIST_KEYS, type EventList } from '../event-lists';
-import type { Brief, State, ViewDefinition } from '../types';
+import type { Brief, State, UiContext, ViewDefinition } from '../types';
 
 const plural = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`;
 
@@ -103,10 +104,36 @@ function runwayLabel(r: ReturnType<typeof simulateRunway>): string {
   return r.runwayMonths === null ? `${r.input.horizonMonths}+ months` : `${r.runwayMonths.toFixed(1)} months`;
 }
 
+/**
+ * Monthly revenue here is everything that comes in each month (subscriptions, services, one-off sales); MRR on
+ * Metrics is the recurring part only, and the investor update reports it. They can differ, so neither is copied
+ * into the other by itself; when this one is empty and MRR is not, one click copies it (shown, never silent).
+ */
+function revenueNote(revenue: number | undefined, mrr: number | undefined, c: string): string {
+  const offer = !(Number(revenue) > 0) && Number(mrr) > 0;
+  return `<p class='muted rev-note'>All the revenue that comes in each month: subscriptions plus services and one-off sales. MRR on Metrics counts recurring subscriptions only; for a pure subscription business the two are the same number.${
+    offer ? ` <button type='button' data-act='runway:use-mrr'>Use your MRR, ${esc(fmtMoney(Number(mrr), c))}</button>` : ''
+  }</p>`;
+}
+
+registerAction({
+  id: 'runway:use-mrr',
+  mutates: true,
+  run(api) {
+    const ws = api.state.workspace;
+    const mrr = Number(ws.metrics.mrr);
+    if (!(mrr > 0)) return;
+    ws.runway.monthlyRevenue = mrr;
+    api.render();
+    api.focusAfterRender("[data-s='runway'][data-k='monthlyRevenue']");
+    api.save('runway', { monthlyRevenue: mrr }, `Monthly revenue set to your MRR, ${fmtMoney(mrr, ws.company.currency)}. Add services or one-off sales if you have them`);
+  },
+});
+
 const runway: ViewDefinition = {
   id: 'runway',
   label: 'Runway',
-  render(s: State): string {
+  render(s: State, ctx: UiContext): string {
     const ws = s.workspace;
     const c = ws.company.currency;
     const input = { ...ws.runway, startMonth: s.month, currency: c };
@@ -145,7 +172,9 @@ const runway: ViewDefinition = {
       oneOffs.length === 0 ? 'none yet' : `${oneOffs.length} planned${oneOffTotal > 0 ? ` · ${fmtMoney(oneOffTotal, c)}` : ''}`;
     const emptyNote =
       r.status === 'not-started'
-        ? `<div class='banner'>No numbers yet. Tell the assistant, for example: “I have $400K in the bank, burn $60K a month, and revenue is $8K a month growing 10%.”</div>`
+        ? ctx.canAsk === false
+          ? `<div class='banner'>No numbers yet. Type them under Assumptions below: the cash in the bank today, what comes in each month, payroll and other monthly costs. Runway, cash-out month and breakeven appear as you go.</div>`
+          : `<div class='banner'>No numbers yet. Tell the assistant, for example: “I have $400K in the bank, burn $60K a month, and revenue is $8K a month growing 10%.”</div>`
         : '';
     return `${emptyNote}
     <div class='tiles'>
@@ -165,12 +194,13 @@ const runway: ViewDefinition = {
     <h2>Assumptions</h2>
     <div class='fields'>
       ${field('runway', 'cash', 'Cash in bank today', ws.runway.cash, c)}
-      ${field('runway', 'monthlyRevenue', 'Monthly revenue', ws.runway.monthlyRevenue, c)}
+      ${field('runway', 'monthlyRevenue', 'Monthly revenue (all sources)', ws.runway.monthlyRevenue, c)}
       ${field('runway', 'revenueGrowthPct', 'Revenue growth', ws.runway.revenueGrowthPct, '% per month')}
       ${field('runway', 'grossMarginPct', 'Gross margin', ws.runway.grossMarginPct ?? 100, '%')}
       ${field('runway', 'monthlyPayroll', 'Fully loaded monthly payroll', ws.runway.monthlyPayroll, c)}
       ${field('runway', 'monthlyOpex', 'Other monthly costs', ws.runway.monthlyOpex, c)}
     </div>
+    ${revenueNote(ws.runway.monthlyRevenue, ws.metrics.mrr, c)}
     <h2>Plans</h2>
     <p class='muted'>Applied month by month. Month 1 is the first projected month.</p>
     <details class='detail' data-keep='runway-plans-hiring'>

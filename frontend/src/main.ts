@@ -569,8 +569,15 @@ function safeSelection(el: HTMLInputElement | HTMLTextAreaElement): [number, num
   }
 }
 
+/** Whether the host takes messages from the view (ui/message): undefined until it says, so nothing is hidden early. */
+function hostCanAsk(): boolean | undefined {
+  if (demo) return undefined;
+  const caps = app.getHostCapabilities();
+  return caps ? caps.message !== undefined : undefined;
+}
+
 function uiContext(): UiContext {
-  return { config: uiConfig, exitValue, demo, undoLabel: undo?.label, shareLink: shareLink ?? undefined, compareFocus: compareFocus || undefined, compareExits, compareMatchAt, compareAfterLater };
+  return { config: uiConfig, exitValue, demo, canAsk: hostCanAsk(), undoLabel: undo?.label, shareLink: shareLink ?? undefined, compareFocus: compareFocus || undefined, compareExits, compareMatchAt, compareAfterLater };
 }
 
 /** Where read-only links open: the public web demo, which reads the numbers from the link in the reader's browser. */

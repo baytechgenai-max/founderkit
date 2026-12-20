@@ -1,6 +1,33 @@
-import { computeMetrics, fmtMetric, joinNames } from '@founderkit/core';
+import { computeMetrics, fmtMetric, fmtMoney, joinNames } from '@founderkit/core';
+import { registerAction } from '../actions';
 import { esc, field, list, optionalField } from '../components';
 import type { Brief, State, ViewDefinition } from '../types';
+
+/**
+ * MRR is recurring subscription revenue only; Runway's monthly revenue is everything that comes in. They can
+ * differ (services, one-off sales), so neither fills the other by itself: when MRR is empty and Runway has a
+ * revenue, one click copies it, with a note to take out what is not recurring.
+ */
+function mrrNote(mrr: number | undefined, revenue: number | undefined, c: string): string {
+  const offer = !(Number(mrr) > 0) && Number(revenue) > 0;
+  return `<p class='muted rev-note'>MRR is recurring subscription revenue at the end of the month, the figure investors compare; Runway's monthly revenue also counts services and one-off sales.${
+    offer ? ` <button type='button' data-act='metrics:use-revenue'>Use Runway's monthly revenue, ${esc(fmtMoney(Number(revenue), c))}</button>` : ''
+  }</p>`;
+}
+
+registerAction({
+  id: 'metrics:use-revenue',
+  mutates: true,
+  run(api) {
+    const ws = api.state.workspace;
+    const revenue = Number(ws.runway.monthlyRevenue);
+    if (!(revenue > 0)) return;
+    ws.metrics.mrr = revenue;
+    api.render();
+    api.focusAfterRender("[data-s='metrics'][data-k='mrr']");
+    api.save('metrics', { mrr: revenue }, `MRR set to Runway's monthly revenue, ${fmtMoney(revenue, ws.company.currency)}. Take out anything that is not recurring`);
+  },
+});
 
 const metrics: ViewDefinition = {
   id: 'metrics',
@@ -38,6 +65,7 @@ const metrics: ViewDefinition = {
       ${optionalField('metrics', 'churnedMrr', 'Churned MRR', m.churnedMrr, c)}
       ${field('metrics', 'contractionMrr', 'Contraction MRR', m.contractionMrr, c)}
     </div>
+    ${mrrNote(m.mrr, ws.runway.monthlyRevenue, c)}
     <h2>Acquisition and efficiency</h2>
     <div class='fields'>
       ${optionalField('metrics', 'customers', 'Customers', m.customers)}

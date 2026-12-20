@@ -310,7 +310,7 @@ const captable: ViewDefinition = {
     </details>`;
     if (noHolders) {
       return `<h2>Start the cap table</h2>
-        <p class='muted'>No shareholders yet. Add founders, employees and investors in the editor below, import a CSV, or tell the assistant who owns what — for example: “two founders with 4.5M and 3.5M shares and a 1M share option pool.”</p>
+        <p class='muted'>No shareholders yet. Add founders, employees and investors in the editor below, import a CSV${ctx.canAsk === false ? '' : ', or tell the assistant who owns what — for example: “two founders with 4.5M and 3.5M shares and a 1M share option pool.”'}</p>
         ${roundFields}${editors}`;
     }
     let r;

@@ -22,7 +22,7 @@ import {
 } from '@founderkit/core';
 import { registerAction, type ActionApi } from '../actions';
 import { esc } from '../components';
-import type { Brief, State, ViewDefinition, Workspace } from '../types';
+import type { Brief, State, UiContext, ViewDefinition, Workspace } from '../types';
 
 /** Same bounds as the server's schema (backend/src/store.ts UPDATE_LIMITS), so a save is never refused for size. */
 const LIMITS = { items: 8, itemChars: 400, period: 80, signoff: 80 } as const;
@@ -58,9 +58,11 @@ let pendingRecord = false;
 const update: ViewDefinition = {
   id: 'update',
   label: 'Investor update',
-  render(s: State): string {
+  render(s: State, ctx: UiContext): string {
     const ws = s.workspace;
     const u = updateFor(s);
+    // No assistant to ask (the host takes no messages from the view): the founder types the words.
+    const canAsk = ctx.canAsk !== false;
     const d = workingDraft(ws.updates, s.month) ?? {};
     const prev = u.previous;
     const sent = ws.updates?.sent ?? [];
@@ -98,19 +100,19 @@ const update: ViewDefinition = {
     const followUp =
       prev && u.followUp.length
         ? `<h2>Since your ${esc(prev.period)} update</h2>
-    <p class='muted'>What you said you would do and what you asked investors for. Choose what happened here, or tell your assistant and it fills these in; only the ones with a status go into the update.${open ? ` Still open: ${open}.` : ''}</p>
+    <p class='muted'>What you said you would do and what you asked investors for. Choose what happened here${canAsk ? ', or tell your assistant and it fills these in' : ''}; only the ones with a status go into the update.${open ? ` Still open: ${open}.` : ''}</p>
     <div class='scroll' tabindex='0' role='region' aria-label='Goals and asks from the last update, scrollable'><table class='upd-follow'><caption class='sr-only'>Goals and asks from the ${esc(prev.period)} update</caption>
     <tr><th scope='col'>You said</th><th scope='col'>What happened</th><th scope='col'>Note</th></tr>${u.followUp.map(followUpRow).join('')}</table></div>`
         : '';
     const what = s.draft ? `<p class='banner'>These numbers include the unsaved what-if on screen; keep or discard it before you send or record the update.</p>` : '';
     return `${what}<h2>Investor update, ${esc(u.period)}</h2>
-    <p class='muted'>${intro} Every number comes from your FounderKit numbers; the words come from you and your assistant.</p>
+    <p class='muted'>${intro} Every number comes from your FounderKit numbers; the words come from ${canAsk ? 'you and your assistant' : 'you'}.</p>
     ${flags}
     <div class='scroll' tabindex='0' role='region' aria-label='Key numbers, scrollable'><table class='upd-table${prev ? ' upd-compare' : ''}'><caption class='sr-only'>Key numbers${prev ? ' and the change since the last update' : ''}</caption>
     <tr class='upd-head'><th scope='col'>Figure</th><th scope='col'>Now</th>${prev ? `<th scope='col'>${esc(prev.period)}</th><th scope='col'>Change</th>` : ''}</tr>${rows}</table></div>
     ${followUp}
     <h2>Your words</h2>
-    <p class='muted'>Write them here, one item per line, or tell your assistant how the month went and it fills these in.${u.missing.length ? ` Still empty: ${esc(u.missing.join(', '))}.` : ''}</p>
+    <p class='muted'>${canAsk ? 'Write them here, one item per line, or tell your assistant how the month went and it fills these in.' : 'Type them here, one item per line: each one goes into the update below as you leave the box.'}${u.missing.length ? ` Still empty: ${esc(u.missing.join(', '))}.` : ''}</p>
     <div class='upd-grid'>
       ${textarea('highlights', 'Highlights', 'Signed our largest customer', d)}
       ${textarea('lowlights', 'Lowlights', 'A pilot slipped to next quarter', d)}
@@ -122,7 +124,7 @@ const update: ViewDefinition = {
       <label class='f'><span>Signed by</span><input id='upd-signoff' maxlength='${LIMITS.signoff}' data-act='upd:words' data-k='signoff' value='${esc(d.signoff ?? '')}' placeholder='${esc(ws.company.name)}'></label>
     </div>
     <div class='upd-actions'>
-      <button type='button' data-act='upd:ask'>Ask the assistant to write the words</button>
+      ${canAsk ? `<button type='button' data-act='upd:ask'>Ask the assistant to write the words</button>` : ''}
       <button type='button' data-act='upd:copy'>Copy the update</button>
       <button type='button' data-act='upd:record'${pendingRecord ? ` class='confirm'` : ''}>${pendingRecord ? 'Click again to record as sent' : 'Record as sent'}</button>
     </div>
@@ -138,7 +140,7 @@ const update: ViewDefinition = {
     const runway = u.rows.find((r) => r.key === 'runway');
     return {
       headline: `Update for ${u.period}`,
-      sub: u.previous ? `since ${u.previous.period}` : 'no update sent yet',
+      sub: u.previous ? `since ${u.previous.period}` : u.replaces ? `${u.replaces.period} recorded` : 'no update sent yet',
       stats: [
         { label: 'To explain', value: String(warn), sub: warn ? 'investors will notice' : 'nothing flagged', tone: warn ? 'g-poor' : '' },
         ...(cash ? [{ label: 'Cash', value: cash.now, sub: cash.change ?? '', tone: TONE[cash.tone] ?? '' }] : []),

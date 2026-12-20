@@ -166,6 +166,28 @@ describe('investor update view', () => {
     expect(brief.stats[2]).toMatchObject({ label: 'Runway', sub: '2 months earlier' });
   });
 
+  it('with only this month recorded, never also says no update is recorded (stranger QA, round 8)', () => {
+    const dec: SentUpdate = { ...prev, id: 'u2', date: '2026-12-05', period: 'December 2026', figures: { ...prev.figures, month: '2026-12' }, highlights: ['Shipped SSO'] };
+    const ws = base({ updates: { draft: null, sent: [dec] } });
+    const html = update.render(state(ws), ctx);
+    expect(html).toContain('Your December 2026 update is already recorded (2026-12-05)');
+    expect(html).not.toContain('No update recorded yet');
+    expect(update.brief!(state(ws), ctx)!.sub).toBe('December 2026 recorded');
+  });
+
+  it('with a host that takes no messages, hides "Ask the assistant" and says to type the words (round 8)', () => {
+    const ws = base({ updates: { draft: null, sent: [prev] } });
+    const withAssistant = update.render(state(ws), ctx);
+    expect(withAssistant).toContain("data-act='upd:ask'");
+    expect(withAssistant).toContain('tell your assistant how the month went');
+    const typed = update.render(state(ws), { ...ctx, canAsk: false });
+    expect(typed).not.toContain("data-act='upd:ask'");
+    expect(typed).not.toMatch(/assistant/i);
+    expect(typed).toContain('Type them here, one item per line: each one goes into the update below');
+    // Unknown (a host that has not said, or an older one): the button stays.
+    expect(update.render(state(ws), { ...ctx, canAsk: undefined })).toContain("data-act='upd:ask'");
+  });
+
   it('renders the raw sample file (no updates key, as an older server sends) without errors', () => {
     const html = update.render(state(sample as unknown as Workspace), ctx);
     expect(html).toContain('No update recorded yet');

@@ -45,11 +45,18 @@ offers buttons that call the same tools an assistant would (open the runway, met
 investor update; set the company name). The founder types the numbers and the update's words in the view, copies the
 email and records it as sent. **Export** downloads the workspace file exactly as an install keeps it
 (`~/.founderkit/workspace.json`); **Import** reads one back through the store's own repair. The page says plainly
-that it is stored only in this browser and that clearing site data deletes it.
+that it is stored only in this browser and that clearing site data deletes it. A link can open it directly:
+`https://founderkit-a48.pages.dev/?mode=own` (`?mode=sample` opens the sample; a shared `#s=` link wins over both).
+
+With no assistant the demo host does not offer `message` (ui/message) to the view, as a host that cannot take one;
+the view then hides its "Ask the assistant" buttons and its wording says to type the numbers and words instead.
+Any MCP Apps host that leaves `message` out of its capabilities gets the same. Runway's **Monthly revenue (all
+sources)** and Metrics' **MRR** are different figures (services and one-off sales count in the first, not in MRR),
+so neither is copied into the other by itself; when one is empty and the other is not, a button offers the copy.
 
 ```bash
 npm run build && npm run demo:build      # writes infra/web-demo/dist/ (npm run verify does both)
-PLAYWRIGHT_CORE=/path/to/playwright-core npm run demo:check   # 51 checks in headless Chrome
+PLAYWRIGHT_CORE=/path/to/playwright-core npm run demo:check   # 58 checks in headless Chrome
 ```
 
 The build refuses to write if the output contains a local path, a personal email address or anything that looks

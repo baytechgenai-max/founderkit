@@ -225,3 +225,60 @@ describe('what-if Keep / Discard (built on the same registry)', () => {
     expect(b.calls).toEqual([]);
   });
 });
+
+describe('runway revenue and MRR (stranger QA, round 8): different figures, copied only on a click', () => {
+  const view = (id: string): ViewDefinition => viewRegistry.list().find((v) => v.id === id)!;
+  const ws = (revenue: number, mrr: number): State => {
+    const s = state('runway');
+    s.workspace.runway.monthlyRevenue = revenue;
+    s.workspace.metrics.mrr = mrr;
+    return s;
+  };
+
+  it('each view says what its figure counts; the copy button shows only when this one is empty and the other is not', () => {
+    const runway = view('runway').render(ws(0, 20_000), ctx);
+    expect(runway).toContain('Monthly revenue (all sources)');
+    expect(runway).toContain('MRR on Metrics counts recurring subscriptions only');
+    expect(runway).toContain("data-act='runway:use-mrr'>Use your MRR, $20K</button>");
+    expect(view('runway').render(ws(25_000, 20_000), ctx)).not.toContain('runway:use-mrr');
+    const metrics = view('metrics').render({ ...ws(20_000, 0), view: 'metrics' }, ctx);
+    expect(metrics).toContain('MRR is recurring subscription revenue at the end of the month');
+    expect(metrics).toContain("data-act='metrics:use-revenue'>Use Runway's monthly revenue, $20K</button>");
+    expect(view('metrics').render({ ...ws(20_000, 18_000), view: 'metrics' }, ctx)).not.toContain('metrics:use-revenue');
+  });
+
+  it('the click copies the figure, saves that field only and says so; a filled field is never overwritten', () => {
+    const a = fakeApi(ws(0, 20_000));
+    expect(runAction('runway:use-mrr', a.api)).toBe(true);
+    expect(a.api.state.workspace.runway.monthlyRevenue).toBe(20_000);
+    expect(a.calls.find((c) => c[0] === 'save')).toEqual(['save', 'runway', { monthlyRevenue: 20_000 }, expect.stringContaining('Monthly revenue set to your MRR, $20K')]);
+    const b = fakeApi({ ...ws(20_000, 0), view: 'metrics' });
+    expect(runAction('metrics:use-revenue', b.api)).toBe(true);
+    expect(b.api.state.workspace.metrics.mrr).toBe(20_000);
+    expect(b.calls.find((c) => c[0] === 'save')).toEqual(['save', 'metrics', { mrr: 20_000 }, expect.stringContaining('Take out anything that is not recurring')]);
+    // With no figure to copy the click does nothing (a stale button after the other field was emptied).
+    const c = fakeApi(ws(0, 0));
+    runAction('runway:use-mrr', c.api);
+    expect(c.calls).toEqual([]);
+  });
+});
+
+describe('a host with no assistant (canAsk false, round 8)', () => {
+  const noAsk: UiContext = { ...ctx, canAsk: false };
+  const blank = (): State => {
+    const s = state('runway');
+    s.workspace = { ...s.workspace, isSample: false, runway: { cash: 0, monthlyRevenue: 0, monthlyPayroll: 0, monthlyOpex: 0, hires: [], raises: [], oneOffs: [], horizonMonths: 36 }, capTable: { holders: [], optionsGranted: 0, optionPoolAvailable: 0, safes: [], round: null }, metrics: { mrr: 0 }, pipeline: { target: null, investors: [] } } as Workspace;
+    return s;
+  };
+
+  it('the empty views say to type the numbers, not to tell an assistant; the footer has no "Ask for advice"', () => {
+    for (const id of ['runway', 'overview', 'captable']) {
+      const html = viewRegistry.list().find((v) => v.id === id)!.render({ ...blank(), view: id as State['view'] }, noAsk);
+      expect(html, id).not.toMatch(/tell the assistant|ask the assistant/i);
+    }
+    expect(viewRegistry.list().find((v) => v.id === 'runway')!.render(blank(), noAsk)).toContain('No numbers yet. Type them under Assumptions below');
+    expect(viewRegistry.list().find((v) => v.id === 'runway')!.render(blank(), ctx)).toContain('No numbers yet. Tell the assistant, for example');
+    expect(classicProfile.shell(shell(blank(), noAsk))).not.toContain("data-act='ask'");
+    expect(classicProfile.shell(shell(blank(), ctx))).toContain("data-act='ask'");
+  });
+});

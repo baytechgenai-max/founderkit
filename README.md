@@ -4,8 +4,8 @@
 
 **Write your monthly investor update in your AI chat, with every number right and nothing you told investors forgotten.**
 
-**No AI chat, nothing to install?** Open [founderkit-a48.pages.dev](https://founderkit-a48.pages.dev/) and choose
-**Use my own company**: start blank (or import your cap table from a CSV or an Open Cap Table Format export), type
+**No AI chat, nothing to install?** Open [founderkit-a48.pages.dev/?mode=own](https://founderkit-a48.pages.dev/?mode=own)
+(**Use my own company**): start blank (or import your cap table from a CSV or an Open Cap Table Format export), type
 your cash, costs and MRR, write this month's update yourself, copy the email and record it as sent. Next month's
 update then shows the change since and asks about the goals and asks you sent. It is kept only in your browser
 (localStorage), nothing is sent anywhere; export the workspace file to keep a copy (it is the same file an install

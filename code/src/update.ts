@@ -374,12 +374,15 @@ export function updateRows(now: UpdateFigures, before: UpdateFigures | null): Up
   return rows;
 }
 
-/** What investors will notice, worst first. */
-export function updateFlags(now: UpdateFigures, prev: SentUpdate | null, today?: string): UpdateFlag[] {
+/**
+ * What investors will notice, worst first. `recorded`: some update is already recorded (for this same period,
+ * so it is not `prev`); then "no update recorded yet" would contradict the note that says it is.
+ */
+export function updateFlags(now: UpdateFigures, prev: SentUpdate | null, today?: string, recorded = false): UpdateFlag[] {
   const flags: UpdateFlag[] = [];
   const c = now.currency;
   if (!prev) {
-    flags.push({ tone: 'info', text: 'No update recorded yet. Record this one as sent, and the next update shows what changed since.' });
+    if (!recorded) flags.push({ tone: 'info', text: 'No update recorded yet. Record this one as sent, and the next update shows what changed since.' });
   } else {
     const before = prev.figures;
     const since = `since your ${prev.period} update`;
@@ -528,7 +531,7 @@ export function buildInvestorUpdate(
   const previous = updateBaseline(sent, period);
   const replaces = [...sent].reverse().find((x) => samePeriod(x.period, period)) ?? null;
   const rows = updateRows(figures, previous ? previous.figures : null);
-  const flags = updateFlags(figures, previous, opts.today);
+  const flags = updateFlags(figures, previous, opts.today, replaces !== null);
   if (replaces) {
     flags.push({
       tone: 'info',

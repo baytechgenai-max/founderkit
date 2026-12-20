@@ -55,6 +55,11 @@ export interface UiContext {
   /** Exit value entered on the cap table view; kept outside the workspace on purpose. */
   exitValue: number;
   demo: boolean;
+  /**
+   * False when the host said it cannot take a message from the view (its capabilities have no `message`):
+   * buttons that ask the assistant are hidden and the wording says to type instead. Undefined = unknown (shown).
+   */
+  canAsk?: boolean;
   /** Label of an undoable change ("Removed Maya (CEO)"); the footer offers Undo when set. */
   undoLabel?: string;
   /** A read-only snapshot link the founder asked for; the footer shows it until closed. */

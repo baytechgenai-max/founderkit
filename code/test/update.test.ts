@@ -213,6 +213,13 @@ describe('changes since the last update (hand-computed)', () => {
     expect(first.previous).toBeNull();
     expect(first.rows.every((r) => r.before === null && r.change === null)).toBe(true);
     expect(first.flags).toEqual([{ tone: 'info', text: expect.stringContaining('No update recorded yet') }]);
+    // Only this month's update is recorded (stranger QA, round 8): it is not a baseline, but "no update
+    // recorded yet" would contradict the note right above it that says it is.
+    const onlyThisMonth = buildInvestorUpdate(base(), { month: '2026-12', sent: [sent('2026-12-05', { month: '2026-12' })] });
+    expect(onlyThisMonth.previous).toBeNull();
+    expect(onlyThisMonth.replaces?.period).toBe('December 2026');
+    expect(onlyThisMonth.flags.map((f) => f.text)).toEqual([expect.stringContaining('You already recorded your December 2026 update on 2026-12-05')]);
+    expect(onlyThisMonth.flags.map((f) => f.text).join(' ')).not.toContain('No update recorded yet');
   });
 });
 
