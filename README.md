@@ -1,5 +1,7 @@
 # FounderKit
 
+[![CI: Linux, macOS, Windows](https://github.com/baytechgenai-max/founderkit/actions/workflows/ci.yml/badge.svg)](https://github.com/baytechgenai-max/founderkit/actions/workflows/ci.yml)
+
 **Write your monthly investor update in your AI chat, with every number right and nothing you told investors forgotten.**
 
 Tell your assistant how the month went. FounderKit, an [MCP App](https://github.com/modelcontextprotocol/ext-apps),
