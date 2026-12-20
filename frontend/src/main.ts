@@ -12,6 +12,9 @@ import {
   fmtNum,
   financialsPlan,
   importOcf,
+  exportOcf,
+  exportOcfZip,
+  bytesToBase64,
   readFinancials,
   type FinancialsImport,
   looksLikeZip,
@@ -19,6 +22,7 @@ import {
   parseHoldersCsv,
   unzipJsonFiles,
   type OcfImport,
+  type OcfExport,
   snapshotOf,
   pipelineStats,
   sampleSentUpdate,
@@ -57,7 +61,7 @@ import {
   type Revisions,
   type Section,
 } from './ui/sync';
-import { ocfBlocker, ocfPreviewHtml } from './ui/ocf';
+import { ocfBlocker, ocfExportHtml, ocfPreviewHtml } from './ui/ocf';
 import { financialsPreviewHtml } from './ui/financials';
 import { readToolResult } from './ui/tool-result';
 import { nextLaterRound } from './ui/views/captable';
@@ -88,6 +92,11 @@ let csvDraft = '';
 /** Import mode and a second-click confirmation for replacing an existing cap table. */
 let csvMode: 'replace' | 'append' = 'replace';
 let pendingReplace: string | null = null;
+/** The last "Download OCF package": the export and how it was handed over, shown under the button. */
+let ocfExported: { result: OcfExport; how: string } | null = null;
+/** The optional company fields of the OCF export, kept across renders. */
+let ocfFormed = '';
+let ocfCountry = '';
 /** An OCF package read and previewed, waiting for "Replace cap table" (or Cancel). */
 let ocfPreview: { files: Array<{ name: string; text: string }>; result: OcfImport; source: string } | null = null;
 /** Accounting exports read and previewed, waiting for "Save these numbers" (or Cancel). */
@@ -699,6 +708,12 @@ function render(): void {
       existingHolders: state.workspace.capTable.holders?.length ?? 0,
     });
   }
+  const formed = root.querySelector<HTMLInputElement>('#ocf-formed');
+  if (formed && ocfFormed) formed.value = ocfFormed;
+  const country = root.querySelector<HTMLInputElement>('#ocf-country');
+  if (country && ocfCountry) country.value = ocfCountry;
+  const exportBox = root.querySelector<HTMLElement>('#ocf-export-notes');
+  if (exportBox && ocfExported) exportBox.innerHTML = ocfExportHtml(ocfExported.result, ocfExported.how);
   const finBox = root.querySelector<HTMLElement>('#fin-preview');
   if (finBox && finPreview && state) {
     finBox.innerHTML = financialsPreviewHtml(finPreview.result, financialsPlan(finPreview.result, finBase()), {
@@ -1053,6 +1068,61 @@ function applyFinancials(): void {
   void call('import_financials', { files, month: result.month, ...(decimal ? { decimal } : {}), save: true }, { ok: summary, field: '#fin-file', onSuccess: () => (finPreview = null) });
 }
 
+/**
+ * "Download OCF package": builds the package from the workspace the view shows (the same `exportOcf` as the
+ * server's export_ocf tool), then asks the host to save it (MCP Apps `ui/download-file`) when the host offers that,
+ * and otherwise saves it from the page (the web demo, a browser tab). Nothing is sent anywhere else.
+ */
+async function downloadOcf(): Promise<void> {
+  if (!state) return;
+  if (ocfCountry.trim() && !/^[A-Za-z]{2}$/.test(ocfCountry.trim())) {
+    setFieldMessage('#ocf-country', { text: 'Use the two-letter country code (US, GB, DE...), or leave it empty.', kind: 'error' });
+    setStatus('The country is not a two-letter code; nothing was downloaded.', 'error');
+    return;
+  }
+  const formationDate = /^\d{4}-\d{2}-\d{2}$/.test(ocfFormed) ? ocfFormed : undefined;
+  let result: OcfExport;
+  let bytes: Uint8Array;
+  try {
+    result = exportOcf(state.workspace, { formationDate, country: ocfCountry.trim() || undefined, asOf: state.today });
+    bytes = exportOcfZip(result);
+  } catch (err) {
+    setStatus(`The OCF package could not be built: ${err instanceof Error ? err.message : String(err)}`, 'error');
+    return;
+  }
+  let how = 'saved from this page';
+  const caps = demo ? undefined : app.getHostCapabilities();
+  if (caps?.downloadFile !== undefined) {
+    try {
+      const res = await app.downloadFile({ contents: [{ type: 'resource', resource: { uri: `file:///${result.fileName}`, mimeType: 'application/zip', blob: bytesToBase64(bytes) } }] });
+      if (res.isError) {
+        setStatus('The download was cancelled or refused by the host. Nothing was saved.', 'warn');
+        return;
+      }
+      how = 'handed to the host to save';
+    } catch {
+      saveFromPage(bytes, result.fileName);
+    }
+  } else {
+    saveFromPage(bytes, result.fileName);
+  }
+  ocfExported = { result, how };
+  render();
+  setStatus(`Downloaded ${result.fileName}: ${result.notCarried.length} thing${result.notCarried.length === 1 ? '' : 's'} OCF does not carry and ${result.assumed.length} filled in, listed under the button.`, 'ok');
+}
+
+function saveFromPage(bytes: Uint8Array, name: string): void {
+  const url = URL.createObjectURL(new Blob([bytes as BlobPart], { type: 'application/zip' }));
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = name;
+  a.rel = 'noopener';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
+}
+
 /** Saves the previewed OCF import (the second step: the preview was the first). */
 function applyOcf(): void {
   if (!state || !ocfPreview) return;
@@ -1175,6 +1245,7 @@ root.addEventListener('click', (ev) => {
   }
   if (act === 'import-csv') return importCsv();
   if (act === 'import-ocf') return applyOcf();
+  if (act === 'export-ocf') return void downloadOcf();
   if (act === 'import-financials') return applyFinancials();
   if (act === 'financials-cancel') {
     finPreview = null;
@@ -1245,6 +1316,10 @@ root.addEventListener('input', (ev) => {
     csvDraft = el.value;
     pendingReplace = null;
     if (el.value.trim()) setFieldMessage('#csv-text', null);
+  } else if (el.id === 'ocf-formed' || el.id === 'ocf-country') {
+    if (el.id === 'ocf-formed') ocfFormed = el.value;
+    else ocfCountry = el.value;
+    setFieldMessage(`#${el.id}`, null);
   } else if (el.id === 'nv-name' || el.id === 'nv-firm' || el.id === 'nv-check') {
     investorDraft = { ...investorDraft, [el.id.slice(3)]: el.value };
     // The message said what was wrong with the name; editing it is the fix.

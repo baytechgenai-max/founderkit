@@ -487,7 +487,7 @@ rather than guesses when the records do not fit together.
 | Cancellation, repurchase (with or without a balance security), transfer, retraction, reissuance, consolidation, conversion, option exercise and RSU release | Applied | A balance or resulting security must hold exactly what the transaction leaves or moves, or the import is refused |
 | `TX_STOCK_CLASS_SPLIT` | Applied through the reissued certificates that name it (OCF's pattern) | Each reissue must be old x ratio; a pre-split certificate that was not reissued refuses the import. Options on a split class that were not reissued are imported as recorded, with a note giving the split-adjusted count |
 | Preferred class: `liquidation_preference_multiple` | `preferred.multiple` | Missing: 1x, with a note |
-| Preferred class: `participation_cap_multiple` | Above the multiple: participating, capped there (total, preference included). At or below it: non-participating, which pays the same. Missing: non-participating, with a note | OCF has no participation flag, so uncapped participation cannot be read |
+| Preferred class: `participation_cap_multiple` | Above the multiple: participating, capped there (total, preference included). At or below it (2026-12-21): participating, capped there, as written (it takes its preference and no share of the rest), with a note; 0: non-participating. Missing: non-participating, with a note | OCF has no participation flag, so uncapped participation cannot be read. Before 2026-12-21 a cap at or below the multiple was read as non-participating, "which pays the same"; FounderKit's waterfall pays the two differently where a SAFE converts in a sale before a priced round (see the export below), so the terms are now kept as written |
 | Preferred class: `seniority` | Ranks 0, 1, 2... in the same order (higher is paid first, equal is pari passu) | |
 | Preferred class: ratio conversion right, and `TX_STOCK_CLASS_CONVERSION_RATIO_ADJUSTMENT` | Shares counted as converted (shares x ratio) | No conversion right: 1:1, with a note. A conversion that is not a share ratio (custom, valuation based...) refuses the import |
 | Money paid for preferred | `preferred.invested` = shares x the issuance's `share_price` | So SAFE shares carry their conversion price, as YC's Safe Preferred Stock does |
@@ -535,10 +535,66 @@ the workspace's), a preferred conversion that is not a share ratio, bounds of th
 - No real export from Carta, Pulley or another system was available to test against; the samples are the coalition's
   own and two written for the tests. Exporters differ in what they fill in; a package that uses fields the import does
   not read (an anti-dilution formula, a valuation-based conversion) is refused or noted, not interpreted.
-- OCF cannot say "participating without a cap"; such stock imports as non-participating (said in a note). Fix it in
-  the cap table after the import.
+- OCF cannot say "participating without a cap"; such stock imports as non-participating (said in a note), and the
+  export lists it as not carried. Fix it in the cap table after the import.
 - Option split adjustments, vesting, exercise prices and MFN side letters are not modelled. OCF's `pro_rata` on a convertible is read and not used (its unit is not defined); set pro rata % by hand.
 - Manifest checksums are not verified (the official samples carry placeholder values).
+
+## Export to the Open Cap Table Format (`code/src/ocf-export.ts`, 2026-12-21)
+
+The reverse of the import: `export_ocf`, the cap table view's "Download OCF package" and the web demo's "Download the
+cap table as OCF" write an OCF 1.2.1 package (`Manifest.ocf.json`, `Stakeholders.ocf.json`, `StockClasses.ocf.json`,
+`StockPlans.ocf.json` when there are options or a pool, `Transactions.ocf.json`), zipped as `<company>-<as of>.ocf.zip`
+(stored entries, the manifest first). The manifest lists every file with its real MD5. OCF records history, so the
+cap table as it stands is written as issuances on the as-of date (today, local time).
+
+| FounderKit | OCF | Rule |
+|---|---|---|
+| A shareholder row | A stakeholder (`legal_name` = the row's name; `current_relationships` from its kind; `stakeholder_type` INSTITUTION for investors, else INDIVIDUAL) and a `TX_STOCK_ISSUANCE` | One stakeholder per row, so names come back unchanged; rows with no shares are listed, not written |
+| Common stock | Class `Common Stock`, `share_price` 0 | FounderKit does not record what common holders paid: said in the notes |
+| Preferred terms | One PREFERRED class per series and terms (same series name, case-insensitive, and the same normalised terms, as the cap table groups them); a row with no series name is its own class, named after the holder | `liquidation_preference_multiple`; `participation_cap_multiple` as entered; `seniority` renumbered 1, 2, ... in FounderKit's order (common 0); a 1:1 RATIO_CONVERSION into common |
+| Money paid for preferred | `quantity` x `share_price`, exact | One issuance at invested / shares when that price has at most 10 decimals; otherwise the last share is its own certificate at the price that makes the total exact (said in the notes). The importer then reads the same money to the cent |
+| Options granted, unissued pool | One stock plan reserving granted + pool; one OPTION grant of the total to a placeholder stakeholder "Option holders (all grants)", `exercise_price` 0, no expiration | FounderKit records the total, not the grants: said in the notes. OCF-Tools' pool rule gives back the same pool |
+| SAFE | `TX_CONVERTIBLE_ISSUANCE` SAFE, SAFE_CONVERSION: cap, discount (20% = 0.2), PRE_MONEY / POST_MONEY, MFN false | |
+| Convertible note | `TX_CONVERTIBLE_ISSUANCE` NOTE, CONVERTIBLE_NOTE_CONVERSION: one `interest_rates` entry from the issue date, SIMPLE, ACTUAL_365, DAILY accrual, DEFERRED payout, cap, discount; dated the issue date | A rate with no issue date (FounderKit counts no interest) is not written, and said |
+| Company | Issuer `legal_name`, `formation_date`, `country_of_formation` | Both required by OCF, not recorded by FounderKit: given to the tool or the view's two optional fields, or written as the as-of date and US and said |
+
+**Not carried** (listed in the export, in the tool's reply and in the manifest's `comments`; some also in the
+record's own `comments`): pro rata rights (stock has no field; a convertible's `pro_rata` has no defined unit), rows
+grouped as one holder for pro rata, a note's maturity date (OCF 1.2.1 has none), participation without a cap, the
+modelled priced round, later rounds and term sheets (plans, not issued stock), valuations (FounderKit records no
+409A), and seniority numbers other than 0, 1, 2... (OCF keeps the order; every import, FounderKit's included, numbers
+them again from 0, so a modelled round's seniority compared with them is flagged).
+
+**Tests** (`code/test/ocf-export.test.ts`, no network: the 188 vendored official schemas):
+
+- Every file of every export passes the official schemas: the sample company, 40 random workspaces with and without
+  what OCF cannot hold. MD5 against RFC 1321 and `node:crypto` on 0 to 300 bytes; the zip writer against the
+  importer's zip reader.
+- **Round trip**: the sample company and 300 seeded random workspaces (common and preferred rows, several series with
+  shared and own terms, capped participation, seniorities from -1 to 4, prices that are and are not 10-decimal
+  prices, options, pools, SAFEs of both kinds, notes with interest, a priced round in about 60%) are exported, imported
+  with FounderKit's own importer and compared: holders, kinds, shares, money paid, normalised terms, options, pool,
+  SAFEs, notes; then every ownership row before and after the round, the exit claims and the waterfall payouts at ten
+  sale prices, exactly. With what OCF cannot hold added (80 workspaces), each item is listed and the rest still
+  matches. The same through the `.ocf.zip`.
+- `export_ocf` over stdio: the zip attached as an embedded resource, valid, imports back; `format: files`; read-only.
+- The web demo: own-company mode's button and the view's button both download the same package (checked in
+  `infra/web-demo/check.mjs`, no request leaves the page).
+
+**Found by the round trip**: a preferred series that participates with a cap at or below its preference (which takes
+its preference and no share of the rest) and the same series non-participating are paid differently by the waterfall
+where a SAFE converts in a sale before a priced round (8M common shares; a 10M-share series that paid $130M, 3x preference, cap 2.5x; a
+$1M post-money SAFE at a $5M cap; a $500M sale: $39.6M to the SAFE against $22M). The numbers fit the SAFE's
+Liquidity Capitalization counting the participating series' shares and not the non-participating series'. The import now keeps such a cap as written, so the
+round trip is exact; which of the two the waterfall should pay is not decided here.
+
+### Limits
+
+- No receiving system (Carta, Pulley, a law firm's) has read one of these packages; only the official schemas and
+  FounderKit's own importer have.
+- The placeholders above (formation date and country unless given, `share_price` 0 for common, `exercise_price` 0 and
+  one grant for all options, votes 1 per share, authorized = issued) are correct only by accident; the export says so.
 
 ## Import monthly financials from an accounting export (`code/src/financials.ts`)
 

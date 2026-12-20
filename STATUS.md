@@ -1,6 +1,6 @@
 # FounderKit — status
 
-Last updated: **2026-12-20** (round 10, branch `r10/founder`: the import button's race and the rounded gross margin, from a stranger QA of the live demo). Before: 2026-12-20 (round 9, branch `r9/founder-csv`: monthly numbers imported from a QuickBooks Online or Xero export). Before: 2026-12-20 (round 8, branch `r8/founder`: five frictions a stranger found in "Use my own company", and `?mode=own`). Before: 2026-12-20 (round 7c, branch `r7c/founder`: "Use my own company" in the browser demo, for founders with no AI host). Before: 2026-12-20 (round 6h, branch `r6/h-founder`: drafting again once the month is recorded starts from the recorded words and statuses). Before: 2026-12-20 (round 6e, branch `r6e/founder`: the out-of-order record trap and the update table at 390 px, from a stranger QA of the live demo). Before: 2026-12-20 (round 6b, branch `r6b/founder`: what became of last month's goals and asks; tool annotations; `npm run demo`). Before: 2026-12-20 (round 6, branch `r6/founder`: the investor update). Before: 2026-12-20 (round 5, branch `r5/r5-founder`: compare term sheets and counter-offers). Before: 2026-12-19 (round 4, branch `r4/flaky`: the flaky web demo check and wall-clock test bounds; branch `r4/founder`: convertible notes and pro rata rights). Before: 2026-12-17 (hexagon push, branch `hexagon/2026-12-17`: later rounds, a second-engine check, read-only links; branch `hexagon3/ocf-import`: OCF import). This is the single progress/status file for the product.
+Last updated: **2026-12-21** (round 12, branch `r12/founder-ocf`: export the cap table as an Open Cap Table Format package). Before: 2026-12-20 (round 10, branch `r10/founder`: the import button's race and the rounded gross margin, from a stranger QA of the live demo). Before: 2026-12-20 (round 9, branch `r9/founder-csv`: monthly numbers imported from a QuickBooks Online or Xero export). Before: 2026-12-20 (round 8, branch `r8/founder`: five frictions a stranger found in "Use my own company", and `?mode=own`). Before: 2026-12-20 (round 7c, branch `r7c/founder`: "Use my own company" in the browser demo, for founders with no AI host). Before: 2026-12-20 (round 6h, branch `r6/h-founder`: drafting again once the month is recorded starts from the recorded words and statuses). Before: 2026-12-20 (round 6e, branch `r6e/founder`: the out-of-order record trap and the update table at 390 px, from a stranger QA of the live demo). Before: 2026-12-20 (round 6b, branch `r6b/founder`: what became of last month's goals and asks; tool annotations; `npm run demo`). Before: 2026-12-20 (round 6, branch `r6/founder`: the investor update). Before: 2026-12-20 (round 5, branch `r5/r5-founder`: compare term sheets and counter-offers). Before: 2026-12-19 (round 4, branch `r4/flaky`: the flaky web demo check and wall-clock test bounds; branch `r4/founder`: convertible notes and pro rata rights). Before: 2026-12-17 (hexagon push, branch `hexagon/2026-12-17`: later rounds, a second-engine check, read-only links; branch `hexagon3/ocf-import`: OCF import). This is the single progress/status file for the product.
 Keep it current after each work loop; dated detail lives in `logs/`.
 
 ## What this is
@@ -27,6 +27,23 @@ no telemetry. MIT.
 | Not verified | the investor update with a founder's real numbers or a real update they sent; the term sheet comparison against a lawyer's or Carta's numbers for real offers; axe-core; a Docker rebuild since 12-11; any live MCP host (Claude, ChatGPT, VS Code): FounderKit has only run in the local AppBridge test host; a screen reader; Windows; two containers sharing one workspace volume (the lock's `/proc` branch itself passes on CI's ubuntu runners); a founder's own data; the YC sources marked "not checked" in `docs/ACCURACY.md` |
 
 ## Working now
+
+- **Export the cap table as OCF** (2026-12-21, round 12, branch `r12/founder-ocf`, not merged, not deployed).
+  [log](logs/2026-12-21-r12-ocf-export.md), rules in `docs/ACCURACY.md` ("Export to the Open Cap Table Format").
+  FounderKit read OCF but could not write it, so a founder who outgrows it could not take the cap table to Carta,
+  Pulley or a lawyer's system. Now `export_ocf` (17th tool, read-only), the cap table view's "Download OCF package"
+  and the web demo's own-company "Download the cap table as OCF" write an OCF 1.2.1 `.ocf.zip` (manifest with real
+  MD5s, stakeholders, stock classes with preferred terms, stock plan, transactions: shares, the options total, SAFEs,
+  notes), built by one core function (`exportOcf`), no network. Valid against the 188 vendored official schemas;
+  exported, re-imported with FounderKit's importer and compared exactly (holders, terms, options, pool, SAFEs, notes,
+  ownership before and after the round, exit waterfall at ten sale prices) on the sample and 300 seeded random
+  workspaces. What OCF cannot hold (pro rata, note maturity, uncapped participation, modelled rounds, renumbered
+  seniorities) and every required field FounderKit does not record (formation date and country unless given, option
+  grants, common share price...) are listed in the reply, under the button and in the manifest. The round trip found
+  that a participation cap at or below the preference and non-participating pay a SAFE differently in a sale before a
+  round; the import now keeps such a cap as written (one existing test changed accordingly). Gates: verify
+  **777/777** (57 files; view 516.69 kB / 151.92 kB gzip, +23.5 / +8.2 kB), demo check **66/66** (+2). On main the new
+  tests fail (8 tests and the export test file) and the demo check is 64/66.
 
 - **The import button's race, and the rounded gross margin** (2026-12-20, round 10, branch `r10/founder`, not merged,
   not deployed). [log](logs/2026-12-20-r10-import-race.md). A stranger's QA of `?mode=own`: "Import from QuickBooks,

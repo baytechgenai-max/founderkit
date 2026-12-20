@@ -3,7 +3,7 @@
  * what it leaves out and why, and what it assumed, shown before anything is replaced.
  * Pure (HTML strings from `importOcf`'s result), unit-tested in `frontend/test/ocf.preview.test.ts`.
  */
-import { fmtMoney, fmtNum, type OcfImport } from '@founderkit/core';
+import { fmtMoney, fmtNum, type OcfExport, type OcfImport } from '@founderkit/core';
 import { esc } from './components';
 
 /** Why this import cannot be saved into this workspace, or null when it can. */
@@ -65,4 +65,17 @@ export function ocfPreviewHtml(r: OcfImport, opts: { source: string; workspaceCu
     `<div class='csv-bar'><button data-act='import-ocf'>Replace cap table</button><button data-act='ocf-cancel'>Cancel</button></div></div>`,
   );
   return parts.join('');
+}
+
+/** After "Download OCF package": what the file holds, what OCF could not carry, and what was filled in. */
+export function ocfExportHtml(e: OcfExport, how: string): string {
+  const c = e.counts;
+  const n = (k: number, one: string, many = `${one}s`) => `${fmtNum(k)} ${k === 1 ? one : many}`;
+  return `<div class='ocf-preview' role='region' aria-label='OCF export notes'>
+    <p><strong>${esc(e.fileName)}</strong> <span class='muted'>(${esc(how)})</span></p>
+    <p>OCF ${esc(e.version)}, as of ${esc(e.asOf)}: ${esc(n(c.stakeholders, 'stakeholder'))}, ${esc(n(c.stockClasses, 'stock class', 'stock classes'))}, ${esc(n(c.stockIssuances, 'stock issuance'))}, ${c.optionGrants ? 'the options granted' : 'no options'}, ${esc(n(c.safes, 'SAFE'))}, ${esc(n(c.notes, 'convertible note'))}.</p>
+    <p><strong>Not carried by OCF</strong> (only in comments, or not at all):</p>${list(e.notCarried)}
+    <p><strong>Filled in</strong> because OCF requires it and FounderKit does not record it:</p>${list(e.assumed)}
+    <p class='muted'>The same notes are in the package's manifest (comments). Importing it back here gives the same cap table.</p>
+  </div>`;
 }

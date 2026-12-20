@@ -530,6 +530,27 @@ if (own) {
     ownStatus(`Exported ${current.company.name} as ${a.download}. Keep it somewhere safe; Import brings it back here or in another browser.`);
   });
 
+  // The cap table as an Open Cap Table Format package: export_ocf on the server in this page, which also opens the
+  // cap table view; the .ocf.zip it attaches is saved from here. Nothing leaves the browser.
+  $('own-ocf').addEventListener('click', async () => {
+    const result = await openTool('export_ocf', {});
+    const file = result && !result.isError ? (result.content ?? []).find((c) => c.type === 'resource' && c.resource?.blob) : null;
+    if (!file) return;
+    const bin = atob(file.resource.blob);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([bytes], { type: 'application/zip' }));
+    a.download = file.resource.uri.replace(/^file:\/\/\//, '');
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 60_000);
+    const info = result.structuredContent?.ocfExport;
+    const left = info ? `${info.notCarried.length} thing${info.notCarried.length === 1 ? '' : 's'} OCF does not carry and ${info.assumed.length} filled in` : 'notes';
+    ownStatus(`Downloaded ${a.download}: the cap table in Open Cap Table Format. Its manifest lists ${left}; "Download OCF package" under the cap table shows them.`);
+  });
+
   $('own-import').addEventListener('change', async (ev) => {
     const input = ev.target;
     const file = input.files?.[0];

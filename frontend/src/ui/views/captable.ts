@@ -98,6 +98,24 @@ function holdersEditor(ws: Workspace): string {
     </details>`;
 }
 
+/**
+ * "Download OCF package": the cap table as an Open Cap Table Format .ocf.zip, built in the view by the same
+ * `exportOcf` as the server's export_ocf tool. The two company fields are optional (OCF requires them; without
+ * them the package says what it wrote instead). What the package leaves out is shown after the download.
+ */
+export function ocfExportBlock(): string {
+  return `<div class='ocf-export' role='group' aria-label='Export the cap table'>
+      <h2>Take the cap table with you</h2>
+      <p class='muted'>Open Cap Table Format (OCF) is the open standard Carta, Pulley and law firms' cap table systems import. The package holds the shareholders, stock classes with their preferred terms, the option pool and options granted, SAFEs and convertible notes; you see what it cannot hold after the download.</p>
+      <div class='csv-bar'>
+        <label class='f'><span>Formation date (optional)</span><input type='date' id='ocf-formed' min='1900-01-01' max='2100-12-31' aria-label='Company formation date, for the OCF package (optional)'></label>
+        <label class='f'><span>Country (optional)</span><input type='text' id='ocf-country' maxlength='2' size='3' placeholder='US' autocomplete='country' aria-label='Country of formation, two-letter code, for the OCF package (optional)'></label>
+        <button data-act='export-ocf' id='ocf-export'>Download OCF package</button>
+      </div>
+      <div id='ocf-export-notes'></div>
+    </div>`;
+}
+
 function safesEditor(ws: Workspace, c: string): string {
   const safes = (ws.capTable.safes ?? []) as Array<{
     id?: string;
@@ -317,7 +335,7 @@ const captable: ViewDefinition = {
     try {
       r = computeCapTable({ ...ws.capTable, currency: c });
     } catch (err) {
-      return `<div class='banner'>${esc(err instanceof Error ? err.message : String(err))}</div>${roundFields}${editors}`;
+      return `<div class='banner'>${esc(err instanceof Error ? err.message : String(err))}</div>${roundFields}${editors}${ocfExportBlock()}`;
     }
     const roundLabel = (r.roundName ?? '').trim() || 'the round';
     // Later rounds: the dilution path, and the exit after the last round (every series keeps its preference).
@@ -402,6 +420,7 @@ const captable: ViewDefinition = {
     ${later}
     ${offersSection(ws, ctx)}
     ${editors}
+    ${ocfExportBlock()}
     <h2>Exit waterfall${exitAfter ? ` after ${esc(exitAfter)}` : ''}</h2>
     <div class='fields'>${field('exit', 'value', 'Exit value (planning figure, not saved)', ctx.exitValue, c)}</div>
     <p class='muted'>${esc(exitNote)}</p>

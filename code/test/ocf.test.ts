@@ -500,10 +500,12 @@ describe('reported, not refused: what FounderKit does not model is listed with i
     expect(r.notes.join('\n')).toContain('named no balance security; the rest stayed on the original security');
   });
 
-  it('a participation cap at or below the preference is read as non-participating, which pays the same', () => {
+  it('a participation cap at or below the preference is imported as written (participating, capped there), with a note', () => {
+    // Before 2026-12-21 it was read as non-participating, "which pays the same"; FounderKit's waterfall pays the two
+    // differently where a SAFE converts in a sale before a priced round, so the terms are kept as the package says.
     const r = importOcf(edit(seed, 'StockClasses.ocf.json', (d) => void (d.items[1].participation_cap_multiple = '1')));
-    expect(r.capTable!.holders.find((h) => h.name === 'Seed Angel')!.preferred).toEqual({ invested: 250_000, series: 'Series Seed Preferred', multiple: 1, seniority: 0 });
-    expect(r.notes.join('\n')).toContain('a participation cap of 1x is not above its 1x preference');
+    expect(r.capTable!.holders.find((h) => h.name === 'Seed Angel')!.preferred).toEqual({ invested: 250_000, series: 'Series Seed Preferred', multiple: 1, participating: true, participationCap: 1, seniority: 0 });
+    expect(r.notes.join('\n')).toContain('a participation cap of 1x is not above its 1x preference: imported as written');
   });
 });
 

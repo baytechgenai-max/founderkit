@@ -68,7 +68,7 @@ export async function bundleHost() {
 }
 
 /** Buttons that drive the view or the page's state: a click on one before the view is ready is held (PAGE's first script). */
-export const HELD = "[data-open], #own-save, #own-export, #own-delete, #prompts button, #reset, #mode-sample, #mode-own";
+export const HELD = "[data-open], #own-save, #own-export, #own-ocf, #own-delete, #prompts button, #reset, #mode-sample, #mode-own";
 
 /** The page shell. Exported so a test can check what the demo says about hosts. */
 export const PAGE = `<!doctype html>
@@ -114,7 +114,7 @@ document.addEventListener('click', function (e) {
 </aside>
 <aside class='own-note' id='own-note' aria-label='Your company: where it is stored' hidden>
   <p><strong>Your company. It is stored only in this browser, on this device</strong> (localStorage): nothing is sent anywhere, there is no account, and no one else can see it. Clearing this site's data in your browser deletes it, so export a copy after each update. The export is the same file a FounderKit install keeps at <code>~/.founderkit/workspace.json</code>.</p>
-  <p class='own-actions'><button type='button' id='own-export'>Export workspace (.json)</button> <label class='file-button'><input type='file' id='own-import' accept='.json,application/json'>Import a workspace (.json)</label> <button type='button' id='own-delete'>Delete my company from this browser</button></p>
+  <p class='own-actions'><button type='button' id='own-export'>Export workspace (.json)</button> <button type='button' id='own-ocf'>Download the cap table as OCF (.ocf.zip)</button> <label class='file-button'><input type='file' id='own-import' accept='.json,application/json'>Import a workspace (.json)</label> <button type='button' id='own-delete'>Delete my company from this browser</button></p>
   <p id='own-status' role='status' aria-live='polite'></p>
 </aside>
 <main class='grid'>
@@ -149,7 +149,7 @@ document.addEventListener('click', function (e) {
       <li><b>Write this month's investor update.</b> Every number, and the change since your last update, comes from step 2; you write the highlights, lowlights, goals and asks, and what became of last month's.
         <span class='open-list'><button type='button' data-open='investor_update'>Open the investor update</button></span>
         Then <b>Copy the update</b> into your email, and <b>Record as sent</b>: next month's update shows what changed since and asks about these goals.</li>
-      <li><b>Keep a copy.</b> Export the workspace (above the view) after each update; import it here or on another computer.</li>
+      <li><b>Keep a copy.</b> Export the workspace (above the view) after each update; import it here or on another computer. Moving to Carta, Pulley or a lawyer's system? <b>Download the cap table as OCF</b>, the open standard they import (also under the cap table in the view); it lists what the format cannot hold.</li>
     </ol>
   </section>
   <button type='button' id='to-reply' class='to-reply' hidden>The assistant replied: read it</button>

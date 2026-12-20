@@ -1,6 +1,6 @@
 /**
  * Reads the JSON files out of a .zip archive, for OCF packages (`.ocf.zip`, the format the
- * OCF spec asks exporters to bundle into). No dependencies: the central directory is parsed
+ * OCF spec asks exporters to bundle into), and writes one (`zipFiles`, stored entries, for the OCF export). No dependencies: the central directory is parsed
  * here and deflated entries are inflated with the platform's `DecompressionStream`
  * ('deflate-raw', in browsers and Node 18+). Every entry's size and CRC-32 are checked.
  *
@@ -74,6 +74,84 @@ const isZip = (b: Uint8Array): boolean => b.length >= 4 && b[0] === 0x50 && b[1]
 /** True when the bytes start like a zip archive. */
 export function looksLikeZip(bytes: Uint8Array): boolean {
   return isZip(bytes);
+}
+
+/** One file to put in a zip: its path inside the archive and its contents (text is written as UTF-8). */
+export interface ZipEntry {
+  name: string;
+  data: Uint8Array | string;
+}
+
+/**
+ * Writes a zip archive of the given files, stored (no compression: an OCF package is a few kilobytes of JSON,
+ * and stored entries need no `CompressionStream`, so this is synchronous everywhere). Every entry carries its
+ * CRC-32 and UTF-8 name flag; `date` (default 1980-01-01, the earliest DOS date) is the modification time
+ * written for every entry, so the same files give the same bytes. No ZIP64: at most 65,535 entries and 4 GB.
+ */
+export function zipFiles(entries: ZipEntry[], date?: Date): Uint8Array {
+  const enc = new TextEncoder();
+  const d = date ?? new Date(Date.UTC(1980, 0, 1));
+  const year = Math.min(2107, Math.max(1980, d.getUTCFullYear()));
+  const dosTime = ((d.getUTCHours() & 31) << 11) | ((d.getUTCMinutes() & 63) << 5) | ((d.getUTCSeconds() >> 1) & 31);
+  const dosDate = (((year - 1980) & 127) << 9) | (((d.getUTCMonth() + 1) & 15) << 5) | (d.getUTCDate() & 31);
+  const files = entries.map((e) => {
+    const data = typeof e.data === 'string' ? enc.encode(e.data) : e.data;
+    return { name: enc.encode(e.name), data, crc: crc32(data) };
+  });
+  if (files.length > 0xffff) throw new Error('A zip holds at most 65,535 files here.');
+  const size = files.reduce((s, f) => s + 30 + f.name.length + f.data.length + 46 + f.name.length, 22);
+  if (size > 0xffffffff) throw new Error('A zip of more than 4 GB needs ZIP64, which this writer does not do.');
+  const out = new Uint8Array(size);
+  const view = new DataView(out.buffer);
+  let p = 0;
+  const offsets: number[] = [];
+  const header = (sig: number, f: (typeof files)[number], central: boolean, offset: number): void => {
+    view.setUint32(p, sig, true);
+    p += 4;
+    if (central) {
+      view.setUint16(p, 20, true); // made by: version 2.0
+      p += 2;
+    }
+    view.setUint16(p, 20, true); // needed to extract: 2.0
+    view.setUint16(p + 2, 0x0800, true); // UTF-8 names
+    view.setUint16(p + 4, 0, true); // stored
+    view.setUint16(p + 6, dosTime, true);
+    view.setUint16(p + 8, dosDate, true);
+    view.setUint32(p + 10, f.crc, true);
+    view.setUint32(p + 14, f.data.length, true);
+    view.setUint32(p + 18, f.data.length, true);
+    view.setUint16(p + 22, f.name.length, true);
+    view.setUint16(p + 24, 0, true); // extra
+    p += 26;
+    if (central) {
+      view.setUint16(p, 0, true); // comment
+      view.setUint16(p + 2, 0, true); // disk
+      view.setUint16(p + 4, 0, true); // internal attributes
+      view.setUint32(p + 6, 0, true); // external attributes
+      view.setUint32(p + 10, offset, true);
+      p += 14;
+    }
+    out.set(f.name, p);
+    p += f.name.length;
+  };
+  for (const f of files) {
+    offsets.push(p);
+    header(0x04034b50, f, false, 0);
+    out.set(f.data, p);
+    p += f.data.length;
+  }
+  const cdStart = p;
+  files.forEach((f, i) => header(0x02014b50, f, true, offsets[i]!));
+  const cdSize = p - cdStart;
+  view.setUint32(p, 0x06054b50, true);
+  view.setUint16(p + 4, 0, true);
+  view.setUint16(p + 6, 0, true);
+  view.setUint16(p + 8, files.length, true);
+  view.setUint16(p + 10, files.length, true);
+  view.setUint32(p + 12, cdSize, true);
+  view.setUint32(p + 16, cdStart, true);
+  view.setUint16(p + 20, 0, true);
+  return out;
 }
 
 export async function unzipJsonFiles(bytes: Uint8Array): Promise<ZipJsonFile[]> {

@@ -1019,8 +1019,14 @@ export function importOcf(files: OcfFileInput[]): OcfImport {
         participating = true;
         participationCap = toNum(cap);
         said.push(`participating up to ${toNum(cap)}x in total, preference included (from participation_cap_multiple)`);
+      } else if (cap > ZERO) {
+        // Kept as written (2026-12-21): read as non-participating it paid differently from FounderKit's own model of
+        // these terms where a SAFE converts in a sale before a priced round (the export's round trip found it).
+        participating = true;
+        participationCap = toNum(cap);
+        said.push(`a participation cap of ${toNum(cap)}x is not above its ${multiple}x preference: imported as written (participating, capped at ${toNum(cap)}x), which takes its preference and no share of the rest`);
       } else {
-        said.push(`a participation cap of ${toNum(cap)}x is not above its ${multiple}x preference, which pays the same as non-participating`);
+        said.push('a participation cap of 0 means no participation: non-participating');
       }
     }
     if (!c.ratio) said.push('no share conversion ratio, read as 1:1 into common');

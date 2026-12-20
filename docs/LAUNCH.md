@@ -62,7 +62,7 @@ Publish checklist:
       replies should shrink (`key_decisions/2026-12-11-response-shape.md`, decision 4)
 - [ ] `CHANGELOG.md`: give the 0.1.0 entry its release date
 - [ ] Install the packed tarball in a throwaway directory; `founderkit-mcp --version` and a stdio `tools/list`
-      must work (16 tools: 12 for the model, 4 visible only to the view; 5 prompts)
+      must work (17 tools: 13 for the model, 4 visible only to the view; 5 prompts)
 - [ ] `VERSION` in `backend/src/server.ts` matches `backend/package.json`
 - [ ] README: replace "not on npm yet" with `npx -y founderkit-mcp`
 - [ ] Tag the release (`v0.1.0`)

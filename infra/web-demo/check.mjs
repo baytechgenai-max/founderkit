@@ -13,11 +13,13 @@
  * this repo: it is loaded from node_modules or from $PLAYWRIGHT_CORE (a path to the package).
  */
 import { createReadStream, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { inflateRawSync } from 'node:zlib';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const args = process.argv.slice(2);
@@ -50,6 +52,29 @@ function serve(dir) {
     });
     server.listen(0, '127.0.0.1', () => resolve(server));
   });
+}
+
+/** The files of a zip (stored or deflated), as text by name: enough to read an .ocf.zip the demo saved. */
+function readZip(buf) {
+  const u16 = (o) => buf.readUInt16LE(o);
+  const u32 = (o) => buf.readUInt32LE(o);
+  let eocd = buf.length - 22;
+  while (eocd >= 0 && u32(eocd) !== 0x06054b50) eocd -= 1;
+  if (eocd < 0) throw new Error('not a zip');
+  const out = {};
+  let p = u32(eocd + 16);
+  for (let n = 0; n < u16(eocd + 10); n += 1) {
+    const method = u16(p + 10);
+    const size = u32(p + 20);
+    const nameLen = u16(p + 28);
+    const local = u32(p + 42);
+    const name = buf.subarray(p + 46, p + 46 + nameLen).toString('utf8');
+    p += 46 + nameLen + u16(p + 30) + u16(p + 32);
+    const start = local + 30 + u16(local + 26) + u16(local + 28);
+    const data = buf.subarray(start, start + size);
+    out[name] = (method === 8 ? inflateRawSync(data) : data).toString('utf8');
+  }
+  return out;
 }
 
 const results = [];
@@ -865,6 +890,73 @@ try {
   await op.locator('#own-import').setInputFiles(badPath);
   const refused = await op.locator('#own-status').filter({ hasText: /not a FounderKit workspace/ }).innerText({ timeout: 10000 }).catch(() => '');
   check('a file that is not a workspace is refused and nothing is replaced', /nothing was imported/.test(refused) && /Acme Robotics/.test(await h1Of()), refused);
+
+  // Round 12: the cap table as an Open Cap Table Format package, the standard Carta, Pulley and lawyers' systems
+  // import. A cap table with a founder, a preferred seed investor, options, a pool and a SAFE; "Download the cap
+  // table as OCF" saves the .ocf.zip from the page (the server in the page builds it, nothing leaves the browser),
+  // and the view's own "Download OCF package" saves the same package and lists what OCF cannot carry.
+  const capPath = path.join(SHOTS, 'own-with-cap-table.json');
+  writeFileSync(capPath, JSON.stringify({
+    ...exported,
+    capTable: {
+      holders: [
+        { id: 'f1', name: 'Ada Founder', kind: 'founder', shares: 6000000 },
+        { id: 'i1', name: 'Seed Fund', kind: 'investor', shares: 1000000, preferred: { invested: 1500000, series: 'Seed', multiple: 1 }, proRataPct: 100 },
+      ],
+      optionsGranted: 300000,
+      optionPoolAvailable: 700000,
+      safes: [{ id: 's1', investor: 'Angel', amount: 250000, cap: 10000000, kind: 'post-money' }],
+      round: null,
+    },
+  }));
+  await opNavigate(() => op.locator('#own-import').setInputFiles(capPath), 'own');
+  // A download that never comes is reported in the checks below, not thrown: the steps after them still run.
+  const downloadOf = (click) => Promise.all([op.waitForEvent('download', { timeout: 30000 }), click()]).then(([d]) => d, (err) => ({ missing: String(err).slice(0, 200), suggestedFilename: () => '' }));
+  const zipOf = async (d, name) => {
+    if (d.missing) return { error: d.missing };
+    const where = path.join(SHOTS, name);
+    await d.saveAs(where);
+    try {
+      return readZip(readFileSync(where));
+    } catch (err) {
+      return { error: String(err) };
+    }
+  };
+  const ocfDownload = await downloadOf(() => op.locator('#own-ocf').click({ timeout: 10000 }));
+  const pkg = await zipOf(ocfDownload, 'own-cap-table.ocf.zip');
+  const json = (name) => {
+    try {
+      return JSON.parse(pkg[name] ?? 'null');
+    } catch {
+      return null;
+    }
+  };
+  const manifest = json('Manifest.ocf.json');
+  const md5ok = manifest ? ['stakeholders_files', 'stock_classes_files', 'stock_plans_files', 'transactions_files'].every((k) => manifest[k]?.length === 1 && createHash('md5').update(pkg[manifest[k][0].filepath.replace(/^\.\//, '')] ?? '', 'utf8').digest('hex') === manifest[k][0].md5) : false;
+  const people = (json('Stakeholders.ocf.json')?.items ?? []).map((x) => x.name?.legal_name);
+  const classes = (json('StockClasses.ocf.json')?.items ?? []).map((x) => `${x.name}:${x.class_type}`);
+  const tx = json('Transactions.ocf.json')?.items ?? [];
+  const ownOcfStatus = await op.locator('#own-status').innerText();
+  const ownOcfView = await ov().locator('#ocf-export').waitFor({ timeout: 20000 }).then(() => 1, () => 0);
+  check(
+    'Download the cap table as OCF saves a .ocf.zip: manifest with MD5s, the stakeholders, the Seed class, the SAFE, and what OCF cannot carry (pro rata) in its notes',
+    /^acme-robotics-\d{4}-\d{2}-\d{2}\.ocf\.zip$/.test(ocfDownload.suggestedFilename()) && manifest?.file_type === 'OCF_MANIFEST_FILE' && manifest?.ocf_version === '1.2.1' && manifest?.issuer?.legal_name === 'Acme Robotics' && md5ok &&
+      ['Ada Founder', 'Seed Fund', 'Angel'].every((n) => people.includes(n)) && classes.includes('Common Stock:COMMON') && classes.includes('Seed:PREFERRED') &&
+      tx.some((t) => t.convertible_type === 'SAFE' && t.investment_amount?.amount === '250000') && tx.some((t) => t.object_type === 'TX_EQUITY_COMPENSATION_ISSUANCE' && t.quantity === '300000') &&
+      (manifest?.comments ?? []).some((c) => /Not carried: Pro rata rights \(Seed Fund 100%\)/.test(c)) && /Downloaded acme-robotics-.*\.ocf\.zip/.test(ownOcfStatus) && ownOcfView === 1,
+    { file: ocfDownload.suggestedFilename(), files: Object.keys(pkg), md5ok, people, classes, tx: tx.length, status: ownOcfStatus, ownOcfView, error: pkg.error },
+  );
+  await ownIdle();
+  const viewDownload = ownOcfView ? await downloadOf(() => tap(op, ov().locator('#ocf-export'))) : { missing: 'no Download OCF package button in the view', suggestedFilename: () => '' };
+  const viewPkg = await zipOf(viewDownload, 'view-cap-table.ocf.zip');
+  const viewNotes = ownOcfView ? await ov().locator('#ocf-export-notes .ocf-preview').innerText({ timeout: 20000 }).catch(() => '') : '';
+  check(
+    "the view's Download OCF package saves the same package from the browser and lists what OCF cannot carry and what it filled in",
+    viewDownload.suggestedFilename() === ocfDownload.suggestedFilename() && Object.keys(viewPkg).join() === Object.keys(pkg).join() && viewPkg['Stakeholders.ocf.json'] === pkg['Stakeholders.ocf.json'] && viewPkg['StockClasses.ocf.json'] === pkg['StockClasses.ocf.json'] && viewPkg['Transactions.ocf.json'] === pkg['Transactions.ocf.json'] &&
+      !viewPkg.error && /Not carried by OCF/.test(viewNotes) && /Pro rata rights \(Seed Fund 100%\)/.test(viewNotes) && /Filled in/.test(viewNotes) && /formation date/.test(viewNotes),
+    { file: viewDownload.suggestedFilename(), files: Object.keys(viewPkg), notes: viewNotes.slice(0, 400), error: viewPkg.error },
+  );
+  await op.screenshot({ path: path.join(SHOTS, 'own-ocf-export-1280.png'), fullPage: true });
 
   // The sample is still there, with its simulated assistant; the own company survives the visit.
   await opNavigate(() => op.locator('#mode-sample').click(), 'sample');

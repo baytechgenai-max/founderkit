@@ -121,7 +121,7 @@ describe('founderkit server over stdio', () => {
 
   it('annotates every tool accurately: local-only, read-only only where nothing is written, destructive only where data is removed', async () => {
     const { tools } = await rpc('tools/list');
-    expect(tools).toHaveLength(16);
+    expect(tools).toHaveLength(17);
     // [readOnly, destructive, idempotent] per tool. Strict reading (2026-12-11): every tool that can write is
     // destructive; the two read-only tools are not. A proposal to relax this waits for the owner (2026-12-20 record).
     const expected: Record<string, [boolean, boolean, boolean]> = {
@@ -141,6 +141,7 @@ describe('founderkit server over stdio', () => {
       reset_workspace: [false, true, true],
       fk_import_holders: [false, true, false],
       import_financials: [false, true, true],
+      export_ocf: [true, false, true],
     };
     const got = Object.fromEntries(
       tools.map((t: any) => [t.name, [t.annotations?.readOnlyHint, t.annotations?.destructiveHint, t.annotations?.idempotentHint]]),
@@ -1641,5 +1642,54 @@ describe('import_financials over stdio (round 9)', () => {
     expect(res.content[0].text).toMatch(/^No files were passed, so nothing changed\. The Runway view is open at "Import from your accounting tool"/);
     expect(res.structuredContent).toMatchObject({ view: 'runway', open: 'financials' });
     expect(JSON.stringify(onDisk())).toBe(before);
+  });
+});
+
+describe('export_ocf over stdio (round 12)', () => {
+  it('attaches a valid .ocf.zip of the saved cap table that imports back to the same cap table, and changes nothing', async () => {
+    await tool('reset_workspace', { mode: 'empty' });
+    await tool('set_company_profile', { name: 'Acme Robotics', currency: 'EUR' });
+    await tool('cap_table_modeler', {
+      holders: [
+        { name: 'Ada', kind: 'founder', shares: 6_000_000 },
+        { name: 'Seed Fund', kind: 'investor', shares: 1_000_000, preferred: { invested: 1_500_000, series: 'Seed', multiple: 1, participating: true, participationCap: 3 }, proRataPct: 100 },
+      ],
+      optionsGranted: 300_000,
+      optionPoolAvailable: 700_000,
+      safes: [{ investor: 'Angel', amount: 250_000, cap: 10_000_000, discountPct: 20, kind: 'pre-money' }],
+      notes: [{ investor: 'Lender', principal: 100_000, interestRatePct: 6, issueDate: '2026-01-15', maturityDate: '2027-01-15', cap: 8_000_000 }],
+    });
+    const before = JSON.stringify(onDisk());
+    const res = await tool('export_ocf', { formationDate: '2025-02-03', country: 'de' });
+    expect(res.isError).toBeFalsy();
+    const text = res.content[0].text as string;
+    expect(text).toMatch(/^OCF 1\.2\.1 package acme-robotics-\d{4}-\d{2}-\d{2}\.ocf\.zip/);
+    expect(text).toContain('Pro rata rights (Seed Fund 100%)');
+    expect(text).toContain('Maturity dates of convertible notes (Lender 2027-01-15)');
+    expect(text).not.toMatch(/formation date \(written/);
+    expect(res.structuredContent).toMatchObject({ view: 'captable', ocfExport: { counts: { stakeholders: 5, safes: 1, notes: 1, optionGrants: 1 } } });
+    const blob = res.content.find((c: any) => c.type === 'resource');
+    expect(blob.resource.mimeType).toBe('application/zip');
+    expect(blob.resource.uri).toMatch(/^file:\/\/\/acme-robotics-.*\.ocf\.zip$/);
+    const { importOcf, unzipJsonFiles } = await import('@founderkit/core');
+    const { validateOcfFile } = await import('../../code/test/ocf/schema');
+    const files = await unzipJsonFiles(new Uint8Array(Buffer.from(blob.resource.blob, 'base64')));
+    for (const f of files) expect([f.name, validateOcfFile(JSON.parse(f.text))]).toEqual([f.name, []]);
+    const back = importOcf(files);
+    expect(back.errors).toEqual([]);
+    expect(back.currency).toBe('EUR');
+    expect(back.capTable!.holders.map((h) => [h.name, h.shares, h.preferred?.invested ?? null])).toEqual([['Ada', 6_000_000, null], ['Seed Fund', 1_000_000, 1_500_000]]);
+    expect(back.capTable!.safes).toEqual([{ investor: 'Angel', amount: 250_000, kind: 'pre-money', cap: 10_000_000, discountPct: 20 }]);
+    expect(back.capTable!.notes).toEqual([{ investor: 'Lender', principal: 100_000, interestRatePct: 6, issueDate: '2026-01-15', cap: 8_000_000 }]);
+    expect([back.capTable!.optionsGranted, back.capTable!.optionPoolAvailable]).toEqual([300_000, 700_000]);
+    expect(JSON.stringify(onDisk())).toBe(before);
+  });
+
+  it('format files attaches each JSON file, manifest first', async () => {
+    const res = await tool('export_ocf', { format: 'files' });
+    const names = res.content.filter((c: any) => c.type === 'resource').map((c: any) => c.resource.uri);
+    expect(names).toEqual(['file:///Manifest.ocf.json', 'file:///Stakeholders.ocf.json', 'file:///StockClasses.ocf.json', 'file:///StockPlans.ocf.json', 'file:///Transactions.ocf.json']);
+    expect(res.content[0].text).toContain('The 5 files of the package are attached');
+    expect(res.content[0].text).toMatch(/formation date \(written as the as-of date/);
   });
 });

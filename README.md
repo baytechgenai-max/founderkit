@@ -225,6 +225,7 @@ next question you ask is answered from current numbers.
 | `set_company_profile`, `reset_workspace` | Name, currency, stage; start over |
 | `investor_update` | This month's investor update: every number from your workspace with the change since the last update you recorded as sent, last month's goals and asks followed up in your words; `record: true` records it as sent |
 | `import_financials` | This month's cash, revenue and costs (and MRR) from a QuickBooks Online or Xero Profit and Loss and Balance Sheet CSV export, or a month-by-row CSV: previews every change first, lists what it did not import and why, refuses what it cannot read without guessing; `save: true` saves it |
+| `export_ocf` | The cap table as an Open Cap Table Format (OCF 1.2.1) `.ocf.zip`, the open standard Carta, Pulley and law firms' systems import: shareholders, stock classes with their preferred terms, options and pool, SAFEs and notes; lists what OCF cannot hold and every required field it had to fill in. Read-only; the cap table view's "Download OCF package" saves the same file |
 
 Four more tools (`fk_get_state`, `fk_save_section`, `fk_save_investor`, `fk_import_holders`) are visible only to the
 view, not the model. `fk_import_holders` takes a CSV (`csv`) or the JSON files of an OCF package (`ocf`); what an OCF

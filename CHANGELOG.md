@@ -8,6 +8,14 @@ First published release. Not tagged or dated yet: it is published once the GitHu
 are settled (launch checklist in `docs/LAUNCH.md`). Everything that was listed as Unreleased on 2026-12-11 is part
 of it.
 
+- **Export the cap table as OCF** (`export_ocf`, the cap table view's "Download OCF package", and "Download the
+  cap table as OCF" in the web demo's own-company mode): an Open Cap Table Format 1.2.1 package (manifest with MD5s,
+  stakeholders, stock classes, stock plan, transactions) of shareholders, preferred terms, options and pool, SAFEs and
+  notes, valid against the official schemas; importing it back gives the same cap table, ownership and exit split.
+  What OCF cannot hold (pro rata rights, a note's maturity, uncapped participation, the modelled rounds) and every
+  required field FounderKit does not record are listed in the export and in its manifest. An OCF import now keeps a
+  participation cap at or below the preference as written (participating, capped there) instead of reading it as
+  non-participating.
 - **Protocol revision 2026-07-28 (stateless HTTP)**: the text for the model follows the capabilities each request
   declares in its `_meta` envelope, so a host that does not render the view gets the numbers-in-your-reply wording
   on that request; without an envelope the `initialize` capabilities decide, as before.

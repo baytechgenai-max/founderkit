@@ -334,3 +334,4 @@ table.upd-follow tr.upd-open th[scope='row'] { border-left: 3px solid var(--poor
 table.upd-follow td:last-child { width: 45%; }
 table.upd-follow input { width: 100%; min-width: 14em; box-sizing: border-box; }
 .upd-flags li { margin: 4px 0; }
+.ocf-export .csv-bar { align-items: flex-end; }

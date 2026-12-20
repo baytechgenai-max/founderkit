@@ -3,9 +3,10 @@ import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { importOcf } from '@founderkit/core';
+import { exportOcf, importOcf } from '@founderkit/core';
 import sample from '../../data/sample-workspace.json';
-import { ocfBlocker, ocfPreviewHtml } from '../src/ui/ocf';
+import { ocfBlocker, ocfExportHtml, ocfPreviewHtml } from '../src/ui/ocf';
+import { esc } from '../src/ui/components';
 import { viewRegistry } from '../src/ui/registry';
 import type { State, UiContext, Workspace } from '../src/ui/types';
 import '../src/ui/views';
@@ -74,5 +75,30 @@ describe('OCF import preview', () => {
     expect(html).toContain("id='ocf-file'");
     expect(html).toContain("accept='.zip,.json,application/zip,application/json' multiple");
     expect(html).toContain("id='ocf-preview'");
+  });
+});
+
+describe('OCF export in the cap table view (round 12)', () => {
+  const ctx: UiContext = { config: { profile: 'classic', density: 'comfortable' }, exitValue: 100_000_000, demo: false };
+  const state: State = { view: 'captable', today: '2026-12-21', month: '2026-12', workspace: sample as unknown as Workspace, draft: false };
+
+  it('offers "Download OCF package" with the two optional company fields OCF asks for', () => {
+    const html = viewRegistry.get('captable')!.render(state, ctx);
+    expect(html).toContain("<button data-act='export-ocf' id='ocf-export'>Download OCF package</button>");
+    expect(html).toContain("id='ocf-formed'");
+    expect(html).toContain("id='ocf-country'");
+    expect(html).toContain("<div id='ocf-export-notes'></div>");
+  });
+
+  it('after the download, lists what the package holds, what OCF does not carry and what was filled in', () => {
+    const e = exportOcf(sample as unknown as Parameters<typeof exportOcf>[0], { asOf: '2026-12-21', generatedAt: '2026-12-21T00:00:00Z' });
+    const html = ocfExportHtml(e, 'saved from this page');
+    expect(html).toContain('lumen-labs-sample-2026-12-21.ocf.zip');
+    expect(html).toContain('6 stakeholders, 1 stock class, 3 stock issuances, the options granted, 2 SAFEs, 0 convertible notes');
+    expect(html).toContain('Not carried by OCF');
+    expect(html).toContain('The modelled priced round (Series A');
+    expect(html).toContain('Filled in');
+    expect(html).toContain('formation date (written as the as-of date, 2026-12-21)');
+    for (const line of [...e.notCarried, ...e.assumed]) expect(html).toContain(esc(line));
   });
 });
