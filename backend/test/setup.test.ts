@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { basename, dirname, join } from 'node:path';
+import { basename, dirname, join, posix, win32 } from 'node:path';
 import { test } from 'vitest';
 import { fileURLToPath } from 'node:url';
 import {
@@ -18,6 +18,7 @@ import {
   parseSetupArgs,
   serverWords,
   setupText,
+  shellQuote,
   type Host,
   type SetupInput,
 } from '../src/setup';
@@ -363,16 +364,26 @@ test('the server line: node and the built bundle from a clone; a pinned npx line
   const resolved = 'git+ssh://git@github.com/baytechgenai-max/founderkit.git#5acad2e0123456789abcdef0123456789abcdef0';
   assert.deepEqual(parseResolved(resolved), { source: 'github:baytechgenai-max/founderkit', commit: '5acad2e0123456789abcdef0123456789abcdef0' });
   assert.equal(parseResolved('https://user:token@github.com/o/r.git#' + 'a'.repeat(40))!.source, 'github:o/r');
+  // The npx cache as each platform lays it out, read with that platform's path rules on any
+  // machine: install.json beside the bundle, else npm's .package-lock.json (keys use `/` on every
+  // platform), else #main.
+  const pinned = { spec: 'github:baytechgenai-max/founderkit#5acad2e', commit: '5acad2e' };
+  for (const [p, cache] of [
+    [posix, '/u/.npm/_npx/abc'],
+    [win32, 'C:\\Users\\RUNNER~1\\AppData\\Local\\npm-cache\\_npx\\abc'],
+  ] as const) {
+    const dist = p.join(cache, 'node_modules', 'founderkit', 'backend', 'dist');
+    const reader = (files: Record<string, string>) => (f: string) => {
+      if (!(f in files)) throw new Error('ENOENT');
+      return files[f]!;
+    };
+    const embedded = { [p.join(dist, 'install.json')]: JSON.stringify({ resolved }) };
+    const lock = { [p.join(cache, 'node_modules', '.package-lock.json')]: JSON.stringify({ packages: { 'node_modules/founderkit': { resolved } } }) };
+    assert.deepEqual(npxSpec(p.join(dist, 'index.js'), reader(embedded), p), pinned, p.sep);
+    assert.deepEqual(npxSpec(p.join(dist, 'index.js'), reader(lock), p), pinned, p.sep);
+    assert.deepEqual(npxSpec(p.join(dist, 'index.js'), reader({}), p), { spec: 'github:baytechgenai-max/founderkit#main', commit: null }, p.sep);
+  }
   const script = '/u/.npm/_npx/abc/node_modules/founderkit/backend/dist/index.js';
-  const files: Record<string, string> = { '/u/.npm/_npx/abc/node_modules/founderkit/backend/dist/install.json': JSON.stringify({ resolved }) };
-  const read = (f: string) => {
-    if (!(f in files)) throw new Error('ENOENT');
-    return files[f]!;
-  };
-  assert.deepEqual(npxSpec(script, read), { spec: 'github:baytechgenai-max/founderkit#5acad2e', commit: '5acad2e' });
-  assert.deepEqual(npxSpec(script, () => {
-    throw new Error('ENOENT');
-  }), { spec: 'github:baytechgenai-max/founderkit#main', commit: null });
 
   const npx: SetupInput = { ...clone, script, npx: { spec: 'github:baytechgenai-max/founderkit#5acad2e', commit: '5acad2e', npx: 'npx', npxAbsolute: '/n/bin/npx' } };
   assert.deepEqual(serverWords(npx), ['npx', '-y', 'github:baytechgenai-max/founderkit#5acad2e', 'serve']);
@@ -395,14 +406,30 @@ test('the printed setup names every host, says where the dashboard draws, and wr
     const text = setupText(s.input, { home: s.home, env: s.env });
     assert.match(text, /Claude Desktop and VS Code are MCP Apps hosts: the dashboard\nviews draw there/);
     for (const name of ['Claude Desktop', 'VS Code', 'Claude Code', 'Codex', 'Cursor', 'Gemini CLI']) assert.ok(text.includes(name), name);
-    assert.ok(text.includes(`claude mcp add --scope user founderkit -- node ${s.input.script}`));
-    assert.ok(text.includes(`codex mcp add founderkit -- node ${s.input.script}`));
+    // A temp path can need quoting (Windows: C:\Users\RUNNER~1\...), so expect it quoted the same way.
+    const script = shellQuote(s.input.script, s.input.platform);
+    assert.ok(text.includes(`claude mcp add --scope user founderkit -- node ${script}`), text);
+    assert.ok(text.includes(`codex mcp add founderkit -- node ${script}`), text);
     assert.ok(text.includes(JSON.stringify(s.input.nodeAbsolute)), 'desktop apps get an absolute node');
     assert.deepEqual(readdirSync(s.home), []);
     assert.deepEqual(readdirSync(s.project), []);
   } finally {
     rmSync(s.root, { recursive: true, force: true });
   }
+  // The same lines for a Windows runner's temp folder, on any machine: cmd and PowerShell need the
+  // short-name path (RUNNER~1) in double quotes.
+  const win: SetupInput = {
+    script: 'C:\\Users\\RUNNER~1\\AppData\\Local\\Temp\\founderkit-setup-x\\clone\\backend\\dist\\index.js',
+    node: 'node',
+    nodeAbsolute: 'C:\\Program Files\\nodejs\\node.exe',
+    project: 'C:\\p',
+    platform: 'win32',
+  };
+  const winText = setupText(win, { home: 'C:\\Users\\u', env: { APPDATA: 'C:\\Users\\u\\AppData\\Roaming' } });
+  const quoted = '"C:\\Users\\RUNNER~1\\AppData\\Local\\Temp\\founderkit-setup-x\\clone\\backend\\dist\\index.js"';
+  assert.equal(shellQuote(win.script, 'win32'), quoted);
+  assert.ok(winText.includes(`claude mcp add --scope user founderkit -- node ${quoted}`), winText);
+  assert.ok(winText.includes(`codex mcp add founderkit -- node ${quoted}`), winText);
 });
 
 test('setup arguments: hosts, flags and mistakes', () => {

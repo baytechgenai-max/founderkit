@@ -35,6 +35,18 @@ describe('the root package, as a git install sees it', () => {
     expect(pkg.scripts.build).toBe('npm run build -w frontend && npm run build -w backend');
   });
 
+  it('checks out with LF on every platform, so a Windows clone keeps the bin\'s #! line runnable on macOS and Linux', (ctx) => {
+    // core.autocrlf=true (Git for Windows' default, and GitHub's windows runners) would otherwise
+    // turn the first line into `#!/usr/bin/env node\r`, which `env` cannot run.
+    const files = ['bin/founderkit.mjs', 'infra/prepare.mjs', 'package.json', 'backend/src/setup.ts'];
+    const attrs = spawnSync('git', ['-C', root, 'check-attr', 'text', 'eol', '--', ...files], { encoding: 'utf8' });
+    if (attrs.status !== 0) return ctx.skip(); // not a git checkout (a packed copy): nothing checked out
+    for (const file of files) {
+      expect(attrs.stdout).toContain(`${file}: text: auto`);
+      expect(attrs.stdout).toContain(`${file}: eol: lf`);
+    }
+  });
+
   it('prepare does nothing in a clone (no npm git-install marker): no build, no output, no install.json', () => {
     const install = path.join(root, 'backend', 'dist', 'install.json');
     const hadInstall = existsSync(install);

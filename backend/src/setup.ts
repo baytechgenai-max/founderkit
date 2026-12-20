@@ -103,9 +103,14 @@ export function parseResolved(resolved: string): { source: string; commit: strin
 
 /**
  * The npx spec for the running install: from `install.json` beside the bundle, else from npm's
- * record of the install (`<npx folder>/node_modules/.package-lock.json`), else `#main`.
+ * record of the install (`<npx folder>/node_modules/.package-lock.json`), else `#main`. `p` is the
+ * platform's path module (tests pass `path.win32` to read a Windows npx cache on any machine).
  */
-export function npxSpec(script: string, read: (file: string) => string = (file) => fs.readFileSync(file, 'utf8')): { spec: string; commit: string | null } {
+export function npxSpec(
+  script: string,
+  read: (file: string) => string = (file) => fs.readFileSync(file, 'utf8'),
+  p: typeof path.posix = path,
+): { spec: string; commit: string | null } {
   const attempt = (find: () => unknown): string | null => {
     try {
       const value = find();
@@ -114,14 +119,14 @@ export function npxSpec(script: string, read: (file: string) => string = (file) 
       return null;
     }
   };
-  const embedded = () => attempt(() => (JSON.parse(read(path.join(path.dirname(script), 'install.json'))) as { resolved?: unknown }).resolved);
+  const embedded = () => attempt(() => (JSON.parse(read(p.join(p.dirname(script), 'install.json'))) as { resolved?: unknown }).resolved);
   const recorded = () =>
     attempt(() => {
       // `<npx folder>/node_modules/founderkit/backend/dist/index.js`: npm keys the package by its path.
-      const segments = path.resolve(path.dirname(script), '..', '..').split(/[\\/]+/);
+      const segments = p.resolve(p.dirname(script), '..', '..').split(/[\\/]+/);
       const at = segments.lastIndexOf('node_modules');
       if (at < 1) return null;
-      const lock = JSON.parse(read([...segments.slice(0, at + 1), '.package-lock.json'].join(path.sep))) as { packages?: Record<string, { resolved?: unknown }> };
+      const lock = JSON.parse(read([...segments.slice(0, at + 1), '.package-lock.json'].join(p.sep))) as { packages?: Record<string, { resolved?: unknown }> };
       return lock.packages?.[segments.slice(at).join('/')]?.resolved;
     });
   for (const resolved of [embedded(), recorded()]) {
