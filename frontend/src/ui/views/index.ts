@@ -6,8 +6,9 @@ import metrics from './metrics';
 import overview from './overview';
 import pipeline from './pipeline';
 import runway from './runway';
+import update from './update';
 
-const defaultViews: ViewDefinition[] = [overview, runway, captable, metrics, pipeline];
+const defaultViews: ViewDefinition[] = [overview, runway, captable, metrics, pipeline, update];
 
 for (const view of defaultViews) viewRegistry.register(view);
 

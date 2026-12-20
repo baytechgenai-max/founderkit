@@ -1,0 +1,220 @@
+/**
+ * The investor update: this month's numbers from the workspace, the change since the last update the
+ * founder recorded as sent, what investors will notice, the words (written by the assistant from the
+ * conversation, editable here) and the email text to copy. Registers its own actions (ui/actions.ts).
+ */
+import { buildInvestorUpdate, fmtMoney, runwayText, type InvestorUpdate, type UpdateNarrative } from '@founderkit/core';
+import { registerAction, type ActionApi } from '../actions';
+import { esc } from '../components';
+import type { Brief, State, ViewDefinition, Workspace } from '../types';
+
+/** Same bounds as the server's schema (backend/src/store.ts UPDATE_LIMITS), so a save is never refused for size. */
+const LIMITS = { items: 8, itemChars: 400, period: 80, signoff: 80 } as const;
+
+export function updateFor(s: State): InvestorUpdate {
+  const ws = s.workspace;
+  return buildInvestorUpdate(ws, { month: s.month, today: s.today, narrative: ws.updates?.draft ?? null, sent: ws.updates?.sent ?? [] });
+}
+
+const TONE: Record<string, string> = { good: 'g-good', bad: 'g-poor', neutral: '' };
+const FLAG: Record<string, string> = { warn: 'g-poor', good: 'g-good', info: 'muted' };
+
+const lines = (items: string[] | undefined): string => esc((items ?? []).join('\n'));
+
+const textarea = (key: 'highlights' | 'lowlights' | 'asks', label: string, hint: string, d: UpdateNarrative): string =>
+  `<label class='f upd-words'><span>${esc(label)}</span><textarea id='upd-${key}' rows='3' data-act='upd:words' data-k='${key}' placeholder='${esc(hint)}'>${lines(d[key])}</textarea></label>`;
+
+/** Confirm-twice state of "Record as sent" (cleared by any other render-causing action). */
+let pendingRecord = false;
+
+const update: ViewDefinition = {
+  id: 'update',
+  label: 'Investor update',
+  render(s: State): string {
+    const ws = s.workspace;
+    const u = updateFor(s);
+    const d = ws.updates?.draft ?? {};
+    const prev = u.previous;
+    const sent = ws.updates?.sent ?? [];
+    const intro = prev
+      ? `Compared with the update you recorded as sent on ${esc(prev.date)} (${esc(prev.period)}).`
+      : 'No update recorded yet: once you record one as sent, the next update shows what changed since.';
+    const rows = u.rows
+      .map(
+        (r) =>
+          `<tr><th scope='row'>${esc(r.label)}</th><td>${esc(r.now)}</td>${prev ? `<td>${esc(r.before ?? 'not reported')}</td><td class='${TONE[r.tone] ?? ''}'>${esc(r.change ?? '–')}</td>` : ''}</tr>`,
+      )
+      .join('');
+    const flags = u.flags.length
+      ? `<ul class='insights upd-flags'>${u.flags.map((f) => `<li class='${FLAG[f.tone] ?? ''}'>${esc(f.text)}</li>`).join('')}</ul>`
+      : '';
+    const history = sent.length
+      ? `<h2>Updates you sent</h2>
+      <div class='scroll' tabindex='0' role='region' aria-label='Updates you sent, scrollable'><table><caption class='sr-only'>Updates recorded as sent</caption>
+      <tr><th scope='col'>Sent</th><th scope='col'>Period</th><th scope='col'>Cash</th><th scope='col'>MRR</th><th scope='col'>Runway</th></tr>
+      ${sent
+        .slice()
+        .reverse()
+        .map((x) => `<tr><th scope='row'>${esc(x.date)}</th><td>${esc(x.period)}</td><td>${esc(fmtMoney(x.figures.cash, x.figures.currency))}</td><td>${esc(fmtMoney(x.figures.mrr, x.figures.currency))}</td><td>${esc(runwayText(x.figures))}</td></tr>`)
+        .join('')}</table></div>
+      ${sent
+        .slice()
+        .reverse()
+        .map((x) => `<details class='detail' data-keep='upd-sent-${esc(x.id)}'><summary>What you sent on ${esc(x.date)}</summary><pre class='upd-text'>${esc(x.text)}</pre></details>`)
+        .join('')}`
+      : '';
+    const what = s.draft ? `<p class='banner'>These numbers include the unsaved what-if on screen; keep or discard it before you send or record the update.</p>` : '';
+    return `${what}<h2>Investor update, ${esc(u.period)}</h2>
+    <p class='muted'>${intro} Every number comes from your FounderKit numbers; the words come from you and your assistant.</p>
+    ${flags}
+    <div class='scroll' tabindex='0' role='region' aria-label='Key numbers, scrollable'><table class='upd-table'><caption class='sr-only'>Key numbers${prev ? ' and the change since the last update' : ''}</caption>
+    <tr><th scope='col'>Figure</th><th scope='col'>Now</th>${prev ? `<th scope='col'>${esc(prev.period)}</th><th scope='col'>Change</th>` : ''}</tr>${rows}</table></div>
+    <h2>Your words</h2>
+    <p class='muted'>Tell your assistant how the month went and it fills these in; edit them here too. One item per line.${u.missing.length ? ` Still empty: ${esc(u.missing.join(', '))}.` : ''}</p>
+    <div class='upd-grid'>
+      ${textarea('highlights', 'Highlights', 'Signed our largest customer', d)}
+      ${textarea('lowlights', 'Lowlights', 'A pilot slipped to next quarter', d)}
+      ${textarea('asks', 'Asks', 'Intros to heads of finance at logistics companies', d)}
+    </div>
+    <div class='fields'>
+      <label class='f'><span>Period</span><input id='upd-period' maxlength='${LIMITS.period}' data-act='upd:words' data-k='period' value='${esc(d.period ?? '')}' placeholder='${esc(u.period)}'></label>
+      <label class='f'><span>Signed by</span><input id='upd-signoff' maxlength='${LIMITS.signoff}' data-act='upd:words' data-k='signoff' value='${esc(d.signoff ?? '')}' placeholder='${esc(ws.company.name)}'></label>
+    </div>
+    <div class='upd-actions'>
+      <button type='button' data-act='upd:ask'>Ask the assistant to write the words</button>
+      <button type='button' data-act='upd:copy'>Copy the update</button>
+      <button type='button' data-act='upd:record'${pendingRecord ? ` class='confirm'` : ''}>${pendingRecord ? 'Click again to record as sent' : 'Record as sent'}</button>
+    </div>
+    <h2>The update</h2>
+    <textarea id='upd-text' class='upd-text' readonly rows='${Math.min(30, u.text.split('\n').length + 1)}' aria-label='The update, ready to copy into an email'>${esc(u.text)}</textarea>
+    <p class='muted'>Record it as sent after you send it: its numbers become the baseline the next update is compared with, and the text stays here.</p>
+    ${history}`;
+  },
+  brief(s: State): Brief | null {
+    const u = updateFor(s);
+    const warn = u.flags.filter((f) => f.tone === 'warn').length;
+    const cash = u.rows.find((r) => r.key === 'cash');
+    const runway = u.rows.find((r) => r.key === 'runway');
+    return {
+      headline: `Update for ${u.period}`,
+      sub: u.previous ? `since ${u.previous.period}` : 'no update sent yet',
+      stats: [
+        { label: 'To explain', value: String(warn), sub: warn ? 'investors will notice' : 'nothing flagged', tone: warn ? 'g-poor' : '' },
+        ...(cash ? [{ label: 'Cash', value: cash.now, sub: cash.change ?? '', tone: TONE[cash.tone] ?? '' }] : []),
+        ...(runway ? [{ label: 'Runway', value: runway.now, sub: runway.change ?? '', tone: TONE[runway.tone] ?? '' }] : []),
+      ],
+    };
+  },
+};
+
+/** The narrative as the fields on screen show it, within the server's bounds. */
+function narrativeFromForm(api: ActionApi): UpdateNarrative {
+  const doc = api.el.ownerDocument;
+  const val = (id: string): string => (doc.getElementById(id) as HTMLInputElement | HTMLTextAreaElement | null)?.value ?? '';
+  const list = (id: string): string[] =>
+    val(id)
+      .split(/\r?\n/)
+      .map((x) => x.replace(/^\s*[-*•]\s*/, '').trim())
+      .filter(Boolean)
+      .slice(0, LIMITS.items)
+      .map((x) => x.slice(0, LIMITS.itemChars));
+  return {
+    period: val('upd-period').trim().slice(0, LIMITS.period),
+    highlights: list('upd-highlights'),
+    lowlights: list('upd-lowlights'),
+    asks: list('upd-asks'),
+    signoff: val('upd-signoff').trim().slice(0, LIMITS.signoff),
+  };
+}
+
+const clean = (n: UpdateNarrative): UpdateNarrative | null => {
+  const out: UpdateNarrative = {};
+  if (n.period) out.period = n.period;
+  for (const k of ['highlights', 'lowlights', 'asks'] as const) if (n[k]?.length) out[k] = n[k];
+  if (n.signoff) out.signoff = n.signoff;
+  return Object.keys(out).length ? out : null;
+};
+
+function setDraft(ws: Workspace, draft: UpdateNarrative | null): void {
+  ws.updates = { draft, sent: ws.updates?.sent ?? [] };
+}
+
+registerAction({
+  id: 'upd:words',
+  mutates: true,
+  run(api) {
+    pendingRecord = false;
+    const n = narrativeFromForm(api);
+    // Shown at once (also with no host); the server keeps the draft.
+    setDraft(api.state.workspace, clean(n));
+    api.render();
+    void api.callTool('investor_update', { ...n }, { ok: 'Saved the draft.' });
+  },
+});
+
+registerAction({
+  id: 'upd:ask',
+  run(api) {
+    api.ask(
+      "Help me write this month's investor update in FounderKit. Ask me in one short message what went well, what went badly and what I need from investors, unless I already told you, then call investor_update with highlights, lowlights and asks in my words. Keep every number as FounderKit has it, and suggest a sentence for anything under \"what investors will notice\".",
+    );
+    api.setStatus('Asked your assistant to write the highlights, lowlights and asks.', 'ok');
+  },
+});
+
+registerAction({
+  id: 'upd:copy',
+  run(api) {
+    const box = api.el.ownerDocument.getElementById('upd-text') as HTMLTextAreaElement | null;
+    if (!box) return;
+    const text = box.value;
+    const fallback = (): void => {
+      box.focus();
+      box.select();
+      let ok = false;
+      try {
+        ok = api.el.ownerDocument.execCommand('copy');
+      } catch {
+        ok = false;
+      }
+      api.setStatus(ok ? 'Copied the update.' : 'The text is selected: press Ctrl+C (Cmd+C on a Mac) to copy it.', ok ? 'ok' : 'info');
+    };
+    const clip = navigator.clipboard;
+    if (clip?.writeText) {
+      clip.writeText(text).then(() => api.setStatus('Copied the update.', 'ok'), fallback);
+    } else {
+      fallback();
+    }
+  },
+});
+
+registerAction({
+  id: 'upd:record',
+  mutates: true,
+  async run(api) {
+    if (!pendingRecord) {
+      pendingRecord = true;
+      api.render();
+      api.focusAfterRender("[data-act='upd:record']");
+      api.setStatus('Record as sent stores these numbers and this text as the baseline for the next update. Click again to confirm.', 'warn');
+      return;
+    }
+    pendingRecord = false;
+    if (api.ctx.demo) {
+      // No server in demo mode: record on this copy only, so the history and the next comparison can be seen.
+      const ws = api.state.workspace;
+      const u = updateFor(api.state);
+      ws.updates = {
+        draft: null,
+        sent: [...(ws.updates?.sent ?? []), { id: `update-demo-${(ws.updates?.sent.length ?? 0) + 1}`, date: api.state.today, period: u.period, figures: u.figures, text: u.text }],
+      };
+      api.render();
+      api.setStatus('Recorded as sent (demo, not saved). The next update is compared with it.', 'ok');
+      return;
+    }
+    const ok = await api.callTool('investor_update', { record: true }, { ok: 'Recorded as sent. The next update is compared with it.' });
+    if (!ok) api.render();
+  },
+});
+
+export default update;

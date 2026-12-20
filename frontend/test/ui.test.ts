@@ -103,8 +103,8 @@ describe('UI config', () => {
 });
 
 describe('view contracts', () => {
-  it('registers all five views in order and the three built-in profiles', () => {
-    expect(viewRegistry.list().map((v) => v.id)).toEqual(['overview', 'runway', 'captable', 'metrics', 'pipeline']);
+  it('registers all six views in order and the three built-in profiles', () => {
+    expect(viewRegistry.list().map((v) => v.id)).toEqual(['overview', 'runway', 'captable', 'metrics', 'pipeline', 'update']);
     expect(profileRegistry.list().map((p) => p.id)).toEqual(['classic', 'briefing', 'one-pager']);
   });
 

@@ -305,3 +305,13 @@ button.on:focus-visible {
 .chart .cross { stroke: var(--muted); stroke-dasharray: 3 3; stroke-width: 1; }
 .legend { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 12px; margin-top: 4px; }
 .legend .lg { display: inline-flex; align-items: center; gap: 4px; }
+
+/* Investor update */
+.upd-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 8px; margin-bottom: 8px; }
+.upd-words textarea { width: 100%; box-sizing: border-box; resize: vertical; }
+.upd-actions { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 4px; }
+.upd-actions button.confirm { border-color: var(--poor); color: var(--poor); }
+.upd-flags li.g-poor { color: var(--text); border-left: 3px solid var(--poor); padding-left: 8px; }
+.upd-flags li.g-good { color: var(--text); border-left: 3px solid var(--good); padding-left: 8px; }
+textarea.upd-text, pre.upd-text { width: 100%; box-sizing: border-box; font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; word-break: break-word; }
+table.upd-table td { white-space: normal; }

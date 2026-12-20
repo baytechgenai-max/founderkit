@@ -18,9 +18,11 @@ import {
   type OcfImport,
   snapshotOf,
   pipelineStats,
+  sampleSentUpdate,
   simulateRunway,
   type Investor,
   type PricedRound,
+  type SampleLastUpdate,
   type Stage,
 } from '@founderkit/core';
 import sample from '../../data/sample-workspace.json';
@@ -977,7 +979,7 @@ function actionApi(el: HTMLElement, trigger: ActionApi['trigger']): ActionApi {
         setStatus(`${note ?? 'Reloaded the sample company.'} (demo)`, 'ok');
         return true;
       }
-      const known = ['overview', 'runway', 'captable', 'metrics', 'pipeline'].includes(s.view);
+      const known = ['overview', 'runway', 'captable', 'metrics', 'pipeline', 'update'].includes(s.view);
       return call('fk_get_state', known ? { view: s.view } : {}, { ok: note ?? 'Reloaded.' });
     },
     render: requestRender,
@@ -1470,7 +1472,9 @@ function demoWorkspace(): Workspace {
         typeof nextStepDaysFromNow === 'number' ? localIso(new Date(now + nextStepDaysFromNow * 86_400_000)) : rest.nextStepBy,
     };
   });
-  return { ...raw, isSample: true };
+  const last = (sample as unknown as { lastUpdate: SampleLastUpdate }).lastUpdate;
+  const updates = { draft: null, sent: [sampleSentUpdate(raw.company, raw.pipeline.roundName, last, new Date(now))] };
+  return { ...raw, isSample: true, updates };
 }
 
 if (demo) {

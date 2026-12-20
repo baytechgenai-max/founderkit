@@ -1378,3 +1378,79 @@ describe('compare_term_sheets over stdio (2026-12-20)', () => {
     expect(res.content[0].text).toContain('Term sheets compared for the founders');
   });
 });
+
+describe('investor_update over stdio (round 6)', () => {
+  /** YYYY-MM of this month plus n months, local time as the server sees it. */
+  const monthPlus = (n: number): string => {
+    const d = new Date();
+    const t = d.getFullYear() * 12 + d.getMonth() + n;
+    return `${Math.floor(t / 12)}-${String((t % 12) + 1).padStart(2, '0')}`;
+  };
+  const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+  const label = (ym: string): string => `${MONTHS[Number(ym.slice(5)) - 1]} ${ym.slice(0, 4)}`;
+
+  it('on the untouched sample: shows the draft against last month\'s sample update, saves nothing, refuses to record', async () => {
+    await tool('reset_workspace', { mode: 'sample' });
+    const res = await tool('investor_update', {});
+    expect(res.isError).toBeFalsy();
+    expect(res.structuredContent.view).toBe('update');
+    expect(res.content[0].text).toContain(`compared with the update recorded as sent on`);
+    expect(res.content[0].text).toContain(`(${label(monthPlus(-1))})`);
+    expect(res.content[0].text).toMatch(/Draft text \(what the founder will send\), between the triple quotes:\n"""\nSubject: Lumen Labs \(sample\) investor update, /);
+    const before = readFileSync(workspaceFile, 'utf8');
+    const words = await tool('investor_update', { highlights: ['Closed Globex'] });
+    expect(words.content[0].text).toContain('still the bundled SAMPLE company');
+    expect(words.structuredContent.workspace.updates.draft).toEqual({ highlights: ['Closed Globex'] });
+    expect(readFileSync(workspaceFile, 'utf8')).toBe(before);
+    const rec = await tool('investor_update', { record: true });
+    expect(rec.isError).toBe(true);
+    expect(readFileSync(workspaceFile, 'utf8')).toBe(before);
+  });
+
+  it('drafts on the founder\'s numbers, records it as sent, and compares the next one with it (hand-computed)', async () => {
+    await tool('reset_workspace', { mode: 'empty' });
+    // Burn 100,000 a month on 1,250,000: 12.5 months, cash runs out in month 13 = this month + 12.
+    await tool('runway_simulator', { cash: 1_250_000, monthlyPayroll: 100_000 });
+    const draft = await tool('investor_update', { highlights: ['Closed Globex'], asks: ['Intros to fintech CFOs'], signoff: 'Ann' });
+    expect(draft.isError).toBeFalsy();
+    expect(onDisk().updates.draft).toEqual({ highlights: ['Closed Globex'], asks: ['Intros to fintech CFOs'], signoff: 'Ann' });
+    const text = draft.content[0].text as string;
+    expect(text).toContain(`- Runway: 12.5 months, cash out in ${label(monthPlus(12))}`);
+    expect(text).toContain('Still empty: lowlights.');
+    expect(text).toContain('No earlier update is recorded');
+
+    const rec = await tool('investor_update', { record: true });
+    expect(rec.content[0].text).toContain(`Recorded the ${label(monthPlus(0))} update as sent on`);
+    const saved = onDisk().updates;
+    expect(saved.draft).toBeNull();
+    expect(saved.sent).toHaveLength(1);
+    expect(saved.sent[0].figures).toMatchObject({ cash: 1_250_000, netBurn: 100_000, runwayMonths: 12.5, cashOut: monthPlus(12) });
+    expect(saved.sent[0].text).toContain('- Closed Globex');
+    expect(saved.sent[0].text.endsWith('Thank you,\nAnn')).toBe(true);
+
+    // 200,000 less cash at the same burn: 10.5 months, cash out 2 months earlier.
+    await tool('runway_simulator', { cash: 1_050_000 });
+    const next = (await tool('investor_update', {})).content[0].text as string;
+    expect(next).toContain('- Cash in bank: $1.05M | $1.25M | -$200K, -16.0%');
+    expect(next).toContain(`- Runway: 10.5 months, cash out in ${label(monthPlus(10))} | 12.5 months, cash out in ${label(monthPlus(12))} | 2 months earlier`);
+    expect(next).toContain(`Cash-out moved 2 months earlier since your ${label(monthPlus(0))} update`);
+    expect(next).toContain('Updates recorded as sent (1, most recent last):');
+    // The dashboard and other views are unchanged by the update's data.
+    expect((await tool('founder_dashboard', {})).content[0].text).not.toContain('Investor update');
+  });
+
+  it('refuses unknown fields and over-long lists, naming the valid fields', async () => {
+    const res = await tool('investor_update', { wins: ['x'] });
+    expect(res.isError).toBe(true);
+    expect(res.content[0].text).toContain('Valid fields: period, highlights, lowlights, asks, signoff, record');
+    const long = await tool('investor_update', { highlights: Array.from({ length: 9 }, (_, i) => `item ${i}`) });
+    expect(long.isError).toBe(true);
+  });
+
+  it('has a prompt that drafts the update with the founder', async () => {
+    const p = await rpc('prompts/get', { name: 'investor-update' });
+    const text = p.messages[0].content.text as string;
+    expect(text).toContain('investor_update');
+    expect(text).toContain('record=true');
+  });
+});

@@ -276,7 +276,7 @@ export function updateLines(ws: Workspace, today: string): string[] {
   if (sent.length) {
     lines.push(`Updates recorded as sent (${sent.length}, most recent last):`, ...sent.slice(-12).map(sentLine));
   }
-  lines.push('Draft text (what the founder will send):', ', u.text, ');
+  lines.push('Draft text (what the founder will send), between the triple quotes:', '"""', u.text, '"""');
   return lines;
 }
 

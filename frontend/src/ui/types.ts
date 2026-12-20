@@ -1,8 +1,8 @@
 /** Contracts for the pluggable UI layer: views, profiles, config and shell input. */
-import type { CapTableInput, Investor, MetricsInput, RunwayInput } from '@founderkit/core';
+import type { CapTableInput, Investor, MetricsInput, RunwayInput, SentUpdate, UpdateNarrative } from '@founderkit/core';
 
 /** The built-in views. */
-export type KnownView = 'overview' | 'runway' | 'captable' | 'metrics' | 'pipeline';
+export type KnownView = 'overview' | 'runway' | 'captable' | 'metrics' | 'pipeline' | 'update';
 
 /**
  * A view id. Open-ended so a new view is one module plus one registration, with no
@@ -19,6 +19,8 @@ export interface Workspace {
   capTable: CapTableInput;
   metrics: MetricsInput;
   pipeline: { roundName?: string; target: number | null; investors: Investor[] };
+  /** Investor updates: the draft words and the updates recorded as sent (absent from older servers). */
+  updates?: { draft: UpdateNarrative | null; sent: SentUpdate[] };
 }
 
 /** Workspace sections a what-if scenario (a model tool called with `save: false`) can change. */
