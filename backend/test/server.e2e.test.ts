@@ -1633,4 +1633,13 @@ describe('import_financials over stdio (round 9)', () => {
     expect(told.isError).toBeFalsy();
     expect(onDisk().runway.cash).toBe(1234);
   });
+
+  it('called with no files, opens the Runway view at its import panel and changes nothing (round 10)', async () => {
+    const before = JSON.stringify(onDisk());
+    const res = await tool('import_financials', {});
+    expect(res.isError).toBeFalsy();
+    expect(res.content[0].text).toMatch(/^No files were passed, so nothing changed\. The Runway view is open at "Import from your accounting tool"/);
+    expect(res.structuredContent).toMatchObject({ view: 'runway', open: 'financials' });
+    expect(JSON.stringify(onDisk())).toBe(before);
+  });
 });

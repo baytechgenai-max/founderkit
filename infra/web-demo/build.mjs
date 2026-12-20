@@ -67,6 +67,9 @@ export async function bundleHost() {
   return out.outputFiles[0].text;
 }
 
+/** Buttons that drive the view or the page's state: a click on one before the view is ready is held (PAGE's first script). */
+export const HELD = "[data-open], #own-save, #own-export, #own-delete, #prompts button, #reset, #mode-sample, #mode-own";
+
 /** The page shell. Exported so a test can check what the demo says about hosts. */
 export const PAGE = `<!doctype html>
 <html lang='en'>
@@ -78,6 +81,21 @@ export const PAGE = `<!doctype html>
 <meta name='color-scheme' content='light dark'>
 <link rel='stylesheet' href='demo.css'>
 <link rel='icon' href='favicon.svg' type='image/svg+xml'>
+<script>
+// Until host.js has loaded the view (body[data-ready]), a click on a button that drives it would do nothing or be
+// undone by the first dashboard. It is held here, said on screen, and host.js does it once the view is ready.
+document.addEventListener('click', function (e) {
+  if (document.body.dataset.ready) return;
+  var b = e.target instanceof Element ? e.target.closest('${HELD}') : null;
+  if (!b) return;
+  e.preventDefault();
+  e.stopImmediatePropagation();
+  if (window.fkHeld && window.fkHeld !== b) window.fkHeld.removeAttribute('aria-busy');
+  window.fkHeld = b;
+  b.setAttribute('aria-busy', 'true');
+  document.getElementById('held').textContent = 'Loading the view. What you chose opens as soon as it is ready.';
+}, true);
+</script>
 </head>
 <body>
 <header class='top'>
@@ -135,6 +153,7 @@ export const PAGE = `<!doctype html>
     </ol>
   </section>
   <button type='button' id='to-reply' class='to-reply' hidden>The assistant replied: read it</button>
+  <p id='held' class='held' role='status'></p>
 </main>
 <footer class='foot'>
   <p>MIT licensed: <a href='https://github.com/baytechgenai-max/founderkit' rel='noopener'>FounderKit on GitHub</a>. Local-first: in real use the workspace is one JSON file on your machine. No account, no cloud, no telemetry.</p>
@@ -212,6 +231,11 @@ body { margin: 0; background: var(--bg); color: var(--fg); font: 15px/1.5 system
 /* Sits at the top of the screen, above the view (the page scrolls the view to just below it), so it never covers the view's rows; it goes away by itself. */
 .to-reply { position: fixed; left: 50%; top: 8px; transform: translateX(-50%); max-width: calc(100% - 32px); white-space: nowrap; z-index: 5; font: inherit; font-size: 14px; cursor: pointer; border: 0; border-radius: 999px; padding: 8px 16px; background: var(--accent); color: var(--card); box-shadow: 0 2px 10px rgba(0, 0, 0, 0.25); }
 .to-reply:focus-visible { outline: 2px solid var(--fg); outline-offset: 2px; }
+/* A click held until the view has loaded (index.html's first script): said at the top of the screen, and on the button. */
+.held { position: fixed; left: 50%; top: 8px; transform: translateX(-50%); max-width: calc(100% - 32px); z-index: 6; margin: 0; font-size: 14px; border-radius: 10px; padding: 8px 14px; background: var(--fg); color: var(--bg); box-shadow: 0 2px 10px rgba(0, 0, 0, 0.25); }
+.held:empty { display: none; }
+[aria-busy='true'] { cursor: progress; border-color: var(--accent) !important; }
+[aria-busy='true']::after { content: ' (opening...)'; color: var(--muted); font-weight: 400; }
 .foot { max-width: 1280px; margin: 0 auto; padding: 0 16px 24px; color: var(--muted); font-size: 13px; }
 `;
 

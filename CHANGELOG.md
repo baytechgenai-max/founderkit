@@ -11,7 +11,12 @@ of it.
 - **Import monthly financials** (`import_financials`, and Runway's "Import from your accounting tool"): cash,
   revenue and costs (and MRR) from a QuickBooks Online or Xero Profit and Loss and Balance Sheet exported to CSV, or
   a month-by-row CSV; a preview of every change first, what was not imported and why, refusals instead of guesses
-  (amounts that read two ways, year totals, totals that do not add up to net income).
+  (amounts that read two ways, year totals, totals that do not add up to net income). A gross margin from cost of
+  sales is kept to two decimals (the cents go into the other costs, so the burn is still costs minus revenue).
+  Called with no files, `import_financials` opens Runway at its import panel, in sight, with the focus on the file
+  input, for the founder to choose the files there.
+- **Web demo**: a click on a button that drives the view before the view has loaded is held, said on screen, and
+  done once it is ready (it used to do nothing, or be undone by the first dashboard).
 - **Runway simulator**: fractional runway, cash-out month, default alive or dead, breakeven, an inline editor for
   planned hires, fundraises and one-off costs, four what-if scenarios, a monthly detail table and a cash chart that
   turns dashed once the projection depends on new funding.

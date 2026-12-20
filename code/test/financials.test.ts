@@ -130,6 +130,44 @@ describe('QuickBooks Online exports', () => {
     expect(financialsPlan(imp, blank).runway).not.toHaveProperty('cash');
   });
 
+  it('keeps a gross margin from cost of sales to two decimals; the burn is still costs - revenue (round 10)', () => {
+    // A stranger's import showed "90.06060606060606" in the gross margin field: (33,000 - 3,280) / 33,000.
+    const text = [
+      'Profit and Loss',
+      'Synthetic Co',
+      '"December 1-31, 2026"',
+      '',
+      ',Total',
+      'Income',
+      'Subscription revenue,"33,000.00"',
+      'Total Income,"$33,000.00"',
+      'Cost of Goods Sold',
+      'Hosting,"3,280.00"',
+      'Total Cost of Goods Sold,"$3,280.00"',
+      'Gross Profit,"$29,720.00"',
+      'Expenses',
+      'Total Payroll Expenses,"$36,000.00"',
+      'Rent,"4,000.00"',
+      'Total Expenses,"$40,000.00"',
+      'Net Operating Income,"-$10,280.00"',
+      'Net Income,"-$10,280.00"',
+    ].join('\n');
+    const imp = readFinancials([{ name: 'pl.csv', text }]);
+    expect(imp.errors).toEqual([]);
+    const plan = financialsPlan(imp, blank);
+    expect(plan.runway.grossMarginPct).toBe(90.06);
+    // 90.06% of 33,000 is 29,719.80 of gross profit: the implied cost of sales is 3,280.20, so the other costs
+    // are 43,280 - 3,280.20 = 39,999.80.
+    expect(plan.runway.monthlyOpex).toBe(39999.8);
+    const lines = describeFinancialsPlan(imp, plan, 'USD').join('\n');
+    expect(lines).toMatch(/Gross margin: 100% -> 90\.06% \(from cost of sales/);
+    expect(lines).not.toMatch(/90\.0606/);
+    // Burn = 39,999.80 - 29,719.80 = 10,280.00: the report's net loss. 300,000: 29 months (298,120), then 1,880 / 10,280 = 0.18.
+    const r = simulateRunway({ cash: 300_000, ...plan.runway });
+    expect(r.currentNetBurn).toBe(10280);
+    expect(r.runwayMonths).toBe(29.18);
+  });
+
   it('refuses a report that is one total over a year, with the reason and the fix', () => {
     const imp = readFinancials([fixture('qbo-profit-and-loss-year-total.csv')]);
     expect(imp.ok).toBe(false);
@@ -158,9 +196,13 @@ describe('Xero exports', () => {
     // Business current 184,220.60 + savings 40,000.
     expect(imp.picked).toMatchObject({ cash: 224220.6, revenue: 28400, costOfSales: 3120, operatingExpenses: 34515.4, netIncome: -9235.4 });
     const plan = financialsPlan(imp, blank);
-    expect(plan.runway.monthlyOpex).toBe(34515.4);
-    // (28,400 - 3,120) / 28,400.
-    expect(plan.runway.grossMarginPct).toBeCloseTo((25280 / 28400) * 100, 12);
+    // (28,400 - 3,120) / 28,400 = 89.0140845...%, kept as 89.01% (round 10: the field showed every digit).
+    expect(plan.runway.grossMarginPct).toBe(89.01);
+    // 89.01% implies cost of sales of 28,400 x 10.99% = 3,121.16, not 3,120: the 1.16 comes off the other costs,
+    // 37,635.40 - 3,121.16 = 34,514.24, so the burn below is still the report's net loss.
+    expect(plan.runway.monthlyOpex).toBe(34514.24);
+    expect(plan.changes.find((c) => c.field === 'monthlyOpex')?.why).toMatch(/rounded margin \(3,121\.16, not 3,120\.00\)/);
+    expect(describeFinancialsPlan(imp, plan, 'USD').join('\n')).toMatch(/Gross margin: 100% -> 89\.01%/);
     const r = simulateRunway({ cash: 0, ...plan.runway });
     // 34,515.40 + 3,120 - 28,400 = 9,235.40, the report's net loss.
     expect(r.currentNetBurn).toBe(9235.4);

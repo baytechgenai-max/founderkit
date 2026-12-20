@@ -569,8 +569,10 @@ How it maps (the month used is the latest with revenue and costs, unless one is 
 - costs = cost of sales + expenses; other expenses are listed as not imported. The runway's burn is
   payroll + other costs - revenue x gross margin, so payroll is set to 0 (salaries are inside the expenses) and the
   cost of sales becomes the gross margin, (revenue - cost of sales) / revenue, with the expenses as "other monthly
-  costs"; a single "costs" figure goes in whole with the gross margin at 100%. Either way this month's burn is
-  exactly costs - revenue (checked by hand on each fixture);
+  costs"; a single "costs" figure goes in whole with the gross margin at 100%. The margin is kept to two decimals
+  (90.06%, not 90.0606...); the cost of sales it implies can differ from the report's by a few cents per $1,000 of
+  revenue, and that difference comes off the other costs. Either way this month's burn is costs - revenue, to the
+  cent (checked by hand on each fixture);
 - MRR only from an MRR column (an accounting P&L has no MRR).
 
 Refused, never guessed, with the line: an amount that reads two ways ("1.234" when nothing in the file shows the

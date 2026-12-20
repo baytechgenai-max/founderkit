@@ -888,7 +888,8 @@ try {
   await ownIdle();
   const finPanel = ov().locator("details[data-keep='financials']");
   if ((await finPanel.getAttribute('open')) === null) await ov().locator('summary', { hasText: /Import from your accounting tool/ }).click();
-  await ov().locator("details[data-keep='financials'][open]").waitFor({ state: 'attached', timeout: 20000 });
+  // Reported in the check below, not thrown: the steps after it still run (and say what they found).
+  const finPanelWait = await soft('waiting for the import panel to open', ov().locator("details[data-keep='financials'][open]").waitFor({ state: 'attached', timeout: 20000 }));
   await ov().locator('#fin-file').setInputFiles(['qbo-profit-and-loss-year-total.csv'].map((f) => path.join(finDir, f)));
   const finRefused = await ov().locator('.fin-preview').innerText({ timeout: 20000 }).catch(() => '');
   const finRefusedSave = await ov().locator("[data-act='import-financials']").count();
@@ -910,8 +911,42 @@ try {
     'own company: a QuickBooks Profit and Loss and Balance Sheet are previewed (before and after, what is left out), then saved; burn 30,600.50, runway 21.6 months; a year in one column is refused',
     /QuickBooks/.test(finStep) && /covers more than one month/.test(finRefused) && finRefusedSave === 0 &&
       /Cash in bank today\s+\$820K\s+\$662K/.test(finPreviewText) && /Gross margin[\s\S]*83%/.test(finPreviewText) && /Fully loaded monthly payroll[\s\S]*\$60K\s+\$0/.test(finPreviewText) &&
-      /depreciation/.test(finPreviewText) && /other income 120\.00/.test(finPreviewText) && finOpenAfter !== null && finUnsaved && !finWait && finSaved && /21\.6 months/.test(finTile),
-    { finStep, finOpenAfter, finRefused: finRefused.slice(0, 300), finRefusedSave, finPreviewText: finPreviewText.slice(0, 900), finUnsaved, finWait, finSaved, finTile },
+      /depreciation/.test(finPreviewText) && /other income 120\.00/.test(finPreviewText) && finOpenAfter !== null && finUnsaved && !finWait && finSaved && /21\.6 months/.test(finTile) && !finPanelWait,
+    { finStep, finPanelWait, finOpenAfter, finRefused: finRefused.slice(0, 300), finRefusedSave, finPreviewText: finPreviewText.slice(0, 900), finUnsaved, finWait, finSaved, finTile },
+  );
+
+  // Round 10 (a stranger's QA): a gross margin from cost of sales showed as 90.06060606060606 in the field. It is
+  // kept to two decimals; the other costs take the cents, so the burn is still the report's net loss (10,280.00).
+  const marginPath = path.join(SHOTS, 'pl-margin-90.csv');
+  writeFileSync(
+    marginPath,
+    ['Profit and Loss', 'Synthetic Co', '"December 1-31, 2026"', '', ',Total', 'Income', 'Subscription revenue,"33,000.00"', 'Total Income,"$33,000.00"', 'Cost of Goods Sold', 'Hosting,"3,280.00"', 'Total Cost of Goods Sold,"$3,280.00"', 'Gross Profit,"$29,720.00"', 'Expenses', 'Total Payroll Expenses,"$36,000.00"', 'Rent,"4,000.00"', 'Total Expenses,"$40,000.00"', 'Net Operating Income,"-$10,280.00"', 'Net Income,"-$10,280.00"', ''].join('\n'),
+  );
+  await ownIdle();
+  if ((await finPanel.getAttribute('open')) === null) await ov().locator('summary', { hasText: /Import from your accounting tool/ }).click();
+  await ov().locator('#fin-file').setInputFiles(marginPath);
+  const marginPreview = await ov().locator('.fin-preview', { hasText: /Gross margin/ }).innerText({ timeout: 20000 }).catch(() => '');
+  await ownIdle();
+  if ((await finPanel.getAttribute('open')) === null) await ov().locator('summary', { hasText: /Import from your accounting tool/ }).click();
+  await tap(op, ov().locator("[data-act='import-financials']"));
+  const marginWait = await soft('waiting for the margin import', ov().locator('[data-status]').filter({ hasText: /Imported \d+ numbers for 2026-12/ }).waitFor({ timeout: 20000 }));
+  await ownIdle();
+  const marginField = await soft(
+    'waiting for the gross margin field',
+    viewFrame(op).waitForFunction(() => document.querySelector("input[data-s='runway'][data-k='grossMarginPct']")?.value === '90.06', null, { timeout: 20000 }),
+  );
+  const marginShown = await ov().locator("input[data-s='runway'][data-k='grossMarginPct']").inputValue().catch(() => '');
+  const marginStored = await op.evaluate(() => {
+    const r = JSON.parse(localStorage.getItem('founderkit-demo:my-company/workspace.json') ?? '{}').runway ?? {};
+    return { grossMarginPct: r.grossMarginPct, monthlyOpex: r.monthlyOpex, monthlyPayroll: r.monthlyPayroll, monthlyRevenue: r.monthlyRevenue };
+  });
+  check(
+    'an imported gross margin is stored and shown with two decimals (90.06, not 90.0606...); the other costs take the cents, so the burn is still the net loss',
+    /Gross margin[\s\S]*90\.06%/.test(marginPreview) && !/90\.060/.test(marginPreview) && !marginWait && !marginField && marginShown === '90.06' &&
+      marginStored.grossMarginPct === 90.06 && marginStored.monthlyOpex === 39999.8 && marginStored.monthlyRevenue === 33000 &&
+      // Burn = other costs + payroll - revenue x margin = costs - revenue = 43,280 - 33,000.
+      Math.round((marginStored.monthlyOpex + marginStored.monthlyPayroll - (marginStored.monthlyRevenue * marginStored.grossMarginPct) / 100) * 100) / 100 === 10280,
+    { marginPreview: marginPreview.slice(0, 600), marginWait, marginField, marginShown, marginStored },
   );
 
   // The own-company page at 390 and 1280 px, light and dark: no sideways scroll, the storage note readable.
@@ -953,6 +988,63 @@ try {
     ownLayouts,
   );
   await ownCtx.close();
+
+  // Round 10 (a stranger's QA): "Import from QuickBooks, Xero or a CSV" did nothing when clicked before the view
+  // had loaded (about 0.45 s after load), and later opened the Runway tab with the import section closed, its
+  // heading at y=1361 below a 900 px phone screen and the focus on the page. Now a click before the view is ready
+  // is held (and said), then done; either way the section opens, in sight, with the focus on its file input.
+  const importAt = async (width, clickAt, viewDelay, needFocus) => {
+    const ic = await browser.newContext({ viewport: { width, height: 900 } });
+    try {
+      const ip = await ic.newPage();
+      ip.on('pageerror', (e) => errors.push(`import at ${clickAt} ms: ${String(e)}`));
+      // Holding the view's app.html back keeps the page between "buttons on screen" and "view ready" for a while, so
+      // the early click lands in that window however fast this machine is (a phone on a slow network lives there).
+      if (viewDelay) await ip.route(/\/app(\.html)?(\?|#|$)/, async (r) => {
+        await new Promise((resolve) => setTimeout(resolve, viewDelay));
+        await r.continue();
+      });
+      await ip.goto(new URL('?mode=own', url).href, { waitUntil: 'commit' });
+      const button = ip.locator('#own [data-open="runway_simulator"][data-import]');
+      // On screen once host.js has shown the own-company steps; the click goes in at `clickAt` ms or then, if later.
+      await button.waitFor({ state: 'visible', timeout: 30000 });
+      await ip.waitForFunction((t) => performance.now() >= t, clickAt, { timeout: 30000 });
+      const at = await ip.evaluate(() => ({ ms: Math.round(performance.now()), ready: document.body.dataset.ready === '1' }));
+      await button.click({ force: true, timeout: 10000 });
+      const held = await ip.evaluate(() => ({ said: document.getElementById('held')?.textContent ?? '', busy: document.querySelector('[data-import]')?.getAttribute('aria-busy') ?? null }));
+      await ip.waitForSelector('body[data-ready="1"]', { timeout: 60000 });
+      // The view's frame has its src once the page is ready.
+      const opened = await soft(
+        'waiting for the import section to open with the focus on its file input',
+        viewFrame(ip).waitForFunction(() => document.querySelector("details[data-keep='financials']")?.open === true && document.activeElement?.id === 'fin-file', null, { timeout: needFocus ? 30000 : 5000 }),
+      );
+      await settle(ip);
+      const f = viewFrame(ip);
+      const inView = f ? await f.evaluate(() => { const d = document.querySelector("details[data-keep='financials']"); const r = d?.querySelector('summary')?.getBoundingClientRect(); return { open: d?.open ?? null, focus: document.activeElement?.id ?? '', frameHasFocus: document.hasFocus(), top: r?.top ?? null, bottom: r?.bottom ?? null, title: document.title }; }) : null;
+      const page = await ip.evaluate(() => ({ frameTop: document.getElementById('view').getBoundingClientRect().top, innerHeight, pageFocus: document.activeElement?.id ?? '', heldAfter: document.getElementById('held')?.textContent ?? '' }));
+      const y = inView?.top == null ? null : Math.round(page.frameTop + inView.top);
+      await ip.screenshot({ path: path.join(SHOTS, `import-click-${clickAt}ms-${width}.png`) });
+      return { at, held, opened, ...inView, ...page, y, onScreen: y !== null && y >= 0 && page.frameTop + inView.bottom <= page.innerHeight };
+    } finally {
+      await ic.close();
+    }
+  };
+  // The held click is done by the page later, outside the visitor's click: the page hands the focus to the view's
+  // frame (pageFocus), and run alone this browser then focuses the file input too, but inside this long check the
+  // frame (another process) did not receive it after a click done that way (logs/2026-12-20-r10-import-race.md).
+  // So the focus is asserted for the direct click below, and only reported (focus, frameHasFocus) here.
+  const early = await importAt(1280, 400, 2000, false);
+  check(
+    'own company, 1280 px: "Import from QuickBooks, Xero or a CSV" clicked at 0.4 s, before the view has loaded, is held (said on screen) and then opens the import section in sight',
+    !early.at.ready && /Loading the view/.test(early.held.said) && early.held.busy === 'true' && early.open === true && early.pageFocus === 'view' && early.onScreen && early.heldAfter === '' && /^Runway/.test(early.title ?? ''),
+    early,
+  );
+  const later = await importAt(390, 1400, 0, true);
+  check(
+    'own company, 390 px: the import button clicked at 1.4 s opens the import section, scrolls it onto the screen and focuses its file input',
+    !later.opened && later.open === true && later.focus === 'fin-file' && later.pageFocus === 'view' && later.onScreen && /^Runway/.test(later.title ?? ''),
+    later,
+  );
 
   // A link opens own-company mode directly (the landing page links to ?mode=own); choosing the sample from there
   // drops the parameter, so the choice sticks.

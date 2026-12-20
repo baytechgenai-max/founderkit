@@ -588,7 +588,7 @@ export interface FinancialsPlan {
  * already include salaries; keeping the typed payroll would count it twice). Cost of sales, when the report
  * has it, becomes the gross margin ((revenue - cost of sales) / revenue) and is left out of the costs, so it
  * still grows with revenue; otherwise the gross margin is set to 100% because the costs already include it.
- * Either way this month's burn is exactly costs - revenue.
+ * The margin is a percentage with two decimals. Either way this month's burn is costs - revenue, to the cent.
  */
 export function financialsPlan(imp: FinancialsImport, ws: { runway: RunwayInput; metrics: MetricsInput }): FinancialsPlan {
   const plan: FinancialsPlan = { runway: {}, metrics: {}, changes: [] };
@@ -609,8 +609,21 @@ export function financialsPlan(imp: FinancialsImport, ws: { runway: RunwayInput;
     const cos = p.costs === undefined ? (p.costOfSales ?? 0) : 0;
     const rev = p.revenue ?? 0;
     if (cos > 0 && rev > 0 && cos <= rev) {
-      set('runway', 'grossMarginPct', 'Gross margin', ((rev - cos) / rev) * 100, `from cost of sales: (${fmtPlain(rev)} - ${fmtPlain(cos)}) / ${fmtPlain(rev)}`);
-      set('runway', 'monthlyOpex', 'Other monthly costs', r2(costs - cos), cos > 0 ? 'expenses, without the cost of sales (that is in the gross margin)' : undefined);
+      // The margin is kept to two decimals (90.06%, not 90.06060606...). The cost of sales that margin
+      // implies can then differ from the report's by a few cents per $1,000 of revenue; that difference goes
+      // into the other costs, so this month's burn is still costs - revenue, to the cent.
+      const margin = r2(((rev - cos) / rev) * 100);
+      const implied = r2((rev * (100 - margin)) / 100);
+      set('runway', 'grossMarginPct', 'Gross margin', margin, `from cost of sales: (${fmtPlain(rev)} - ${fmtPlain(cos)}) / ${fmtPlain(rev)}`);
+      set(
+        'runway',
+        'monthlyOpex',
+        'Other monthly costs',
+        r2(costs - implied),
+        implied === r2(cos)
+          ? 'expenses, without the cost of sales (that is in the gross margin)'
+          : `expenses, without the cost of sales at the rounded margin (${fmtPlain(implied)}, not ${fmtPlain(cos)}), so the burn is still costs - revenue`,
+      );
     } else {
       set('runway', 'grossMarginPct', 'Gross margin', 100, cos > 0 ? 'the cost of sales is in the monthly costs' : 'the monthly costs already include any cost of sales');
       set('runway', 'monthlyOpex', 'Other monthly costs', costs, cos > 0 ? 'expenses plus cost of sales' : undefined);

@@ -470,8 +470,11 @@ $('reset').addEventListener('click', () => {
 
 // --- "Use my own company": no assistant; the visitor drives the same tools from buttons -----
 
-/** Runs a tool for a button of the own-company panel and brings the view into sight on a phone. */
-async function openTool(name, args = {}) {
+/**
+ * Runs a tool for a button of the own-company panel and brings the view into sight on a phone. `reveal`: the
+ * result opens a panel that the view itself scrolls into sight and focuses, so the page does not scroll here.
+ */
+async function openTool(name, args = {}, { reveal = false } = {}) {
   if (busy) return null;
   busy = true;
   try {
@@ -483,10 +486,20 @@ async function openTool(name, args = {}) {
     return null;
   } finally {
     busy = false;
-    if (narrow?.matches) window.scrollTo(0, Math.max(0, window.scrollY + iframe.getBoundingClientRect().top - 8));
+    if (narrow?.matches && !reveal) window.scrollTo(0, Math.max(0, window.scrollY + iframe.getBoundingClientRect().top - 8));
   }
 }
-for (const b of document.querySelectorAll('#own [data-open]')) b.addEventListener('click', () => void openTool(b.dataset.open));
+/**
+ * "Import from QuickBooks, Xero or a CSV": import_financials with no files opens the Runway view at its import
+ * panel. The frame gets the focus first: the view puts it on the file input only when the frame has it.
+ */
+function openImport() {
+  iframe.focus();
+  return openTool('import_financials', {}, { reveal: true });
+}
+for (const b of document.querySelectorAll('#own [data-open]')) {
+  b.addEventListener('click', () => void (b.hasAttribute('data-import') ? openImport() : openTool(b.dataset.open)));
+}
 
 const slug = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'company';
 /** Imported files larger than this are refused before they are read (a workspace is tens of KB). */
@@ -570,3 +583,12 @@ if (own) {
 await initialized;
 await runTool('founder_dashboard', {});
 document.body.dataset.ready = '1';
+// A click on a button that drives the view before this point was held by the page (index.html) and is done now,
+// after the dashboard, so the dashboard does not replace what it opened.
+const held = window.fkHeld;
+window.fkHeld = null;
+$('held').textContent = '';
+if (held) {
+  held.removeAttribute('aria-busy');
+  held.click();
+}

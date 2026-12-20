@@ -231,7 +231,14 @@ type Reply = Partial<State> & {
   merged?: boolean;
   /** This save adopted the sample in place: the workspace is the founder's now. */
   adopted?: boolean;
+  /** A panel to open, scroll into sight and focus (import_financials with no files: 'financials'). */
+  open?: string;
 };
+
+/** Panels a tool result can open (`open`): the `details[data-keep]` id and the control to focus in it. */
+const OPENABLE: Record<string, string> = { financials: '#fin-file' };
+/** Set by a result that opens a panel; the next render opens it, scrolls it into sight and focuses its control. */
+let reveal: string | null = null;
 
 /**
  * Applies a tool result. `fromView`: the view asked for it, so the founder's current tab wins.
@@ -268,6 +275,10 @@ function accept(payload: unknown, fromView = false): string | null {
   }
   const requested = typeof p.view === 'string' && viewRegistry.has(p.view) ? p.view : undefined;
   const draft = p.draft === true;
+  if (!fromView && typeof p.open === 'string' && Object.hasOwn(OPENABLE, p.open)) {
+    panels.set(p.open, true);
+    reveal = p.open;
+  }
   state = {
     view: fromView && state ? state.view : (requested ?? state?.view ?? 'overview'),
     today: p.today ?? state?.today ?? localIso(now),
@@ -708,6 +719,35 @@ function render(): void {
   }
   // Before focus is restored, so the field is announced with its message.
   paintFieldMessages(root, fieldMessages);
+  if (reveal) {
+    const panel = root.querySelector<HTMLDetailsElement>(`details[data-keep='${reveal}']`);
+    const selector = OPENABLE[reveal]!;
+    const control = panel?.querySelector<HTMLElement>(selector);
+    reveal = null;
+    if (panel && control) {
+      panel.open = true;
+      // Into sight (scrolling the host page too), even when the host gave the frame no focus. The focus goes to
+      // the control only when the frame has it, as below: never pull it from the chat box.
+      const intoSight = (): void => panel.scrollIntoView({ block: 'start' });
+      intoSight();
+      // The host then resizes the frame to this render's height (size-changed); a frame that was shorter loses
+      // its own scroll with that, and the panel slides back down. So again after each resize, for a moment.
+      window.addEventListener('resize', intoSight);
+      setTimeout(() => window.removeEventListener('resize', intoSight), 1500);
+      const take = (): void => {
+        window.removeEventListener('focus', take);
+        // A render since then replaced the control: focus the one on screen now.
+        root.querySelector<HTMLElement>(selector)?.focus({ preventScroll: true });
+      };
+      if (document.hasFocus()) take();
+      else {
+        // The host's focus can reach this frame (another process) just after the result does.
+        window.addEventListener('focus', take);
+        setTimeout(() => window.removeEventListener('focus', take), 1500);
+      }
+      return;
+    }
+  }
   // Never pull focus into the frame when the founder is typing somewhere else (the chat box).
   if (restoreTo && document.hasFocus()) {
     const el = root.querySelector<HTMLElement>(restoreTo);

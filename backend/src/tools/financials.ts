@@ -33,7 +33,7 @@ export function registerFinancialsTools(server: McpServer, deps: ToolDeps): void
     {
       title: 'Import monthly financials',
       description:
-        "Import the month's cash, revenue and costs (and MRR) from the founder's accounting export instead of retyping them: a QuickBooks Online or Xero Profit and Loss and/or Balance Sheet saved as CSV (by month, or one month), or a CSV with a Month column and Cash, Revenue, Costs or MRR columns. Pass each file's text as it is (files, or csv for one). The latest month with revenue and costs is used unless month is given. Cash comes from the Balance Sheet's bank total, revenue from total income, costs from cost of sales plus expenses (payroll is set to 0 because the costs include salaries; cost of sales becomes the gross margin), MRR only from an MRR column. Without save it only shows what would change, and what it did not import and why: show that to the founder and call again with save=true when they agree. Files it cannot read without guessing (an amount that reads two ways, a report that is one total over several months, totals that do not add up to net income) are refused with the reason; pass decimal when the founder says which mark their numbers use.",
+        "Import the month's cash, revenue and costs (and MRR) from the founder's accounting export instead of retyping them: a QuickBooks Online or Xero Profit and Loss and/or Balance Sheet saved as CSV (by month, or one month), or a CSV with a Month column and Cash, Revenue, Costs or MRR columns. Pass each file's text as it is (files, or csv for one). The latest month with revenue and costs is used unless month is given. Cash comes from the Balance Sheet's bank total, revenue from total income, costs from cost of sales plus expenses (payroll is set to 0 because the costs include salaries; cost of sales becomes the gross margin), MRR only from an MRR column. Called with no files, it opens the Runway view at its import panel for the founder to choose the files there, and changes nothing. Without save it only shows what would change, and what it did not import and why: show that to the founder and call again with save=true when they agree. Files it cannot read without guessing (an amount that reads two ways, a report that is one total over several months, totals that do not add up to net income) are refused with the reason; pass decimal when the founder says which mark their numbers use.",
       inputSchema: modelInput({
         files: z
           .array(z.object({ name: z.string().max(200).optional(), text: z.string().max(MAX_FINANCIALS_CHARS) }).strict())
@@ -55,7 +55,17 @@ export function registerFinancialsTools(server: McpServer, deps: ToolDeps): void
     },
     async ({ files, csv, month, decimal, save }) => {
       const inputs = [...(files ?? []), ...(csv !== undefined ? [{ name: files?.length ? `file ${files.length + 1}` : 'the CSV', text: csv }] : [])];
-      if (inputs.length === 0) return fail('Nothing to import: pass the exported CSV text in files (or csv).');
+      if (inputs.length === 0) {
+        // No file text: open the view at its import panel, where the founder chooses the files themselves
+        // (an assistant often cannot read files on the founder's computer). Nothing changes.
+        const saved = await store.load();
+        return payload(
+          'runway',
+          saved,
+          "No files were passed, so nothing changed. The Runway view is open at \"Import from your accounting tool\": the founder can choose the exported CSV files there and sees what would change before anything is saved. Or pass each file's text in files (or csv).",
+          { open: 'financials' },
+        );
+      }
       const imp = readFinancials(inputs, { month, decimal, currentMonth: currentMonth() });
       if (!imp.ok) {
         return fail(['Nothing was imported or changed.', ...imp.errors, ...detailLines(imp)].join('\n'), { financials: { errors: imp.errors, notImported: imp.notImported } });

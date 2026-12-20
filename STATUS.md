@@ -1,6 +1,6 @@
 # FounderKit — status
 
-Last updated: **2026-12-20** (round 9, branch `r9/founder-csv`: monthly numbers imported from a QuickBooks Online or Xero export). Before: 2026-12-20 (round 8, branch `r8/founder`: five frictions a stranger found in "Use my own company", and `?mode=own`). Before: 2026-12-20 (round 7c, branch `r7c/founder`: "Use my own company" in the browser demo, for founders with no AI host). Before: 2026-12-20 (round 6h, branch `r6/h-founder`: drafting again once the month is recorded starts from the recorded words and statuses). Before: 2026-12-20 (round 6e, branch `r6e/founder`: the out-of-order record trap and the update table at 390 px, from a stranger QA of the live demo). Before: 2026-12-20 (round 6b, branch `r6b/founder`: what became of last month's goals and asks; tool annotations; `npm run demo`). Before: 2026-12-20 (round 6, branch `r6/founder`: the investor update). Before: 2026-12-20 (round 5, branch `r5/r5-founder`: compare term sheets and counter-offers). Before: 2026-12-19 (round 4, branch `r4/flaky`: the flaky web demo check and wall-clock test bounds; branch `r4/founder`: convertible notes and pro rata rights). Before: 2026-12-17 (hexagon push, branch `hexagon/2026-12-17`: later rounds, a second-engine check, read-only links; branch `hexagon3/ocf-import`: OCF import). This is the single progress/status file for the product.
+Last updated: **2026-12-20** (round 10, branch `r10/founder`: the import button's race and the rounded gross margin, from a stranger QA of the live demo). Before: 2026-12-20 (round 9, branch `r9/founder-csv`: monthly numbers imported from a QuickBooks Online or Xero export). Before: 2026-12-20 (round 8, branch `r8/founder`: five frictions a stranger found in "Use my own company", and `?mode=own`). Before: 2026-12-20 (round 7c, branch `r7c/founder`: "Use my own company" in the browser demo, for founders with no AI host). Before: 2026-12-20 (round 6h, branch `r6/h-founder`: drafting again once the month is recorded starts from the recorded words and statuses). Before: 2026-12-20 (round 6e, branch `r6e/founder`: the out-of-order record trap and the update table at 390 px, from a stranger QA of the live demo). Before: 2026-12-20 (round 6b, branch `r6b/founder`: what became of last month's goals and asks; tool annotations; `npm run demo`). Before: 2026-12-20 (round 6, branch `r6/founder`: the investor update). Before: 2026-12-20 (round 5, branch `r5/r5-founder`: compare term sheets and counter-offers). Before: 2026-12-19 (round 4, branch `r4/flaky`: the flaky web demo check and wall-clock test bounds; branch `r4/founder`: convertible notes and pro rata rights). Before: 2026-12-17 (hexagon push, branch `hexagon/2026-12-17`: later rounds, a second-engine check, read-only links; branch `hexagon3/ocf-import`: OCF import). This is the single progress/status file for the product.
 Keep it current after each work loop; dated detail lives in `logs/`.
 
 ## What this is
@@ -27,6 +27,17 @@ no telemetry. MIT.
 | Not verified | the investor update with a founder's real numbers or a real update they sent; the term sheet comparison against a lawyer's or Carta's numbers for real offers; axe-core; a Docker rebuild since 12-11; any live MCP host (Claude, ChatGPT, VS Code): FounderKit has only run in the local AppBridge test host; a screen reader; Windows; two containers sharing one workspace volume (the lock's `/proc` branch itself passes on CI's ubuntu runners); a founder's own data; the YC sources marked "not checked" in `docs/ACCURACY.md` |
 
 ## Working now
+
+- **The import button's race, and the rounded gross margin** (2026-12-20, round 10, branch `r10/founder`, not merged,
+  not deployed). [log](logs/2026-12-20-r10-import-race.md). A stranger's QA of `?mode=own`: "Import from QuickBooks,
+  Xero or a CSV" did nothing when clicked ~0.45 s after load, and at ~1.4 s opened Runway with the import section
+  closed, unfocused and (390 px) below the screen; an imported gross margin showed `90.06060606060606`. Now a click on
+  any button that drives the view before it is ready is held, said on screen and done once it is ready;
+  `import_financials` with no files opens Runway at its import panel (no longer an error), which the view scrolls into
+  sight and whose file input it focuses; the margin is kept to two decimals, with the cents moved into the other costs
+  so the burn is still costs minus revenue (Xero fixture: burn 9,235.40, runway 24.28 months, as before).
+  Gates: verify **748/748** (55 files; view 493.23 kB / 143.69 kB gzip), demo check **64/64** (+3). The three new demo-check
+  cases fail on the old build (61/64; at 1.4 s the heading sits at y=1361, as the QA saw).
 
 - **Monthly numbers from the accounting export** (2026-12-20, round 9, branch `r9/founder-csv`, not merged, not
   deployed). [log](logs/2026-12-20-r9-financials-import.md), rules and layout sources in `docs/ACCURACY.md` ("Import
