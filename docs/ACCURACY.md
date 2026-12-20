@@ -283,7 +283,7 @@ up.
 
 - The numbers are this month's plan and inputs, not the books: cash and burn are what the founder entered in the
   runway view. If the founder has not updated them, the update repeats last month's.
-- Only the most recent recorded update is the baseline. An update sent but not recorded is not known to FounderKit.
+- The baseline is the most recent recorded update for a different period: a period is never compared with itself. Recording a second update for the same period replaces the first (and says so); an update with no words (no highlights, lowlights, goals or asks) is refused, so an empty update never becomes the baseline (stranger QA, round 6e). An update sent but not recorded is not known to FounderKit.
 - The sample company's update from last month is fictional; it is dropped when the founder makes the sample their
   own workspace.
 - The text is plain and in English; the assistant can restyle it, but every number should stay as FounderKit has it.

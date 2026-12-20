@@ -153,6 +153,8 @@ export interface InvestorUpdate {
   missing: string[];
   /** The last update's goals, then its asks, with what became of each. Empty without them. */
   followUp: FollowUpItem[];
+  /** An update already recorded for this same period: recording this one replaces it (it is never the baseline). */
+  replaces: SentUpdate | null;
 }
 
 const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
@@ -446,18 +448,55 @@ function shortList(items: FollowUpItem[]): string {
   return `${shown.join('; ')}${items.length > 3 ? `; and ${items.length - 3} more` : ''}`;
 }
 
-/** Builds the update for `month` (YYYY-MM) against the most recent sent update in `sent`. */
+/** Told when "record as sent" is asked for an update with no words (the founder's words are the update). */
+export const NOTHING_TO_RECORD =
+  'Nothing to record yet: this update has no words. Fill in at least one of highlights, lowlights, goals for next month or asks (what the founder said about the month), then record it as sent.';
+
+/** Whether an update has any of the founder's words: highlights, lowlights, goals or asks. */
+export function hasWords(n: UpdateNarrative | null | undefined): boolean {
+  return [n?.highlights, n?.lowlights, n?.goals, n?.asks].some((l) => clean(l).length > 0);
+}
+
+/** "December 2026" and " december  2026" are the same period. */
+export function samePeriod(a: string, b: string): boolean {
+  const norm = (s: string): string => s.replace(/\s+/g, ' ').trim().toLowerCase();
+  return norm(a) === norm(b);
+}
+
+/**
+ * The update this one is compared with: the most recent one recorded for a different period. A period is
+ * never compared with itself (an update recorded twice for December would show "no change" everywhere).
+ */
+export function updateBaseline(sent: SentUpdate[], period: string): SentUpdate | null {
+  for (let i = sent.length - 1; i >= 0; i--) if (!samePeriod(sent[i]!.period, period)) return sent[i]!;
+  return null;
+}
+
+/** Adds an update recorded as sent; one already recorded for the same period is replaced (and returned). */
+export function addSentUpdate(sent: SentUpdate[], entry: SentUpdate): { sent: SentUpdate[]; replaced: SentUpdate | null } {
+  const same = sent.filter((x) => samePeriod(x.period, entry.period));
+  return { sent: [...sent.filter((x) => !samePeriod(x.period, entry.period)), entry], replaced: same.length ? same[same.length - 1]! : null };
+}
+
+/** Builds the update for `month` (YYYY-MM) against the most recent sent update in `sent` for another period. */
 export function buildInvestorUpdate(
   ws: UpdateWorkspace,
   opts: { month: string; today?: string; narrative?: UpdateNarrative | null; sent?: SentUpdate[] },
 ): InvestorUpdate {
   const figures = updateFigures(ws, opts.month, opts.today);
   const sent = opts.sent ?? [];
-  const previous = sent.length > 0 ? sent[sent.length - 1]! : null;
   const narrative = opts.narrative ?? {};
   const period = narrative.period?.trim() || periodLabel(opts.month);
+  const previous = updateBaseline(sent, period);
+  const replaces = [...sent].reverse().find((x) => samePeriod(x.period, period)) ?? null;
   const rows = updateRows(figures, previous ? previous.figures : null);
   const flags = updateFlags(figures, previous, opts.today);
+  if (replaces) {
+    flags.push({
+      tone: 'info',
+      text: `You already recorded your ${replaces.period} update on ${replaces.date}. Recording this one replaces it; it is compared with ${previous ? `your ${previous.period} update` : 'nothing, as no earlier update is recorded'}.`,
+    });
+  }
   const followUp = followUpItems(previous, narrative.followUp);
   const open = followUp.filter((f) => f.status === null);
   if (previous && open.length) {
@@ -504,7 +543,7 @@ export function buildInvestorUpdate(
 
   const daysSince = previous && opts.today ? daysBetween(previous.date, opts.today) : null;
   const monthsSince = previous ? monthsBetween(previous.figures.month, opts.month) : null;
-  return { period, figures, previous, daysSince, monthsSince, rows, flags, subject, text: lines.join('\n'), missing, followUp };
+  return { period, figures, previous, daysSince, monthsSince, rows, flags, subject, text: lines.join('\n'), missing, followUp, replaces };
 }
 
 /** The sample company's last investor update, as the sample file describes it: last month's numbers. */

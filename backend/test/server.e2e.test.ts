@@ -1429,16 +1429,17 @@ describe('investor_update over stdio (round 6)', () => {
     await tool('reset_workspace', { mode: 'empty' });
     // Burn 100,000 a month on 1,250,000: 12.5 months, cash runs out in month 13 = this month + 12.
     await tool('runway_simulator', { cash: 1_250_000, monthlyPayroll: 100_000 });
-    const draft = await tool('investor_update', { highlights: ['Closed Globex'], asks: ['Intros to fintech CFOs'], signoff: 'Ann' });
+    // Last month's update, sent early this month (labelled with last month: a month is never compared with itself).
+    const draft = await tool('investor_update', { period: label(monthPlus(-1)), highlights: ['Closed Globex'], asks: ['Intros to fintech CFOs'], signoff: 'Ann' });
     expect(draft.isError).toBeFalsy();
-    expect(onDisk().updates.draft).toEqual({ highlights: ['Closed Globex'], asks: ['Intros to fintech CFOs'], signoff: 'Ann' });
+    expect(onDisk().updates.draft).toEqual({ period: label(monthPlus(-1)), highlights: ['Closed Globex'], asks: ['Intros to fintech CFOs'], signoff: 'Ann' });
     const text = draft.content[0].text as string;
     expect(text).toContain(`- Runway: 12.5 months, cash out in ${label(monthPlus(12))}`);
     expect(text).toContain('Still empty: lowlights, goals (goals = what the founder will do before the next update');
     expect(text).toContain('No earlier update is recorded');
 
     const rec = await tool('investor_update', { record: true });
-    expect(rec.content[0].text).toContain(`Recorded the ${label(monthPlus(0))} update as sent on`);
+    expect(rec.content[0].text).toContain(`Recorded the ${label(monthPlus(-1))} update as sent on`);
     const saved = onDisk().updates;
     expect(saved.draft).toBeNull();
     expect(saved.sent).toHaveLength(1);
@@ -1451,22 +1452,56 @@ describe('investor_update over stdio (round 6)', () => {
     const next = (await tool('investor_update', {})).content[0].text as string;
     expect(next).toContain('- Cash in bank: $1.05M | $1.25M | -$200K, -16.0%');
     expect(next).toContain(`- Runway: 10.5 months, cash out in ${label(monthPlus(10))} | 12.5 months, cash out in ${label(monthPlus(12))} | 2 months earlier`);
-    expect(next).toContain(`Cash-out moved 2 months earlier since your ${label(monthPlus(0))} update`);
+    expect(next).toContain(`Cash-out moved 2 months earlier since your ${label(monthPlus(-1))} update`);
     expect(next).toContain('Updates recorded as sent (1, most recent last):');
     // The dashboard and other views are unchanged by the update's data.
     expect((await tool('founder_dashboard', {})).content[0].text).not.toContain('Investor update');
   });
 
+  it('refuses to record an update with no words, and a second update for the same period replaces the first (stranger QA, round 6e)', async () => {
+    await tool('reset_workspace', { mode: 'empty' });
+    await tool('runway_simulator', { cash: 1_250_000, monthlyPayroll: 100_000 });
+    // "Record it" before the founder said anything: refused, nothing stored, the message says what to fill in.
+    const empty = await tool('investor_update', { record: true });
+    expect(empty.isError).toBe(true);
+    expect(empty.content[0].text).toContain('Nothing to record yet');
+    expect(empty.content[0].text).toContain('highlights, lowlights, goals for next month or asks');
+    expect(onDisk().updates?.sent ?? []).toHaveLength(0);
+    // A period and a signoff are not words either.
+    await tool('investor_update', { signoff: 'Ann' });
+    expect((await tool('investor_update', { record: true })).isError).toBe(true);
+    expect(onDisk().updates.sent).toHaveLength(0);
+    expect(onDisk().updates.draft).toEqual({ signoff: 'Ann' });
+
+    // Words given in the same call as record count.
+    const first = await tool('investor_update', { goals: ['Ship SSO'], record: true });
+    expect(first.isError).toBeFalsy();
+    expect(onDisk().updates.sent).toHaveLength(1);
+
+    // The same month again: the draft is not compared with itself, and recording replaces the first one.
+    const again = (await tool('investor_update', {})).content[0].text as string;
+    expect(again).toContain('No earlier update is recorded');
+    expect(again).toContain(`You already recorded your ${label(monthPlus(0))} update on`);
+    await tool('runway_simulator', { cash: 1_050_000 });
+    const second = await tool('investor_update', { highlights: ['Closed Globex'], record: true });
+    expect(second.content[0].text).toMatch(new RegExp(`Recorded the ${label(monthPlus(0))} update as sent on \\d{4}-\\d{2}-\\d{2}, replacing the ${label(monthPlus(0))} update recorded on \\d{4}-\\d{2}-\\d{2}\\.`));
+    const saved = onDisk().updates;
+    expect(saved.sent).toHaveLength(1);
+    expect(saved.sent[0].figures.cash).toBe(1_050_000);
+    expect(saved.sent[0].text).toContain('- Closed Globex');
+    expect(saved.sent[0].text).not.toContain('Key numbers (change since');
+  });
+
   it('next month asks what became of the goals and asks sent, merges the answers item by item, and reports them', async () => {
     await tool('reset_workspace', { mode: 'empty' });
     await tool('runway_simulator', { cash: 1_250_000, monthlyPayroll: 100_000 });
-    await tool('investor_update', { goals: ['Hire an AE by January', 'Ship SSO'], asks: ['Intros to heads of finance'] });
+    await tool('investor_update', { period: label(monthPlus(-1)), goals: ['Hire an AE by January', 'Ship SSO'], asks: ['Intros to heads of finance'] });
     await tool('investor_update', { record: true });
     expect(onDisk().updates.sent[0]).toMatchObject({ goals: ['Hire an AE by January', 'Ship SSO'], asks: ['Intros to heads of finance'] });
     expect(onDisk().updates.sent[0].text).toContain('Goals for next month:\n- Hire an AE by January\n- Ship SSO');
 
     const open = (await tool('investor_update', {})).content[0].text as string;
-    const since = `Since the ${label(monthPlus(0))} update (what the founder said they would do, and asked investors for):`;
+    const since = `Since the ${label(monthPlus(-1))} update (what the founder said they would do, and asked investors for):`;
     expect(open).toContain(
       [since, '- Goal 1: "Hire an AE by January": no status yet', '- Goal 2: "Ship SSO": no status yet', '- Ask 1: "Intros to heads of finance": no status yet', '3 still open.'].join('\n'),
     );
@@ -1484,8 +1519,8 @@ describe('investor_update over stdio (round 6)', () => {
     expect(text).toContain('- Goal 1: "Hire an AE by January": not done (Offer goes out in January)');
     expect(text).toContain('Every goal and ask has a status; the update reports them.');
     expect(text).not.toContain('no status yet');
-    expect(text).toContain(`Goals from our ${label(monthPlus(0))} update:\n- Hire an AE by January: not done. Offer goes out in January\n- Ship SSO: done`);
-    expect(text).toContain(`Asks from our ${label(monthPlus(0))} update:\n- Intros to heads of finance: answered. 2 came in`);
+    expect(text).toContain(`Goals from our ${label(monthPlus(-1))} update:\n- Hire an AE by January: not done. Offer goes out in January\n- Ship SSO: done`);
+    expect(text).toContain(`Asks from our ${label(monthPlus(-1))} update:\n- Intros to heads of finance: answered. 2 came in`);
 
     // Other words leave the follow-ups alone; open clears one; [] clears all; an item that does not exist is refused by the schema.
     await tool('investor_update', { highlights: ['Closed Globex'] });

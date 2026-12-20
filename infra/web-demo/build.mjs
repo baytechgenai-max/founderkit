@@ -85,7 +85,7 @@ export const PAGE = `<!doctype html>
   <p class='lede'>Write your monthly investor update with your assistant: FounderKit supplies every number and what changed since the update you last sent, and says what investors will ask about. Plus runway, cap table, term sheet comparison, SaaS metrics and a fundraising pipeline, as an interactive view inside your AI chat.</p>
 </header>
 <aside class='notice' role='note' aria-label='About this demo'>
-  <p><strong>This is a demo; real use runs locally in your AI chat.</strong> FounderKit is an MCP App: in an MCP Apps host (such as Claude or VS Code) the assistant opens this view and reads the same numbers. It has been tested in a local test host built on the official MCP Apps SDK, not yet tested in a live host. Here, this page plays the host and the assistant is simulated.</p>
+  <p><strong>This is a demo; real use runs locally in your AI chat.</strong> FounderKit is an MCP App: in an MCP Apps host (such as Claude or VS Code) the assistant opens this view and reads the same numbers. It has been tested in our own AppBridge host, and a robot has run it in two open-source MCP Apps hosts (MCP Inspector and Open WebUI); it has not yet run inside Claude, ChatGPT or VS Code themselves. Here, this page plays the host and the assistant is simulated.</p>
   <p><strong>Sample data:</strong> Lumen Labs and everyone in it are fictional. Your edits are stored only in this browser (localStorage) and nothing is sent anywhere. <button type='button' id='reset'>Reset the demo</button> <a class='jump' href='#try'>Try asking the simulated assistant</a></p>
   <p id='shared' hidden></p>
 </aside>
@@ -147,7 +147,8 @@ body { margin: 0; background: var(--bg); color: var(--fg); font: 15px/1.5 system
 .msg.assistant { border: 1px solid var(--line); }
 .msg pre, .ctx { white-space: pre-wrap; word-break: break-word; font: 12px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; margin: 6px 0 0; }
 .ctx { background: var(--bg); border-radius: 8px; padding: 8px; max-height: 220px; overflow: auto; }
-.to-reply { position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%); z-index: 5; font: inherit; font-size: 14px; cursor: pointer; border: 0; border-radius: 999px; padding: 8px 16px; background: var(--accent); color: var(--card); box-shadow: 0 2px 10px rgba(0, 0, 0, 0.25); }
+/* Sits at the top of the screen, above the view (the page scrolls the view to just below it), so it never covers the view's rows; it goes away by itself. */
+.to-reply { position: fixed; left: 50%; top: 8px; transform: translateX(-50%); max-width: calc(100% - 32px); white-space: nowrap; z-index: 5; font: inherit; font-size: 14px; cursor: pointer; border: 0; border-radius: 999px; padding: 8px 16px; background: var(--accent); color: var(--card); box-shadow: 0 2px 10px rgba(0, 0, 0, 0.25); }
 .to-reply:focus-visible { outline: 2px solid var(--fg); outline-offset: 2px; }
 .foot { max-width: 1280px; margin: 0 auto; padding: 0 16px 24px; color: var(--muted); font-size: 13px; }
 `;

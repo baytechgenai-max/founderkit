@@ -16,7 +16,7 @@
 import { Client, InMemoryTransport } from '@modelcontextprotocol/client';
 import { AppBridge, PostMessageTransport } from '@modelcontextprotocol/ext-apps/app-bridge';
 import { RESOURCE_MIME_TYPE } from '@modelcontextprotocol/ext-apps/server';
-import { decodeSnapshot } from '@founderkit/core';
+import { decodeSnapshot, hasWords } from '@founderkit/core';
 import { createFounderKitServer } from '../../backend/src/server';
 import { repairWorkspace, Store } from '../../backend/src/store';
 import { keepInMemoryOnly, resetDemoFiles } from './shims/fs.js';
@@ -236,7 +236,18 @@ const PROMPTS = [
       return `From your last recorded update, ${sent[sent.length - 1]}${now ? ` Today: ${now.split(' | ')[0].replace(/^Runway: /, 'runway ')}.` : ''}`;
     },
   },
-  { q: 'I sent the update. Record it.', run: () => ['investor_update', { record: true }] },
+  {
+    q: 'I sent the update. Record it.',
+    // An assistant records only an update with the founder's words in it. Tapped before the founder's answer,
+    // it says so instead of recording an empty update (which the next draft would be compared with).
+    before: async () => {
+      const state = await client.callTool({ name: 'fk_get_state', arguments: {} });
+      if (hasWords(state.structuredContent?.workspace?.updates?.draft)) return '';
+      return 'There is nothing written yet, so I did not record anything. Tell me how the month went first (here: tap the founder\'s answer, "SSO shipped. ..."); I write it into the update, and you record it once it is sent.';
+    },
+    run: () => ['investor_update', { record: true }],
+    say: (text) => (/^Recorded /.test(text) ? text.split('\n')[0] : ''),
+  },
   {
     q: "What if we hire two engineers in month 3 at $16K a month each? Don't save it.",
     run: async () => {
@@ -275,15 +286,24 @@ const PROMPTS = [
 
 // On a narrow screen the chat sits below the view, so the view a question changed is far above the button
 // that was tapped and the reply is far below it. After a question runs, bring the view into sight and offer
-// a button to the reply (hidden again once the reply is on screen).
+// a button to the reply. The button sits at the top of the screen and the view is scrolled to just below it,
+// so it never covers the rows it is about; it goes away once the reply is on screen, when the visitor
+// scrolls or touches the page, or by itself after a few seconds.
 const narrow = window.matchMedia?.('(max-width: 960px)');
 const toReply = $('to-reply');
+const PILL_MS = 6000;
 let lastReply = null;
-const seen = new IntersectionObserver((entries) => {
-  if (entries.some((e) => e.isIntersecting)) toReply.hidden = true;
-});
-toReply.addEventListener('click', () => {
+let pillTimer = 0;
+const hidePill = () => {
   toReply.hidden = true;
+  clearTimeout(pillTimer);
+};
+const seen = new IntersectionObserver((entries) => {
+  if (entries.some((e) => e.isIntersecting)) hidePill();
+});
+for (const ev of ['wheel', 'touchmove', 'keydown']) window.addEventListener(ev, () => !toReply.hidden && hidePill(), { passive: true });
+toReply.addEventListener('click', () => {
+  hidePill();
   if (!lastReply) return;
   lastReply.scrollIntoView({ block: 'center' });
   lastReply.tabIndex = -1;
@@ -292,10 +312,13 @@ toReply.addEventListener('click', () => {
 function showResult() {
   if (!narrow?.matches) return;
   lastReply = chat.lastElementChild;
-  iframe.scrollIntoView({ block: 'start' });
+  // The view's top goes just below the button (its height plus a gap), not under it.
+  window.scrollTo(0, Math.max(0, window.scrollY + iframe.getBoundingClientRect().top - 56));
   if (!lastReply) return;
   seen.disconnect();
   toReply.hidden = false;
+  clearTimeout(pillTimer);
+  pillTimer = setTimeout(hidePill, PILL_MS);
   seen.observe(lastReply);
 }
 
@@ -305,6 +328,12 @@ async function ask(prompt) {
   busy = true;
   try {
     const asked = bubble('user', prompt.q);
+    const stop = prompt.before ? await prompt.before() : '';
+    if (stop) {
+      bubble('assistant', stop);
+      scrollChatTo(asked);
+      return;
+    }
     const [name, args] = await prompt.run();
     const result = await runTool(name, args);
     const said = prompt.say && !result.isError ? prompt.say(toolText(result)) : '';

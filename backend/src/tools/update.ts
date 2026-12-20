@@ -2,7 +2,7 @@
 import type { McpServer } from '@modelcontextprotocol/server';
 import { registerAppTool } from '@modelcontextprotocol/ext-apps/server';
 import { z } from 'zod';
-import { buildInvestorUpdate, FOLLOW_UP_STATUSES, sentLists, type FollowUp, type UpdateNarrative } from '@founderkit/core';
+import { addSentUpdate, buildInvestorUpdate, FOLLOW_UP_STATUSES, hasWords, NOTHING_TO_RECORD, sentLists, type FollowUp, type UpdateNarrative } from '@founderkit/core';
 import { MAX_SENT_UPDATES, UPDATE_LIMITS, currentMonth, isoDate, newId, repairFollowUp, repairNarrative, sectionRevisions } from '../store';
 import type { ToolDeps } from './deps';
 import { UPSERT } from './annotations';
@@ -24,7 +24,7 @@ export function registerUpdateTools(server: McpServer, deps: ToolDeps): void {
     {
       title: 'Investor update',
       description:
-        "Draft the founder's monthly investor update. FounderKit supplies every number from the saved workspace (cash, net burn, runway and cash-out month, MRR and growth, customers, burn multiple, the round's committed amount), the change since the last update recorded as sent, and what investors will notice (a cash-out month that moved earlier, MRR that fell). You supply the words: highlights, lowlights, goals for next month and asks, written from what the founder told you in this conversation, and what became of the goals and asks of the last update sent (follow_up; this tool's text lists them as Goal 1, Ask 1, ...). Opens the update view, where the founder edits and copies it. Call it with no arguments to show the draft; pass highlights, lowlights, goals, asks or follow_up to fill it in (saved as the draft). Set record=true only when the founder says the update was sent: it stores the numbers and the text, so the next update compares with them and \"what did we tell investors in October?\" has an answer.",
+        "Draft the founder's monthly investor update. FounderKit supplies every number from the saved workspace (cash, net burn, runway and cash-out month, MRR and growth, customers, burn multiple, the round's committed amount), the change since the last update recorded as sent, and what investors will notice (a cash-out month that moved earlier, MRR that fell). You supply the words: highlights, lowlights, goals for next month and asks, written from what the founder told you in this conversation, and what became of the goals and asks of the last update sent (follow_up; this tool's text lists them as Goal 1, Ask 1, ...). Opens the update view, where the founder edits and copies it. Call it with no arguments to show the draft; pass highlights, lowlights, goals, asks or follow_up to fill it in (saved as the draft). Set record=true only when the founder says the update was sent: it stores the numbers and the text, so the next update compares with them and \"what did we tell investors in October?\" has an answer. Recording is refused while the update has no highlights, lowlights, goals or asks; recording a second update for the same period replaces the first.",
       inputSchema: modelInput({
         period: z.string().max(UPDATE_LIMITS.period).optional().describe('Label of the period, e.g. "December 2026". Default: the current month.'),
         highlights: lines('Highlights: wins, launches, hires, big customers'),
@@ -82,27 +82,30 @@ export function registerUpdateTools(server: McpServer, deps: ToolDeps): void {
         );
       }
       if (!record && Object.keys(words).length === 0 && follow_up === undefined) return payload('update', saved);
-      let recorded: { date: string; period: string } | null = null;
+      // An update with no words is not an update: recording it would make an empty baseline that the
+      // next draft compares with (and would drop the last update's goals and asks from the follow-up).
+      if (record && !hasWords(merge(saved.updates?.draft))) return fail(NOTHING_TO_RECORD);
+      let recorded: { date: string; period: string; replaced: string | null } | null = null;
       const ws = await store.update((w) => {
         const updates = w.updates ?? { draft: null, sent: [] };
         const draft = merge(updates.draft);
-        if (record) {
+        if (record && hasWords(draft)) {
           const month = currentMonth();
           const today = isoDate();
           const built = buildInvestorUpdate(w, { month, today, narrative: draft, sent: updates.sent });
-          updates.sent = [
-            ...updates.sent,
-            { id: newId('update'), date: today, period: built.period, figures: built.figures, text: built.text, ...sentLists(draft) },
-          ].slice(-MAX_SENT_UPDATES);
+          // A second update for the same period replaces the first: a month is never compared with itself.
+          const added = addSentUpdate(updates.sent, { id: newId('update'), date: today, period: built.period, figures: built.figures, text: built.text, ...sentLists(draft) });
+          updates.sent = added.sent.slice(-MAX_SENT_UPDATES);
           updates.draft = null;
-          recorded = { date: today, period: built.period };
+          recorded = { date: today, period: built.period, replaced: added.replaced ? added.replaced.date : null };
         } else {
           updates.draft = draft;
         }
         w.updates = updates;
       });
-      const note = recorded
-        ? `Recorded the ${(recorded as { period: string }).period} update as sent on ${(recorded as { date: string }).date}. The next update is compared with it; the draft is cleared.`
+      const r = recorded as { date: string; period: string; replaced: string | null } | null;
+      const note = r
+        ? `Recorded the ${r.period} update as sent on ${r.date}${r.replaced ? `, replacing the ${r.period} update recorded on ${r.replaced}` : ''}. The next update is compared with it; the draft is cleared.`
         : 'Saved the draft.';
       return payload('update', ws, note);
     },

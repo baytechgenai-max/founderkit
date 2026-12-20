@@ -162,7 +162,7 @@ try {
   await ready();
   check('the title names FounderKit', /FounderKit/.test(await page.title()), await page.title());
   const note = await page.locator('.notice').innerText();
-  check('the demo note is on screen', /This is a demo; real use runs locally in your AI chat/.test(note) && /fictional/.test(note) && /only in this browser/.test(note) && /not yet tested in a live host/.test(note) && !/ChatGPT/.test(note), note);
+  check('the demo note is on screen', /This is a demo; real use runs locally in your AI chat/.test(note) && /fictional/.test(note) && /only in this browser/.test(note) && /a robot has run it in two open-source MCP Apps hosts \(MCP Inspector and Open WebUI\); it has not yet run inside Claude, ChatGPT or VS Code themselves/.test(note), note);
   const h1 = await view().locator('#app header h1').innerText();
   check('the view shows the fictional sample company', /Lumen Labs/.test(h1), h1);
   mkdirSync(SHOTS, { recursive: true });
@@ -247,6 +247,26 @@ try {
   // in the sample's November update (round 6b), quoting them; the founder answers, and the answers, the month's
   // words and next month's goals go into the update. Every number comes from the workspace, compared with the
   // sample's update of last month (default alive then, a cash-out in month 14 now).
+  const storedUpdates = () => page.evaluate(() => Object.values(localStorage).map((v) => (v.match(/"text":\s*"Subject:/g) || []).length).reduce((a, b) => a + b, 0));
+  // The out-of-order trap (stranger QA, round 6e): "Record it" tapped before the founder's answer once stored an
+  // empty December update, and every later draft compared December with itself and lost November's goals.
+  // Now the assistant says nothing is written yet, the view's own button refuses with what to fill in, and
+  // nothing is stored; the next draft still asks about last month.
+  await ask(page, "Draft this month's investor update");
+  const trapReply = await ask(page, 'I sent the update. Record it.');
+  await tap(page, view().locator("[data-act='upd:record']"));
+  const trapStatus = await view()
+    .locator('[data-status]')
+    .filter({ hasText: /Nothing to record yet/ })
+    .innerText({ timeout: 20000 })
+    .catch(() => '');
+  const trapArmed = await view().locator("[data-act='upd:record']", { hasText: /Click again/ }).count();
+  const trapStored = await storedUpdates();
+  check(
+    '"Record it" before the founder\'s answer records nothing: the assistant says nothing is written yet, the view names what to fill in',
+    /nothing written yet/.test(trapReply) && !/Called investor_update/.test(trapReply) && /highlights, lowlights, goals for next month or asks/.test(trapStatus) && trapArmed === 0 && trapStored === 1,
+    { trapReply: trapReply.slice(0, 300), trapStatus, trapArmed, trapStored },
+  );
   const openReply = await ask(page, "Draft this month's investor update");
   const followWait = await soft('waiting for the follow-up table', view().locator('h2', { hasText: /^Since your .* update$/ }).waitFor({ timeout: 20000 }));
   const followIntro = await view().locator('h2', { hasText: /^Since your / }).locator('xpath=following-sibling::p[1]').innerText().catch(() => '');
@@ -301,8 +321,26 @@ try {
   const recWait = await soft('waiting for "Recorded as sent"', view().locator('[data-status]').filter({ hasText: /Recorded as sent/ }).waitFor({ timeout: 20000 }));
   const sentRows = await view().locator("table:has(caption:text('Updates recorded as sent')) tr").count().catch(() => 0);
   const runwayNow = await view().locator('table.upd-table tr', { hasText: 'Runway' }).innerText().catch(() => '');
-  const storedSent = await page.evaluate(() => Object.values(localStorage).map((v) => (v.match(/"text":\s*"Subject:/g) || []).length).reduce((a, b) => a + b, 0));
-  check('Record as sent stores the update here; the next one compares with it', sentRows === 3 && /same cash-out month/.test(runwayNow) && storedSent === 2, { sentRows, runwayNow, storedSent, recWait });
+  const storedSent = await storedUpdates();
+  const replaceNote = await view().locator('#app').innerText().then((t) => /already recorded \(\d{4}-\d{2}-\d{2}\); recording this one replaces it/.test(t)).catch(() => false);
+  // December is never compared with itself: the draft after recording December is still compared with November.
+  check(
+    'Record as sent stores the update here; a new draft for the same month is compared with the month before, not with itself',
+    sentRows === 3 && /no cash-out in the last update/.test(runwayNow) && !/same cash-out month/.test(runwayNow) && storedSent === 2 && replaceNote,
+    { sentRows, runwayNow, storedSent, replaceNote, recWait },
+  );
+  // Recording December again (the founder's words given once more) replaces the first one, and says so.
+  await ask(page, 'SSO shipped.');
+  await soft('waiting for the words again', view().locator('#upd-highlights', { hasText: /Northwind/ }).waitFor({ timeout: 20000 }));
+  const again = await ask(page, 'I sent the update. Record it.');
+  await soft('waiting for the replaced update', view().locator('[data-status]').filter({ hasText: /replacing|Recorded/ }).waitFor({ timeout: 20000 }));
+  const sentRowsAgain = await view().locator("table:has(caption:text('Updates recorded as sent')) tr").count().catch(() => 0);
+  const storedAgain = await storedUpdates();
+  check(
+    'a second update recorded for the same month replaces the first and says so',
+    /Recorded the .* update as sent on \d{4}-\d{2}-\d{2}, replacing the .* update recorded on \d{4}-\d{2}-\d{2}\./.test(again) && sentRowsAgain === 3 && storedAgain === 2,
+    { again: again.slice(0, 300), sentRowsAgain, storedAgain },
+  );
 
   // The exit waterfall: at a $20M sale the Series A keeps its 1x preference; switching the round to
   // participating saves and shows it taking its preference plus a share.
@@ -468,6 +506,79 @@ try {
     'at 390 px a question brings the changed view into sight, and a button leads to the reply',
     !phoneWait && viewTop >= -2 && viewTop < 200 && replyBox.top >= 0 && replyBox.top < replyBox.vh && pillGone,
     { viewTop, replyBox, pillGone, phoneWait },
+  );
+
+  // The investor update at 390 px (stranger QA, round 6e): the reply button must not cover the view's rows
+  // (it sat over the table 2.5 s after the tap), and it goes away by itself.
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+  await ask(page, "Draft this month's investor update");
+  const updPillWait = await soft('waiting for the reply button', toReply.waitFor({ state: 'visible', timeout: 20000 }));
+  await view().locator('table.upd-table').waitFor({ timeout: 20000 });
+  await page.waitForTimeout(2500);
+  const cover = await page.evaluate(() => {
+    const pill = document.getElementById('to-reply');
+    const p = pill.hidden ? null : pill.getBoundingClientRect();
+    const v = document.getElementById('view').getBoundingClientRect();
+    return { pill: p && { top: Math.round(p.top), bottom: Math.round(p.bottom), left: Math.round(p.left), right: Math.round(p.right) }, viewTop: Math.round(v.top) };
+  });
+  const pillAuto = await toReply.waitFor({ state: 'hidden', timeout: 8000 }).then(() => true, () => false);
+  check(
+    'at 390 px the reply button does not cover the view 2.5 s after the tap, and goes away by itself',
+    !updPillWait && (cover.pill === null || cover.pill.bottom <= cover.viewTop) && cover.viewTop >= 0 && pillAuto,
+    { cover, pillAuto, updPillWait },
+  );
+  // Every figure's three values (now, at the last update, the change) are on screen at 390 px, light and dark.
+  const tableAt390 = async (frame) =>
+    frame.evaluate(() => {
+      const w = document.documentElement.clientWidth;
+      const rows = [...document.querySelectorAll('table.upd-table tr:not(.upd-head)')];
+      const lum = (c) => {
+        const [r, g, b] = (c.match(/[\d.]+/g) || [0, 0, 0]).slice(0, 3).map(Number).map((x) => x / 255).map((x) => (x <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4));
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+      };
+      let bg = 'rgb(255,255,255)';
+      for (let el = document.querySelector('table.upd-table'); el; el = el.parentElement) {
+        const c = getComputedStyle(el).backgroundColor;
+        if (c && !/rgba\(0, 0, 0, 0\)|transparent/.test(c)) { bg = c; break; }
+      }
+      const td = document.querySelector('table.upd-table td');
+      const label = td ? getComputedStyle(td, '::before') : null;
+      const ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((m, n) => n - m); return (x + 0.05) / (y + 0.05); };
+      const cells = rows.map((tr) => [...tr.querySelectorAll('td')].map((c) => { const r = c.getBoundingClientRect(); return { l: Math.round(r.left), r: Math.round(r.right), w: Math.round(r.width), t: c.innerText.trim() }; }));
+      const off = cells.flat().filter((c) => c.l < 0 || c.r > w || c.w < 40);
+      const scroller = document.querySelector('table.upd-table')?.closest('.scroll');
+      return {
+        width: w,
+        rows: rows.length,
+        threeEach: cells.every((c) => c.length === 3),
+        off,
+        scrolls: scroller ? scroller.scrollWidth - scroller.clientWidth : null,
+        labels: label ? label.content : null,
+        labelContrast: label ? Math.round(ratio(label.color, bg) * 10) / 10 : null,
+        valueContrast: td ? Math.round(ratio(getComputedStyle(td).color, bg) * 10) / 10 : null,
+        sample: cells[0]?.map((c) => c.t),
+      };
+    });
+  const upd390 = {};
+  for (const scheme of ['light', 'dark']) {
+    const c390 = await browser.newContext({ viewport: { width: 390, height: 844 }, colorScheme: scheme });
+    const cp = await c390.newPage();
+    cp.on('pageerror', (e) => errors.push(String(e)));
+    await cp.goto(new URL('app.html?demo', url).href);
+    await cp.locator("[data-nav] [data-view='update']").click({ timeout: 30000 });
+    await cp.locator('table.upd-table').waitFor({ timeout: 20000 });
+    await afterPaint(cp.mainFrame());
+    upd390[scheme] = await tableAt390(cp.mainFrame());
+    await cp.screenshot({ path: path.join(SHOTS, `investor-update-390-${scheme}.png`), fullPage: true });
+    await c390.close();
+  }
+  check(
+    'at 390 px every investor-update figure shows now, the last update and the change on screen, named, in light and dark',
+    ['light', 'dark'].every((k) => {
+      const t = upd390[k];
+      return t.rows >= 5 && t.threeEach && t.off.length === 0 && t.scrolls !== null && t.scrolls <= 0 && !!t.labels && !/^(none|normal)$/.test(t.labels) && t.labelContrast >= 4.5 && t.valueContrast >= 4.5;
+    }),
+    upd390,
   );
 
   // The view itself at phone width, as a chat host shows it (no demo page around it). Every table

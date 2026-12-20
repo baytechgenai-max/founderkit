@@ -103,13 +103,13 @@ describe('web demo: response headers (_headers)', () => {
 });
 
 describe('web demo: what the page claims', () => {
-  // FounderKit has only run in the local AppBridge test host. The public page must not say it
-  // works in a named real host (claims audit, 2026-12-15).
-  it('does not present Claude, ChatGPT or VS Code as tested hosts', () => {
+  // FounderKit has run in our own AppBridge host and, driven by a robot, in MCP Inspector and Open WebUI;
+  // not inside Claude, ChatGPT or VS Code. The page says exactly that, as the README does (claims audit).
+  it('says where it has run and does not present Claude, ChatGPT or VS Code as tested hosts', () => {
     const notice = /<aside class='notice'[\s\S]*?<\/aside>/.exec(PAGE)?.[0] ?? '';
-    expect(notice).toMatch(/not yet tested in a live host/);
-    expect(notice).not.toMatch(/ChatGPT/);
-    expect(notice).not.toMatch(/in Claude, /);
+    expect(notice).toMatch(/tested in our own AppBridge host, and a robot has run it in two open-source MCP Apps hosts \(MCP Inspector and Open WebUI\); it has not yet run inside Claude, ChatGPT or VS Code themselves\./);
+    expect(notice).not.toMatch(/tested in Claude|works in (Claude|ChatGPT|VS Code)/);
+    expect(notice).not.toMatch(/not yet tested in a live host/);
   });
 });
 

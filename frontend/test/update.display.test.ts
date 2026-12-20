@@ -19,7 +19,7 @@ const unescape = (s: string): string => s.replace(/&#(\d+);/g, (_, n) => String.
 const textOf = (html: string): string => unescape(/<textarea id='upd-text'[^>]*>([\s\S]*?)<\/textarea>/.exec(html)?.[1] ?? '');
 
 function rows(html: string): Map<string, string[]> {
-  const start = html.indexOf("<table class='upd-table'>");
+  const start = html.indexOf("<table class='upd-table");
   const body = html.slice(start, html.indexOf('</table>', start));
   const out = new Map<string, string[]>();
   for (const row of body.split(/<tr[^>]*>/).slice(2)) {
@@ -76,7 +76,10 @@ describe('investor update view', () => {
     expect(r.get('Seed')).toEqual(['$500K committed of $2M (25%)', '$200K committed of $2M (10%)', '+$300K committed']);
     expect(html).toContain('Compared with the update you recorded as sent on 2026-11-15 (November 2026).');
     expect(unescape(html)).toContain('Cash-out moved 2 months earlier since your November 2026 update: February 2028 then, December 2027 now.');
-    expect(html).toContain("<td class='g-poor'>2 months earlier</td>");
+    expect(html).toContain("<td data-col='Change' class='g-poor'>2 months earlier</td>");
+    // At phone width each figure stacks its three values, each named (style.css, table.upd-compare).
+    expect(html).toContain("<table class='upd-table upd-compare'>");
+    expect(html).toContain("<td data-col='Now'>$1.25M</td><td data-col='November 2026'>$1.4M</td>");
     expect(html).toContain('Updates you sent');
   });
 

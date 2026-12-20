@@ -4,10 +4,13 @@
  * conversation, editable here) and the email text to copy. Registers its own actions (ui/actions.ts).
  */
 import {
+  addSentUpdate,
   buildInvestorUpdate,
   fmtMoney,
   FOLLOW_UP_LABELS,
   FOLLOW_UP_STATUSES,
+  hasWords,
+  NOTHING_TO_RECORD,
   runwayText,
   sentLists,
   type FollowUp,
@@ -61,12 +64,15 @@ const update: ViewDefinition = {
     const prev = u.previous;
     const sent = ws.updates?.sent ?? [];
     const intro = prev
-      ? `Compared with the update you recorded as sent on ${esc(prev.date)} (${esc(prev.period)}).`
-      : 'No update recorded yet: once you record one as sent, the next update shows what changed since.';
+      ? `Compared with the update you recorded as sent on ${esc(prev.date)} (${esc(prev.period)}).${u.replaces ? ` Your ${esc(u.replaces.period)} update is already recorded (${esc(u.replaces.date)}); recording this one replaces it.` : ''}`
+      : u.replaces
+        ? `Your ${esc(u.replaces.period)} update is already recorded (${esc(u.replaces.date)}); recording this one replaces it. No earlier update is recorded to compare with.`
+        : 'No update recorded yet: once you record one as sent, the next update shows what changed since.';
+    // data-col names each value for the narrow layout, where a figure's three values stack under its name.
     const rows = u.rows
       .map(
         (r) =>
-          `<tr><th scope='row'>${esc(r.label)}</th><td>${esc(r.now)}</td>${prev ? `<td>${esc(r.before ?? 'not reported')}</td><td class='${TONE[r.tone] ?? ''}'>${esc(r.change ?? '–')}</td>` : ''}</tr>`,
+          `<tr><th scope='row'>${esc(r.label)}</th><td data-col='Now'>${esc(r.now)}</td>${prev ? `<td data-col='${esc(prev.period)}'>${esc(r.before ?? 'not reported')}</td><td data-col='Change' class='${TONE[r.tone] ?? ''}'>${esc(r.change ?? '–')}</td>` : ''}</tr>`,
       )
       .join('');
     const flags = u.flags.length
@@ -99,8 +105,8 @@ const update: ViewDefinition = {
     return `${what}<h2>Investor update, ${esc(u.period)}</h2>
     <p class='muted'>${intro} Every number comes from your FounderKit numbers; the words come from you and your assistant.</p>
     ${flags}
-    <div class='scroll' tabindex='0' role='region' aria-label='Key numbers, scrollable'><table class='upd-table'><caption class='sr-only'>Key numbers${prev ? ' and the change since the last update' : ''}</caption>
-    <tr><th scope='col'>Figure</th><th scope='col'>Now</th>${prev ? `<th scope='col'>${esc(prev.period)}</th><th scope='col'>Change</th>` : ''}</tr>${rows}</table></div>
+    <div class='scroll' tabindex='0' role='region' aria-label='Key numbers, scrollable'><table class='upd-table${prev ? ' upd-compare' : ''}'><caption class='sr-only'>Key numbers${prev ? ' and the change since the last update' : ''}</caption>
+    <tr class='upd-head'><th scope='col'>Figure</th><th scope='col'>Now</th>${prev ? `<th scope='col'>${esc(prev.period)}</th><th scope='col'>Change</th>` : ''}</tr>${rows}</table></div>
     ${followUp}
     <h2>Your words</h2>
     <p class='muted'>Tell your assistant how the month went and it fills these in; edit them here too. One item per line.${u.missing.length ? ` Still empty: ${esc(u.missing.join(', '))}.` : ''}</p>
@@ -254,6 +260,14 @@ registerAction({
   id: 'upd:record',
   mutates: true,
   async run(api) {
+    // The founder's words are the update: an empty one is never recorded (it would become the baseline
+    // the next update is compared with, and drop the last update's goals and asks).
+    if (!hasWords(api.state.workspace.updates?.draft)) {
+      pendingRecord = false;
+      api.render();
+      api.setStatus(NOTHING_TO_RECORD, 'warn');
+      return;
+    }
     if (!pendingRecord) {
       pendingRecord = true;
       api.render();
@@ -266,15 +280,20 @@ registerAction({
       // No server in demo mode: record on this copy only, so the history and the next comparison can be seen.
       const ws = api.state.workspace;
       const u = updateFor(api.state);
-      ws.updates = {
-        draft: null,
-        sent: [
-          ...(ws.updates?.sent ?? []),
-          { id: `update-demo-${(ws.updates?.sent.length ?? 0) + 1}`, date: api.state.today, period: u.period, figures: u.figures, text: u.text, ...sentLists(ws.updates?.draft) },
-        ],
-      };
+      const added = addSentUpdate(ws.updates?.sent ?? [], {
+        id: `update-demo-${(ws.updates?.sent.length ?? 0) + 1}`,
+        date: api.state.today,
+        period: u.period,
+        figures: u.figures,
+        text: u.text,
+        ...sentLists(ws.updates?.draft),
+      });
+      ws.updates = { draft: null, sent: added.sent };
       api.render();
-      api.setStatus('Recorded as sent (demo, not saved). The next update is compared with it.', 'ok');
+      api.setStatus(
+        `Recorded as sent (demo, not saved)${added.replaced ? `, replacing the ${u.period} update recorded on ${added.replaced.date}` : ''}. The next update is compared with it.`,
+        'ok',
+      );
       return;
     }
     const ok = await api.callTool('investor_update', { record: true }, { ok: 'Recorded as sent. The next update is compared with it.' });

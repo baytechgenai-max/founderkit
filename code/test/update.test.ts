@@ -5,7 +5,12 @@
  */
 import { describe, expect, it } from 'vitest';
 import {
+  addSentUpdate,
   buildInvestorUpdate,
+  hasWords,
+  NOTHING_TO_RECORD,
+  samePeriod,
+  updateBaseline,
   daysBetween,
   monthsBetween,
   followUpItems,
@@ -395,5 +400,59 @@ describe('independent closed form: flat plans (seeded sweep)', () => {
       expect(earlier, `case ${i} flag`).toBe(shift < 0);
     }
     expect(shifted).toBeGreaterThan(250);
+  });
+});
+
+// Round 6e (stranger QA): an empty December update recorded before the founder's answer became the baseline,
+// so the next December draft compared December with itself ("no change" everywhere) and lost November's goals.
+describe('one update per period: never compared with itself', () => {
+  it('hasWords: only highlights, lowlights, goals or asks count; blanks, a period, a signoff or follow-ups do not', () => {
+    expect(hasWords(null)).toBe(false);
+    expect(hasWords({})).toBe(false);
+    expect(hasWords({ period: 'December 2026', signoff: 'Ann', highlights: ['  ', ''], followUp: [{ kind: 'goal', number: 1, status: 'done' }] })).toBe(false);
+    expect(hasWords({ asks: ['Intros to CFOs'] })).toBe(true);
+    expect(hasWords({ lowlights: [' A pilot churned '] })).toBe(true);
+    expect(NOTHING_TO_RECORD).toMatch(/highlights, lowlights, goals for next month or asks/);
+  });
+
+  it('samePeriod ignores case and spacing', () => {
+    expect(samePeriod(' december  2026', 'December 2026')).toBe(true);
+    expect(samePeriod('November 2026', 'December 2026')).toBe(false);
+  });
+
+  it('the baseline skips an update already recorded for the same period', () => {
+    const nov = { ...sent('2026-11-20', { month: '2026-11' }), goals: ['Ship SSO'] };
+    const dec = sent('2026-12-20', { month: '2026-12', cash: 1_250_000 });
+    expect(updateBaseline([nov, dec], 'December 2026')).toBe(nov);
+    expect(updateBaseline([nov, dec], 'January 2027')).toBe(dec);
+    expect(updateBaseline([dec], 'December 2026')).toBeNull();
+
+    // The December draft with an (empty) December update on file: compared with November, November's
+    // goal is asked about again, and the draft says recording it replaces the December one.
+    const u = buildInvestorUpdate(base(), { month: '2026-12', today: '2026-12-20', sent: [nov, dec] });
+    expect(u.previous).toBe(nov);
+    expect(u.replaces).toBe(dec);
+    // 1,250,000 now against November's 1,400,000: not "no change".
+    expect(u.rows.find((r) => r.key === 'cash')?.change).toBe('-$150K, -10.7%');
+    expect(u.followUp.map((f) => f.text)).toEqual(['Ship SSO']);
+    expect(u.flags.map((f) => f.text)).toContain(
+      'You already recorded your December 2026 update on 2026-12-20. Recording this one replaces it; it is compared with your November 2026 update.',
+    );
+    // A renamed period is a different update: compared with the December one.
+    const q = buildInvestorUpdate(base(), { month: '2026-12', today: '2026-12-20', sent: [nov, dec], narrative: { period: 'Q4 2026' } });
+    expect(q.previous).toBe(dec);
+    expect(q.replaces).toBeNull();
+  });
+
+  it('addSentUpdate replaces an update of the same period and keeps the others in order', () => {
+    const nov = sent('2026-11-20', { month: '2026-11' });
+    const dec1 = sent('2026-12-03', { month: '2026-12' });
+    const dec2 = { ...sent('2026-12-20', { month: '2026-12' }), period: 'december 2026' };
+    const r = addSentUpdate([nov, dec1], dec2);
+    expect(r.sent).toEqual([nov, dec2]);
+    expect(r.replaced).toBe(dec1);
+    const first = addSentUpdate([nov], dec1);
+    expect(first.sent).toEqual([nov, dec1]);
+    expect(first.replaced).toBeNull();
   });
 });
