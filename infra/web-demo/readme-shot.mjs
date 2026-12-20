@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 /**
  * The README's first screenshot (docs/screenshots/investor-update.png): the built web demo after the
- * simulated assistant's investor update question, the chat beside the view, as a visitor sees it.
+ * simulated assistant's investor update questions (it asks what became of last month's goals and ask, the founder
+ * answers), the chat beside the view, as a visitor sees it.
  *
  * Usage (build first: npm run build && npm run demo:build):
  *   PLAYWRIGHT_CORE=<path to a playwright-core folder> node infra/web-demo/readme-shot.mjs [--out file]
@@ -49,14 +50,17 @@ try {
   const page = await (await browser.newContext({ viewport: { width: 1280, height: 1500 }, deviceScaleFactor: 1, colorScheme: 'light' })).newPage();
   await page.goto(`http://127.0.0.1:${server.address().port}/`);
   await page.waitForSelector('body[data-ready="1"]', { timeout: 60000 });
+  // The assistant opens the draft and asks what became of November's goals and ask; the founder answers.
   await page.locator('#prompts button', { hasText: "Draft this month's investor update" }).click();
   await page.locator('#chat .msg.assistant').first().waitFor({ timeout: 30000 });
-  await page.frameLocator('#view').locator('#upd-text').waitFor({ timeout: 30000 });
+  await page.locator('#prompts button', { hasText: 'SSO shipped.' }).click();
+  await page.locator('#chat .msg.assistant').nth(1).waitFor({ timeout: 30000 });
+  await page.frameLocator('#view').locator('#upd-text', { hasText: /Goals from our / }).waitFor({ timeout: 30000 });
   // Both documents painted (the view is in its own frame).
   for (const f of [page.mainFrame(), page.frames().find((x) => x !== page.mainFrame())]) {
     await f?.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))));
   }
-  await page.locator('#prompts button').first().blur();
+  await page.evaluate(() => document.activeElement?.blur());
   await page.screenshot({ path: OUT });
   console.log(JSON.stringify({ written: path.relative(process.cwd(), OUT) }));
 } finally {

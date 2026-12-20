@@ -45,7 +45,7 @@ function followUpRow(f: FollowUpItem): string {
     .join('');
   return `<tr class='${f.status === null ? 'upd-open' : ''}'><th scope='row'>${what} ${f.number}: ${esc(f.text)}</th>
     <td><select id='${id}-status' data-act='upd:follow' data-kind='${f.kind}' data-n='${f.number}' aria-label='${what} ${f.number}: what became of it'>${options}</select></td>
-    <td><input id='${id}-note' data-act='upd:follow' maxlength='${LIMITS.itemChars}' value='${esc(f.note)}' placeholder='${f.kind === 'goal' ? 'Starts January 4' : '2 intros came in'}' aria-label='${what} ${f.number}: note, in your words'></td></tr>`;
+    <td><input id='${id}-note' data-act='upd:follow' maxlength='${LIMITS.itemChars}' value='${esc(f.note)}' placeholder='In your words (optional)' aria-label='${what} ${f.number}: note, in your words'></td></tr>`;
 }
 
 /** Confirm-twice state of "Record as sent" (cleared by any other render-causing action). */

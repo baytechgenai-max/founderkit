@@ -257,6 +257,13 @@ try {
     { openReply: openReply.slice(0, 400), followIntro, followWait },
   );
   const updReply = await ask(page, 'SSO shipped.');
+  // The founder's long answer reads from its start: the chat box shows the question at its top, not its tail.
+  const chatTop = await page.evaluate(() => {
+    const box = document.getElementById('chat');
+    const q = [...box.querySelectorAll('.msg.user')].pop();
+    return Math.round(q.getBoundingClientRect().top - box.getBoundingClientRect().top);
+  });
+  check('a long question and its reply read from their start in the chat box', chatTop >= 0 && chatTop <= 12, chatTop);
   const updText = view().locator('#upd-text');
   const updWait = await soft('waiting for the follow-ups in the text', view().locator('#upd-text', { hasText: /Goals from our / }).waitFor({ timeout: 20000 }));
   const draftText = await updText.inputValue().catch(() => '');

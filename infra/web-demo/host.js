@@ -46,6 +46,12 @@ function bubble(kind, text, detail) {
   }
   chat.appendChild(el);
   chat.scrollTop = chat.scrollHeight;
+  return el;
+}
+
+/** Scrolls the chat box so `el` (the question just asked) is at its top: the question and the reply read from their start. */
+function scrollChatTo(el) {
+  chat.scrollTop += el.getBoundingClientRect().top - chat.getBoundingClientRect().top - 4;
 }
 
 // --- A shared read-only snapshot (#s=...) -------------------------------------------------
@@ -298,7 +304,7 @@ async function ask(prompt) {
   if (busy) return;
   busy = true;
   try {
-    bubble('user', prompt.q);
+    const asked = bubble('user', prompt.q);
     const [name, args] = await prompt.run();
     const result = await runTool(name, args);
     const said = prompt.say && !result.isError ? prompt.say(toolText(result)) : '';
@@ -306,6 +312,7 @@ async function ask(prompt) {
       summary: 'Tool result text',
       body: toolText(result),
     });
+    scrollChatTo(asked);
   } catch (err) {
     bubble('assistant', `That did not work: ${err?.message ?? err}`);
   } finally {

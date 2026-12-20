@@ -320,5 +320,6 @@ table.upd-table td { white-space: normal; }
 table.upd-follow { min-width: 560px; }
 table.upd-follow th[scope='row'] { white-space: normal; font-weight: normal; }
 table.upd-follow tr.upd-open th[scope='row'] { border-left: 3px solid var(--poor); padding-left: 8px; }
-table.upd-follow input { width: 100%; box-sizing: border-box; }
+table.upd-follow td:last-child { width: 45%; }
+table.upd-follow input { width: 100%; min-width: 14em; box-sizing: border-box; }
 .upd-flags li { margin: 4px 0; }
