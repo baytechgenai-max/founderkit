@@ -19,7 +19,7 @@ open http://127.0.0.1:3400/ (add `?selftest` for the scripted round-trip check).
 
 - **Money math** belongs in `code/src`, as a pure function, with tests in `code/test`. If a number the view shows
   differs from a number the model is told, that is a bug: both must come from `code/`.
-- **Tool behaviour** belongs in `backend/src/server.ts`. Keep the text summary short and factual; the model reads
+- **Tool behaviour** belongs in `backend/src/tools/` (prompts and wiring in `backend/src/server.ts`). Keep the text summary short and factual; the model reads
   it instead of the whole workspace.
 - **Presentation** belongs in `frontend/src`. The view must keep rendering from `structuredContent` alone, and it
   must keep working with no host (demo mode) and at phone width.

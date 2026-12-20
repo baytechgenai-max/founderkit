@@ -12,7 +12,7 @@ update showed no cash-out on the plan; now cash runs out in January 2028"). Your
 lowlights, asks and **next month's goals** from what you said, in your words; you edit them in the view, copy the
 email, and **record it as sent**, so next month's update is compared with it, **opens with what you promised and asked
 for** ("Last month you said: hire our first account executive by January; ship SSO. Did they happen? You asked for
-intros to heads of finance: did any come in?") and reports what became of each, in your words. "What did we tell
+intros to heads of finance [...]: did any come in?") and reports what became of each, in your words. "What did we tell
 investors about runway last month?" has an answer too. A spreadsheet has the numbers but cannot write the update; an assistant on its own writes well but has
 to be handed the numbers, does the arithmetic itself and does not know what you sent last month. It is built for MCP Apps hosts; it is tested in our own
 AppBridge host and a robot has run it in MCP Inspector and Open WebUI, but not yet in Claude, ChatGPT or VS Code.
@@ -68,11 +68,11 @@ against an independently written waterfall ([docs/ACCURACY.md](docs/ACCURACY.md#
 Everything is local. Your workspace is one readable JSON file at `~/.founderkit/workspace.json`. No account, no
 cloud, no telemetry. To show a co-founder or an investor, **Share a read-only link** (at the bottom of the view):
 the runway, cap table and metrics travel inside the link after the `#`, which browsers never send to a website, and
-open in the browser demo as a copy that saves nothing. The investor pipeline, the term sheets you are comparing and your investor updates are never included. Current test results, the next queue and the work log live in [STATUS.md](STATUS.md).
+open in the browser demo as a copy that saves nothing. The investor pipeline, the term sheets you are comparing and your investor updates are never included. Current test results are in the latest CI run (the badge at the top); [STATUS.md](STATUS.md) keeps the dated history, the next queue and the work log.
 
 ## Quick start
 
-Requires Node.js 20 or newer. FounderKit is not on npm yet, so run it from a clone:
+Requires Node.js 20.19+ (or 22.12+ on Node 22). FounderKit is not on npm yet, so run it from a clone:
 
 <!-- quickstart -->
 ```bash
@@ -215,6 +215,7 @@ next question you ask is answered from current numbers.
 | `fundraising_pipeline` | Investor board; set the round target and name |
 | `upsert_investor`, `remove_investor` | Keep the pipeline current from chat |
 | `set_company_profile`, `reset_workspace` | Name, currency, stage; start over |
+| `investor_update` | This month's investor update: every number from your workspace with the change since the last update you recorded as sent, last month's goals and asks followed up in your words; `record: true` records it as sent |
 
 Four more tools (`fk_get_state`, `fk_save_section`, `fk_save_investor`, `fk_import_holders`) are visible only to the
 view, not the model. `fk_import_holders` takes a CSV (`csv`) or the JSON files of an OCF package (`ocf`); what an OCF
@@ -222,7 +223,7 @@ import maps, assumes, lists as not imported and refuses is in [docs/ACCURACY.md]
 
 ## Prompts
 
-Hosts that show a prompt menu get four ready-made starting points:
+Hosts that show a prompt menu get five ready-made starting points:
 
 | Prompt | What it does |
 |---|---|
@@ -230,6 +231,7 @@ Hosts that show a prompt menu get four ready-made starting points:
 | `raise-readiness` | Checks whether the numbers and pipeline support the next round |
 | `term-sheet-what-if` | Models a term sheet with `save=false` and compares it with the saved round |
 | `compare-term-sheets` | Asks for every money term of your offers, compares them with `compare_term_sheets`, and explains the crossovers and the counter-offer |
+| `investor-update` | Drafts this month's investor update: the numbers and what changed come from FounderKit, the story and last month's follow-ups from you |
 
 ## How the model works, and its limits
 
@@ -338,7 +340,7 @@ Set `FOUNDERKIT_HOME=./data/local` to keep a development workspace inside the cl
 - **Where is my data?** `~/.founderkit/workspace.json`, or `$FOUNDERKIT_HOME/workspace.json`. Delete it to start
   over; an unreadable file is kept as `workspace.json.corrupt-<timestamp>`.
 - **Dates look off.** "Today" and the first projected month use your machine's local calendar, not UTC.
-- **Node too old.** Node.js 20 or newer is required.
+- **Node too old.** Node.js 20.19+ (or 22.12+) is required.
 
 ## Development checklist
 

@@ -11,8 +11,8 @@ no network requests either; it talks to the host and the server only through MCP
 
 ## Reporting a vulnerability
 
-Open a private security advisory on the repository (Security, then Advisories), or email the maintainer listed in
-the repository profile. Please do not open a public issue for an exploit.
+Use GitHub's private vulnerability reporting: the repository's Security tab, then "Report a vulnerability". Please do
+not open a public issue for an exploit.
 
 ## Deployment notes
 
