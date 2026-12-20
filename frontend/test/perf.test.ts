@@ -71,9 +71,13 @@ const SHUFFLE_SEED = 0x5eed_1234;
 
 /** Scaling check: the sample's lists repeated SCALE_BASE times, then SCALE times as many. */
 const SCALE_BASE = 64;
-const SCALE = 4;
-/** Linear work grows about SCALE x (less, with fixed costs); quadratic work SCALE² = 16x. */
-const MAX_GROWTH = 10;
+const SCALE = 8;
+/**
+ * Linear work grows about SCALE x (less, with fixed costs); quadratic work SCALE² = 64x. At SCALE 4 the
+ * gap was too narrow on one CI runner (Ubuntu, Node 22): linear renders reached 5.1x while the quadratic
+ * canary measured only 8.3x against a bound of 10. At SCALE 8 linear stays near 8x and quadratic far above 20.
+ */
+const MAX_GROWTH = 20;
 /** Output is deterministic: every row renders once, so it cannot grow faster than the rows. */
 const MAX_OUTPUT_GROWTH = SCALE + 0.5;
 const SCALE_ROUNDS = 3;
@@ -355,7 +359,7 @@ describe('render budget', () => {
       return holders
         .map((h) => {
           // Several checks per pair keep the quadratic part far above the per-row output, so
-          // the canary grows close to 16x rather than being diluted toward 4x.
+          // the canary grows close to SCALE² rather than being diluted toward SCALE.
           // Four passes keep even the small case well above the 0.05 ms floor in scaling(), which a
           // fast runner otherwise hits and which then caps the measured growth (8.3x on a CI run).
           let same = 0;
