@@ -24,7 +24,7 @@ growth, customers, burn multiple, commitments); a warning before investors notic
 cash-out on the plan; now cash runs out in January 2028"); and a record of what was sent, so "what did we tell
 investors last month?" has an answer.
 
-## What landed (6 commits)
+## What landed (5 commits)
 
 1. `code/src/update.ts`: figures, rows, flags, the email text, the sample's last-month update. `investor_update`
    (15th tool), `updates` in the store (repair, bounds, 36 kept, dropped from the sample on adoption), the model's
