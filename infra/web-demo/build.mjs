@@ -103,6 +103,7 @@ export const PAGE = `<!doctype html>
     <pre id='model-context' class='ctx'>Nothing yet. Edit a number in the view.</pre>
   </section>
 </main>
+<button type='button' id='to-reply' class='to-reply' hidden>The assistant replied: read it</button>
 <footer class='foot'>
   <p>MIT licensed: <a href='https://github.com/baytechgenai-max/founderkit' rel='noopener'>FounderKit on GitHub</a>. Local-first: in real use the workspace is one JSON file on your machine. No account, no cloud, no telemetry.</p>
 </footer>
@@ -146,6 +147,8 @@ body { margin: 0; background: var(--bg); color: var(--fg); font: 15px/1.5 system
 .msg.assistant { border: 1px solid var(--line); }
 .msg pre, .ctx { white-space: pre-wrap; word-break: break-word; font: 12px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; margin: 6px 0 0; }
 .ctx { background: var(--bg); border-radius: 8px; padding: 8px; max-height: 220px; overflow: auto; }
+.to-reply { position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%); z-index: 5; font: inherit; font-size: 14px; cursor: pointer; border: 0; border-radius: 999px; padding: 8px 16px; background: var(--accent); color: var(--card); box-shadow: 0 2px 10px rgba(0, 0, 0, 0.25); }
+.to-reply:focus-visible { outline: 2px solid var(--fg); outline-offset: 2px; }
 .foot { max-width: 1280px; margin: 0 auto; padding: 0 16px 24px; color: var(--muted); font-size: 13px; }
 `;
 

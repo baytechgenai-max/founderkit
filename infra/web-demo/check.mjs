@@ -277,6 +277,14 @@ try {
   );
   await view().locator('#upd-text').scrollIntoViewIfNeeded().catch(() => undefined);
   await page.screenshot({ path: path.join(SHOTS, 'investor-update-1280.png'), fullPage: true });
+  // The founder corrects a follow-up in the view: the AE offer was accepted after all. The note is kept, the
+  // text changes at once, and the draft is saved through the server (the bridge), not just on screen.
+  await view().locator('#upd-fu-goal-1-status').selectOption('done');
+  const fixWait = await soft('waiting for the corrected follow-up', view().locator('#upd-text', { hasText: /by January: done\. The offer goes out in January/ }).waitFor({ timeout: 20000 }));
+  const fixSaved = await page
+    .waitForFunction(() => Object.values(localStorage).some((v) => /"kind":\s*"goal",\s*"number":\s*1,\s*"status":\s*"done",\s*"note":\s*"The offer goes out in January"/.test(v)), null, { timeout: 20000 })
+    .then(() => true, () => false);
+  check('a follow-up changed in the view updates the text and is saved with its note', fixSaved && !fixWait, { fixSaved, fixWait });
   const memory = await ask(page, 'What did we tell investors last month');
   check('the assistant answers what was told to investors last month from the recorded update', /From your last recorded update, \d{4}-\d{2}-\d{2} \(.*\): cash \$1\.58M, MRR \$37\.6K, runway default alive/.test(memory) && /Today: runway 13\.3 months/.test(memory), memory.slice(0, 300));
   // Record as sent from the view (confirm twice): the next comparison is against it, and it is listed.
@@ -435,6 +443,25 @@ try {
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
   check('no horizontal scroll at 390 px', overflow <= 0, overflow);
   await page.screenshot({ path: path.join(SHOTS, 'phone-390.png'), fullPage: true });
+
+  // At phone width the chat is below the view: after a question runs, the view is brought into sight and a
+  // button leads to the reply (before, the changed view was ~900 px above the tapped button, the reply ~900 below).
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+  await ask(page, 'Grade my SaaS metrics');
+  const toReply = page.locator('#to-reply');
+  const phoneWait = await soft('waiting for the reply button', toReply.waitFor({ state: 'visible', timeout: 20000 }));
+  const viewTop = await page.evaluate(() => Math.round(document.getElementById('view').getBoundingClientRect().top));
+  await toReply.click();
+  const replyBox = await page.evaluate(() => {
+    const r = [...document.querySelectorAll('#chat .msg.assistant')].pop().getBoundingClientRect();
+    return { top: Math.round(r.top), bottom: Math.round(r.bottom), vh: innerHeight };
+  });
+  const pillGone = await toReply.isHidden();
+  check(
+    'at 390 px a question brings the changed view into sight, and a button leads to the reply',
+    !phoneWait && viewTop >= -2 && viewTop < 200 && replyBox.top >= 0 && replyBox.top < replyBox.vh && pillGone,
+    { viewTop, replyBox, pillGone, phoneWait },
+  );
 
   // The view itself at phone width, as a chat host shows it (no demo page around it). Every table
   // scrolls inside its own box; nothing may push the page sideways. A visually hidden header label

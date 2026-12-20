@@ -267,6 +267,32 @@ const PROMPTS = [
   { q: 'Who do I need to follow up with?', run: () => ['fundraising_pipeline', {}] },
 ];
 
+// On a narrow screen the chat sits below the view, so the view a question changed is far above the button
+// that was tapped and the reply is far below it. After a question runs, bring the view into sight and offer
+// a button to the reply (hidden again once the reply is on screen).
+const narrow = window.matchMedia?.('(max-width: 960px)');
+const toReply = $('to-reply');
+let lastReply = null;
+const seen = new IntersectionObserver((entries) => {
+  if (entries.some((e) => e.isIntersecting)) toReply.hidden = true;
+});
+toReply.addEventListener('click', () => {
+  toReply.hidden = true;
+  if (!lastReply) return;
+  lastReply.scrollIntoView({ block: 'center' });
+  lastReply.tabIndex = -1;
+  lastReply.focus({ preventScroll: true });
+});
+function showResult() {
+  if (!narrow?.matches) return;
+  lastReply = chat.lastElementChild;
+  iframe.scrollIntoView({ block: 'start' });
+  if (!lastReply) return;
+  seen.disconnect();
+  toReply.hidden = false;
+  seen.observe(lastReply);
+}
+
 let busy = false;
 async function ask(prompt) {
   if (busy) return;
@@ -285,6 +311,7 @@ async function ask(prompt) {
   } finally {
     busy = false;
   }
+  showResult();
 }
 
 const promptBar = $('prompts');
