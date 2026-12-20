@@ -151,6 +151,45 @@ describe('store', () => {
   });
 });
 
+describe('investor update goals, asks and follow-ups in the file', () => {
+  it('keep what is valid from a hand-edited file and drop the rest, one follow-up per item', () => {
+    const fig = { month: '2026-11', currency: 'USD', cash: 1, netBurn: 1, runwayMonths: null, cashOut: null, status: 'profitable', horizonMonths: 36, mrr: 0 };
+    const w = repairWorkspace({
+      updates: {
+        draft: {
+          goals: ['  Ship SSO ', '', 7],
+          followUp: [
+            { kind: 'goal', number: 1, status: 'done', note: ' first ' },
+            { kind: 'ask', number: 1, status: 'partly' },
+            { kind: 'goal', number: 1, status: 'not-done', note: '  later   wins ' },
+            { kind: 'goal', number: 0, status: 'done' },
+            { kind: 'goal', number: 1.5, status: 'done' },
+            { kind: 'risk', number: 1, status: 'done' },
+            { kind: 'ask', number: 2, status: 'maybe' },
+            'junk',
+          ],
+        },
+        sent: [{ id: 'u1', date: '2026-11-15', period: 'November 2026', figures: fig, text: 't', goals: ['A', 42, ''], asks: 'not a list' }],
+      },
+    });
+    expect(w.updates?.draft).toEqual({
+      goals: ['Ship SSO'],
+      followUp: [
+        { kind: 'goal', number: 1, status: 'not-done', note: 'later wins' },
+        { kind: 'ask', number: 1, status: 'partly' },
+      ],
+    });
+    expect(w.updates?.sent[0]?.goals).toEqual(['A']);
+    expect(w.updates?.sent[0]).not.toHaveProperty('asks');
+  });
+
+  it('the sample company\'s November update carries its goals and its ask', () => {
+    const sent = sampleWorkspace(new Date(2026, 11, 20)).updates?.sent[0];
+    expect(sent?.goals).toEqual(['Hire our first account executive by January', 'Ship SSO']);
+    expect(sent?.asks).toEqual(['Intros to heads of finance at mid-market logistics companies']);
+  });
+});
+
 describe('adopting the sample (key_decisions/2026-12-11-sample-semantics.md, option C)', () => {
   it('flips isSample, keeps every number and row, and renames only the bundled company name', () => {
     const before = sampleWorkspace(new Date('2026-12-11T12:00:00Z'));

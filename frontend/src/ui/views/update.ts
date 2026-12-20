@@ -3,7 +3,19 @@
  * founder recorded as sent, what investors will notice, the words (written by the assistant from the
  * conversation, editable here) and the email text to copy. Registers its own actions (ui/actions.ts).
  */
-import { buildInvestorUpdate, fmtMoney, runwayText, type InvestorUpdate, type UpdateNarrative } from '@founderkit/core';
+import {
+  buildInvestorUpdate,
+  fmtMoney,
+  FOLLOW_UP_LABELS,
+  FOLLOW_UP_STATUSES,
+  runwayText,
+  sentLists,
+  type FollowUp,
+  type FollowUpItem,
+  type FollowUpStatus,
+  type InvestorUpdate,
+  type UpdateNarrative,
+} from '@founderkit/core';
 import { registerAction, type ActionApi } from '../actions';
 import { esc } from '../components';
 import type { Brief, State, ViewDefinition, Workspace } from '../types';
@@ -21,8 +33,20 @@ const FLAG: Record<string, string> = { warn: 'g-poor', good: 'g-good', info: 'mu
 
 const lines = (items: string[] | undefined): string => esc((items ?? []).join('\n'));
 
-const textarea = (key: 'highlights' | 'lowlights' | 'asks', label: string, hint: string, d: UpdateNarrative): string =>
+const textarea = (key: 'highlights' | 'lowlights' | 'goals' | 'asks', label: string, hint: string, d: UpdateNarrative): string =>
   `<label class='f upd-words'><span>${esc(label)}</span><textarea id='upd-${key}' rows='3' data-act='upd:words' data-k='${key}' placeholder='${esc(hint)}'>${lines(d[key])}</textarea></label>`;
+
+/** One goal or ask of the last update: what it said, what became of it, the founder's note. */
+function followUpRow(f: FollowUpItem): string {
+  const id = `upd-fu-${f.kind}-${f.number}`;
+  const what = f.kind === 'goal' ? 'Goal' : 'Ask';
+  const options = [`<option value=''${f.status === null ? ' selected' : ''}>No status yet</option>`]
+    .concat(FOLLOW_UP_STATUSES.map((st) => `<option value='${st}'${f.status === st ? ' selected' : ''}>${esc(FOLLOW_UP_LABELS[f.kind][st])}</option>`))
+    .join('');
+  return `<tr class='${f.status === null ? 'upd-open' : ''}'><th scope='row'>${what} ${f.number}: ${esc(f.text)}</th>
+    <td><select id='${id}-status' data-act='upd:follow' data-kind='${f.kind}' data-n='${f.number}' aria-label='${what} ${f.number}: what became of it'>${options}</select></td>
+    <td><input id='${id}-note' data-act='upd:follow' maxlength='${LIMITS.itemChars}' value='${esc(f.note)}' placeholder='${f.kind === 'goal' ? 'Starts January 4' : '2 intros came in'}' aria-label='${what} ${f.number}: note, in your words'></td></tr>`;
+}
 
 /** Confirm-twice state of "Record as sent" (cleared by any other render-causing action). */
 let pendingRecord = false;
@@ -63,17 +87,27 @@ const update: ViewDefinition = {
         .map((x) => `<details class='detail' data-keep='upd-sent-${esc(x.id)}'><summary>What you sent on ${esc(x.date)}</summary><pre class='upd-text'>${esc(x.text)}</pre></details>`)
         .join('')}`
       : '';
+    const open = u.followUp.filter((f) => f.status === null).length;
+    const followUp =
+      prev && u.followUp.length
+        ? `<h2>Since your ${esc(prev.period)} update</h2>
+    <p class='muted'>What you said you would do and what you asked investors for. Tell your assistant what happened and it fills these in; only the ones with a status go into the update.${open ? ` Still open: ${open}.` : ''}</p>
+    <div class='scroll' tabindex='0' role='region' aria-label='Goals and asks from the last update, scrollable'><table class='upd-follow'><caption class='sr-only'>Goals and asks from the ${esc(prev.period)} update</caption>
+    <tr><th scope='col'>You said</th><th scope='col'>What happened</th><th scope='col'>Note</th></tr>${u.followUp.map(followUpRow).join('')}</table></div>`
+        : '';
     const what = s.draft ? `<p class='banner'>These numbers include the unsaved what-if on screen; keep or discard it before you send or record the update.</p>` : '';
     return `${what}<h2>Investor update, ${esc(u.period)}</h2>
     <p class='muted'>${intro} Every number comes from your FounderKit numbers; the words come from you and your assistant.</p>
     ${flags}
     <div class='scroll' tabindex='0' role='region' aria-label='Key numbers, scrollable'><table class='upd-table'><caption class='sr-only'>Key numbers${prev ? ' and the change since the last update' : ''}</caption>
     <tr><th scope='col'>Figure</th><th scope='col'>Now</th>${prev ? `<th scope='col'>${esc(prev.period)}</th><th scope='col'>Change</th>` : ''}</tr>${rows}</table></div>
+    ${followUp}
     <h2>Your words</h2>
     <p class='muted'>Tell your assistant how the month went and it fills these in; edit them here too. One item per line.${u.missing.length ? ` Still empty: ${esc(u.missing.join(', '))}.` : ''}</p>
     <div class='upd-grid'>
       ${textarea('highlights', 'Highlights', 'Signed our largest customer', d)}
       ${textarea('lowlights', 'Lowlights', 'A pilot slipped to next quarter', d)}
+      ${textarea('goals', 'Goals for next month', 'Hire an account executive by January', d)}
       ${textarea('asks', 'Asks', 'Intros to heads of finance at logistics companies', d)}
     </div>
     <div class='fields'>
@@ -122,6 +156,7 @@ function narrativeFromForm(api: ActionApi): UpdateNarrative {
     period: val('upd-period').trim().slice(0, LIMITS.period),
     highlights: list('upd-highlights'),
     lowlights: list('upd-lowlights'),
+    goals: list('upd-goals'),
     asks: list('upd-asks'),
     signoff: val('upd-signoff').trim().slice(0, LIMITS.signoff),
   };
@@ -130,7 +165,8 @@ function narrativeFromForm(api: ActionApi): UpdateNarrative {
 const clean = (n: UpdateNarrative): UpdateNarrative | null => {
   const out: UpdateNarrative = {};
   if (n.period) out.period = n.period;
-  for (const k of ['highlights', 'lowlights', 'asks'] as const) if (n[k]?.length) out[k] = n[k];
+  for (const k of ['highlights', 'lowlights', 'goals', 'asks'] as const) if (n[k]?.length) out[k] = n[k];
+  if (n.followUp?.length) out.followUp = n.followUp;
   if (n.signoff) out.signoff = n.signoff;
   return Object.keys(out).length ? out : null;
 };
@@ -145,10 +181,36 @@ registerAction({
   run(api) {
     pendingRecord = false;
     const n = narrativeFromForm(api);
-    // Shown at once (also with no host); the server keeps the draft.
-    setDraft(api.state.workspace, clean(n));
+    // Shown at once (also with no host); the server keeps the draft (and its follow-ups, not sent here).
+    setDraft(api.state.workspace, clean({ ...n, followUp: api.state.workspace.updates?.draft?.followUp }));
     api.render();
     void api.callTool('investor_update', { ...n }, { ok: 'Saved the draft.' });
+  },
+});
+
+/** Every goal and ask of the last update as the form shows it ('open' = no status, which clears it on the server). */
+function followUpFromForm(api: ActionApi): Array<Omit<FollowUp, 'status'> & { status: FollowUpStatus | 'open' }> {
+  const doc = api.el.ownerDocument;
+  return [...doc.querySelectorAll<HTMLSelectElement>("select[data-act='upd:follow']")].map((sel) => {
+    const kind = sel.dataset.kind === 'ask' ? 'ask' : 'goal';
+    const number = Number(sel.dataset.n);
+    const note = ((doc.getElementById(`upd-fu-${kind}-${number}-note`) as HTMLInputElement | null)?.value ?? '').trim().slice(0, LIMITS.itemChars);
+    const status = (FOLLOW_UP_STATUSES as readonly string[]).includes(sel.value) ? (sel.value as FollowUpStatus) : 'open';
+    return { kind, number, status, ...(note ? { note } : {}) };
+  });
+}
+
+registerAction({
+  id: 'upd:follow',
+  mutates: true,
+  run(api) {
+    pendingRecord = false;
+    const all = followUpFromForm(api);
+    const followUp = all.filter((f): f is FollowUp => f.status !== 'open');
+    const ws = api.state.workspace;
+    setDraft(ws, clean({ ...(ws.updates?.draft ?? {}), followUp }));
+    api.render();
+    void api.callTool('investor_update', { follow_up: all }, { ok: 'Saved the draft.' });
   },
 });
 
@@ -156,9 +218,9 @@ registerAction({
   id: 'upd:ask',
   run(api) {
     api.ask(
-      "Help me write this month's investor update in FounderKit. Ask me in one short message what went well, what went badly and what I need from investors, unless I already told you, then call investor_update with highlights, lowlights and asks in my words. Keep every number as FounderKit has it, and suggest a sentence for anything under \"what investors will notice\".",
+      "Help me write this month's investor update in FounderKit. Ask me in one short message what became of the goals and asks of my last update, what went well, what went badly, what I will do next month and what I need from investors, unless I already told you, then call investor_update with follow_up, highlights, lowlights, goals and asks in my words. Keep every number as FounderKit has it, and suggest a sentence for anything under \"what investors will notice\".",
     );
-    api.setStatus('Asked your assistant to write the highlights, lowlights and asks.', 'ok');
+    api.setStatus('Asked your assistant to fill in the words and what became of last time\'s goals and asks.', 'ok');
   },
 });
 
@@ -206,7 +268,10 @@ registerAction({
       const u = updateFor(api.state);
       ws.updates = {
         draft: null,
-        sent: [...(ws.updates?.sent ?? []), { id: `update-demo-${(ws.updates?.sent.length ?? 0) + 1}`, date: api.state.today, period: u.period, figures: u.figures, text: u.text }],
+        sent: [
+          ...(ws.updates?.sent ?? []),
+          { id: `update-demo-${(ws.updates?.sent.length ?? 0) + 1}`, date: api.state.today, period: u.period, figures: u.figures, text: u.text, ...sentLists(ws.updates?.draft) },
+        ],
       };
       api.render();
       api.setStatus('Recorded as sent (demo, not saved). The next update is compared with it.', 'ok');

@@ -26,8 +26,47 @@ export interface UpdateNarrative {
   highlights?: string[];
   lowlights?: string[];
   asks?: string[];
+  /** What the founder says they will do before the next update ("Hire an AE by January"). */
+  goals?: string[];
+  /**
+   * What became of the goals and asks in the last update recorded as sent, in the founder's words.
+   * `number` is the item's place in that update's list (1 = first); items without one are still open.
+   */
+  followUp?: FollowUp[];
   /** Who signs it, e.g. "Maya". */
   signoff?: string;
+}
+
+export type FollowUpKind = 'goal' | 'ask';
+export const FOLLOW_UP_STATUSES = ['done', 'partly', 'not-done', 'dropped'] as const;
+export type FollowUpStatus = (typeof FOLLOW_UP_STATUSES)[number];
+
+/** What became of one goal or ask of the last update. */
+export interface FollowUp {
+  kind: FollowUpKind;
+  /** 1-based place in the last update's goals or asks. */
+  number: number;
+  status: FollowUpStatus;
+  /** The founder's words: "Sarah starts January 4", "2 intros came in". */
+  note?: string;
+}
+
+/** How a status reads in the update: a goal is "done", an ask is "answered". */
+export const FOLLOW_UP_LABELS: Record<FollowUpKind, Record<FollowUpStatus, string>> = {
+  goal: { done: 'done', partly: 'partly done', 'not-done': 'not done', dropped: 'dropped' },
+  ask: { done: 'answered', partly: 'partly answered', 'not-done': 'no answer yet', dropped: 'no longer needed' },
+};
+
+/** One goal or ask of the last update, with what became of it (null status: not said yet). */
+export interface FollowUpItem {
+  kind: FollowUpKind;
+  number: number;
+  /** The goal or ask as it was sent. */
+  text: string;
+  status: FollowUpStatus | null;
+  /** "done", "answered", ...; null while open. */
+  label: string | null;
+  note: string;
 }
 
 /** The numbers of one update, as they were when it was drafted (and, once sent, as investors read them). */
@@ -67,6 +106,9 @@ export interface SentUpdate {
   figures: UpdateFigures;
   /** The text as sent, so "what did we tell investors in October?" has an answer. */
   text: string;
+  /** The goals and asks as sent, so the next update can say what became of them. */
+  goals?: string[];
+  asks?: string[];
   /** Part of the bundled sample company (dropped when the founder adopts the sample). */
   sample?: boolean;
 }
@@ -109,6 +151,8 @@ export interface InvestorUpdate {
   text: string;
   /** Narrative lists that are still empty ("highlights", ...). */
   missing: string[];
+  /** The last update's goals, then its asks, with what became of each. Empty without them. */
+  followUp: FollowUpItem[];
 }
 
 const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
@@ -372,6 +416,36 @@ export function updateFlags(now: UpdateFigures, prev: SentUpdate | null, today?:
 const clean = (list: string[] | undefined): string[] =>
   (list ?? []).map((s) => (typeof s === 'string' ? s.replace(/\s+/g, ' ').trim() : '')).filter((s) => s.length > 0);
 
+/** The previous update's goals, then its asks, each with the latest status given for it. */
+export function followUpItems(previous: Pick<SentUpdate, 'goals' | 'asks'> | null, given: FollowUp[] | undefined): FollowUpItem[] {
+  if (!previous) return [];
+  const byKey = new Map<string, FollowUp>();
+  for (const f of given ?? []) {
+    if (f && (f.kind === 'goal' || f.kind === 'ask') && (FOLLOW_UP_STATUSES as readonly string[]).includes(f.status)) byKey.set(`${f.kind}:${f.number}`, f);
+  }
+  const items: FollowUpItem[] = [];
+  for (const kind of ['goal', 'ask'] as const) {
+    clean(kind === 'goal' ? previous.goals : previous.asks).forEach((text, i) => {
+      const f = byKey.get(`${kind}:${i + 1}`);
+      const note = f && typeof f.note === 'string' ? f.note.replace(/\s+/g, ' ').trim() : '';
+      items.push({ kind, number: i + 1, text, status: f ? f.status : null, label: f ? FOLLOW_UP_LABELS[kind][f.status] : null, note: f ? note : '' });
+    });
+  }
+  return items;
+}
+
+/** "Hire an AE by January: done. Sarah starts January 4." */
+export function followUpLine(f: FollowUpItem): string {
+  const what = f.text.replace(/[\s.;:,!]+$/, '');
+  return `${what}: ${f.label ?? 'no status yet'}${f.note ? `. ${f.note}` : ''}`;
+}
+
+/** The open items as one short list for a sentence: "a; b; and 2 more". */
+function shortList(items: FollowUpItem[]): string {
+  const shown = items.slice(0, 3).map((f) => f.text.replace(/[\s.;:,!]+$/, ''));
+  return `${shown.join('; ')}${items.length > 3 ? `; and ${items.length - 3} more` : ''}`;
+}
+
 /** Builds the update for `month` (YYYY-MM) against the most recent sent update in `sent`. */
 export function buildInvestorUpdate(
   ws: UpdateWorkspace,
@@ -384,13 +458,27 @@ export function buildInvestorUpdate(
   const period = narrative.period?.trim() || periodLabel(opts.month);
   const rows = updateRows(figures, previous ? previous.figures : null);
   const flags = updateFlags(figures, previous, opts.today);
+  const followUp = followUpItems(previous, narrative.followUp);
+  const open = followUp.filter((f) => f.status === null);
+  if (previous && open.length) {
+    const goals = open.filter((f) => f.kind === 'goal').length;
+    const asks = open.length - goals;
+    const what = [goals ? plural(goals, 'goal') : '', asks ? plural(asks, 'ask') : ''].filter(Boolean).join(' and ');
+    // Placed after the warnings about the numbers, before the notes.
+    const at = flags.findIndex((f) => f.tone !== 'warn');
+    flags.splice(at < 0 ? flags.length : at, 0, {
+      tone: 'warn',
+      text: `${what} from your ${previous.period} update ${open.length === 1 ? 'has' : 'have'} no status yet: ${shortList(open)}. Investors remember what you said you would do and what you asked for; say what became of each.`,
+    });
+  }
   const company = ws.company.name?.trim() || 'Our company';
   const subject = `${company} investor update, ${period}`;
 
   const highlights = clean(narrative.highlights);
   const lowlights = clean(narrative.lowlights);
   const asks = clean(narrative.asks);
-  const missing = [highlights.length ? '' : 'highlights', lowlights.length ? '' : 'lowlights', asks.length ? '' : 'asks'].filter(Boolean);
+  const goals = clean(narrative.goals);
+  const missing = [highlights.length ? '' : 'highlights', lowlights.length ? '' : 'lowlights', goals.length ? '' : 'goals', asks.length ? '' : 'asks'].filter(Boolean);
 
   const lines: string[] = [`Subject: ${subject}`, '', 'Hi all,', ''];
   lines.push(previous ? `Key numbers (change since our ${previous.period} update):` : 'Key numbers:');
@@ -404,14 +492,19 @@ export function buildInvestorUpdate(
     if (!items.length) return;
     lines.push('', `${title}:`, ...items.map((s) => `- ${s}`));
   };
+  if (previous) {
+    section(`Goals from our ${previous.period} update`, followUp.filter((f) => f.kind === 'goal' && f.status !== null).map(followUpLine));
+    section(`Asks from our ${previous.period} update`, followUp.filter((f) => f.kind === 'ask' && f.status !== null).map(followUpLine));
+  }
   section('Highlights', highlights);
   section('Lowlights', lowlights);
+  section('Goals for next month', goals);
   section('Asks', asks);
   lines.push('', 'Thank you,', narrative.signoff?.trim() || company);
 
   const daysSince = previous && opts.today ? daysBetween(previous.date, opts.today) : null;
   const monthsSince = previous ? monthsBetween(previous.figures.month, opts.month) : null;
-  return { period, figures, previous, daysSince, monthsSince, rows, flags, subject, text: lines.join('\n'), missing };
+  return { period, figures, previous, daysSince, monthsSince, rows, flags, subject, text: lines.join('\n'), missing, followUp };
 }
 
 /** The sample company's last investor update, as the sample file describes it: last month's numbers. */
@@ -439,5 +532,15 @@ export function sampleSentUpdate(company: { name: string; currency: string }, ro
     { company, runway: last.runway, metrics: last.metrics, pipeline: { roundName, target: last.pipeline.target, investors } },
     { month, today: date, narrative: last.narrative, sent: [] },
   );
-  return { id: 'update-sample-1', date, period: built.period, figures: built.figures, text: built.text, sample: true };
+  return { id: 'update-sample-1', date, period: built.period, figures: built.figures, text: built.text, ...sentLists(last.narrative), sample: true };
+}
+
+/** The goals and asks to keep with an update recorded as sent (left out when empty). */
+export function sentLists(n: UpdateNarrative | null | undefined): Pick<SentUpdate, 'goals' | 'asks'> {
+  const out: Pick<SentUpdate, 'goals' | 'asks'> = {};
+  const goals = clean(n?.goals);
+  const asks = clean(n?.asks);
+  if (goals.length) out.goals = goals;
+  if (asks.length) out.asks = asks;
+  return out;
 }

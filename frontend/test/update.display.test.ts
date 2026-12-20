@@ -105,8 +105,12 @@ describe('investor update view', () => {
         runway: { cash: Math.round(rnd() * 5e6), monthlyRevenue: Math.round(rnd() * 1e5), revenueGrowthPct: pick([0, 5, 12]), grossMarginPct: 80, monthlyPayroll: Math.round(rnd() * 2e5), monthlyOpex: Math.round(rnd() * 5e4), horizonMonths: 36 },
         metrics: pick([{ mrr: 0 }, { mrr: 40_000, newMrr: 5_000, churnedMrr: 1_000, customers: 80, netBurn: 90_000 }]),
         updates: {
-          draft: pick([null, { highlights: ['Closed <b>Globex</b>'], asks: ["Intros to CFOs & VPs of 'Finance'"] }]),
-          sent: pick([[], [prev], [{ ...prev, figures: { ...prev.figures, currency: 'EUR', cashOut: null, runwayMonths: null, status: 'profitable' as const } }]]),
+          draft: pick([
+            null,
+            { highlights: ['Closed <b>Globex</b>'], asks: ["Intros to CFOs & VPs of 'Finance'"] },
+            { goals: ['Ship <SSO>'], followUp: [{ kind: 'goal' as const, number: pick([1, 2]), status: pick(['done', 'partly', 'not-done', 'dropped'] as const), note: "It's \"live\"" }, { kind: 'ask' as const, number: 1, status: 'done' as const }] },
+          ]),
+          sent: pick([[], [prev], [{ ...prev, goals: ['Hire an <AE>', 'Ship SSO'], asks: ['Intros & more'] }], [{ ...prev, figures: { ...prev.figures, currency: 'EUR', cashOut: null, runwayMonths: null, status: 'profitable' as const } }]]),
         },
       });
       const today = pick(['2026-12-20', '2027-03-01']);
@@ -125,7 +129,29 @@ describe('investor update view', () => {
     expect(html).toContain('&#60;img src=x onerror=alert(1)&#62;\nSecond</textarea>');
     expect(html).toContain('Investor update, Q4 &#39;26');
     expect(html).toContain('No update recorded yet');
-    expect(html).toContain('Still empty: lowlights, asks.');
+    expect(html).toContain('Still empty: lowlights, goals, asks.');
+  });
+
+  it('lists last update\'s goals and asks with what became of each, escaped, open ones marked', () => {
+    const ws = base({
+      updates: {
+        draft: { followUp: [{ kind: 'goal', number: 2, status: 'done', note: 'Live for <b>all</b>' }] },
+        sent: [{ ...prev, goals: ['Hire an AE by January', 'Ship <SSO>'], asks: ['Intros to heads of finance'] }],
+      },
+    });
+    const html = update.render(state(ws), ctx);
+    expect(html).toContain('<h2>Since your November 2026 update</h2>');
+    expect(html).toContain('Still open: 2.');
+    expect(html).not.toContain('<SSO>');
+    expect(html).toContain("<tr class='upd-open'><th scope='row'>Goal 1: Hire an AE by January</th>");
+    expect(html).toContain("<tr class=''><th scope='row'>Goal 2: Ship &#60;SSO&#62;</th>");
+    expect(html).toMatch(/id='upd-fu-goal-2-status'[^>]*>.*<option value='done' selected>done<\/option>/);
+    expect(html).toContain("value='Live for &#60;b&#62;all&#60;/b&#62;'");
+    // An ask's statuses read as answers.
+    expect(html).toMatch(/id='upd-fu-ask-1-status'[^>]*><option value='' selected>No status yet<\/option><option value='done'>answered<\/option>/);
+    expect(unescape(textOf(html))).toContain('Goals from our November 2026 update:\n- Ship <SSO>: done. Live for <b>all</b>');
+    // No section without a previous update, or when it had no goals or asks.
+    expect(update.render(state(base({ updates: { draft: null, sent: [prev] } })), ctx)).not.toContain('Since your');
   });
 
   it('marks a what-if on screen, and briefs the count of things to explain', () => {

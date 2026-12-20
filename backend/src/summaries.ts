@@ -267,10 +267,20 @@ export function updateLines(ws: Workspace, today: string): string[] {
     ...u.rows.map((r) => (prev ? `- ${r.label}: ${r.now} | ${r.before ?? 'not reported'} | ${r.change ?? 'not compared'}` : `- ${r.label}: ${r.now}`)),
   ];
   if (u.flags.length) lines.push('What investors will notice:', ...u.flags.map((f) => `- ${f.text}`));
+  if (prev && u.followUp.length) {
+    const open = u.followUp.filter((f) => f.status === null).length;
+    lines.push(
+      `Since the ${prev.period} update (what the founder said they would do, and asked investors for):`,
+      ...u.followUp.map((f) => `- ${f.kind === 'goal' ? 'Goal' : 'Ask'} ${f.number}: "${f.text}": ${f.label ?? 'no status yet'}${f.note ? ` (${f.note})` : ''}`),
+      open
+        ? `${open} still open. Ask the founder what became of ${open === 1 ? 'it' : 'each'}, unless they already told you in this conversation ("Last month you said you would ... Did it happen?"; "You asked for ...: did any come in?"), then call investor_update with follow_up: [{ kind, number, status: done | partly | not-done | dropped, note }]; the note in the founder's words, a number only if the founder said it.`
+        : 'Every goal and ask has a status; the update reports them.',
+    );
+  }
   lines.push(
     u.missing.length
-      ? `Still empty: ${u.missing.join(', ')}. Write them from what the founder told you in this conversation, in the founder's words, and call investor_update with them; ask for what you do not know. Never invent a number: every figure comes from the list above.`
-      : 'Highlights, lowlights and asks are filled in. Offer to tighten the wording; keep every number as listed above.',
+      ? `Still empty: ${u.missing.join(', ')}${u.missing.includes('goals') ? ' (goals = what the founder will do before the next update; the next update reports on them)' : ''}. Write them from what the founder told you in this conversation, in the founder's words, and call investor_update with them; ask for what you do not know. Never invent a number: every figure comes from the list above.`
+      : 'Highlights, lowlights, goals and asks are filled in. Offer to tighten the wording; keep every number as listed above.',
     'When the founder says it was sent, call investor_update with record=true: the next update is then compared with this one, and what was sent stays on file.',
   );
   if (sent.length) {

@@ -20,11 +20,13 @@ import type {
   RunwayInput,
   Safe,
   ConvertibleNote,
+  FollowUp,
+  FollowUpStatus,
   SentUpdate,
   UpdateFigures,
   UpdateNarrative,
 } from '@founderkit/core';
-import { dayNumber, sampleSentUpdate, type SampleLastUpdate, isStage, MAX_LATER_ROUNDS, MAX_OFFERS, plausibleDate } from '@founderkit/core';
+import { dayNumber, FOLLOW_UP_STATUSES, sampleSentUpdate, type SampleLastUpdate, isStage, MAX_LATER_ROUNDS, MAX_OFFERS, plausibleDate } from '@founderkit/core';
 import sample from '../../data/sample-workspace.json';
 
 export interface Workspace {
@@ -532,16 +534,38 @@ function repairLines(v: unknown): string[] | undefined {
     .map((x) => x.trim().slice(0, UPDATE_LIMITS.itemChars));
 }
 
+/** What became of the last update's goals and asks: valid entries only, one per item (the last given wins). */
+export function repairFollowUp(v: unknown): FollowUp[] {
+  if (!Array.isArray(v)) return [];
+  const byKey = new Map<string, FollowUp>();
+  for (const raw of v) {
+    const f = dict(raw);
+    const kind = f.kind === 'goal' || f.kind === 'ask' ? f.kind : null;
+    const n = typeof f.number === 'number' && Number.isInteger(f.number) && f.number >= 1 && f.number <= UPDATE_LIMITS.items ? f.number : null;
+    const status = (FOLLOW_UP_STATUSES as readonly string[]).includes(f.status as string) ? (f.status as FollowUpStatus) : null;
+    if (!kind || n === null || !status) continue;
+    const entry: FollowUp = { kind, number: n, status };
+    const note = strOr(f.note).replace(/\s+/g, ' ').trim().slice(0, UPDATE_LIMITS.itemChars);
+    if (note) entry.note = note;
+    byKey.delete(`${kind}:${n}`);
+    byKey.set(`${kind}:${n}`, entry);
+  }
+  // Goals first, then asks, each in the order of the last update's list.
+  return [...byKey.values()].sort((a, b) => (a.kind === b.kind ? a.number - b.number : a.kind === 'goal' ? -1 : 1));
+}
+
 /** A draft narrative, or null when it has nothing in it. */
 export function repairNarrative(input: unknown): UpdateNarrative | null {
   const d = dict(input);
   const out: UpdateNarrative = {};
   const period = strOr(d.period).trim().slice(0, UPDATE_LIMITS.period);
   if (period) out.period = period;
-  for (const key of ['highlights', 'lowlights', 'asks'] as const) {
+  for (const key of ['highlights', 'lowlights', 'goals', 'asks'] as const) {
     const lines = repairLines(d[key]);
     if (lines && lines.length) out[key] = lines;
   }
+  const followUp = repairFollowUp(d.followUp);
+  if (followUp.length) out.followUp = followUp;
   const signoff = strOr(d.signoff).trim().slice(0, UPDATE_LIMITS.signoff);
   if (signoff) out.signoff = signoff;
   return Object.keys(out).length ? out : null;
@@ -588,6 +612,10 @@ export function repairUpdates(input: unknown): NonNullable<Workspace['updates']>
       figures,
       text: strOr(e.text).slice(0, UPDATE_LIMITS.text),
     };
+    const goals = repairLines(e.goals);
+    const asks = repairLines(e.asks);
+    if (goals && goals.length) entry.goals = goals;
+    if (asks && asks.length) entry.asks = asks;
     if (e.sample === true) entry.sample = true;
     sent.push(entry);
   }

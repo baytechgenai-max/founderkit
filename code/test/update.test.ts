@@ -8,7 +8,10 @@ import {
   buildInvestorUpdate,
   daysBetween,
   monthsBetween,
+  followUpItems,
   periodLabel,
+  sampleSentUpdate,
+  sentLists,
   updateFigures,
   type SentUpdate,
   type UpdateFigures,
@@ -216,7 +219,7 @@ describe('the text', () => {
       sent: [sent('2026-11-15', {})],
     });
     expect(u.subject).toBe('Acme investor update, December 2026');
-    expect(u.missing).toEqual(['lowlights']);
+    expect(u.missing).toEqual(['lowlights', 'goals']);
     expect(u.text).toBe(
       [
         'Subject: Acme investor update, December 2026',
@@ -246,7 +249,102 @@ describe('the text', () => {
     const u = buildInvestorUpdate(base(), { month: '2026-12', narrative: { period: 'Q4 2026' } });
     expect(u.subject).toBe('Acme investor update, Q4 2026');
     expect(u.text.endsWith('Thank you,\nAcme')).toBe(true);
-    expect(u.missing).toEqual(['highlights', 'lowlights', 'asks']);
+    expect(u.missing).toEqual(['highlights', 'lowlights', 'goals', 'asks']);
+  });
+});
+
+describe('last update\'s goals and asks (follow-up)', () => {
+  const withLists = (over: Partial<SentUpdate> = {}): SentUpdate => ({
+    ...sent('2026-11-15', {}),
+    goals: ['Hire an account executive by January.', 'Ship SSO'],
+    asks: ['Intros to heads of finance'],
+    ...over,
+  });
+
+  it('lists every goal then every ask, open until the founder says what happened; only answered ones go into the text', () => {
+    const u = buildInvestorUpdate(base(), {
+      month: '2026-12',
+      today: '2026-12-20',
+      narrative: {
+        followUp: [
+          { kind: 'goal', number: 2, status: 'done' },
+          { kind: 'ask', number: 1, status: 'done', note: '  2 intros   came in, thank you ' },
+        ],
+        goals: ['Close the AE hire'],
+      },
+      sent: [withLists()],
+    });
+    expect(u.followUp.map((f) => [f.kind, f.number, f.status, f.label, f.note])).toEqual([
+      ['goal', 1, null, null, ''],
+      ['goal', 2, 'done', 'done', ''],
+      ['ask', 1, 'done', 'answered', '2 intros came in, thank you'],
+    ]);
+    expect(u.text).toContain(
+      ['Goals from our November 2026 update:', '- Ship SSO: done', '', 'Asks from our November 2026 update:', '- Intros to heads of finance: answered. 2 intros came in, thank you', ''].join('\n'),
+    );
+    // The open goal is not in the text; investors would notice, so it is flagged after the warnings about the numbers.
+    expect(u.text).not.toContain('Hire an account executive');
+    expect(u.text).toContain('Goals for next month:\n- Close the AE hire');
+    const warns = u.flags.filter((f) => f.tone === 'warn').map((f) => f.text);
+    expect(warns).toEqual([
+      expect.stringContaining('Cash-out moved 2 months earlier'),
+      '1 goal from your November 2026 update has no status yet: Hire an account executive by January. Investors remember what you said you would do and what you asked for; say what became of each.',
+    ]);
+  });
+
+  it('once every item has a status, the flag goes and the text reports all of them, in the labels of each kind', () => {
+    const statuses = ['done', 'partly', 'not-done', 'dropped'] as const;
+    const goal = statuses.map((st) => buildInvestorUpdate(base(), { month: '2026-12', narrative: { followUp: [{ kind: 'goal', number: 1, status: st }, { kind: 'goal', number: 2, status: 'done' }, { kind: 'ask', number: 1, status: st }] }, sent: [withLists()] }));
+    expect(goal.map((u) => u.followUp.map((f) => f.label))).toEqual([
+      ['done', 'done', 'answered'],
+      ['partly done', 'done', 'partly answered'],
+      ['not done', 'done', 'no answer yet'],
+      ['dropped', 'done', 'no longer needed'],
+    ]);
+    for (const u of goal) {
+      expect(u.flags.some((f) => f.text.includes('no status yet'))).toBe(false);
+      expect(u.text).toContain('- Hire an account executive by January: ');
+    }
+  });
+
+  it('ignores follow-ups for items that do not exist, bad statuses, and keeps the last of duplicates', () => {
+    const items = followUpItems({ goals: ['A'], asks: [] }, [
+      { kind: 'goal', number: 1, status: 'done', note: 'first' },
+      { kind: 'goal', number: 1, status: 'partly', note: 'second' },
+      { kind: 'goal', number: 2, status: 'done' },
+      { kind: 'ask', number: 1, status: 'done' },
+      { kind: 'goal', number: 1, status: 'maybe' as never },
+    ]);
+    expect(items).toEqual([{ kind: 'goal', number: 1, text: 'A', status: 'partly', label: 'partly done', note: 'second' }]);
+    expect(followUpItems(null, [{ kind: 'goal', number: 1, status: 'done' }])).toEqual([]);
+  });
+
+  it('says nothing about follow-ups when the last update had no goals or asks (older records), or there is none', () => {
+    const u = buildInvestorUpdate(base(), { month: '2026-12', narrative: { followUp: [{ kind: 'goal', number: 1, status: 'done' }] }, sent: [sent('2026-11-15', {})] });
+    expect(u.followUp).toEqual([]);
+    expect(u.text).not.toContain('from our November 2026 update:');
+    expect(u.flags.some((f) => f.text.includes('no status yet'))).toBe(false);
+    expect(buildInvestorUpdate(base(), { month: '2026-12' }).followUp).toEqual([]);
+  });
+
+  it('several open items are named in one sentence, at most three', () => {
+    const u = buildInvestorUpdate(base(), { month: '2026-12', sent: [withLists({ goals: ['G1', 'G2', 'G3'], asks: ['A1', 'A2'] })] });
+    expect(u.flags.find((f) => f.text.includes('no status yet'))?.text).toBe(
+      '3 goals and 2 asks from your November 2026 update have no status yet: G1; G2; G3; and 2 more. Investors remember what you said you would do and what you asked for; say what became of each.',
+    );
+  });
+
+  it('keeps the goals and asks with what is sent, and the sample\'s November update carries its own', () => {
+    expect(sentLists({ goals: [' Ship SSO ', ''], asks: [] })).toEqual({ goals: ['Ship SSO'] });
+    expect(sentLists(null)).toEqual({});
+    const s = sampleSentUpdate(
+      { name: 'Acme', currency: 'USD' },
+      'Seed',
+      { runway: base().runway, metrics: { mrr: 0 }, pipeline: { target: null, committed: 0 }, narrative: { goals: ['Ship SSO'], asks: ['Intros'] } },
+      new Date(2026, 11, 20),
+    );
+    expect(s).toMatchObject({ period: 'November 2026', goals: ['Ship SSO'], asks: ['Intros'], sample: true });
+    expect(s.text).toContain('Goals for next month:\n- Ship SSO');
   });
 });
 

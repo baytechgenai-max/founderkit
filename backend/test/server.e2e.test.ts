@@ -1416,7 +1416,7 @@ describe('investor_update over stdio (round 6)', () => {
     expect(onDisk().updates.draft).toEqual({ highlights: ['Closed Globex'], asks: ['Intros to fintech CFOs'], signoff: 'Ann' });
     const text = draft.content[0].text as string;
     expect(text).toContain(`- Runway: 12.5 months, cash out in ${label(monthPlus(12))}`);
-    expect(text).toContain('Still empty: lowlights.');
+    expect(text).toContain('Still empty: lowlights, goals (goals = what the founder will do before the next update');
     expect(text).toContain('No earlier update is recorded');
 
     const rec = await tool('investor_update', { record: true });
@@ -1439,10 +1439,51 @@ describe('investor_update over stdio (round 6)', () => {
     expect((await tool('founder_dashboard', {})).content[0].text).not.toContain('Investor update');
   });
 
+  it('next month asks what became of the goals and asks sent, merges the answers item by item, and reports them', async () => {
+    await tool('reset_workspace', { mode: 'empty' });
+    await tool('runway_simulator', { cash: 1_250_000, monthlyPayroll: 100_000 });
+    await tool('investor_update', { goals: ['Hire an AE by January', 'Ship SSO'], asks: ['Intros to heads of finance'] });
+    await tool('investor_update', { record: true });
+    expect(onDisk().updates.sent[0]).toMatchObject({ goals: ['Hire an AE by January', 'Ship SSO'], asks: ['Intros to heads of finance'] });
+    expect(onDisk().updates.sent[0].text).toContain('Goals for next month:\n- Hire an AE by January\n- Ship SSO');
+
+    const open = (await tool('investor_update', {})).content[0].text as string;
+    const since = `Since the ${label(monthPlus(0))} update (what the founder said they would do, and asked investors for):`;
+    expect(open).toContain(
+      [since, '- Goal 1: "Hire an AE by January": no status yet', '- Goal 2: "Ship SSO": no status yet', '- Ask 1: "Intros to heads of finance": no status yet', '3 still open.'].join('\n'),
+    );
+    expect(open).toContain('2 goals and 1 ask from your');
+
+    // Item by item, as the founder answers.
+    await tool('investor_update', { follow_up: [{ kind: 'goal', number: 2, status: 'done' }] });
+    const two = await tool('investor_update', { follow_up: [{ kind: 'ask', number: 1, status: 'done', note: '2 came in' }, { kind: 'goal', number: 1, status: 'not-done', note: 'Offer goes out in January' }] });
+    expect(onDisk().updates.draft.followUp).toEqual([
+      { kind: 'goal', number: 1, status: 'not-done', note: 'Offer goes out in January' },
+      { kind: 'goal', number: 2, status: 'done' },
+      { kind: 'ask', number: 1, status: 'done', note: '2 came in' },
+    ]);
+    const text = two.content[0].text as string;
+    expect(text).toContain('- Goal 1: "Hire an AE by January": not done (Offer goes out in January)');
+    expect(text).toContain('Every goal and ask has a status; the update reports them.');
+    expect(text).not.toContain('no status yet');
+    expect(text).toContain(`Goals from our ${label(monthPlus(0))} update:\n- Hire an AE by January: not done. Offer goes out in January\n- Ship SSO: done`);
+    expect(text).toContain(`Asks from our ${label(monthPlus(0))} update:\n- Intros to heads of finance: answered. 2 came in`);
+
+    // Other words leave the follow-ups alone; open clears one; [] clears all; an item that does not exist is refused by the schema.
+    await tool('investor_update', { highlights: ['Closed Globex'] });
+    expect(onDisk().updates.draft.followUp).toHaveLength(3);
+    await tool('investor_update', { follow_up: [{ kind: 'goal', number: 2, status: 'open' }] });
+    expect(onDisk().updates.draft.followUp.map((f: { kind: string; number: number }) => `${f.kind}${f.number}`)).toEqual(['goal1', 'ask1']);
+    expect((await tool('investor_update', { follow_up: [{ kind: 'goal', number: 9, status: 'done' }] })).isError).toBe(true);
+    await tool('investor_update', { follow_up: [] });
+    expect(onDisk().updates.draft.followUp).toBeUndefined();
+    expect(onDisk().updates.draft.highlights).toEqual(['Closed Globex']);
+  });
+
   it('refuses unknown fields and over-long lists, naming the valid fields', async () => {
     const res = await tool('investor_update', { wins: ['x'] });
     expect(res.isError).toBe(true);
-    expect(res.content[0].text).toContain('Valid fields: period, highlights, lowlights, asks, signoff, record');
+    expect(res.content[0].text).toContain('Valid fields: period, highlights, lowlights, asks, goals, follow_up, signoff, record');
     const long = await tool('investor_update', { highlights: Array.from({ length: 9 }, (_, i) => `item ${i}`) });
     expect(long.isError).toBe(true);
   });

@@ -2,8 +2,8 @@
 import type { McpServer } from '@modelcontextprotocol/server';
 import { registerAppTool } from '@modelcontextprotocol/ext-apps/server';
 import { z } from 'zod';
-import { buildInvestorUpdate, type UpdateNarrative } from '@founderkit/core';
-import { MAX_SENT_UPDATES, UPDATE_LIMITS, currentMonth, isoDate, newId, repairNarrative, sectionRevisions } from '../store';
+import { buildInvestorUpdate, FOLLOW_UP_STATUSES, sentLists, type FollowUp, type UpdateNarrative } from '@founderkit/core';
+import { MAX_SENT_UPDATES, UPDATE_LIMITS, currentMonth, isoDate, newId, repairFollowUp, repairNarrative, sectionRevisions } from '../store';
 import type { ToolDeps } from './deps';
 import { UPSERT } from './annotations';
 import { modelInput } from './schemas';
@@ -24,21 +24,45 @@ export function registerUpdateTools(server: McpServer, deps: ToolDeps): void {
     {
       title: 'Investor update',
       description:
-        "Draft the founder's monthly investor update. FounderKit supplies every number from the saved workspace (cash, net burn, runway and cash-out month, MRR and growth, customers, burn multiple, the round's committed amount), the change since the last update recorded as sent, and what investors will notice (a cash-out month that moved earlier, MRR that fell). You supply the words: highlights, lowlights and asks, written from what the founder told you in this conversation. Opens the update view, where the founder edits and copies it. Call it with no arguments to show the draft; pass highlights, lowlights or asks to fill it in (saved as the draft). Set record=true only when the founder says the update was sent: it stores the numbers and the text, so the next update compares with them and \"what did we tell investors in October?\" has an answer.",
+        "Draft the founder's monthly investor update. FounderKit supplies every number from the saved workspace (cash, net burn, runway and cash-out month, MRR and growth, customers, burn multiple, the round's committed amount), the change since the last update recorded as sent, and what investors will notice (a cash-out month that moved earlier, MRR that fell). You supply the words: highlights, lowlights, goals for next month and asks, written from what the founder told you in this conversation, and what became of the goals and asks of the last update sent (follow_up; this tool's text lists them as Goal 1, Ask 1, ...). Opens the update view, where the founder edits and copies it. Call it with no arguments to show the draft; pass highlights, lowlights, goals, asks or follow_up to fill it in (saved as the draft). Set record=true only when the founder says the update was sent: it stores the numbers and the text, so the next update compares with them and \"what did we tell investors in October?\" has an answer.",
       inputSchema: modelInput({
         period: z.string().max(UPDATE_LIMITS.period).optional().describe('Label of the period, e.g. "December 2026". Default: the current month.'),
         highlights: lines('Highlights: wins, launches, hires, big customers'),
         lowlights: lines('Lowlights: what went wrong or slipped'),
         asks: lines('Asks: specific help wanted from investors (intros, hires, advice)'),
+        goals: lines('Goals for next month: what the founder says they will do before the next update ("Hire an account executive by January")'),
+        follow_up: z
+          .array(
+            z.object({
+              kind: z.enum(['goal', 'ask']).describe('A goal or an ask of the last update recorded as sent.'),
+              number: z.number().int().min(1).max(UPDATE_LIMITS.items).describe('Its number in that list, as this tool\'s text shows it ("Goal 1", "Ask 1").'),
+              status: z
+                .enum([...FOLLOW_UP_STATUSES, 'open'])
+                .describe('done | partly | not-done | dropped, as the founder said (for an ask: done = answered, not-done = no answer yet, dropped = no longer needed); open = no status yet (clears it).'),
+              note: z.string().max(UPDATE_LIMITS.itemChars).optional().describe('One short sentence in the founder\'s words ("Sarah starts January 4", "2 intros came in"); a number only if the founder said it.'),
+            }),
+          )
+          .max(UPDATE_LIMITS.items * 2)
+          .optional()
+          .describe("What became of the last update's goals and asks, from what the founder told you. Merged into the draft item by item; [] clears them all; omit to keep them."),
         signoff: z.string().max(UPDATE_LIMITS.signoff).optional().describe('Who signs the update, e.g. "Maya". Default: the company name.'),
         record: z.boolean().optional().describe('true = the founder sent this update: store its numbers and text as the new baseline and clear the draft. Only when the founder says so.'),
       }),
       annotations: UPSERT,
       _meta: { ui },
     },
-    async ({ record, ...given }) => {
+    async ({ record, follow_up, ...given }) => {
       const words = Object.fromEntries(Object.entries(given).filter(([, v]) => v !== undefined)) as UpdateNarrative;
-      const merge = (draft: UpdateNarrative | null | undefined): UpdateNarrative | null => repairNarrative({ ...(draft ?? {}), ...words });
+      // Follow-ups merge item by item, so the assistant can fill them in as the founder answers.
+      const mergeFollowUp = (old: FollowUp[] | undefined): FollowUp[] | undefined => {
+        if (follow_up === undefined) return old;
+        if (follow_up.length === 0) return [];
+        const given = new Map(follow_up.map((f) => [`${f.kind}:${f.number}`, f]));
+        const kept = (old ?? []).filter((f) => !given.has(`${f.kind}:${f.number}`));
+        return repairFollowUp([...kept, ...[...given.values()].filter((f) => f.status !== 'open')]);
+      };
+      const merge = (draft: UpdateNarrative | null | undefined): UpdateNarrative | null =>
+        repairNarrative({ ...(draft ?? {}), ...words, followUp: mergeFollowUp(draft?.followUp) });
       const saved = await store.load();
       if (saved.isSample) {
         if (record) {
@@ -57,7 +81,7 @@ export function registerUpdateTools(server: McpServer, deps: ToolDeps): void {
           { revisions: sectionRevisions(saved) },
         );
       }
-      if (!record && Object.keys(words).length === 0) return payload('update', saved);
+      if (!record && Object.keys(words).length === 0 && follow_up === undefined) return payload('update', saved);
       let recorded: { date: string; period: string } | null = null;
       const ws = await store.update((w) => {
         const updates = w.updates ?? { draft: null, sent: [] };
@@ -66,7 +90,10 @@ export function registerUpdateTools(server: McpServer, deps: ToolDeps): void {
           const month = currentMonth();
           const today = isoDate();
           const built = buildInvestorUpdate(w, { month, today, narrative: draft, sent: updates.sent });
-          updates.sent = [...updates.sent, { id: newId('update'), date: today, period: built.period, figures: built.figures, text: built.text }].slice(-MAX_SENT_UPDATES);
+          updates.sent = [
+            ...updates.sent,
+            { id: newId('update'), date: today, period: built.period, figures: built.figures, text: built.text, ...sentLists(draft) },
+          ].slice(-MAX_SENT_UPDATES);
           updates.draft = null;
           recorded = { date: today, period: built.period };
         } else {

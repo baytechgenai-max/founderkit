@@ -317,4 +317,8 @@ textarea.upd-text, pre.upd-text { width: 100%; box-sizing: border-box; font: 12p
 table.upd-table { min-width: 620px; }
 table.upd-table td { white-space: normal; }
 .upd-flags { list-style: none; padding-left: 0; }
+table.upd-follow { min-width: 560px; }
+table.upd-follow th[scope='row'] { white-space: normal; font-weight: normal; }
+table.upd-follow tr.upd-open th[scope='row'] { border-left: 3px solid var(--poor); padding-left: 8px; }
+table.upd-follow input { width: 100%; box-sizing: border-box; }
 .upd-flags li { margin: 4px 0; }
