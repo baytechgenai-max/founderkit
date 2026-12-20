@@ -1,17 +1,32 @@
 # FounderKit
 
-**Your startup's numbers, live inside your AI chat.**
+**Write your monthly investor update in your AI chat, with every number right and nothing you told investors forgotten.**
 
-FounderKit is an [MCP App](https://github.com/modelcontextprotocol/ext-apps): an MCP server whose tools open an
-interactive dashboard right in the conversation. Tell your assistant "we have $900K in the bank and burn $75K a
-month" and get a runway simulator you can click on, not a paragraph of arithmetic. It is built for MCP Apps hosts;
-so far it is tested in our own AppBridge host, not yet in a live host such as Claude or VS Code.
+Tell your assistant how the month went. FounderKit, an [MCP App](https://github.com/modelcontextprotocol/ext-apps),
+opens the update right in the conversation with every number taken from your own workspace: cash, net burn, runway
+and the month cash runs out, MRR and growth, customers, burn multiple, the round's commitments. Each comes with
+**the change since the update you last sent**, and FounderKit says **what investors will notice** ("your November
+update showed no cash-out on the plan; now cash runs out in January 2028"). Your assistant writes the highlights,
+lowlights and asks from what you said, in your words; you edit them in the view, copy the email, and **record it as
+sent**, so next month's update is compared with it and "what did we tell investors about runway last month?" has an
+answer. A spreadsheet has the numbers but cannot write the update; an assistant on its own writes fluently but
+retypes numbers and does not remember what you sent. It is built for MCP Apps hosts; so far it is tested in our own
+AppBridge host, not yet in a live host such as Claude or VS Code.
 
-![FounderKit runway simulator on the bundled sample company](docs/screenshots/runway.png)
+![The FounderKit web demo after the founder's message "Draft this month's investor update. Good news: we signed Northwind Freight, our biggest customer yet, and shipped SSO. Bad news: the account executive hire slipped a month. Ask: intros to heads of finance at logistics companies." The view shows the December update of the fictional sample company: a warning that the November update showed no cash-out but cash now runs out in January 2028, the key numbers with last month's values and the change (cash $1.45M, -$130K; MRR $42K, +$4,400, +11.7%; Series A $1M committed, +$750K), the founder's highlights, lowlights and ask in editable boxes, and the email text ready to copy; the simulated assistant's reply names the same warning](docs/screenshots/investor-update.png)
+
+_The browser demo on the fictional sample company, whose update from last month is on file; the assistant is simulated
+there (its question maps to the tool call an assistant would make). How every number is worked out:
+[docs/ACCURACY.md](docs/ACCURACY.md#investor-update-codesrcupdatets)._
 
 **Try it in your browser:** [founderkit-a48.pages.dev](https://founderkit-a48.pages.dev/) runs the real view and
-server in the page, on a fictional sample company; your edits stay in your browser. Real use runs locally in your AI
+server in the page, on a fictional sample company (ask it to draft the investor update); your edits stay in your browser. Real use runs locally in your AI
 chat. How the numbers are worked out, with sources and limits: [docs/ACCURACY.md](docs/ACCURACY.md).
+
+The same workspace gives the rest of a founder's numbers, each as a view the assistant opens and you can click on:
+tell it "we have $900K in the bank and burn $75K a month" and get a runway simulator, not a paragraph of arithmetic.
+
+![FounderKit runway simulator on the bundled sample company](docs/screenshots/runway.png)
 
 ![FounderKit in the browser demo on the fictional sample company: the payroll is cut from $118K to $82K a month and runway goes from 13.3 months (default dead) to 36+ months (default alive) with the cash curve redrawn; then the cap table's exit waterfall at a $20M exit, where the Series A investor takes its $6M preference](docs/screenshots/demo-clip.gif)
 
@@ -21,6 +36,7 @@ real host yet. [MP4](docs/screenshots/demo-clip.mp4); remake it with `infra/web-
 
 | View | What you get |
 |---|---|
+| **Investor update** | This month's update to your investors: the key numbers from your workspace, each with the change since the last update you recorded as sent (the cash-out month investors track, not just months of runway), what investors will notice (a cash-out that moved earlier or appeared, MRR that fell, under six months of runway, a long gap since the last update), your highlights, lowlights and asks (written by your assistant from the conversation, editable), the email text to copy, and every update you sent with its numbers and text |
 | **Runway** | Months of cash, cash-out date, default alive or dead, breakeven, hiring and fundraising what-ifs, four scenarios side by side |
 | **Cap table** | Ownership before and after, post-money and pre-money SAFE conversion (caps and discounts), convertible notes (simple interest to the round's close date, pre-money cap, discount, a maturity warning), pro rata rights in each round, a priced round with option pool top-up, later rounds ("how much will we own after the seed and the Series A?"), founder dilution, exit payouts. **Import a whole cap table in one step from an Open Cap Table Format export** (`.ocf.zip` or its JSON files): shareholders with preferred terms, options, the pool, SAFEs and simple-interest convertible notes, with a preview of what comes in and what is left out (warrants, notes with compounding interest) before anything is replaced. CSV import (comma, semicolon or tab) for a plain list of holders |
 | **Compare term sheets** | Two to four offers for your next round, each on your own cap table (SAFEs, notes, pool and pro rata included): ownership and price per share, the **effective pre-money** once the option pool top-up comes out of it, what you get in a sale at several prices under each offer's liquidation preference, the **exact sale price where one offer overtakes another**, what each term costs you one term at a time, and a **counter-offer**: the pre-money, or the lower preference multiple, at which the weaker offer would pay you as much at the sale you think likely. The sale can be just after the round or after the later rounds you modelled ("which seed offer is better once we raise the A?"). A higher headline valuation with a 2x participating preference can pay you less than a lower clean one at every sale below hundreds of millions; this shows where, by how much, and what to ask for |
@@ -47,7 +63,7 @@ against an independently written waterfall ([docs/ACCURACY.md](docs/ACCURACY.md#
 Everything is local. Your workspace is one readable JSON file at `~/.founderkit/workspace.json`. No account, no
 cloud, no telemetry. To show a co-founder or an investor, **Share a read-only link** (at the bottom of the view):
 the runway, cap table and metrics travel inside the link after the `#`, which browsers never send to a website, and
-open in the browser demo as a copy that saves nothing. The investor pipeline and the term sheets you are comparing are never included. Current test results, the next queue and the work log live in [STATUS.md](STATUS.md).
+open in the browser demo as a copy that saves nothing. The investor pipeline, the term sheets you are comparing and your investor updates are never included. Current test results, the next queue and the work log live in [STATUS.md](STATUS.md).
 
 ## Quick start
 

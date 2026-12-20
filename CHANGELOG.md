@@ -26,6 +26,12 @@ of it.
   priced round next to SAFEs and the pool top-up; before a round a note is debt in a sale. Holders, SAFEs, notes and
   round investors can have pro rata rights (a take-up %), bought out of each round and shown in "Who buys the
   round". OCF import brings in simple-interest notes. Rules: `key_decisions/2026-12-19-convertible-notes-pro-rata.md`.
+- **Investor update** (2026-12-20, round 6): a 15th tool, `investor_update`, a sixth view and an `investor-update`
+  prompt. The monthly update to investors: every number from the workspace (cash, net burn, runway and cash-out
+  month, MRR and growth, customers, burn multiple, the round's commitments) with the change since the last update
+  recorded as sent, what investors will notice (a cash-out month that moved earlier or appeared, MRR that fell),
+  highlights, lowlights and asks written by the assistant from the conversation, the email text, and a record of
+  every update sent (`updates` in the workspace, never in read-only links). Checks: `docs/ACCURACY.md`.
 - **Compare term sheets** (2026-12-20): a 14th tool, `compare_term_sheets`, and a section of the cap table view.
   Two to four offers for the next round, each on the saved cap table: ownership, price, the effective pre-money
   (less the option pool top-up), payouts by sale price through each offer's preferences, the exact crossovers, the

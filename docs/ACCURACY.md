@@ -236,6 +236,46 @@ its name and close date). Everything per offer is the cap table and the waterfal
   is in the term steps).
 - Term sheets are saved in the workspace file and never put in a read-only link (a founder may not be free to share an investor's terms).
 
+## Investor update (`code/src/update.ts`)
+
+"Draft this month's investor update." The numbers come from the engines above, for the current calendar month;
+the words (highlights, lowlights, asks) come from the founder through the assistant and are never computed. Each
+update the founder records as sent keeps its numbers and its text (`updates.sent` in the workspace, the last 36),
+and the next update is compared with the most recent one.
+
+| Number | In FounderKit | Source | Status |
+|---|---|---|---|
+| Cash, net burn | The runway plan's cash and month-1 net burn (operating, without one-off costs): the same figures as the runway view | Runway section | Checked there; by hand here |
+| Runway, cash-out month | The runway plan with month 1 = this month; the cash-out month is the calendar month in which the balance goes below zero (`cashOutLabel`) | Runway section | Checked: by hand (12.5 months, December 2027 from December 2026) and 300 seeded flat plans against the closed form `start + floor(cash / burn)` |
+| Change in runway | The change in the **cash-out month**, in whole months (`monthsBetween`), not in months of runway: a month later, one month less of runway with the same cash-out month is on plan | Our choice: the date is what investors compare from one update to the next | Checked: by hand (February 2028 to December 2027 is 2 months earlier), "same cash-out month", a cash-out that appears or goes away, and the 300-plan sweep |
+| MRR, MoM growth, customers, burn multiple | MRR and customers as entered; growth and burn multiple from the metrics engine, or left out when their inputs were not entered | SaaS metrics section | Checked: by hand (net new MRR 5,000 on a start of 50,000 is 10%; 60,000 / (5,000 x 12) = 1.0x) |
+| Round | Committed cheques (pipeline stage "committed") of the target, as in the pipeline view | Pipeline section | Checked by hand |
+| Change | Now minus the last update; money also as a percent of the last update's value (one decimal, left out when that was 0); growth in percentage points; a lower burn multiple is good. Money is not compared across a currency change | Arithmetic | Checked by hand (-150,000 is -10.7% of 1,400,000; +4,400 is +11.7% of 37,600) |
+| What investors will notice | A cash-out month earlier (or later) than in the last update; a cash-out that appeared (or went away); MRR lower than in the last update; under 6 months of runway; more than 45 days since the last update; a currency change | Our choice of what an investor reading two updates in a row checks first | Checked by hand, each one |
+
+### Independent checks
+
+- **By hand** (`code/test/update.test.ts`): cash 1,250,000 at a burn of 100,000 from December 2026 runs 12.5 months
+  and runs out in month 13, December 2027; against an update with 1,400,000, a burn of 90,000 and a cash-out in
+  February 2028: cash -$150K (-10.7%), burn +$10K (+11.1%), 2 months earlier, +$300K committed, 35 days since
+  2026-11-15. The whole email text is pinned.
+- **Independent closed form**: 300 seeded flat plans (no revenue, constant burn), two months up to 3 apart: the
+  cash-out month is `start + floor(cash / burn)`, runway `cash / burn`, and the shift and its flag match, computed
+  without the engine's helpers.
+- **The view and the assistant agree**: on 40 seeded workspaces the email text in the view is the text the
+  assistant reads (`frontend/test/update.display.test.ts`).
+- **End to end over stdio** (`backend/test/server.e2e.test.ts`): draft, record, then 200,000 less cash at the same
+  burn reads "-$200K, -16.0%" and "2 months earlier".
+
+### Limits
+
+- The numbers are this month's plan and inputs, not the books: cash and burn are what the founder entered in the
+  runway view. If the founder has not updated them, the update repeats last month's.
+- Only the most recent recorded update is the baseline. An update sent but not recorded is not known to FounderKit.
+- The sample company's update from last month is fictional; it is dropped when the founder makes the sample their
+  own workspace.
+- The text is plain and in English; the assistant can restyle it, but every number should stay as FounderKit has it.
+
 ## Exit waterfall (`code/src/waterfall.ts`)
 
 Until 2026-12-15 FounderKit split every exit pro rata, which overstated what founders and employees get in a small

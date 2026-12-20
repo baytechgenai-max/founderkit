@@ -22,7 +22,7 @@ So far it has run only in the local dev host built on the official SDK's AppBrid
 
 | Directory | Role | Depends on |
 |---|---|---|
-| `code/` | Pure domain math: runway simulation, cap table and SAFE conversion, the term sheet comparison (`offers.ts`), SaaS metrics, pipeline stats. No I/O, no framework. | nothing |
+| `code/` | Pure domain math: runway simulation, cap table and SAFE conversion, the term sheet comparison (`offers.ts`), SaaS metrics, pipeline stats, the investor update (`update.ts`). No I/O, no framework. | nothing |
 | `backend/` | MCP server, tool schemas and summaries, workspace store, stdio and HTTP transports. | `code/`, MCP SDKs, zod (build time only: esbuild bundles them into `dist/index.js`, so the published package has no runtime dependencies) |
 | `frontend/` | The view: one `index.html` + TypeScript, bundled into a single self-contained HTML file. | `code/`, `@modelcontextprotocol/ext-apps` (App class) |
 | `data/` | The bundled sample workspace (fictional company). | nothing |
@@ -33,8 +33,8 @@ same functions, and tests check that they agree.
 
 ## Two directions of data
 
-The server also registers four MCP prompts (`startup-review`, `raise-readiness`, `term-sheet-what-if`,
-`compare-term-sheets`) so hosts
+The server also registers five MCP prompts (`startup-review`, `raise-readiness`, `term-sheet-what-if`,
+`compare-term-sheets`, `investor-update`) so hosts
 can offer FounderKit starting points from a menu; a prompt is just a user message that names the tools to call.
 
 **Model to server.** Tools such as `runway_simulator` take partial input. Omitted fields keep their saved values,
@@ -48,6 +48,14 @@ returns:
 - `structuredContent`: `{ view, today, month, workspace, revisions, ... }`, which the host hands to the view
   verbatim. `revisions` holds one content hash per section (`company`, `runway`, `capTable`, `metrics`,
   `pipeline`); a what-if (`save: false`) result carries the saved workspace's revisions, not the draft's.
+
+**Investor updates** (`investor_update`, round 6) are the one place where the model supplies words rather than
+numbers: highlights, lowlights and asks, saved as the draft in `updates.draft`. The figures are always recomputed
+from the workspace (`code/src/update.ts`), so the text cannot carry a number the founder did not enter. Recording an
+update as sent appends its figures and text to `updates.sent`; `updates` is not a revisioned section (an append
+under the store's lock cannot lose an earlier one, and the draft is free text where the last save wins), and it is
+never put in a read-only link. On the untouched sample the tool shows the draft without saving it and refuses to
+record.
 
 When the model supplies numbers, the server treats them as real company data and retires the bundled sample
 (`isSample` flips to false). Hypotheticals pass `save: false` and never touch the file. The view's first
