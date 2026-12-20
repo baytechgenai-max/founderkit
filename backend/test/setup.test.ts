@@ -22,7 +22,7 @@ import {
   type Host,
   type SetupInput,
 } from '../src/setup';
-import { blankJsonComments, planJson, removeJson, runSetupWrite, scanToml, type ClaudeCli } from '../src/setup-write';
+import { blankJsonComments, blankTrailingCommas, openCodeServersEntry, planJson, removeJson, runSetupWrite, scanToml, type ClaudeCli } from '../src/setup-write';
 import { setupMain } from '../src/setup-main';
 
 interface Sandbox {
@@ -99,8 +99,8 @@ function servers(host: Host, text: string): Record<string, unknown> {
     for (const st of scanToml(text)) if (st.kind === 'kv' && st.path[0] === 'mcp_servers') (out[st.path[1]!] ??= {})[st.path[2]!] = st.value!;
     return out;
   }
-  const parsed = JSON.parse(blankJsonComments(text)) as Record<string, Record<string, unknown>>;
-  return parsed[host === 'vscode' ? 'servers' : 'mcpServers'] ?? {};
+  const parsed = JSON.parse(blankTrailingCommas(blankJsonComments(text))) as Record<string, Record<string, unknown>>;
+  return parsed[host === 'vscode' ? 'servers' : host === 'opencode' ? 'mcp' : 'mcpServers'] ?? {};
 }
 
 /** A file with another server, comments where the host allows them, odd indentation, and optionally a stale founderkit entry. */
@@ -122,6 +122,12 @@ function fixture(host: Host, stale: boolean): { text: string; keep: string[] } {
         keep: ['    // kept: a comment at the top', '    "theme": "dark",', '        "other": { "command": "other-server", "args": ["--flag"] }', ' /* kept: inline */'],
       };
     }
+    case 'opencode':
+      // JSONC as OpenCode's docs write it: a $schema, comments, trailing commas.
+      return {
+        text: `{\n  "$schema": "https://opencode.ai/config.json",\n  // kept: project settings\n  "mcp": {\n    "other": {\n      "type": "local",\n      "command": ["other-server", "--flag"],\n      "environment": { "TOKEN": "{env:TOKEN}" },\n    },${stale ? `\n    "founderkit": { "type": "local", "command": ["node", ${old}], "enabled": true },` : ''}\n  },\n  "model": "anthropic/claude-sonnet-5-5", // kept: the model\n}\n`,
+        keep: ['  // kept: project settings', '      "environment": { "TOKEN": "{env:TOKEN}" },\n    },', '  "model": "anthropic/claude-sonnet-5-5", // kept: the model'],
+      };
     default:
       return {
         text: `{\n    "numStartups": 3,\n    "mcpServers": {\n        "other": {\n            "command": "other-server",\n            "args": ["--flag"]\n        }${stale ? `,\n        "founderkit": {\n            "command": "node",\n            "args": [${old}]\n        }` : ''}\n    }\n}\n`,
@@ -130,11 +136,12 @@ function fixture(host: Host, stale: boolean): { text: string; keep: string[] } {
   }
 }
 
-function assertEntry(s: Sandbox, host: Host, text: string): void {
+function assertEntry(s: Sandbox, host: Host, text: string, global = false): void {
   const entry = entryFor(host, s.input);
   const got = servers(host, text).founderkit as Record<string, unknown> | undefined;
-  assert.ok(got, `${host}: the founderkit entry is there`);
+  assert.ok(got, `${host}${global ? ' --global' : ''}: the founderkit entry is there`);
   if (host === 'codex') {
+    const entry = entryFor('codex', s.input);
     assert.equal(got.command, JSON.stringify(entry.command));
     assert.equal(got.args, `[${entry.args.map((a) => JSON.stringify(a)).join(', ')}]`);
   } else assert.deepEqual(got, entry);
@@ -283,8 +290,22 @@ test('the files are where each host reads them, inside the temporary HOME, APPDA
     assert.equal(configFile('cursor', mac, opts), '/p/.cursor/mcp.json');
     assert.equal(configFile('cursor', mac, { ...opts, global: true }), '/h/.cursor/mcp.json');
     assert.equal(configFile('gemini', mac, opts), '/h/.gemini/settings.json');
+    // OpenCode: the project's opencode.json; --global the XDG folder on every platform (Windows
+    // too), $OPENCODE_CONFIG_DIR first; an opencode.jsonc (or .opencode/ file) already there is used.
+    const none = () => false;
+    assert.equal(configFile('opencode', mac, { ...opts, exists: none }), '/p/opencode.json');
+    assert.equal(configFile('opencode', mac, { home: '/h', env: {}, global: true, exists: none }), '/h/.config/opencode/opencode.json');
+    assert.equal(configFile('opencode', linux, { ...opts, global: true, exists: none }), '/h/.xdg/opencode/opencode.json');
+    assert.equal(configFile('opencode', linux, { home: '/h', env: { XDG_CONFIG_HOME: '/x', OPENCODE_CONFIG_DIR: '/oc' }, global: true, exists: none }), '/oc/opencode.json');
+    assert.equal(configFile('opencode', linux, { home: '/h', env: { OPENCODE_CONFIG_DIR: '/oc' }, exists: none }), '/p/opencode.json', 'the project file does not move');
+    assert.equal(configFile('opencode', win, { home: 'C:\\Users\\u', env: {}, exists: none }), win32.join('C:\\p', 'opencode.json'));
+    assert.equal(configFile('opencode', win, { home: 'C:\\Users\\u', env: {}, global: true, exists: none }), win32.join('C:\\Users\\u', '.config', 'opencode', 'opencode.json'));
+    const has = (...files: string[]) => (f: string) => files.includes(f);
+    assert.equal(configFile('opencode', mac, { ...opts, exists: has('/p/opencode.jsonc') }), '/p/opencode.jsonc');
+    assert.equal(configFile('opencode', mac, { ...opts, exists: has('/p/opencode.jsonc', '/p/opencode.json') }), '/p/opencode.json');
+    assert.equal(configFile('opencode', mac, { ...opts, exists: has('/p/.opencode/opencode.jsonc') }), '/p/.opencode/opencode.jsonc');
     for (const host of HOSTS) {
-      const file = fileOf(s, host, host === 'cursor');
+      const file = fileOf(s, host, host === 'cursor' || host === 'opencode');
       assert.ok(file.startsWith(s.root), `${host}: ${file} is in the sandbox`);
     }
   } finally {
@@ -319,6 +340,85 @@ test('cursor --global writes ~/.cursor/mcp.json in the temporary HOME', async ()
   } finally {
     rmSync(s.root, { recursive: true, force: true });
   }
+});
+
+test('opencode: the entry is Cursor\'s as one command array; an opencode.jsonc there is used; --global the XDG folder; 2.x\'s own form is pointed out; the reply says the views do not draw', async () => {
+  const s = sandbox();
+  try {
+    const cursor = entryFor('cursor', s.input);
+    assert.deepEqual(entryFor('opencode', s.input), { type: 'local', command: [cursor.command, ...cursor.args], enabled: true });
+    const write = await run(s, 'opencode', 'write');
+    assert.equal(write.code, 0, write.out);
+    assert.match(write.out, /OpenCode's terminal does not draw MCP Apps views/);
+    assert.match(write.out, /the tools still answer in text/);
+    assert.match(write.out, /mcp_apps flag; not tried/);
+    assertEntry(s, 'opencode', readFileSync(join(s.project, 'opencode.json'), 'utf8'));
+    assert.equal((await run(s, 'opencode', 'remove')).code, 0);
+    rmSync(join(s.project, 'opencode.json'));
+
+    // An opencode.jsonc already there is the file used (opencode mcp add picks it too); its
+    // trailing comma and comment stay, and --remove gives it back byte for byte.
+    const jsonc = join(s.project, 'opencode.jsonc');
+    const text = '{\n  "model": "x", // the default\n}\n';
+    put(jsonc, text);
+    assert.equal((await run(s, 'opencode', 'write')).code, 0);
+    assert.ok(!existsSync(join(s.project, 'opencode.json')));
+    const added = readFileSync(jsonc, 'utf8');
+    assert.ok(added.startsWith('{\n  "model": "x", // the default\n  "mcp": {\n    "founderkit": {'), added);
+    assert.ok(added.endsWith('\n  },\n}\n'), added);
+    assertEntry(s, 'opencode', added);
+    assert.equal((await run(s, 'opencode', 'remove')).code, 0);
+    assert.equal(readFileSync(jsonc, 'utf8'), '{\n  "model": "x", // the default\n  "mcp": {},\n}\n');
+
+    // --global: $XDG_CONFIG_HOME/opencode (in the sandbox), then $OPENCODE_CONFIG_DIR.
+    assert.equal((await run(s, 'opencode', 'write', { global: true })).code, 0);
+    const global = join(s.env.XDG_CONFIG_HOME!, 'opencode', 'opencode.json');
+    assertEntry(s, 'opencode', readFileSync(global, 'utf8'), true);
+    s.env.OPENCODE_CONFIG_DIR = join(s.root, 'oc-dir');
+    assert.equal((await run(s, 'opencode', 'write', { global: true })).code, 0);
+    assert.ok(existsSync(join(s.root, 'oc-dir', 'opencode.json')));
+    delete s.env.OPENCODE_CONFIG_DIR;
+
+    // OpenCode 2's own form under the same name wins there: said, not edited.
+    const native = '{"mcp": {"servers": {"founderkit": {"type": "local", "command": ["old"]}}}}';
+    writeFileSync(global, native);
+    assert.ok(openCodeServersEntry(native));
+    const shadow = await run(s, 'opencode', 'write', { global: true });
+    assert.equal(shadow.code, 0, shadow.out);
+    assert.match(shadow.out, /"mcp" > "servers" > "founderkit" \(OpenCode 2's own form\)/);
+    const after = JSON.parse(readFileSync(global, 'utf8')) as { mcp: { servers: Record<string, unknown> } };
+    assert.deepEqual(after.mcp.servers.founderkit, { type: 'local', command: ['old'] });
+  } finally {
+    rmSync(s.root, { recursive: true, force: true });
+  }
+});
+
+test('opencode JSONC: a stale or switched-off entry is replaced; trailing commas and comments kept; trailing commas refused elsewhere', () => {
+  const oc = { comments: true, trailingCommas: true, key: 'mcp' };
+  const entry = { type: 'local' as const, command: ['/n/bin/node', '/c/backend/dist/index.js'], enabled: true as const };
+  const file = '{\n  // servers\n  "mcp": {\n    "github": {\n      "type": "remote",\n      "url": "https://api.githubcopilot.com/mcp/",\n    },\n  },\n}\n';
+  const added = planJson(file, entry, oc);
+  assert.equal(added.status, 'add');
+  assert.equal(planJson(added.text, entry, oc).status, 'same');
+  assert.equal(removeJson(added.text, oc).text, file);
+  // Without "enabled", or with an empty environment: the same server.
+  assert.equal(planJson('{"mcp": {"founderkit": {"type": "local", "command": ["/n/bin/node", "/c/backend/dist/index.js"], "environment": {}}}}', entry, oc).status, 'same');
+  const value = JSON.stringify(entry, null, 2).split('\n').join('\n    ');
+  assert.ok(added.text.includes(value));
+  for (const stale of [{ ...entry, enabled: false }, { ...entry, command: ['/old/node'] }, { type: 'remote', url: 'https://x' }]) {
+    const text = added.text.replace(value, JSON.stringify(stale, null, 2).split('\n').join('\n    '));
+    assert.deepEqual(planJson(text, entry, oc), { status: 'update', text: added.text });
+  }
+  // A file with OpenCode 2's mcp.servers: the entry goes beside it, and comes out again.
+  const native = '{\n  "mcp": {\n    "servers": {\n      "founderkit": { "type": "local", "command": ["x"] },\n    },\n  },\n}\n';
+  const beside = planJson(native, entry, oc);
+  assert.deepEqual((JSON.parse(blankTrailingCommas(beside.text)) as { mcp: unknown }).mcp, { servers: { founderkit: { type: 'local', command: ['x'] } }, founderkit: entry });
+  assert.equal(removeJson(beside.text, oc).text, native);
+  assert.equal(blankTrailingCommas('{"a": ",}", "b": [1,],}'), '{"a": ",}", "b": [1 ] }');
+  assert.throws(() => planJson('{"mcp": {},}', { command: 'x', args: [] }), /not valid JSON/);
+  assert.throws(() => planJson('{"mcp": {,}}', entry, oc), /comments and trailing commas allowed/);
+  assert.throws(() => planJson('{"a": [1,,],}', entry, oc), /not valid JSON/);
+  assert.throws(() => planJson('{"mcp": [],}', entry, oc), /"mcp" is not an object/);
 });
 
 test('claude-code: with claude on PATH its own commands make the change (a fake here), stale entry removed first', async () => {
@@ -405,7 +505,10 @@ test('the printed setup names every host, says where the dashboard draws, and wr
   try {
     const text = setupText(s.input, { home: s.home, env: s.env });
     assert.match(text, /Claude Desktop and VS Code are MCP Apps hosts: the dashboard\nviews draw there/);
-    for (const name of ['Claude Desktop', 'VS Code', 'Claude Code', 'Codex', 'Cursor', 'Gemini CLI']) assert.ok(text.includes(name), name);
+    for (const name of ['Claude Desktop', 'VS Code', 'Claude Code', 'Codex', 'Cursor', 'Gemini CLI', 'OpenCode']) assert.ok(text.includes(name), name);
+    assert.ok(text.includes(`OpenCode, for this folder: put this in ${join(s.project, 'opencode.json')}`), text);
+    assert.match(text, /OpenCode's terminal does not draw the dashboard views: the tools answer in text/);
+    assert.ok(text.includes(`"mcp": {\n        "founderkit": { "type": "local", "command": [${JSON.stringify(s.input.nodeAbsolute)}, ${JSON.stringify(s.input.script)}], "enabled": true }`), text);
     // A temp path can need quoting (Windows: C:\Users\RUNNER~1\...), so expect it quoted the same way.
     const script = shellQuote(s.input.script, s.input.platform);
     assert.ok(text.includes(`claude mcp add --scope user founderkit -- node ${script}`), text);
@@ -436,6 +539,8 @@ test('setup arguments: hosts, flags and mistakes', () => {
   assert.deepEqual(parseSetupArgs([]), { action: 'print', yes: false, global: false });
   assert.deepEqual(parseSetupArgs(['--write', 'vscode', 'proj', '--yes']), { action: 'write', host: 'vscode', folder: 'proj', yes: true, global: false });
   assert.deepEqual(parseSetupArgs(['--remove', 'cursor', '--global', '-y']), { action: 'remove', host: 'cursor', yes: true, global: true });
+  assert.deepEqual(parseSetupArgs(['--write', 'opencode', '--global']), { action: 'write', host: 'opencode', yes: false, global: true });
+  assert.throws(() => parseSetupArgs(['--write', 'codex', '--global']), /--global is for cursor and opencode only/);
   assert.equal(parseSetupArgs(['--help']).action, 'help');
   assert.throws(() => parseSetupArgs(['--write']), /needs a host/);
   assert.throws(() => parseSetupArgs(['--write', 'notepad']), /unknown host "notepad"/);
@@ -481,6 +586,13 @@ test('the entry point: `setup` prints and writes (never serves); stdin not a ter
     assert.equal(yes.status, 0, yes.stdout + yes.stderr);
     const entryWritten = (JSON.parse(readFileSync(file, 'utf8')) as { mcpServers: Record<string, { args: string[] }> }).mcpServers.founderkit!;
     assert.equal(entryWritten.args.at(-1), entry, 'the entry starts the script that ran setup');
+    // OpenCode: the project's opencode.json (cwd is the backend folder here: [folder] names the project).
+    const oc = cli('--write', 'opencode', s.project, '--yes');
+    assert.equal(oc.status, 0, oc.stdout + oc.stderr);
+    const ocFile = join(s.project, 'opencode.json');
+    assert.equal((JSON.parse(readFileSync(ocFile, 'utf8')) as { mcp: Record<string, { command: string[] }> }).mcp.founderkit!.command.at(-1), entry);
+    assert.equal(cli('--remove', 'opencode', s.project, '--yes').status, 0);
+    assert.deepEqual(JSON.parse(readFileSync(ocFile, 'utf8')), { mcp: {} });
   } finally {
     rmSync(s.root, { recursive: true, force: true });
   }

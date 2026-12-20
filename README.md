@@ -100,8 +100,10 @@ Quit Claude Desktop fully and reopen it. `--remove claude-desktop` takes it out 
 
 Claude Desktop and VS Code are MCP Apps hosts: that is where the dashboard views draw (in VS Code with the
 `chat.mcp.apps.enabled` setting on; not yet run inside them; see [Use it in your chat app](#use-it-in-your-chat-app)). The other hosts it knows are `vscode`, `claude-code`,
-`codex`, `cursor` (add `--global` for every project) and `gemini`; Claude Code, Codex, Cursor and Gemini CLI get
-the answers in text. For `vscode` and `cursor`, run it in your project folder.
+`codex`, `cursor` (add `--global` for every project), `gemini` and `opencode` (like `cursor`: the project's
+`opencode.json`, or the `opencode.jsonc` it has; `--global` writes `~/.config/opencode/opencode.json`); Claude Code,
+Codex, Cursor, Gemini CLI and OpenCode get the answers in text. For `vscode`, `cursor` and `opencode`, run it in your
+project folder.
 
 DeepSeek Harness (`dsh web`) draws the dashboard with the community `dsh-mcp-apps` 0.3.1 plugin (run by a robot with a stand-in model on dsh 0.2.3-alpha.4 and 0.3.0-rc.4); edits in the view save only with `allowAppToolCalls: allow` ([config and results](docs/HOST_RUNS.md#2026-12-21-deepseek-harness-dsh)).
 

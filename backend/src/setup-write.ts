@@ -34,10 +34,28 @@
  * - Gemini CLI: `~/.gemini/settings.json`, top-level `mcpServers` (`GEMINI_CLI_HOME` replaces the
  *   home folder); it strips comments when it reads the file, so comments are accepted and kept.
  *   https://github.com/google-gemini/gemini-cli/blob/main/docs/tools/mcp-server.md
+ * - OpenCode: read in its source, github.com/anomalyco/opencode (formerly sst/opencode) at tag
+ *   v2.6.6 (commit bd15a6c), and at v1.1.65 (34ebe81) for 1.x; OpenCode itself was not run here.
+ *   `opencode mcp add` picks the first of `opencode.json`, `opencode.jsonc`, `.opencode/opencode.json`
+ *   and `.opencode/opencode.jsonc` that exists in the project, else `opencode.json`; `--global` does the
+ *   same in the global config folder (packages/cli/src/commands/handlers/mcp/add.ts,
+ *   `resolveConfigPath`). That folder is `$OPENCODE_CONFIG_DIR` (packages/util/src/global.ts; 1.x
+ *   reads it as one more folder), else `$XDG_CONFIG_HOME/opencode`, else `~/.config/opencode`, on
+ *   every platform (packages/util/src/global-roots.ts). Both files are JSONC: comments and trailing
+ *   commas are allowed, and kept. The entry is the 1.x form, `"mcp": { "<name>": { "type": "local",
+ *   "command": [command, ...args], "enabled": true } }` (packages/core/src/v1/config/mcp.ts), which
+ *   1.x reads as it is and 2.x converts (packages/core/src/config/normalize.ts, `normalizeMcp`, and
+ *   v1/config/migrate.ts, `migrateMcp`). 2.x's own form, `mcp.servers.<name>` (services/site/src/
+ *   docs/content/mcp-servers.mdx), would be read by 1.x as a server named "servers" and refused.
+ *   When a file holds both forms under one name, 2.x keeps `mcp.servers.<name>`: that is pointed
+ *   out, not edited. As with Cursor, the project file is the default and `--global` writes the
+ *   global file; the entry is Cursor's. MCP Apps: OpenCode's terminal does not draw them; 2.x's
+ *   desktop app can, behind the experimental `mcp_apps` flag (packages/schema/src/config/flag.ts;
+ *   packages/desktop/features/mcp-apps), not tried here.
  */
 import fs from "node:fs";
 import path from "node:path";
-import { configFile, entryFor, HOST_NAMES, SERVER_NAME, type Host, type SetupInput, type StdioEntry, type TargetOptions } from "./setup";
+import { configFile, entryFor, HOST_NAMES, SERVER_NAME, type Host, type OpenCodeEntry, type SetupInput, type StdioEntry, type TargetOptions } from "./setup";
 
 /** A config file that does not parse, or holds the entry in a form this does not edit. */
 export class ConfigError extends Error {}
@@ -46,11 +64,13 @@ export interface Target {
   host: Host;
   file: string;
   format: "json" | "toml";
-  /** The object that holds the servers: `servers` for VS Code, `mcpServers` for the JSON hosts. */
+  /** The object that holds the servers: `servers` for VS Code, `mcp` for OpenCode, `mcpServers` for the other JSON hosts. */
   key: string;
-  /** JSON with `//` and `/* *\/` comments allowed (VS Code, Cursor, Gemini CLI read them). */
+  /** JSON with `//` and `/* *\/` comments allowed (VS Code, Cursor, Gemini CLI, OpenCode read them). */
   comments: boolean;
-  entry: StdioEntry;
+  /** Trailing commas allowed too (OpenCode's JSONC). */
+  trailingCommas: boolean;
+  entry: StdioEntry | OpenCodeEntry;
 }
 
 export function target(host: Host, input: SetupInput, options: TargetOptions): Target {
@@ -58,16 +78,29 @@ export function target(host: Host, input: SetupInput, options: TargetOptions): T
     host,
     file: configFile(host, input, options),
     format: host === "codex" ? "toml" : "json",
-    key: host === "vscode" ? "servers" : "mcpServers",
-    comments: host === "vscode" || host === "cursor" || host === "gemini",
+    key: host === "vscode" ? "servers" : host === "opencode" ? "mcp" : "mcpServers",
+    comments: host === "vscode" || host === "cursor" || host === "gemini" || host === "opencode",
+    trailingCommas: host === "opencode",
     entry: entryFor(host, input),
   };
 }
 
-/** The same server, written either way: `type: "stdio"` and an empty `env` say nothing new. */
-export function sameEntry(existing: unknown, wanted: StdioEntry): boolean {
+/**
+ * The same server, written either way: `type: "stdio"` and an empty `env` say nothing new.
+ * OpenCode: a missing `enabled` is `true`, an empty `environment` none.
+ */
+export function sameEntry(existing: unknown, wanted: StdioEntry | OpenCodeEntry): boolean {
   if (!existing || typeof existing !== "object" || Array.isArray(existing)) return false;
   const record = existing as Record<string, unknown>;
+  if (Array.isArray(wanted.command)) {
+    const want = wanted as OpenCodeEntry;
+    const env = record.environment;
+    for (const key of Object.keys(record)) if (!["type", "command", "enabled", "environment"].includes(key)) return false;
+    if (record.type !== "local" || (record.enabled !== undefined && record.enabled !== true)) return false;
+    if (want.environment ? !deepEqual(env, want.environment) : env !== undefined && !(env && typeof env === "object" && !Array.isArray(env) && Object.keys(env).length === 0)) return false;
+    return Array.isArray(record.command) && deepEqual(record.command, want.command);
+  }
+  wanted = wanted as StdioEntry;
   for (const [key, value] of Object.entries(record)) {
     if (key === "command" || key === "args") continue;
     if (key === "type" && value === "stdio") continue;
@@ -91,6 +124,8 @@ export interface Edit {
 }
 export interface JsonOptions {
   comments?: boolean;
+  /** Trailing commas allowed, and kept (OpenCode). */
+  trailingCommas?: boolean;
   /** The object that holds the servers (default `mcpServers`). */
   key?: string;
   name?: string;
@@ -126,6 +161,36 @@ export function blankJsonComments(text: string): string {
       out += c;
       i++;
     }
+  }
+  return out;
+}
+
+/** Trailing commas (before `}` or `]`) replaced by a space, in text whose comments are already blanked. */
+export function blankTrailingCommas(text: string): string {
+  let out = "";
+  let i = 0;
+  // The last character that is not white space, to tell a trailing comma from `{,}` or `[1,,]`.
+  let before = "";
+  while (i < text.length) {
+    const c = text[i]!;
+    if (c === '"') {
+      let j = i + 1;
+      while (j < text.length && text[j] !== '"') j += text[j] === "\\" ? 2 : 1;
+      out += text.slice(i, j + 1);
+      before = '"';
+      i = j + 1;
+      continue;
+    }
+    if (c === ",") {
+      const next = text[skipWs(text, i + 1)];
+      const trailing = (next === "}" || next === "]") && before !== "" && !"{[,".includes(before);
+      out += trailing ? " " : c;
+      if (!trailing) before = c;
+    } else {
+      out += c;
+      if (!isWs(c)) before = c;
+    }
+    i++;
   }
   return out;
 }
@@ -194,15 +259,17 @@ function jsonObject(s: string, start: number): JsonObject {
   return { start, end: i, members };
 }
 
-function parseJson(text: string, comments: boolean): { blanked: string; value: unknown; offset: number } {
+function parseJson(text: string, comments: boolean, trailingCommas = false): { blanked: string; uncommented: string; value: unknown; offset: number } {
   // A byte order mark is kept as it is and skipped.
   const offset = text.charCodeAt(0) === 0xfeff ? 1 : 0;
   const body = text.slice(offset);
-  const blanked = comments ? blankJsonComments(body) : body;
+  const uncommented = comments ? blankJsonComments(body) : body;
+  const blanked = trailingCommas ? blankTrailingCommas(uncommented) : uncommented;
   try {
-    return { blanked, value: JSON.parse(blanked), offset };
+    return { blanked, uncommented, value: JSON.parse(blanked), offset };
   } catch (error) {
-    throw new ConfigError(`not valid JSON${comments ? " (comments allowed)" : ""}: ${(error as Error).message}`);
+    const allowed = trailingCommas ? " (comments and trailing commas allowed)" : comments ? " (comments allowed)" : "";
+    throw new ConfigError(`not valid JSON${allowed}: ${(error as Error).message}`);
   }
 }
 
@@ -241,7 +308,10 @@ function lineStartAt(s: string, i: number): number {
   while (i > 0 && s[i - 1] !== "\n" && s[i - 1] !== "\r") i--;
   return i;
 }
-/** True when the original text holds a comment where the blanked one has only spaces. */
+/**
+ * True when the original text holds a comment where the blanked one has only spaces. `s` keeps the
+ * trailing commas (a trailing comma is not a comment).
+ */
 const hasComment = (orig: string, s: string, from: number, to: number) => orig.slice(from, to) !== s.slice(from, to);
 /** `i` moved past spaces and tabs (not line breaks). */
 function skipSpaces(s: string, i: number): number {
@@ -251,18 +321,28 @@ function skipSpaces(s: string, i: number): number {
 /** One whole comment, alone after a value on its line: `// note` or `/* note *\/`. */
 const LINE_COMMENT = /^[ \t]*(?:\/\/.*|\/\*(?:(?!\*\/).)*\*\/)[ \t]*$/;
 
+/** The offset after a trailing comma that follows `at` (in text with its commas, `u`), or -1. */
+function trailingCommaEnd(u: string, at: number): number {
+  const i = skipWs(u, at);
+  if (u[i] !== ",") return -1;
+  const next = u[skipWs(u, i + 1)];
+  return next === "}" || next === "]" ? i + 1 : -1;
+}
+
 /**
- * Inserts `"name": value` as the last member of `obj` (whose text is `s` with comments blanked;
- * `orig` is the same text with them, at the same offsets). Comments stay where they were: one
- * after the last member on its line stays on that line, and one in an empty object stays inside it.
+ * Inserts `"name": value` as the last member of `obj` (whose text is `s` with comments and trailing
+ * commas blanked; `orig` is the same text with them, and `u` with only the comments blanked, all at
+ * the same offsets). Comments stay where they were: one after the last member on its line stays on
+ * that line, and one in an empty object stays inside it. When the last member ends with a trailing
+ * comma, the new member goes on its own line after that one, with a trailing comma too.
  */
-function insertMember(s: string, orig: string, obj: JsonObject, name: string, value: unknown, unit: string, nl: string): { at: number; end: number; text: string } {
+function insertMember(s: string, orig: string, obj: JsonObject, name: string, value: unknown, unit: string, nl: string, u = s): { at: number; end: number; text: string } {
   const multiline = /[\r\n]/.test(s.slice(obj.start, obj.end));
   const objIndent = lineIndent(s, obj.start);
   if (obj.members.length === 0) {
     const inner = objIndent + unit;
     const member = `${JSON.stringify(name)}: ${formatJson(value, unit, inner, nl)}`;
-    if (!hasComment(orig, s, obj.start, obj.end)) return { at: obj.start, end: obj.end + 1, text: `{${nl}${inner}${member}${nl}${objIndent}}` };
+    if (!hasComment(orig, u, obj.start, obj.end)) return { at: obj.start, end: obj.end + 1, text: `{${nl}${inner}${member}${nl}${objIndent}}` };
     // Keep the comment: the member goes after it, on its own line before the closing brace.
     const closing = lineStartAt(s, obj.end);
     if (closing > obj.start && s.slice(closing, obj.end).trim() === "") return { at: closing, end: obj.end, text: `${inner}${member}${nl}${objIndent}` };
@@ -272,9 +352,16 @@ function insertMember(s: string, orig: string, obj: JsonObject, name: string, va
   if (!multiline) return { at: last.valueEnd, end: last.valueEnd, text: `, ${JSON.stringify(name)}: ${JSON.stringify(value)}` };
   const indent = startsLine(s, last.keyStart) ? lineIndent(s, last.keyStart) : objIndent + unit;
   const member = `${nl}${indent}${JSON.stringify(name)}: ${formatJson(value, unit, indent, nl)}`;
+  const comma = trailingCommaEnd(u, last.valueEnd);
+  if (comma !== -1) {
+    // After the comma, and after the rest of its line when that is blank (a comment is blanked in `u`).
+    let at = skipSpaces(u, comma);
+    if (u[at] !== "\n" && u[at] !== "\r") at = comma;
+    return { at, end: at, text: `${member},` };
+  }
   const eol = lineEndAt(s, last.valueEnd);
   const tail = orig.slice(last.valueEnd, eol);
-  if (eol < obj.end && hasComment(orig, s, last.valueEnd, eol) && LINE_COMMENT.test(tail)) {
+  if (eol < obj.end && hasComment(orig, u, last.valueEnd, eol) && LINE_COMMENT.test(tail)) {
     // `"other": {...} // note` becomes `"other": {...}, // note` and the new member goes on the next line.
     return { at: last.valueEnd, end: eol, text: `,${tail}${member}` };
   }
@@ -306,13 +393,15 @@ function withoutEntry(value: unknown, key: string, name: string): unknown {
 interface JsonLocation {
   parsed: Record<string, unknown>;
   blanked: string;
+  /** The text with comments blanked and trailing commas kept. */
+  uncommented: string;
   offset: number;
   root: JsonObject;
   servers: JsonObject | null;
   member: JsonMember | null;
 }
-function locateJson(text: string, comments: boolean, key: string, name: string): JsonLocation {
-  const { blanked, value, offset } = parseJson(text, comments);
+function locateJson(text: string, comments: boolean, key: string, name: string, trailingCommas = false): JsonLocation {
+  const { blanked, uncommented, value, offset } = parseJson(text, comments, trailingCommas);
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new ConfigError("the file is not a JSON object.");
   const root = jsonObject(blanked, skipWs(blanked, 0));
   // JSON.parse keeps the last of repeated keys: so does this.
@@ -325,16 +414,16 @@ function locateJson(text: string, comments: boolean, key: string, name: string):
   const copies = servers?.members.filter((m) => m.key === name) ?? [];
   if (copies.length > 1) throw new ConfigError(`"${key}" names "${name}" ${copies.length} times: keep one by hand.`);
   const member = copies[0] ?? null;
-  return { parsed: value as Record<string, unknown>, blanked, offset, root, servers, member };
+  return { parsed: value as Record<string, unknown>, blanked, uncommented, offset, root, servers, member };
 }
 
 function spliceJson(text: string, loc: JsonLocation, at: number, end: number, insert: string): string {
   return text.slice(0, loc.offset + at) + insert + text.slice(loc.offset + end);
 }
 
-function checkJson(oldText: string | null, newText: string, comments: boolean, key: string, name: string, wanted: StdioEntry | null): void {
-  const before = oldText === null || oldText.trim() === "" ? {} : parseJson(oldText, comments).value;
-  const after = parseJson(newText, comments).value as Record<string, unknown>;
+function checkJson(oldText: string | null, newText: string, comments: boolean, key: string, name: string, wanted: StdioEntry | OpenCodeEntry | null, trailingCommas = false): void {
+  const before = oldText === null || oldText.trim() === "" ? {} : parseJson(oldText, comments, trailingCommas).value;
+  const after = parseJson(newText, comments, trailingCommas).value as Record<string, unknown>;
   const entry = (after[key] as Record<string, unknown> | undefined)?.[name];
   const entryOk = wanted ? sameEntry(entry, wanted) : entry === undefined;
   if (!entryOk || !deepEqual(withoutEntry(before, key, name), withoutEntry(after, key, name))) {
@@ -343,15 +432,16 @@ function checkJson(oldText: string | null, newText: string, comments: boolean, k
 }
 
 /** Adds or updates `<key>[name]` (`mcpServers` unless said), changing nothing else. */
-export function planJson(text: string | null, entry: StdioEntry, options: JsonOptions = {}): Edit {
+export function planJson(text: string | null, entry: StdioEntry | OpenCodeEntry, options: JsonOptions = {}): Edit {
   const name = options.name ?? SERVER_NAME;
   const key = options.key ?? "mcpServers";
   const comments = options.comments ?? false;
+  const trailing = options.trailingCommas ?? false;
   if (text === null || text.trim() === "") {
     const created = `${JSON.stringify({ [key]: { [name]: entry } }, null, 2)}\n`;
     return { status: "add", text: created };
   }
-  const loc = locateJson(text, comments, key, name);
+  const loc = locateJson(text, comments, key, name, trailing);
   const nl = newline(text);
   const unit = indentUnit(loc.blanked);
   let next: string;
@@ -364,15 +454,15 @@ export function planJson(text: string | null, entry: StdioEntry, options: JsonOp
     next = spliceJson(text, loc, loc.member.valueStart, loc.member.valueEnd, value);
     status = "update";
   } else if (loc.servers) {
-    const ins = insertMember(loc.blanked, text.slice(loc.offset), loc.servers, name, entry, unit, nl);
+    const ins = insertMember(loc.blanked, text.slice(loc.offset), loc.servers, name, entry, unit, nl, loc.uncommented);
     next = spliceJson(text, loc, ins.at, ins.end, ins.text);
     status = "add";
   } else {
-    const ins = insertMember(loc.blanked, text.slice(loc.offset), loc.root, key, { [name]: entry }, unit, nl);
+    const ins = insertMember(loc.blanked, text.slice(loc.offset), loc.root, key, { [name]: entry }, unit, nl, loc.uncommented);
     next = spliceJson(text, loc, ins.at, ins.end, ins.text);
     status = "add";
   }
-  checkJson(text, next, comments, key, name, entry);
+  checkJson(text, next, comments, key, name, entry, trailing);
   return { status, text: next };
 }
 
@@ -381,32 +471,39 @@ export function removeJson(text: string | null, options: JsonOptions = {}): Edit
   const name = options.name ?? SERVER_NAME;
   const key = options.key ?? "mcpServers";
   const comments = options.comments ?? false;
+  const trailing = options.trailingCommas ?? false;
   if (text === null || text.trim() === "") return { status: "absent", text: text ?? "" };
-  const loc = locateJson(text, comments, key, name);
+  const loc = locateJson(text, comments, key, name, trailing);
   if (!loc.member || !loc.servers) return { status: "absent", text };
   const members = loc.servers.members;
   const i = members.indexOf(loc.member);
   const s = loc.blanked;
   const orig = text.slice(loc.offset);
   const member = loc.member;
+  const u = loc.uncommented;
+  const trailingEnd = trailingCommaEnd(u, member.valueEnd);
   // From the line break before the member's line (when it starts the line), so its line goes whole.
   const lineFrom = startsLine(s, member.keyStart) && lineStartAt(s, member.keyStart) > 0 ? lineStartAt(s, member.keyStart) - (s[lineStartAt(s, member.keyStart) - 2] === "\r" ? 2 : 1) : member.keyStart;
   let next: string;
   if (members.length === 1) {
     // Alone in the object: empty it, unless it holds comments, which stay.
-    next = hasComment(orig, s, loc.servers.start + 1, loc.servers.end) ? spliceJson(text, loc, Math.max(lineFrom, loc.servers.start + 1), lineFrom === member.keyStart ? skipSpaces(s, member.valueEnd) : member.valueEnd, "") : spliceJson(text, loc, loc.servers.start + 1, loc.servers.end, "");
+    next = hasComment(orig, u, loc.servers.start + 1, loc.servers.end) ? spliceJson(text, loc, Math.max(lineFrom, loc.servers.start + 1), lineFrom === member.keyStart ? skipSpaces(s, member.valueEnd) : member.valueEnd, "") : spliceJson(text, loc, loc.servers.start + 1, loc.servers.end, "");
+  } else if (i === members.length - 1 && trailingEnd !== -1 && lineFrom !== member.keyStart) {
+    // The last member on its own line with a trailing comma (as insertMember writes it): that line
+    // goes, from the line break before it to the comma.
+    next = spliceJson(text, loc, lineFrom, trailingEnd, "");
   } else if (i > 0) {
     // With a member before it: from the end of that member to the end of this one (the comma
     // between them goes). A comment in between stays: then only the comma and this member's lines go.
     const prev = members[i - 1]!.valueEnd;
-    if (!hasComment(orig, s, prev, member.keyStart)) next = spliceJson(text, loc, prev, member.valueEnd, "");
+    if (!hasComment(orig, u, prev, member.keyStart)) next = spliceJson(text, loc, prev, member.valueEnd, "");
     else {
       const comma = s.indexOf(",", prev);
       const from = Math.max(lineFrom, comma + 1);
       next = text.slice(0, loc.offset + comma) + text.slice(loc.offset + comma + 1, loc.offset + from) + text.slice(loc.offset + member.valueEnd);
     }
   } else next = spliceJson(text, loc, member.keyStart, members[1]!.keyStart, "");
-  checkJson(text, next, comments, key, name, null);
+  checkJson(text, next, comments, key, name, null, trailing);
   return { status: "remove", text: next };
 }
 
@@ -892,8 +989,25 @@ function nextStep(host: Host, input: SetupInput, global: boolean): string {
       return `Open ${input.project} in VS Code, press Start above the founderkit entry in .vscode/mcp.json, then use the Chat view in Agent mode. VS Code is an MCP Apps host, so the dashboard views should draw in the chat when the setting chat.mcp.apps.enabled is on (MCP Apps are experimental in VS Code).`;
     case "cursor":
       return global ? "Restart Cursor. The tools answer in text there." : `Open ${input.project} in Cursor. The tools answer in text there.`;
+    case "opencode":
+      return [
+        `${global ? "Start opencode in your project" : `Start opencode in ${input.project}`} (opencode mcp list shows the server).`,
+        "OpenCode's terminal does not draw MCP Apps views, so the dashboard views do not draw there: the tools still answer in text.",
+        "(OpenCode 2's desktop app draws MCP Apps behind its experimental mcp_apps flag; not tried with FounderKit.)",
+      ].join("\n");
     default:
       return `Start ${HOST_NAMES[host]} (restart it if it is running). The tools answer in text there.`;
+  }
+}
+
+/** True when an OpenCode file (JSONC) has `mcp.servers.founderkit`, OpenCode 2's own form. */
+export function openCodeServersEntry(text: string, name = SERVER_NAME): boolean {
+  try {
+    const mcp = (parseJson(text, true, true).value as { mcp?: { servers?: unknown } }).mcp;
+    const servers = mcp?.servers;
+    return !!servers && typeof servers === "object" && !Array.isArray(servers) && Object.prototype.hasOwnProperty.call(servers, name);
+  } catch {
+    return false;
   }
 }
 
@@ -914,9 +1028,9 @@ export async function runSetupWrite(run: SetupWriteRun): Promise<number> {
   try {
     if (fs.existsSync(t.file) && !fs.statSync(t.file).isFile()) throw new ConfigError("not a file.");
     original = readConfig(t.file);
-    if (t.format === "toml") edit = action === "write" ? planToml(original, t.entry) : removeToml(original);
+    if (t.format === "toml") edit = action === "write" ? planToml(original, t.entry as StdioEntry) : removeToml(original);
     else {
-      const options = { comments: t.comments, key: t.key };
+      const options = { comments: t.comments, key: t.key, trailingCommas: t.trailingCommas };
       edit = action === "write" ? planJson(original, t.entry, options) : removeJson(original, options);
     }
   } catch (error) {
@@ -926,8 +1040,14 @@ export async function runSetupWrite(run: SetupWriteRun): Promise<number> {
     return 1;
   }
 
+  // OpenCode 2 keeps its own form, mcp.servers.founderkit, over this one: not ours to edit, but said.
+  const shadow = host === "opencode" && original !== null && openCodeServersEntry(original);
+  const shadowNote = () => {
+    if (shadow) say(`${t.file} also has "mcp" > "servers" > "founderkit" (OpenCode 2's own form), which OpenCode 2 uses instead of this entry: delete that one by hand if it is old.`);
+  };
   if (edit.status === "same") {
     say(`${label} already has this FounderKit entry in ${t.file}: nothing to change.`);
+    shadowNote();
     return 0;
   }
   if (edit.status === "absent") {
@@ -992,6 +1112,7 @@ export async function runSetupWrite(run: SetupWriteRun): Promise<number> {
     return 0;
   }
   say(`Done: ${label} starts FounderKit from ${t.file}.`);
+  shadowNote();
   if (host === "claude-code") {
     const local = localClaudeEntries(cli ? readConfig(t.file) : edit.text, SERVER_NAME);
     if (local.length > 0) {

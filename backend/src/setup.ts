@@ -24,7 +24,7 @@ export const SERVER_NAME = 'founderkit';
 export const DEFAULT_SOURCE = 'github:baytechgenai-max/founderkit';
 export const SHORT_COMMIT = 7;
 
-export const HOSTS = ['claude-desktop', 'vscode', 'claude-code', 'codex', 'cursor', 'gemini'] as const;
+export const HOSTS = ['claude-desktop', 'vscode', 'claude-code', 'codex', 'cursor', 'gemini', 'opencode'] as const;
 export type Host = (typeof HOSTS)[number];
 export const HOST_NAMES: Record<Host, string> = {
   'claude-desktop': 'Claude Desktop',
@@ -33,6 +33,7 @@ export const HOST_NAMES: Record<Host, string> = {
   codex: 'Codex',
   cursor: 'Cursor',
   gemini: 'Gemini CLI',
+  opencode: 'OpenCode',
 };
 /** Hosts that render MCP Apps views: the dashboard views draw there. Elsewhere the tools answer in text. */
 export const APPS_HOSTS: readonly Host[] = ['claude-desktop', 'vscode'];
@@ -69,6 +70,14 @@ export interface StdioEntry {
   command: string;
   args: string[];
   env?: Record<string, string>;
+}
+
+/** OpenCode's entry (its 1.x form, which 2.x also reads; setup-write.ts): one command array, switched on. */
+export interface OpenCodeEntry {
+  type: 'local';
+  command: string[];
+  enabled: true;
+  environment?: Record<string, string>;
 }
 
 /** Quotes one argument for the user's shell: POSIX single quotes, or cmd/PowerShell double quotes. */
@@ -150,8 +159,15 @@ export function serverWords(input: SetupInput, gui = false): string[] {
   return [gui ? input.npx.npxAbsolute : input.npx.npx, '-y', input.npx.spec, 'serve'];
 }
 
-/** The entry a host gets in its config. */
-export function entryFor(host: Host, input: SetupInput): StdioEntry {
+/** The entry a host gets in its config. OpenCode gets Cursor's, in its own shape. */
+export function entryFor(host: 'opencode', input: SetupInput): OpenCodeEntry;
+export function entryFor(host: Exclude<Host, 'opencode'>, input: SetupInput): StdioEntry;
+export function entryFor(host: Host, input: SetupInput): StdioEntry | OpenCodeEntry;
+export function entryFor(host: Host, input: SetupInput): StdioEntry | OpenCodeEntry {
+  if (host === 'opencode') {
+    const cursor = entryFor('cursor', input);
+    return { type: 'local', command: [cursor.command, ...cursor.args], enabled: true, ...(cursor.env ? { environment: cursor.env } : {}) };
+  }
   const gui = GUI_HOSTS.includes(host);
   const [command, ...args] = serverWords(input, gui);
   const entry: StdioEntry = { command: command!, args };
@@ -167,8 +183,29 @@ export function entryFor(host: Host, input: SetupInput): StdioEntry {
 export interface TargetOptions {
   home: string;
   env: Record<string, string | undefined>;
-  /** Cursor only: `~/.cursor/mcp.json` instead of the project's `.cursor/mcp.json`. */
+  /** Cursor and OpenCode: the user's file instead of the project's. */
   global?: boolean;
+  /** Whether a file exists (OpenCode uses the first of its file names that does). */
+  exists?: (file: string) => boolean;
+}
+
+const isFile = (file: string): boolean => {
+  try {
+    return fs.statSync(file).isFile();
+  } catch {
+    return false;
+  }
+};
+
+/** OpenCode's global config folder: `$OPENCODE_CONFIG_DIR`, else `$XDG_CONFIG_HOME/opencode`, else `~/.config/opencode` (setup-write.ts). */
+export function openCodeConfigDir(p: typeof path.posix, home: string, env: Record<string, string | undefined>): string {
+  return env.OPENCODE_CONFIG_DIR || p.join(env.XDG_CONFIG_HOME || p.join(home, '.config'), 'opencode');
+}
+
+/** The file `opencode mcp add` writes in a folder: the first of its names that exists, else `opencode.json`. */
+export function openCodeFile(p: typeof path.posix, folder: string, exists: (file: string) => boolean = isFile): string {
+  const candidates = [p.join(folder, 'opencode.json'), p.join(folder, 'opencode.jsonc'), p.join(folder, '.opencode', 'opencode.json'), p.join(folder, '.opencode', 'opencode.jsonc')];
+  return candidates.find((file) => exists(file)) ?? candidates[0]!;
 }
 
 /**
@@ -200,11 +237,13 @@ export function configFile(host: Host, input: Pick<SetupInput, 'platform' | 'pro
       return options.global ? p.join(home, '.cursor', 'mcp.json') : p.join(input.project, '.cursor', 'mcp.json');
     case 'gemini':
       return p.join(env.GEMINI_CLI_HOME || home, '.gemini', 'settings.json');
+    case 'opencode':
+      return openCodeFile(p, options.global ? openCodeConfigDir(p, home, env) : input.project, options.exists);
   }
 }
 
 /** The JSON a host keeps its servers in, one line per server so the paths read at a glance. */
-export function jsonSnippet(key: string, entry: StdioEntry): string {
+export function jsonSnippet(key: string, entry: StdioEntry | OpenCodeEntry): string {
   const fields = Object.entries(entry).map(([k, v]) => `${JSON.stringify(k)}: ${Array.isArray(v) ? `[${v.map((a) => JSON.stringify(a)).join(', ')}]` : JSON.stringify(v)}`);
   return `{\n  ${JSON.stringify(key)}: {\n    ${JSON.stringify(SERVER_NAME)}: { ${fields.join(', ')} }\n  }\n}`;
 }
@@ -258,6 +297,10 @@ export function setupText(input: SetupInput, options: TargetOptions): string {
     ``,
     `Gemini CLI, for every project (written to ${file('gemini')}):`,
     `    gemini mcp add --scope user ${SERVER_NAME} ${[geminiCommand!, '--', ...geminiArgs].map(q).join(' ')}`,
+    ``,
+    `OpenCode, for this folder: put this in ${file('opencode')} (or ~/.config/opencode/opencode.json for`,
+    `every project). OpenCode's terminal does not draw the dashboard views: the tools answer in text.`,
+    indent(jsonSnippet('mcp', entryFor('opencode', input))),
     ``,
     `Then ask: "Show my founder dashboard."`,
     ``,
@@ -324,12 +367,14 @@ export const SETUP_USAGE = `Usage:
   founderkit setup --remove <host> [folder]    take it out again
 
 Hosts: ${HOSTS.join(', ')}.
-  [folder] is the project for vscode (.vscode/mcp.json) and cursor (.cursor/mcp.json);
-  default: the current folder.
+  [folder] is the project for vscode (.vscode/mcp.json), cursor (.cursor/mcp.json) and
+  opencode (opencode.json, or the opencode.jsonc it has); default: the current folder.
 
 Flags:
   --yes, -y    write without asking (needed when not run in a terminal)
-  --global     cursor: ~/.cursor/mcp.json instead of the project's file`;
+  --global     cursor: ~/.cursor/mcp.json instead of the project's file;
+               opencode, the same way: ~/.config/opencode/opencode.json
+               ($OPENCODE_CONFIG_DIR, or $XDG_CONFIG_HOME/opencode, when set)`;
 
 export interface SetupArgs {
   action: 'print' | 'write' | 'remove' | 'help';
@@ -358,6 +403,6 @@ export function parseSetupArgs(args: string[]): SetupArgs {
     else if (out.folder === undefined) out.folder = a;
     else throw new Error(`one folder only (got "${out.folder}" and "${a}").`);
   }
-  if (out.global && out.host !== 'cursor') throw new Error('--global is for --write cursor / --remove cursor only.');
+  if (out.global && out.host !== 'cursor' && out.host !== 'opencode') throw new Error('--global is for cursor and opencode only.');
   return out;
 }
