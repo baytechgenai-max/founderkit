@@ -243,6 +243,38 @@ try {
   const cashReset = await view().locator("input[data-s='runway'][data-k='cash']").inputValue();
   check('Reset brings back the sample numbers', cashReset === '1450000', { cashReset, afterReset });
 
+  // The investor update (round 6): the founder's words become the update's highlights, lowlights and asks;
+  // every number comes from the workspace, compared with the sample's update of last month (default alive
+  // then, a cash-out in month 14 now), and the assistant's reply names what investors will notice.
+  const updReply = await ask(page, "Draft this month's investor update");
+  const updText = view().locator('#upd-text');
+  const updWait = await soft('waiting for the update text', view().locator('h2', { hasText: /^Investor update, / }).waitFor({ timeout: 20000 }));
+  const draftText = await updText.inputValue().catch(() => '');
+  const flagText = await view().locator('ul.upd-flags').innerText().catch(() => '');
+  const words = await view().locator('#upd-highlights').inputValue().catch(() => '');
+  check(
+    'the investor update question fills the words, takes every number from the workspace and says what investors will notice',
+    /investor_update/.test(updReply) && /Before you send it: Your .* update showed no cash-out on the plan; now cash runs out in/.test(updReply) &&
+      /^Subject: Lumen Labs \(sample\) investor update, /.test(draftText) && /Key numbers \(change since our .* update\):/.test(draftText) &&
+      /- Cash in bank: \$1\.45M \(-\$130K, -8\.2%\)/.test(draftText) && /- Runway: 13\.3 months, cash out in /.test(draftText) &&
+      /- MRR: \$42K \(\+\$4,400, \+11\.7%\)/.test(draftText) && /Highlights:\n- Signed Northwind Freight, our biggest customer yet\n- Shipped SSO/.test(draftText) &&
+      /\nMaya$/.test(draftText) && /showed no cash-out on the plan/.test(flagText) && words === 'Signed Northwind Freight, our biggest customer yet\nShipped SSO',
+    { updReply: updReply.slice(0, 300), draftText: draftText.slice(0, 500), flagText, words, updWait },
+  );
+  await view().locator('#upd-text').scrollIntoViewIfNeeded().catch(() => undefined);
+  await page.screenshot({ path: path.join(SHOTS, 'investor-update-1280.png'), fullPage: true });
+  const memory = await ask(page, 'What did we tell investors last month');
+  check('the assistant answers what was told to investors last month from the recorded update', /From your last recorded update, \d{4}-\d{2}-\d{2} \(.*\): cash \$1\.58M, MRR \$37\.6K, runway default alive/.test(memory) && /Today: runway 13\.3 months/.test(memory), memory.slice(0, 300));
+  // Record as sent from the view (confirm twice): the next comparison is against it, and it is listed.
+  await tap(page, view().locator("[data-act='upd:record']"));
+  await view().locator("[data-act='upd:record']", { hasText: /Click again/ }).waitFor({ timeout: 20000 });
+  await tap(page, view().locator("[data-act='upd:record']"));
+  const recWait = await soft('waiting for "Recorded as sent"', view().locator('[data-status]').filter({ hasText: /Recorded as sent/ }).waitFor({ timeout: 20000 }));
+  const sentRows = await view().locator("table:has(caption:text('Updates recorded as sent')) tr").count().catch(() => 0);
+  const runwayNow = await view().locator('table.upd-table tr', { hasText: 'Runway' }).innerText().catch(() => '');
+  const storedSent = await page.evaluate(() => Object.values(localStorage).map((v) => (v.match(/"text":\s*"Subject:/g) || []).length).reduce((a, b) => a + b, 0));
+  check('Record as sent stores the update here; the next one compares with it', sentRows === 3 && /same cash-out month/.test(runwayNow) && storedSent === 2, { sentRows, runwayNow, storedSent, recWait });
+
   // The exit waterfall: at a $20M sale the Series A keeps its 1x preference; switching the round to
   // participating saves and shows it taking its preference plus a share.
   await tap(page, view().locator("[data-nav] [data-view='captable']"));
@@ -404,7 +436,7 @@ try {
   let noteRowOverflow = null;
   let offerRowOverflow = null;
   let offersShown = false;
-  for (const tab of ['overview', 'runway', 'captable', 'metrics', 'pipeline']) {
+  for (const tab of ['overview', 'runway', 'captable', 'metrics', 'pipeline', 'update']) {
     await vp.goto(new URL('app.html?demo', url).href);
     await vp.locator(`[data-nav] [data-view='${tab}']`).click({ timeout: 30000 });
     await vp.locator(`[data-nav] [data-view='${tab}'][aria-selected='true']`).waitFor({ timeout: 20000 });

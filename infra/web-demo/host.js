@@ -9,7 +9,9 @@
  * talks to this page through the MCP Apps AppBridge, exactly as it does inside a chat.
  *
  * What is simulated: the assistant. The "Try asking" buttons map a canned question to the tool
- * call an assistant would make; nothing calls a language model.
+ * call an assistant would make (for the investor update, the founder's words become its highlights,
+ * lowlights and asks, as an assistant would write them); the reply's first sentence is built from the
+ * tool's own text. Nothing calls a language model.
  */
 import { Client, InMemoryTransport } from '@modelcontextprotocol/client';
 import { AppBridge, PostMessageTransport } from '@modelcontextprotocol/ext-apps/app-bridge';
@@ -150,8 +152,49 @@ async function currentHires() {
   return state.structuredContent?.workspace?.runway?.hires ?? [];
 }
 
+/** The "- " lines of a tool's text right after the line that starts with `heading`. */
+function linesAfter(text, heading) {
+  const all = text.split('\n');
+  const i = all.findIndex((l) => l.startsWith(heading));
+  if (i < 0) return [];
+  const out = [];
+  for (const l of all.slice(i + 1)) {
+    if (!l.startsWith('- ')) break;
+    out.push(l.slice(2));
+  }
+  return out;
+}
+
 const PROMPTS = [
   { q: 'Show my founder dashboard.', run: () => ['founder_dashboard', {}] },
+  {
+    // The founder talks; the assistant turns the words into the update, FounderKit supplies every number.
+    q: "Draft this month's investor update. Good news: we signed Northwind Freight, our biggest customer yet, and shipped SSO. Bad news: the account executive hire slipped a month. Ask: intros to heads of finance at logistics companies. Sign it Maya.",
+    run: () => [
+      'investor_update',
+      {
+        highlights: ['Signed Northwind Freight, our biggest customer yet', 'Shipped SSO'],
+        lowlights: ['The account executive hire slipped a month'],
+        asks: ['Intros to heads of finance at logistics companies'],
+        signoff: 'Maya',
+      },
+    ],
+    say: (text) => {
+      const notice = linesAfter(text, 'What investors will notice:');
+      return `I put your highlights, lowlights and ask into the update in your words; every number in it comes from FounderKit.${notice.length ? ` Before you send it: ${notice[0]}` : ''}`;
+    },
+  },
+  {
+    q: 'What did we tell investors last month about our runway?',
+    run: () => ['investor_update', {}],
+    say: (text) => {
+      const sent = linesAfter(text, 'Updates recorded as sent');
+      const now = linesAfter(text, 'Key numbers').find((l) => l.startsWith('Runway:'));
+      if (!sent.length) return 'You have not recorded an update as sent yet.';
+      return `From your last recorded update, ${sent[sent.length - 1]}${now ? ` Today: ${now.split(' | ')[0].replace(/^Runway: /, 'runway ')}.` : ''}`;
+    },
+  },
+  { q: 'I sent the update. Record it.', run: () => ['investor_update', { record: true }] },
   {
     q: "What if we hire two engineers in month 3 at $16K a month each? Don't save it.",
     run: async () => {
@@ -196,7 +239,8 @@ async function ask(prompt) {
     bubble('user', prompt.q);
     const [name, args] = await prompt.run();
     const result = await runTool(name, args);
-    bubble('assistant', `Called ${name}. The view above shows the result; this is the text the model reads:`, {
+    const said = prompt.say && !result.isError ? prompt.say(toolText(result)) : '';
+    bubble('assistant', `${said ? `${said} ` : ''}Called ${name}. The view above shows the result; this is the text the model reads:`, {
       summary: 'Tool result text',
       body: toolText(result),
     });

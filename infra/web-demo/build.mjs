@@ -73,8 +73,8 @@ export const PAGE = `<!doctype html>
 <head>
 <meta charset='utf-8'>
 <meta name='viewport' content='width=device-width, initial-scale=1'>
-<title>FounderKit demo: runway, cap table, SaaS metrics and fundraising in your AI chat</title>
-<meta name='description' content='Try FounderKit in your browser on a fictional sample company: runway, cap table with SAFE conversion, SaaS metrics and a fundraising pipeline. Real use runs locally inside your AI chat.'>
+<title>FounderKit demo: investor updates, runway, cap table and fundraising in your AI chat</title>
+<meta name='description' content='Try FounderKit in your browser on a fictional sample company: a monthly investor update drafted from your numbers, runway, cap table with SAFE conversion, term sheets, SaaS metrics and a fundraising pipeline. Real use runs locally inside your AI chat.'>
 <meta name='color-scheme' content='light dark'>
 <link rel='stylesheet' href='demo.css'>
 <link rel='icon' href='favicon.svg' type='image/svg+xml'>
@@ -82,7 +82,7 @@ export const PAGE = `<!doctype html>
 <body>
 <header class='top'>
   <h1>FounderKit <span>live demo</span></h1>
-  <p class='lede'>Runway, cap table, term sheet comparison, SaaS metrics and a fundraising pipeline as an interactive view inside your AI chat.</p>
+  <p class='lede'>Write your monthly investor update with your assistant: FounderKit supplies every number and what changed since the update you last sent, and says what investors will ask about. Plus runway, cap table, term sheet comparison, SaaS metrics and a fundraising pipeline, as an interactive view inside your AI chat.</p>
 </header>
 <aside class='notice' role='note' aria-label='About this demo'>
   <p><strong>This is a demo; real use runs locally in your AI chat.</strong> FounderKit is an MCP App: in an MCP Apps host (such as Claude or VS Code) the assistant opens this view and reads the same numbers. It has been tested in a local test host built on the official MCP Apps SDK, not yet tested in a live host. Here, this page plays the host and the assistant is simulated.</p>
