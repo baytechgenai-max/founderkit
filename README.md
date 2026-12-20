@@ -12,8 +12,8 @@ email, and **record it as sent**, so next month's update is compared with it, **
 for** ("Last month you said: hire our first account executive by January; ship SSO. Did they happen? You asked for
 intros to heads of finance: did any come in?") and reports what became of each, in your words. "What did we tell
 investors about runway last month?" has an answer too. A spreadsheet has the numbers but cannot write the update; an assistant on its own writes well but has
-to be handed the numbers, does the arithmetic itself and does not know what you sent last month. It is built for MCP Apps hosts; so far it is tested in our own
-AppBridge host, not yet in a live host such as Claude or VS Code.
+to be handed the numbers, does the arithmetic itself and does not know what you sent last month. It is built for MCP Apps hosts; it is tested in our own
+AppBridge host and a robot has run it in MCP Inspector and Open WebUI, but not yet in Claude, ChatGPT or VS Code.
 
 ![The FounderKit web demo after "Draft this month's investor update." The simulated assistant quoted the fictional sample company's November update ("Last month you said: hire our first account executive by January; ship SSO. Did they happen? You asked for intros to heads of finance: did any come in?") and the founder answered: "SSO shipped. The account executive hire slipped: the offer goes out in January. Two intros to heads of finance came in..." The view shows the December update: a warning that the November update showed no cash-out but cash now runs out in January 2028, the key numbers with last month's values and the change (cash $1.45M, -$130K; MRR $42K, +$4,400, +11.7%; Series A $1M committed, +$750K), a "Since your November 2026 update" table with each goal and ask, what happened (not done, done, answered) and the founder's note, then the highlights, lowlights, goals for next month and asks in editable boxes, and the email text ready to copy](docs/screenshots/investor-update.png)
 
@@ -83,8 +83,9 @@ To look before you set up a host, `npm run demo` builds and serves the browser d
 [http://127.0.0.1:4173/](http://127.0.0.1:4173/) (the real view and server in your browser, on the fictional sample
 company; your edits stay in that browser; Ctrl+C stops it).
 
-Then add it to an MCP host that supports MCP Apps, such as Claude, VS Code or Goose (not yet tested in a live
-host: so far it runs in a local test host built on the official MCP Apps SDK, see Development). For hosts that launch
+Then add it to an MCP host that supports MCP Apps, such as Claude, VS Code or Goose (not yet tested in Claude,
+ChatGPT or VS Code: so far it runs in a local test host built on the official MCP Apps SDK, and a robot has run it in
+MCP Inspector and Open WebUI; see Development). For hosts that launch
 stdio servers, add this to the host's MCP config, with your real path:
 
 ```json
@@ -117,7 +118,7 @@ assistant stops treating it as sample data.
 
 ## Use it in your chat app
 
-**Not yet run in these apps; the owner's check is in progress.** The steps below follow each app's
+**Not yet run inside Claude, ChatGPT or VS Code themselves.** A robot has run it in two open-source MCP Apps hosts (MCP Inspector and Open WebUI); the real apps are next. The steps below follow each app's
 documented way to add an MCP server. Until the check is done, nothing here claims the dashboard
 renders in them. Build first (the quick start above).
 
