@@ -62,4 +62,6 @@ When the client's capabilities are known (stdio, stateful HTTP) and do not inclu
 at the interactive view". It asks the model to put the numbers in its reply. Stateless
 HTTP never sees the capabilities, so it keeps the view wording (HTTP clients are usually
 MCP Apps hosts). Threading per-request capabilities (protocol 2026-07-28 envelope) through
-`payload` is a follow-up.
+`payload` is a follow-up. Done 2026-12-20: `uiSupportFor()` reads the request's envelope first,
+counts a 2026-07-28 request without capabilities as no view, and leaves the 2025-era stateless
+case (no envelope, no initialize) on the view wording.

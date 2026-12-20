@@ -5,7 +5,13 @@
  * hands them to the per-concern tool modules under ./tools/, then registers the
  * prompts and the UI resource the host renders.
  */
-import { McpServer } from '@modelcontextprotocol/server';
+import {
+  CLIENT_CAPABILITIES_META_KEY,
+  McpServer,
+  PROTOCOL_VERSION_META_KEY,
+  type ClientCapabilities,
+  type ServerContext,
+} from '@modelcontextprotocol/server';
 import { RESOURCE_MIME_TYPE, getUiCapability, registerAppResource } from '@modelcontextprotocol/ext-apps/server';
 import { z } from 'zod';
 import {
@@ -67,19 +73,68 @@ function withoutSample(w: Workspace): Workspace {
   return fresh;
 }
 
+/**
+ * Whether the host renders FounderKit's view, for the text fallback's last line.
+ *
+ * - The request's own `_meta` envelope (protocol revision 2026-07-28) wins: capabilities come
+ *   with each request there, and a server must not infer them from earlier requests.
+ * - A 2026-07-28 request that names its revision but declares no capabilities is treated as a
+ *   host without a view (the safe default: the numbers go in the model's reply).
+ * - Otherwise the capabilities declared at `initialize` on this connection (stdio, stateful HTTP).
+ * - Otherwise unknown: a 2025-era stateless HTTP call, which never sees `initialize`. That keeps
+ *   the view wording, as before (key_decisions/2026-12-11-tool-annotations.md, decision 4).
+ */
+export function uiSupportFor(envelope: Record<string, unknown> | undefined, initialized: ClientCapabilities | undefined): UiSupport {
+  const declared = envelope?.[CLIENT_CAPABILITIES_META_KEY];
+  if (declared !== null && typeof declared === 'object') return getUiCapability(declared as ClientCapabilities) ? 'yes' : 'no';
+  if (envelope?.[PROTOCOL_VERSION_META_KEY] !== undefined) return 'no';
+  if (initialized) return getUiCapability(initialized) ? 'yes' : 'no';
+  return 'unknown';
+}
+
+/** A result's text, rebuilt per request once the request's capabilities are read (see `perRequestText`). */
+const REQUEST_TEXT = Symbol('founderkit.requestText');
+type TextBuilder = { ui: UiSupport; build: (ui: UiSupport) => string };
+type WithBuilder = { [REQUEST_TEXT]?: TextBuilder; content?: unknown };
+
 export function createFounderKitServer({ store, html }: ServerDeps): McpServer {
   const server = new McpServer({ name: 'founderkit', version: VERSION });
 
-  /** Known only after an initialize on this server instance (stdio, stateful HTTP). */
-  const uiSupport = (): UiSupport => {
-    const caps = server.server.getClientCapabilities();
-    if (!caps) return 'unknown';
-    return getUiCapability(caps) ? 'yes' : 'no';
-  };
+  /** The connection-wide answer, from `initialize` (stdio, stateful HTTP); a request's envelope may override it. */
+  const uiSupport = (): UiSupport => uiSupportFor(undefined, server.server.getClientCapabilities());
 
-  const text = (view: View, ws: Workspace, today: string, note?: string) => [
-    { type: 'text' as const, text: `${note ? `${note}\n\n` : ''}${summarize(view, ws, today, store.file, uiSupport())}` },
-  ];
+  /**
+   * Every tool's result passes through here with its request's context. When the request
+   * carried a `_meta` envelope that changes the answer, the text is rebuilt with it. The
+   * builder rides on the result under a symbol, so it never reaches the wire.
+   */
+  const perRequestText = (result: unknown, ctx: ServerContext | undefined): unknown => {
+    const r = result as WithBuilder | undefined;
+    const builder = r?.[REQUEST_TEXT];
+    if (!r || !builder) return result;
+    delete r[REQUEST_TEXT];
+    const envelope = ctx?.mcpReq?.envelope as Record<string, unknown> | undefined;
+    if (!envelope) return result;
+    const ui = uiSupportFor(envelope, server.server.getClientCapabilities());
+    if (ui === builder.ui || !Array.isArray(r.content) || r.content[0]?.type !== 'text') return result;
+    r.content[0] = { type: 'text', text: builder.build(ui) };
+    return result;
+  };
+  const registerTool = server.registerTool.bind(server) as (...args: unknown[]) => unknown;
+  server.registerTool = ((name: unknown, config: unknown, handler: (...args: unknown[]) => unknown) =>
+    registerTool(name, config, async (...args: unknown[]) =>
+      perRequestText(await handler(...args), args[args.length - 1] as ServerContext | undefined),
+    )) as unknown as typeof server.registerTool;
+
+  const text = (view: View, ws: Workspace, today: string, note?: string) => {
+    const build = (ui: UiSupport) => `${note ? `${note}\n\n` : ''}${summarize(view, ws, today, store.file, ui)}`;
+    const ui = uiSupport();
+    return { content: [{ type: 'text' as const, text: build(ui) }], builder: { ui, build } };
+  };
+  const withBuilder = <T extends object>(result: T, builder: TextBuilder): T => {
+    Object.defineProperty(result, REQUEST_TEXT, { value: builder, enumerable: false, configurable: true });
+    return result;
+  };
 
   /**
    * The full result: the whole workspace for the view, plus a revision per section.
@@ -87,8 +142,9 @@ export function createFounderKitServer({ store, html }: ServerDeps): McpServer {
    */
   const payload: Payload = (view, ws, note, extra = {}) => {
     const today = isoDate();
-    return {
-      content: text(view, ws, today, note),
+    const { content, builder } = text(view, ws, today, note);
+    return withBuilder({
+      content,
       structuredContent: {
         view,
         today,
@@ -99,7 +155,7 @@ export function createFounderKitServer({ store, html }: ServerDeps): McpServer {
         revisions: extra.revisions ?? sectionRevisions(ws),
         ...extra,
       },
-    };
+    }, builder);
   };
 
   /**
@@ -111,8 +167,9 @@ export function createFounderKitServer({ store, html }: ServerDeps): McpServer {
     const today = isoDate();
     const sections: Partial<Pick<Workspace, Section>> = {};
     for (const s of touched.sections) (sections as Record<Section, unknown>)[s] = ws[s];
-    return {
-      content: text(view, ws, today, note),
+    const { content, builder } = text(view, ws, today, note);
+    return withBuilder({
+      content,
       structuredContent: {
         view,
         today,
@@ -128,7 +185,7 @@ export function createFounderKitServer({ store, html }: ServerDeps): McpServer {
         },
         ...extra,
       },
-    };
+    }, builder);
   };
 
   const fail: Fail = (message, structured) => ({

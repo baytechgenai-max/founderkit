@@ -409,6 +409,29 @@ Recorded in `key_decisions/2026-12-12-optimize-calls.md`:
 
 ## Test / optimize loop
 
+### 2026-12-20, stateless HTTP (Next queue item 7)
+
+- **Per-request capabilities**: under protocol revision 2026-07-28 there is no `initialize`; the client's
+  capabilities come with each request in `_meta["io.modelcontextprotocol/clientCapabilities"]`, and a server must
+  not infer them from earlier requests (SDK `@modelcontextprotocol/server` 2.4.0, constants and `createMcpHandler`;
+  the spec site was unreachable from this machine). `uiSupportFor()` in `backend/src/server.ts` now decides the text
+  fallback's last line per request: the envelope first; a 2026-07-28 request without capabilities counts as no view
+  (safe default); then the `initialize` capabilities (stdio, stateful HTTP); else unknown. Every tool result passes
+  through a wrapper that rebuilds the text when the request's envelope changes the answer.
+- **What changed for hosts, A/B over HTTP**: 2026-07-28 requests already got the right wording before, through the
+  SDK's deprecated per-request backfill of `getClientCapabilities()`; they now read `ctx.mcpReq.envelope` directly.
+  The one visible difference: a 2025-era call that carries the capabilities key is now read (it was "unknown").
+  2025-era stateless calls without it are **unchanged** (the view wording, decision 4 of
+  `key_decisions/2026-12-11-tool-annotations.md`), and so is stdio.
+- **Tests**: 6 HTTP (`backend/test/http.e2e.test.ts`: envelope with a view, without one, three calls judged each on
+  its own, a missing envelope refused by the SDK with 400, old-style initialize unchanged, a 2025 call carrying the
+  key) and 5 unit (`backend/test/ui-support.test.ts`). The old build fails 1 of the 6 HTTP tests (the 2025 call
+  carrying the key).
+- **mcp-app-check** (standalone repo, c32b298) against `--url http://127.0.0.1:<port>/mcp`: "Connected with MCP
+  2026-07-28 (server/discover)", 19 passed, 0 warnings, 0 failed, 11 skipped (destructive tools not called); with
+  `--protocol legacy`, 2025-11-25 via `initialize`, 15 passed. No `--render` (machine load over 60).
+- Gate: `npm run verify` green, **759 tests / 56 files**; view `app.html` 493.23 kB.
+
 ### 2026-12-15, second claims check (docs)
 
 Branch `docs/recheck-fix`. Input: the lead's second-pass claims check. Details: `logs/2026-12-15-recheck-fix.md`.
@@ -866,8 +889,8 @@ Details: `logs/2026-12-11-engine-stream.md`, `logs/2026-12-11-ui-stream.md`.
    `npm run verify` on Node 24 and publishes `backend` with `--provenance`; npm-side setup in its
    header): re-pack, run `npm publish --dry-run` online and
    the HTTP transport from the tarball.
-7. **Stateless HTTP**: read the 2026-07-28 per-request capability envelope so the text
-   fallback knows whether the host renders views.
+7. ~~**Stateless HTTP**~~ (done 2026-12-20, see "stateless HTTP" above): read the 2026-07-28 per-request
+   capability envelope so the text fallback knows whether the host renders views.
 8. **Remaining UI items**: a versioned `founderkit.ui` key; a dev warning when a view,
    profile or non-reserved action registration replaces an earlier one (today only
    reserved shell action ids warn); optionally move the built-in row/form actions onto the
@@ -893,7 +916,7 @@ Details: `logs/2026-12-11-engine-stream.md`, `logs/2026-12-11-ui-stream.md`.
 ## Verify it
 
 ```bash
-npm run verify     # typecheck, all 630 tests, both builds, the web demo build
+npm run verify     # typecheck, all 759 tests, both builds, the web demo build
 npm test           # tests only
 npm run dev        # HTTP server from source on http://127.0.0.1:3333/mcp
 ```

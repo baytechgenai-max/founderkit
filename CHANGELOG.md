@@ -8,6 +8,9 @@ First published release. Not tagged or dated yet: it is published once the GitHu
 are settled (launch checklist in `docs/LAUNCH.md`). Everything that was listed as Unreleased on 2026-12-11 is part
 of it.
 
+- **Protocol revision 2026-07-28 (stateless HTTP)**: the text for the model follows the capabilities each request
+  declares in its `_meta` envelope, so a host that does not render the view gets the numbers-in-your-reply wording
+  on that request; without an envelope the `initialize` capabilities decide, as before.
 - **Import monthly financials** (`import_financials`, and Runway's "Import from your accounting tool"): cash,
   revenue and costs (and MRR) from a QuickBooks Online or Xero Profit and Loss and Balance Sheet exported to CSV, or
   a month-by-row CSV; a preview of every change first, what was not imported and why, refusals instead of guesses
