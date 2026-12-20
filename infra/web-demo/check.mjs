@@ -689,7 +689,7 @@ try {
     await ownIdle();
   };
   const openOwn = async (tool, ready) => {
-    await op.locator(`#own [data-open='${tool}']`).click();
+    await op.locator(`#own [data-open='${tool}']`).first().click();
     await ov().locator(ready).first().waitFor({ timeout: 20000 });
   };
   const sentRowsOwn = () => ov().locator("table:has(caption:text('Updates recorded as sent')) tr").count().catch(() => 0);
@@ -877,6 +877,41 @@ try {
     'switching to the sample shows Lumen Labs with the simulated assistant; resetting the sample keeps the own company',
     /Lumen Labs/.test(backToSample.h1) && backToSample.tryShown && backToSample.keys.includes('founderkit-demo:my-company/workspace.json') && ownAfterReset && /Acme Robotics/.test(ownAgain),
     { ...backToSample, ownAfterReset, ownAgain },
+  );
+
+  // Round 9: this month's numbers from the accounting tool instead of typing them. A QuickBooks Online Profit and
+  // Loss and Balance Sheet (synthetic fixtures) are previewed, then saved; a year in one column is refused.
+  const finDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'code', 'test', 'fixtures', 'financials');
+  const finStep = await op.locator('#own li', { hasText: /Or import them/ }).innerText().catch(() => '');
+  await op.locator('#own [data-open="runway_simulator"][data-import]').click();
+  await ov().locator('#fin-file').waitFor({ state: 'attached', timeout: 20000 });
+  await ownIdle();
+  const finPanel = ov().locator("details[data-keep='financials']");
+  if ((await finPanel.getAttribute('open')) === null) await ov().locator('summary', { hasText: /Import from your accounting tool/ }).click();
+  await ov().locator("details[data-keep='financials'][open]").waitFor({ state: 'attached', timeout: 20000 });
+  await ov().locator('#fin-file').setInputFiles(['qbo-profit-and-loss-year-total.csv'].map((f) => path.join(finDir, f)));
+  const finRefused = await ov().locator('.fin-preview').innerText({ timeout: 20000 }).catch(() => '');
+  const finRefusedSave = await ov().locator("[data-act='import-financials']").count();
+  await ov().locator('#fin-file').setInputFiles(['qbo-profit-and-loss-by-month.csv', 'qbo-balance-sheet-by-month.csv'].map((f) => path.join(finDir, f)));
+  await ov().locator('.fin-preview', { hasText: /Using Dec 2026/ }).waitFor({ timeout: 20000 }).catch(() => {});
+  const finPreviewText = await ov().locator('.fin-preview').innerText().catch(() => '');
+  const finUnsaved = await op.evaluate(() => /"cash":\s*820000\b/.test(localStorage.getItem('founderkit-demo:my-company/workspace.json') ?? ''));
+  await ownIdle();
+  const finOpenAfter = await finPanel.getAttribute('open');
+  if (finOpenAfter === null) await ov().locator('summary', { hasText: /Import from your accounting tool/ }).click();
+  await tap(op, ov().locator("[data-act='import-financials']"));
+  const finWait = await soft('waiting for the financials import', ov().locator('[data-status]').filter({ hasText: /Imported \d+ numbers for 2026-12/ }).waitFor({ timeout: 20000 }));
+  await ownIdle();
+  const finSaved = await op
+    .waitForFunction(() => [/"cash":\s*662340\.75\b/, /"monthlyRevenue":\s*45000\b/, /"monthlyOpex":\s*67950\.5\b/, /"monthlyPayroll":\s*0\b/, /"grossMarginPct":\s*83\b/].every((re) => re.test(localStorage.getItem('founderkit-demo:my-company/workspace.json') ?? '')), null, { timeout: 20000 })
+    .then(() => true, () => false);
+  const finTile = await ov().locator('.tile', { hasText: /^\s*Runway/ }).first().innerText().catch(() => '');
+  check(
+    'own company: a QuickBooks Profit and Loss and Balance Sheet are previewed (before and after, what is left out), then saved; burn 30,600.50, runway 21.6 months; a year in one column is refused',
+    /QuickBooks/.test(finStep) && /covers more than one month/.test(finRefused) && finRefusedSave === 0 &&
+      /Cash in bank today\s+\$820K\s+\$662K/.test(finPreviewText) && /Gross margin[\s\S]*83%/.test(finPreviewText) && /Fully loaded monthly payroll[\s\S]*\$60K\s+\$0/.test(finPreviewText) &&
+      /depreciation/.test(finPreviewText) && /other income 120\.00/.test(finPreviewText) && finOpenAfter !== null && finUnsaved && !finWait && finSaved && /21\.6 months/.test(finTile),
+    { finStep, finOpenAfter, finRefused: finRefused.slice(0, 300), finRefusedSave, finPreviewText: finPreviewText.slice(0, 900), finUnsaved, finWait, finSaved, finTile },
   );
 
   // The own-company page at 390 and 1280 px, light and dark: no sideways scroll, the storage note readable.

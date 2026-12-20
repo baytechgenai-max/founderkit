@@ -446,3 +446,92 @@ export function parseHoldersCsv(text: string, options: { maxRows?: number } = {}
   }
   return result;
 }
+
+// ---------------------------------------------------------------------------
+// Shared with other imports (financials.ts): rows and money amounts
+// ---------------------------------------------------------------------------
+
+/** One row of a CSV file as `tokenize` reads it: the cells and the 1-based line it starts on. */
+export interface CsvLine {
+  cells: string[];
+  line: number;
+}
+
+/** Reads CSV text into rows with the same tokenizer the cap table import uses (quotes, CRLF, `#` banners). */
+export function readCsvRows(text: string, delimiter: CsvDelimiter): { rows: CsvLine[]; error: string | null } {
+  const { rows, error } = tokenize(text.replace(/^\uFEFF/, ''), delimiter);
+  return { rows: rows.map((r) => ({ cells: r.cells, line: r.line })), error };
+}
+
+/** The decimal mark of a money amount: "." (1,234.56) or "," (1.234,56). */
+export type DecimalMark = '.' | ',';
+
+/** What one cell says about the file's decimal mark, when it says anything. */
+export function decimalEvidence(raw: string): DecimalMark | null {
+  const s = stripMoney(raw);
+  if (s === null) return null;
+  const dot = s.lastIndexOf('.');
+  const comma = s.lastIndexOf(',');
+  if (dot >= 0 && comma >= 0) return dot > comma ? '.' : ',';
+  const one = dot >= 0 ? '.' : comma >= 0 ? ',' : null;
+  if (!one) return null;
+  const parts = s.split(one);
+  // Several of the same mark are groups ("1.234.567"): that mark is not the decimal.
+  if (parts.length > 2) return null;
+  // One mark with exactly three digits after it ("1.234", "1,234") reads both ways: no evidence.
+  return parts[1]!.replace(/\s/g, '').length === 3 ? null : one;
+}
+
+/** The cell without currency signs or codes, white space, plus signs or the sign of a negative: null if it is not a number shape. */
+function stripMoney(raw: string): string | null {
+  let s = raw.trim().replace(/[\u00a0\u202f]/g, ' ');
+  if (s === '') return null;
+  s = s.replace(/^\(|\)$/g, '').replace(/^[-\u2212+]|[-\u2212]$/g, '').trim();
+  s = s.replace(/^(?:[A-Z]{3}|US\$|A\$|C\$|NZ\$|S\$|HK\$|R\$|[$€£¥₹])\s*/, '').replace(/\s*(?:[A-Z]{3}|[$€£¥₹]|kr)$/, '');
+  s = s.replace(/^[-\u2212]/, '').trim();
+  return /^[\d.,'’\s]+$/.test(s) && /\d/.test(s) ? s : null;
+}
+
+/** A money amount read from a cell: the value, blank (null), or why it cannot be read. */
+export type AmountRead = { value: number } | null | { error: string };
+
+/**
+ * A money amount as accounting tools and spreadsheets export it: "$1,234.56", "(1,234.56)" and "-1,234.56"
+ * for negatives, "1.234,56" and "1 234,56" where the comma is the decimal mark, "1'234.50" (Swiss), a
+ * currency sign or code before or after. Thousands groups must be real groups (the cap table import's rules).
+ * `decimal` is the file's decimal mark when it is known; a cell that reads two ways without it ("1.234" or
+ * "1,234" in a semicolon file) is refused, never guessed. A comma group in a comma or tab file is thousands,
+ * as in the cap table import.
+ */
+export function parseAmount(raw: string, decimal: DecimalMark | null, delimiter: CsvDelimiter = ','): AmountRead {
+  const text = raw.trim();
+  if (text === '' || /^[-\u2013\u2014]$/.test(text)) return null;
+  const negative = /^\(.*\)$/.test(text) || /^[-\u2212]|[-\u2212]$/.test(text.replace(/^\(|\)$/g, '').trim()) || /^(?:[A-Z]{3}|[$€£¥₹])\s*[-\u2212]/.test(text);
+  const s = stripMoney(text);
+  if (s === null) return { error: `"${text}" is not an amount` };
+  let mark = decimal;
+  if (!mark) {
+    const evidence = decimalEvidence(s);
+    if (evidence) mark = evidence;
+    else if (/^\d{1,3}[.,]\d{3}$/.test(s.replace(/\s/g, ''))) {
+      const sep = s.includes('.') ? '.' : ',';
+      if (sep === ',' && delimiter !== ';') mark = '.';
+      else {
+        const [whole, part] = s.split(sep) as [string, string];
+        return { error: `"${text}" could mean ${whole}.${part} or ${whole}${part}: the file does not show which mark is the decimal. Choose the decimal mark and import again` };
+      }
+    } else mark = '.';
+  }
+  // In the dot convention the cap table rules apply as they are; a comma-decimal amount is swapped into it.
+  let digits = mark === ',' ? s.replace(/[.,]/g, (c) => (c === ',' ? '.' : ',')) : s;
+  digits = digits.replace(/\s+/g, ' ');
+  let plain: string;
+  if (PLAIN_NUMBER.test(digits)) plain = digits;
+  else if (GROUPED_NUMBER.test(digits)) plain = digits.replace(/[,\s]/g, '');
+  else if (/^\d{1,3}(?:['’]\d{3})+(?:\.\d*)?$/.test(digits)) plain = digits.replace(/['’]/g, '');
+  else if (mark === '.' && /^\d{1,3}(?:\.\d{3}){2,}$/.test(digits)) plain = digits.replace(/\./g, '');
+  else return { error: `"${text}" is not an amount with ${mark === ',' ? 'a decimal comma' : 'a decimal point'} and thousands groups` };
+  const value = Number(plain);
+  if (!Number.isFinite(value)) return { error: `"${text}" is not an amount` };
+  return { value: negative && value !== 0 ? -value : value };
+}

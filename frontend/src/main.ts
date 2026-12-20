@@ -10,7 +10,10 @@ import {
   encodeSnapshot,
   fmtMoney,
   fmtNum,
+  financialsPlan,
   importOcf,
+  readFinancials,
+  type FinancialsImport,
   looksLikeZip,
   MAX_OFFERS,
   parseHoldersCsv,
@@ -55,6 +58,7 @@ import {
   type Section,
 } from './ui/sync';
 import { ocfBlocker, ocfPreviewHtml } from './ui/ocf';
+import { financialsPreviewHtml } from './ui/financials';
 import { readToolResult } from './ui/tool-result';
 import { nextLaterRound } from './ui/views/captable';
 import { nextOffer } from './ui/views/offers';
@@ -86,6 +90,10 @@ let csvMode: 'replace' | 'append' = 'replace';
 let pendingReplace: string | null = null;
 /** An OCF package read and previewed, waiting for "Replace cap table" (or Cancel). */
 let ocfPreview: { files: Array<{ name: string; text: string }>; result: OcfImport; source: string } | null = null;
+/** Accounting exports read and previewed, waiting for "Save these numbers" (or Cancel). */
+let finPreview: { files: Array<{ name: string; text: string }>; result: FinancialsImport; source: string; decimal?: '.' | ',' } | null = null;
+/** The decimal mark chosen for the accounting exports ("" = read it from the file). */
+let finDecimal: '' | '.' | ',' = '';
 /** "Start empty" wipes the workspace, so it takes a second click. */
 let pendingReset = false;
 /** Half-typed investor survives saves elsewhere, view switches and layout changes. */
@@ -680,6 +688,16 @@ function render(): void {
       existingHolders: state.workspace.capTable.holders?.length ?? 0,
     });
   }
+  const finBox = root.querySelector<HTMLElement>('#fin-preview');
+  if (finBox && finPreview && state) {
+    finBox.innerHTML = financialsPreviewHtml(finPreview.result, financialsPlan(finPreview.result, finBase()), {
+      source: finPreview.source,
+      currency: state.workspace.company.currency,
+      replacesSample: state.workspace.isSample === true,
+    });
+  }
+  const finSelect = root.querySelector<HTMLSelectElement>('#fin-decimal');
+  if (finSelect) finSelect.value = finDecimal;
   for (const [id, value] of [
     ['nv-name', investorDraft.name],
     ['nv-firm', investorDraft.firm],
@@ -940,6 +958,61 @@ async function readOcf(chosen: File[]): Promise<void> {
   }
 }
 
+/** What an import changes: the saved numbers, or, on the untouched sample, a blank workspace (the import replaces the sample, as any number given to a tool does). */
+function finBase(): { runway: import('@founderkit/core').RunwayInput; metrics: import('@founderkit/core').MetricsInput } {
+  const ws = state!.workspace;
+  return ws.isSample ? { runway: { cash: 0 }, metrics: { mrr: 0 } } : ws;
+}
+
+/** Reads accounting exports (CSV), previews what they change in the runway and metrics, and waits for a click. */
+async function readFinancialsFiles(chosen: File[]): Promise<void> {
+  if (chosen.reduce((n, f) => n + f.size, 0) > 4 * 1024 * 1024 || chosen.length > 4) {
+    setFieldMessage('#fin-file', { text: 'Choose up to 4 CSV files, under 4 MB together.', kind: 'error' });
+    setStatus('Too many or too large files for an accounting import.', 'error');
+    return;
+  }
+  setFieldMessage('#fin-file', null);
+  const files: Array<{ name: string; text: string }> = [];
+  for (const file of chosen) files.push({ name: file.name, text: await file.text() });
+  previewFinancials(files, chosen.length === 1 ? chosen[0]!.name : `${chosen.length} files`);
+}
+
+function previewFinancials(files: Array<{ name: string; text: string }>, source: string): void {
+  if (!state) return;
+  const decimal = finDecimal || undefined;
+  const result = readFinancials(files, { currentMonth: state.month, ...(decimal ? { decimal } : {}) });
+  finPreview = { files, result, source, ...(decimal ? { decimal } : {}) };
+  render();
+  if (!result.ok) {
+    setStatus(`Nothing can be imported from ${source}: ${result.errors[0]}`, 'error');
+    return;
+  }
+  const n = financialsPlan(result, finBase()).changes.length;
+  setStatus(n ? `Read ${source}: ${n} number${n === 1 ? '' : 's'} would change. Check them, then Save these numbers.` : `Read ${source}: these numbers are already saved.`, 'warn');
+}
+
+/** Saves the previewed financials import through import_financials (the same reading, on the server). */
+function applyFinancials(): void {
+  if (!state || !finPreview || !finPreview.result.ok) return;
+  if (state.draft) {
+    setStatus('What-if scenario: changes are not saved. Keep or discard the scenario first.', 'warn');
+    return;
+  }
+  const { result, files, decimal } = finPreview;
+  const plan = financialsPlan(result, finBase());
+  undo = null;
+  const summary = `Imported ${plan.changes.length} number${plan.changes.length === 1 ? '' : 's'} for ${result.month} from ${finPreview.source}`;
+  if (demo) {
+    state.workspace.runway = { ...state.workspace.runway, ...plan.runway };
+    if (plan.metrics.mrr !== undefined) state.workspace.metrics.mrr = plan.metrics.mrr;
+    finPreview = null;
+    render();
+    setStatus(`${summary} (demo, not saved).`, 'ok');
+    return;
+  }
+  void call('import_financials', { files, month: result.month, ...(decimal ? { decimal } : {}), save: true }, { ok: summary, field: '#fin-file', onSuccess: () => (finPreview = null) });
+}
+
 /** Saves the previewed OCF import (the second step: the preview was the first). */
 function applyOcf(): void {
   if (!state || !ocfPreview) return;
@@ -1062,6 +1135,14 @@ root.addEventListener('click', (ev) => {
   }
   if (act === 'import-csv') return importCsv();
   if (act === 'import-ocf') return applyOcf();
+  if (act === 'import-financials') return applyFinancials();
+  if (act === 'financials-cancel') {
+    finPreview = null;
+    forceFocus = { selector: '#fin-file' };
+    render();
+    setStatus('Financials import cancelled. Nothing was changed.');
+    return;
+  }
   if (act === 'ocf-cancel') {
     ocfPreview = null;
     forceFocus = { selector: '#ocf-file' };
@@ -1196,6 +1277,15 @@ root.addEventListener('change', (ev) => {
     csvMode = el.value === 'append' ? 'append' : 'replace';
     pendingReplace = null;
     pendingFocus = null;
+    return;
+  }
+  if (el.id === 'fin-file' && el instanceof HTMLInputElement && el.files?.length) {
+    void readFinancialsFiles([...el.files]);
+    return;
+  }
+  if (el.id === 'fin-decimal' && el instanceof HTMLSelectElement) {
+    finDecimal = el.value === '.' || el.value === ',' ? el.value : '';
+    if (finPreview) previewFinancials(finPreview.files, finPreview.source);
     return;
   }
   if (el.id === 'ocf-file' && el instanceof HTMLInputElement && el.files?.length) {

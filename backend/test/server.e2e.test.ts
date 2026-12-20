@@ -121,7 +121,7 @@ describe('founderkit server over stdio', () => {
 
   it('annotates every tool accurately: local-only, read-only only where nothing is written, destructive only where data is removed', async () => {
     const { tools } = await rpc('tools/list');
-    expect(tools).toHaveLength(15);
+    expect(tools).toHaveLength(16);
     // [readOnly, destructive, idempotent] per tool. Strict reading (2026-12-11): every tool that can write is
     // destructive; the two read-only tools are not. A proposal to relax this waits for the owner (2026-12-20 record).
     const expected: Record<string, [boolean, boolean, boolean]> = {
@@ -140,6 +140,7 @@ describe('founderkit server over stdio', () => {
       remove_investor: [false, true, true],
       reset_workspace: [false, true, true],
       fk_import_holders: [false, true, false],
+      import_financials: [false, true, true],
     };
     const got = Object.fromEntries(
       tools.map((t: any) => [t.name, [t.annotations?.readOnlyHint, t.annotations?.destructiveHint, t.annotations?.idempotentHint]]),
@@ -1584,5 +1585,52 @@ describe('investor_update over stdio (round 6)', () => {
     const text = p.messages[0].content.text as string;
     expect(text).toContain('investor_update');
     expect(text).toContain('record=true');
+  });
+});
+
+describe('import_financials over stdio (round 9)', () => {
+  const fixtures = path.join(repoRoot, 'code', 'test', 'fixtures', 'financials');
+  const file = (name: string) => ({ name, text: readFileSync(path.join(fixtures, name), 'utf8') });
+  const qbo = [file('qbo-profit-and-loss-by-month.csv'), file('qbo-balance-sheet-by-month.csv')];
+
+  it('previews first: what changes, what is left out and why; nothing is saved', async () => {
+    await tool('reset_workspace', { mode: 'empty' });
+    await tool('runway_simulator', { cash: 100_000, monthlyPayroll: 40_000, monthlyOpex: 5_000, grossMarginPct: 80 });
+    const before = JSON.stringify(onDisk().runway);
+    const res = await tool('import_financials', { files: qbo });
+    expect(res.isError).toBeFalsy();
+    const text = res.content[0].text as string;
+    expect(text).toContain('Preview, nothing saved yet.');
+    expect(text).toContain('Cash in bank today: $100K -> $662K');
+    expect(text).toContain('Fully loaded monthly payroll: $40K -> $0');
+    expect(text).toContain('Gross margin: 80% -> 83%');
+    expect(text).toMatch(/Check: The expenses include 400\.00 of depreciation/);
+    expect(text).toMatch(/Not imported: .*other income 120\.00/);
+    expect(text).toContain('save=true');
+    expect(res.structuredContent.financials.month).toBe('2026-12');
+    expect(JSON.stringify(onDisk().runway)).toBe(before);
+  });
+
+  it('save=true writes the hand-computed runway, and the runway text shows the burn', async () => {
+    const res = await tool('import_financials', { files: qbo, save: true });
+    expect(res.isError).toBeFalsy();
+    const r = onDisk().runway;
+    expect([r.cash, r.monthlyRevenue, r.monthlyOpex, r.monthlyPayroll, r.grossMarginPct]).toEqual([662340.75, 45000, 67950.5, 0, 83]);
+    // 67,950.50 + 7,650 - 45,000 = 30,600.50 a month; 662,340.75 / 30,600.50 = 21.64 months.
+    const view = await tool('runway_simulator', {});
+    expect(view.content[0].text).toContain('21.6 months');
+  });
+
+  it('a month-by-row CSV with MRR sets the metrics too; an unreadable file is refused and changes nothing', async () => {
+    await tool('import_financials', { csv: readFileSync(path.join(fixtures, 'monthly.csv'), 'utf8'), save: true });
+    expect(onDisk().metrics.mrr).toBe(20600);
+    expect(onDisk().runway.cash).toBe(366880.25);
+    const bad = await tool('import_financials', { csv: 'Month;Cash\n2026-12;1.234\n', save: true });
+    expect(bad.isError).toBe(true);
+    expect(bad.content[0].text).toMatch(/Nothing was imported or changed[\s\S]*could mean 1\.234 or 1234/);
+    expect(onDisk().runway.cash).toBe(366880.25);
+    const told = await tool('import_financials', { csv: 'Month;Cash\n2026-12;1.234\n', decimal: ',', save: true });
+    expect(told.isError).toBeFalsy();
+    expect(onDisk().runway.cash).toBe(1234);
   });
 });

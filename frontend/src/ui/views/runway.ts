@@ -201,6 +201,15 @@ const runway: ViewDefinition = {
       ${field('runway', 'monthlyOpex', 'Other monthly costs', ws.runway.monthlyOpex, c)}
     </div>
     ${revenueNote(ws.runway.monthlyRevenue, ws.metrics.mrr, c)}
+    <details class='detail csv' data-keep='financials'>
+      <summary>Import from your accounting tool (QuickBooks, Xero or a CSV)</summary>
+      <p class='muted'>Instead of typing cash, revenue and costs each month: export the Profit and Loss and the Balance Sheet to CSV with a column per month (QuickBooks Online or Xero), or a CSV with Month, Cash, Revenue, Costs and MRR columns, and choose the files. You see what changes, and what is left out and why, before anything is saved.</p>
+      <div class='csv-bar'>
+        <input type='file' id='fin-file' accept='.csv,text/csv,text/plain' multiple aria-label='Choose accounting exports (CSV)'>
+        <label class='f'><span>Decimal mark</span><select id='fin-decimal' aria-label='Decimal mark of the amounts'><option value=''>Read it from the file</option><option value='.'>Point: 1,234.56</option><option value=','>Comma: 1.234,56</option></select></label>
+      </div>
+      <div id='fin-preview'></div>
+    </details>
     <h2>Plans</h2>
     <p class='muted'>Applied month by month. Month 1 is the first projected month.</p>
     <details class='detail' data-keep='runway-plans-hiring'>

@@ -30,6 +30,7 @@ import { registerPipelineTools } from './tools/pipeline';
 import { registerCompanyTools } from './tools/company';
 import { registerViewTools } from './tools/view';
 import { registerUpdateTools } from './tools/update';
+import { registerFinancialsTools } from './tools/financials';
 
 export type { View };
 
@@ -181,6 +182,7 @@ export function createFounderKitServer({ store, html }: ServerDeps): McpServer {
   registerPipelineTools(server, deps);
   registerCompanyTools(server, deps);
   registerUpdateTools(server, deps);
+  registerFinancialsTools(server, deps);
   registerViewTools(server, deps);
 
   // ---- Prompts (shown in the host's prompt menu) ----------------------------

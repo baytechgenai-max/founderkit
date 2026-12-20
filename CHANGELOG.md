@@ -8,6 +8,10 @@ First published release. Not tagged or dated yet: it is published once the GitHu
 are settled (launch checklist in `docs/LAUNCH.md`). Everything that was listed as Unreleased on 2026-12-11 is part
 of it.
 
+- **Import monthly financials** (`import_financials`, and Runway's "Import from your accounting tool"): cash,
+  revenue and costs (and MRR) from a QuickBooks Online or Xero Profit and Loss and Balance Sheet exported to CSV, or
+  a month-by-row CSV; a preview of every change first, what was not imported and why, refusals instead of guesses
+  (amounts that read two ways, year totals, totals that do not add up to net income).
 - **Runway simulator**: fractional runway, cash-out month, default alive or dead, breakeven, an inline editor for
   planned hires, fundraises and one-off costs, four what-if scenarios, a monthly detail table and a cash chart that
   turns dashed once the projection depends on new funding.

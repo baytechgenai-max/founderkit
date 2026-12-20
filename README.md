@@ -204,6 +204,7 @@ result, are calls from the view to the server, and the plugin denies those by de
 - "We have two term sheets: $6M at $30M pre with a 15% pool and a 2x participating preference, or $6M at $24M pre with a 10% pool, 1x. Which is better for us, and what valuation would make the first one as good at a $72M sale?"
 - "Import my shareholders from the Cap table tab's CSV box."
 - In the Cap table tab, "Import a whole cap table (Open Cap Table Format)": choose your system's OCF export.
+- In the Runway tab, "Import from your accounting tool": choose your QuickBooks Online or Xero Profit and Loss and Balance Sheet exported to CSV (or a CSV with Month, Cash, Revenue, Costs, MRR), check what changes, save. Or in chat: "Here is my P&L export, update my runway."
 - "I met Priya from Northwind today, she wants the data room. Cheque is about $500K."
 - "Which investors do I need to follow up with?"
 
@@ -223,6 +224,7 @@ next question you ask is answered from current numbers.
 | `upsert_investor`, `remove_investor` | Keep the pipeline current from chat |
 | `set_company_profile`, `reset_workspace` | Name, currency, stage; start over |
 | `investor_update` | This month's investor update: every number from your workspace with the change since the last update you recorded as sent, last month's goals and asks followed up in your words; `record: true` records it as sent |
+| `import_financials` | This month's cash, revenue and costs (and MRR) from a QuickBooks Online or Xero Profit and Loss and Balance Sheet CSV export, or a month-by-row CSV: previews every change first, lists what it did not import and why, refuses what it cannot read without guessing; `save: true` saves it |
 
 Four more tools (`fk_get_state`, `fk_save_section`, `fk_save_investor`, `fk_import_holders`) are visible only to the
 view, not the model. `fk_import_holders` takes a CSV (`csv`) or the JSON files of an OCF package (`ocf`); what an OCF

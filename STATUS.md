@@ -1,6 +1,6 @@
 # FounderKit — status
 
-Last updated: **2026-12-20** (round 8, branch `r8/founder`: five frictions a stranger found in "Use my own company", and `?mode=own`). Before: 2026-12-20 (round 7c, branch `r7c/founder`: "Use my own company" in the browser demo, for founders with no AI host). Before: 2026-12-20 (round 6h, branch `r6/h-founder`: drafting again once the month is recorded starts from the recorded words and statuses). Before: 2026-12-20 (round 6e, branch `r6e/founder`: the out-of-order record trap and the update table at 390 px, from a stranger QA of the live demo). Before: 2026-12-20 (round 6b, branch `r6b/founder`: what became of last month's goals and asks; tool annotations; `npm run demo`). Before: 2026-12-20 (round 6, branch `r6/founder`: the investor update). Before: 2026-12-20 (round 5, branch `r5/r5-founder`: compare term sheets and counter-offers). Before: 2026-12-19 (round 4, branch `r4/flaky`: the flaky web demo check and wall-clock test bounds; branch `r4/founder`: convertible notes and pro rata rights). Before: 2026-12-17 (hexagon push, branch `hexagon/2026-12-17`: later rounds, a second-engine check, read-only links; branch `hexagon3/ocf-import`: OCF import). This is the single progress/status file for the product.
+Last updated: **2026-12-20** (round 9, branch `r9/founder-csv`: monthly numbers imported from a QuickBooks Online or Xero export). Before: 2026-12-20 (round 8, branch `r8/founder`: five frictions a stranger found in "Use my own company", and `?mode=own`). Before: 2026-12-20 (round 7c, branch `r7c/founder`: "Use my own company" in the browser demo, for founders with no AI host). Before: 2026-12-20 (round 6h, branch `r6/h-founder`: drafting again once the month is recorded starts from the recorded words and statuses). Before: 2026-12-20 (round 6e, branch `r6e/founder`: the out-of-order record trap and the update table at 390 px, from a stranger QA of the live demo). Before: 2026-12-20 (round 6b, branch `r6b/founder`: what became of last month's goals and asks; tool annotations; `npm run demo`). Before: 2026-12-20 (round 6, branch `r6/founder`: the investor update). Before: 2026-12-20 (round 5, branch `r5/r5-founder`: compare term sheets and counter-offers). Before: 2026-12-19 (round 4, branch `r4/flaky`: the flaky web demo check and wall-clock test bounds; branch `r4/founder`: convertible notes and pro rata rights). Before: 2026-12-17 (hexagon push, branch `hexagon/2026-12-17`: later rounds, a second-engine check, read-only links; branch `hexagon3/ocf-import`: OCF import). This is the single progress/status file for the product.
 Keep it current after each work loop; dated detail lives in `logs/`.
 
 ## What this is
@@ -27,6 +27,20 @@ no telemetry. MIT.
 | Not verified | the investor update with a founder's real numbers or a real update they sent; the term sheet comparison against a lawyer's or Carta's numbers for real offers; axe-core; a Docker rebuild since 12-11; any live MCP host (Claude, ChatGPT, VS Code): FounderKit has only run in the local AppBridge test host; a screen reader; Windows; two containers sharing one workspace volume (the lock's `/proc` branch itself passes on CI's ubuntu runners); a founder's own data; the YC sources marked "not checked" in `docs/ACCURACY.md` |
 
 ## Working now
+
+- **Monthly numbers from the accounting export** (2026-12-20, round 9, branch `r9/founder-csv`, not merged, not
+  deployed). [log](logs/2026-12-20-r9-financials-import.md), rules and layout sources in `docs/ACCURACY.md` ("Import
+  monthly financials"). An auditor's next step: own-company founders retype cash, revenue and costs every month. Now a
+  QuickBooks Online or Xero Profit and Loss and Balance Sheet exported to CSV, or a month-by-row CSV (month, cash,
+  revenue, costs, MRR), fills them in: core `readFinancials` / `financialsPlan` (the cap table CSV's tokenizer and
+  number rules, now shared: thousands groups, decimal commas, parentheses, currency signs), a 16th tool
+  `import_financials` (preview by default, `save: true` saves), Runway's "Import from your accounting tool" with a
+  before/after preview, and an "Or import them" step in the demo's own-company panel. Payroll goes to 0 and cost of
+  sales into the gross margin, so this month's burn is exactly costs minus revenue. Refused, not guessed: amounts
+  that read two ways, mixed decimal marks, a year in one column, totals that miss net income. Layouts from the
+  vendors' published API field names and examples (no web search here; not compared with a real export).
+  Gates: verify **746/746** (55 files; view 492.46 kB / 143.44 kB gzip), demo check **61/61** (+1: the import in own-company mode), browser-check **45/45**,
+  view-e2e **14/14**. The new tests fail on main (25 tests and the preview file).
 
 - **Accessibility of the web demo** (2026-12-20, round 8, branch `r8/a11y`, not merged, not deployed).
   [log](logs/2026-12-20-r8-a11y.md). Audit of founderkit-a48.pages.dev (sample and `?mode=own`) at 390 and 1280 px,

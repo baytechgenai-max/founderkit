@@ -540,6 +540,55 @@ the workspace's), a preferred conversion that is not a share ratio, bounds of th
 - Option split adjustments, vesting, exercise prices and MFN side letters are not modelled. OCF's `pro_rata` on a convertible is read and not used (its unit is not defined); set pro rata % by hand.
 - Manifest checksums are not verified (the official samples carry placeholder values).
 
+## Import monthly financials from an accounting export (`code/src/financials.ts`)
+
+What it reads, and where the layouts come from:
+
+- **QuickBooks Online** Profit and Loss and Balance Sheet, "Export to CSV": title rows (report name, company, date
+  range), a header row (blank or "Distribution account", then one column per month and a "Total" column, or one
+  "Total" column for one month), account rows and the section totals Intuit's report API names: "Total Income",
+  "Total Cost of Goods Sold", "Gross Profit", "Total Expenses", "Net Operating Income", "Total Other Income",
+  "Total Other Expenses", "Net Income"; on the Balance Sheet "Total Bank Accounts". Amounts as QuickBooks writes them:
+  "41,250.00", "$45,000.00", "-$30,480.50". The footer ("Accrual Basis ...") is ignored.
+- **Xero** Profit and Loss and Balance Sheet (exported, saved as CSV): sections and totals as in Xero's accounting API
+  examples (XeroAPI/Xero-OpenAPI, `xero_accounting.yaml`, the ProfitAndLoss and BalanceSheet report rows): "Trading
+  Income" or "Income", "Cost of Sales", "Gross Profit", "Operating Expenses", "Net Profit", and on the Balance Sheet a
+  "Bank" section with "Total Bank". Column headings as in those examples: "Jan-20" style months on the Profit and Loss,
+  newest first, and month-end dates ("30 Apr 2019") on the Balance Sheet; plain amounts ("-1850.00").
+- **A month-by-row CSV**: a Month (or Period, Date) column and any of Cash, Revenue, Costs (or Expenses), MRR.
+
+The fixtures in `code/test/fixtures/financials/` are synthetic files in those shapes (fictional companies, made-up
+numbers); no real export was available to compare with, so the layouts rest on the vendors' published field names
+and examples above, not on a founder's file. Not checked: QuickBooks Desktop, Xero's own CSV variants by region,
+FreshBooks, Wave, Sage.
+
+How it maps (the month used is the latest with revenue and costs, unless one is chosen):
+
+- cash = the bank accounts' total from the Balance Sheet for that month (none: cash is not changed, and it says so);
+- monthly revenue = total income; other income (interest, gains) is not revenue: listed as not imported, with amounts;
+- costs = cost of sales + expenses; other expenses are listed as not imported. The runway's burn is
+  payroll + other costs - revenue x gross margin, so payroll is set to 0 (salaries are inside the expenses) and the
+  cost of sales becomes the gross margin, (revenue - cost of sales) / revenue, with the expenses as "other monthly
+  costs"; a single "costs" figure goes in whole with the gross margin at 100%. Either way this month's burn is
+  exactly costs - revenue (checked by hand on each fixture);
+- MRR only from an MRR column (an accounting P&L has no MRR).
+
+Refused, never guessed, with the line: an amount that reads two ways ("1.234" when nothing in the file shows the
+decimal mark; the founder can choose the mark), a file that mixes a decimal point and a decimal comma, a report that
+is one total over several months, two columns for one month, a date that reads as two months (1/2/2026), a Profit
+and Loss whose totals do not add up to its net income (a section that was not recognised), two files that disagree
+on a month, negative revenue or costs. Flagged: depreciation and amortisation inside the expenses (not cash), a month
+still in progress, a month in the future. Amounts are read with the cap table import's tokenizer and number rules
+(`code/src/csv.ts`: `readCsvRows`, `parseAmount`): thousands groups ("1,234,567.89", "1 234 567,89", "1.234.567",
+"1'234.50"), a decimal comma, parentheses and minus signs for negatives, currency signs and codes, kept to the cent.
+
+### Independent checks
+
+`code/test/financials.test.ts`: every figure against hand sums of the fixtures (written out in the test), and the
+runway that follows (QuickBooks: burn 30,600.50, 662,340.75 / 30,600.50 = 21.64 months; Xero: burn 9,235.40, 24.28
+months). `backend/test/server.e2e.test.ts`: preview then save over stdio. `infra/web-demo/check.mjs`: the import in
+the own-company demo, in a browser.
+
 ## What would raise confidence further
 
 - A founder's real cap table and a lawyer's closing pro forma for the same round, compared line by line.

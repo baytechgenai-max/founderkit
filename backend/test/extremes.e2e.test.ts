@@ -143,7 +143,7 @@ describe('text fallback on extreme workspaces (stdio)', () => {
     expect(textOf(res)).not.toMatch(/over USD/);
   });
 
-  it('prints no garbage from any of the 15 tools with seeded arguments at the bounds (round 5 sweep)', async () => {
+  it('prints no garbage from any of the 16 tools with seeded arguments at the bounds (round 5 sweep)', async () => {
     // Every tool, the view-only ones included, on 20 extreme workspaces, with arguments drawn
     // at the schema bounds. A scratch run of the same sweep covered 1,000 workspaces (18,000+
     // calls, 4 seeds) with nothing found; this keeps a deterministic slice of it.
@@ -175,6 +175,7 @@ describe('text fallback on extreme workspaces (stdio)', () => {
         ['fk_import_holders', { csv: pick(['Name;Shares\nAda;1.234.567\nBo;0,3\n', 'Ada\t1,000\nBo\t2,500\n', 'Lin; Ltd,100\nBo; Co,200\n', 'Name,Shares\nDust,0.3\nAda,7\n']), mode: pick(['replace', 'append']) }],
         ['remove_investor', { name: `${who} 2` }],
         ['investor_update', clean({ period: opt(pick(['', 'Q4 2026', who])), highlights: opt([pick(['', 'Closed Acme for $1M', who.repeat(40)])]), lowlights: opt(pick([[], ['Lost a pilot']])), asks: opt([pick(['Intros to CFOs', who])]), signoff: opt(who), record: opt(rng() < 0.5) })],
+        ['import_financials', { csv: pick(['Month,Cash,Revenue,Costs,MRR\n2026-12,"(1,000,000,000,000.00)",0.004,"999,999,999,999.99",0\n', 'Month;Cash;Revenue;Costs\n2026-12;1.234;0,40;9.999,60\n', 'Month,Cash\n2026-11,0.004\n2026-12,1e12\n', `Month,Revenue\n2026-12,${who}\n`]), save: rng() < 0.5 }],
         ...(['overview', 'runway', 'captable', 'metrics', 'pipeline'] as const).map((view): [string, Record<string, unknown>] => ['fk_get_state', { view }]),
       ];
       if (i % 10 === 9) runs.push(['reset_workspace', { mode: pick(['empty', 'sample']) }]);
@@ -186,7 +187,7 @@ describe('text fallback on extreme workspaces (stdio)', () => {
         if (/target \$0(?![.\d])|\$0 target|of \$0(?![.\d])/.test(text)) bad.push(`workspace ${i} ${name}: a $0 target`);
       }
     }
-    expect(tools.size).toBe(15);
+    expect(tools.size).toBe(16);
     expect(bad.slice(0, 8)).toEqual([]);
   });
 

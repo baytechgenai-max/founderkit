@@ -1,0 +1,24 @@
+Balance Sheet
+Sample Kite Ltd (synthetic)
+As at 31 December 2026
+
+Account,31 Dec 2026,30 Nov 2026
+Assets
+Bank
+Business Current Account,184220.60,193456.00
+Business Savings Account,40000.00,40000.00
+Total Bank,224220.60,233456.00
+Current Assets
+Accounts Receivable,8150.00,7420.00
+Total Current Assets,8150.00,7420.00
+Total Assets,232370.60,240876.00
+Liabilities
+Current Liabilities
+Accounts Payable,3110.00,2875.50
+Total Current Liabilities,3110.00,2875.50
+Total Liabilities,3110.00,2875.50
+Net Assets,229260.60,238000.50
+Equity
+Current Year Earnings,-31000.00,-21765.00
+Retained Earnings,260260.60,259765.50
+Total Equity,229260.60,238000.50
