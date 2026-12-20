@@ -7,8 +7,10 @@ dependencies; the view is one self-contained HTML resource.
 It is made for MCP hosts that support MCP Apps (such as Claude, VS Code and Goose). So far it has been tested in a
 local test host built on the official MCP Apps SDK (AppBridge), not yet in a live host.
 
-**Not on npm yet.** Build it from a clone of the repository (`npm install && npm run build` at the repository
-root), then point your host's MCP config at the built file, with your real path:
+**Not on npm yet.** With Node.js 20.19+ and git, and no clone, `npx -y github:baytechgenai-max/founderkit#main setup`
+prints the config for each chat app (`setup --write claude-desktop` writes it; see the repository README, "Connect it in
+one line"). Or build it from a clone of the repository (`npm install && npm run build` at the repository root), then
+point your host's MCP config at the built file, with your real path:
 
 ```json
 {

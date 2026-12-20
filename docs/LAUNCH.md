@@ -11,11 +11,25 @@ The boundary that makes it credible: FounderKit is a planning tool, not a system
 type; Carta-class tools and your lawyer keep the official records. Put that sentence in the launch post — the
 limit is part of the pitch, and it is the answer to "why not just use Carta?"
 
+## One-line install today: straight from GitHub, no clone
+
+Since 2026-12-21 the README's first install step needs no clone and no npm package: `npx` installs FounderKit from
+the repository itself and `setup` prints (or, with `--write <host>`, writes) each chat app's config, pinned to the
+commit it installed (Node.js 20.19+ and git):
+
+```bash
+npx -y github:baytechgenai-max/founderkit#main setup
+npx -y github:baytechgenai-max/founderkit#main setup --write claude-desktop
+```
+
+This is safe to put in a post: `github:baytechgenai-max/founderkit` names the public repository, which nobody else can
+claim. It works once the commit that added `setup` is on GitHub's `main`.
+
 ## One-command install (after the npm release)
 
 FounderKit is **not on npm yet**, and the name `founderkit-mcp` is not reserved: it was still free on 2026-12-20
-(registry 404), so anyone could register it. Until the owner reserves it and publishes, every public post points at the
-repository and the from-source quick start in the README, never at an `npx` command.
+(registry 404), so anyone could register it. Until the owner reserves it and publishes, no public post may show
+`npx -y founderkit-mcp`: posts point at the repository and the one-line `npx -y github:...` setup above.
 
 The backend package is close to publish-ready (status: `reviews/2026-12-11-release-readiness.md`): esbuild
 inlines every dependency, so the tarball is five files (`dist/index.js`, `dist/app.html`, `package.json`,
@@ -42,7 +56,8 @@ VS Code):
 ```
 
 For HTTP hosts, after the release: `npx -y founderkit-mcp --http`, then point the host at
-`http://127.0.0.1:3333/mcp`. Until then, use `node backend/dist/index.js` (and `--http`) from a clone.
+`http://127.0.0.1:3333/mcp`. Until then, `npx -y github:baytechgenai-max/founderkit#main serve --http`, or
+`node backend/dist/index.js --http` from a clone.
 
 Publish checklist:
 
@@ -56,7 +71,8 @@ Publish checklist:
       them; GitHub keeps redirects. The repository is public since 2026-12-20
 - [x] Check that the npm name `founderkit-mcp` is free: it was on 2026-12-15 and 2026-12-20 (registry 404). `founderkit` is taken
       by an unrelated package
-- [ ] Reserve `founderkit-mcp` on npm (owner). Until then no post may show an `npx` command for it
+- [ ] Reserve `founderkit-mcp` on npm (owner). Until then no post may show `npx -y founderkit-mcp` (the
+      `npx -y github:baytechgenai-max/founderkit#main setup` line is fine: it names the repository)
 - [ ] Live-host check (Claude, ChatGPT, VS Code; a robot has run it in MCP Inspector and Open WebUI,
       `docs/HOST_RUNS.md`): what each host forwards to the model, to settle whether model-tool
       replies should shrink (`key_decisions/2026-12-11-response-shape.md`, decision 4)
@@ -107,8 +123,9 @@ part of the post.]
 > - Try it in the browser first, on a fictional sample company: https://founderkit-a48.pages.dev/
 >
 > It's a planning tool, not your system of record — Carta and your lawyer keep the official books.
-> It is not on npm yet: clone https://github.com/baytechgenai-max/founderkit and follow the README quick start
-> (Node 20.19+; `npm install && npm run build`).
+> It is not on npm yet, and needs no clone: `npx -y github:baytechgenai-max/founderkit#main setup --write claude-desktop`
+> adds it to Claude Desktop (Node 20.19+ and git; it shows the change and asks first). Other chat apps:
+> https://github.com/baytechgenai-max/founderkit#connect-it-in-one-line
 >
 > Happy to answer anything about the SAFE and option-pool fixed-point solve, or how the exit waterfall decides
 > which preferred converts.
@@ -140,8 +157,9 @@ Title: `Show HN: FounderKit – compare term sheets on your own cap table, insid
 > - Local only: one JSON file, no account. Term sheets are never put in the read-only share links. MIT.
 > - Tested in a local MCP Apps test host built on the official SDK, and a robot has run it in MCP Inspector and
 >   Open WebUI; not yet in Claude, ChatGPT or VS Code. CI runs on Linux, macOS and Windows.
-> - Not on npm yet: clone https://github.com/baytechgenai-max/founderkit (README quick start), or try it in the
->   browser on the sample company: https://founderkit-a48.pages.dev/
+> - Not on npm yet, no clone needed: `npx -y github:baytechgenai-max/founderkit#main setup` prints the config for
+>   each chat app (`--write claude-desktop` adds it). Or try it in the browser on the sample company:
+>   https://founderkit-a48.pages.dev/
 >
 > It is a planning model, not legal advice; board seats, protective provisions and anti-dilution are not compared.
 
@@ -157,7 +175,8 @@ benchmarks are rules of thumb), plus a short explanation of how post-money SAFEs
 3. Cap table: post-money and pre-money SAFEs, cap and discount, option-pool top-up, dilution. The SAFE conversion
    is a fixed-point solve, not a spreadsheet formula.
 4. It also drafts your monthly investor update, with what changed since the last one you sent. One local JSON
-   file, no account, MIT. Not on npm yet: https://github.com/baytechgenai-max/founderkit
+   file, no account, MIT. One line, no clone: npx -y github:baytechgenai-max/founderkit#main setup
+   https://github.com/baytechgenai-max/founderkit
    Browser demo: https://founderkit-a48.pages.dev/
 5. Planning, not bookkeeping. Carta and your lawyer keep the official records.
 
@@ -169,7 +188,8 @@ For awesome-mcp lists and MCP directories:
 
 > **FounderKit** — Interactive founder dashboard as an MCP App: monthly investor update drafted from your numbers,
 > runway simulator, cap table with SAFE conversion, term sheet comparison, graded SaaS metrics, fundraising
-> pipeline. Local-first workspace, MIT. Not on npm yet (run from source).
+> pipeline. Local-first workspace, MIT. Not on npm yet: `npx -y github:baytechgenai-max/founderkit#main setup`
+> (no clone) prints the config for each chat app.
 
 Tags: `mcp`, `mcp-apps`, `founder`, `runway`, `cap-table`, `safe`, `fundraising`, `saas-metrics`.
 

@@ -887,9 +887,9 @@ function localClaudeEntries(text: string | null, name: string): string[] {
 function nextStep(host: Host, input: SetupInput, global: boolean): string {
   switch (host) {
     case "claude-desktop":
-      return `Quit Claude Desktop fully and reopen it. It draws the dashboard views (an MCP Apps host).${input.platform === "linux" ? " Claude Desktop for Linux is a beta (Ubuntu 22.04+ and Debian 12+)." : ""}`;
+      return `Quit Claude Desktop fully and reopen it. Claude Desktop is an MCP Apps host, so the dashboard views should draw in the chat.${input.platform === "linux" ? " Claude Desktop for Linux is a beta (Ubuntu 22.04+ and Debian 12+)." : ""}`;
     case "vscode":
-      return `Open ${input.project} in VS Code, press Start above the founderkit entry in .vscode/mcp.json, then use the Chat view in Agent mode. It draws the dashboard views (an MCP Apps host).`;
+      return `Open ${input.project} in VS Code, press Start above the founderkit entry in .vscode/mcp.json, then use the Chat view in Agent mode. VS Code is an MCP Apps host, so the dashboard views should draw in the chat when the setting chat.mcp.apps.enabled is on (MCP Apps are experimental in VS Code).`;
     case "cursor":
       return global ? "Restart Cursor. The tools answer in text there." : `Open ${input.project} in Cursor. The tools answer in text there.`;
     default:

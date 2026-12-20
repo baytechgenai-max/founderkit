@@ -11,6 +11,9 @@ update then shows the change since and asks about the goals and asks you sent. I
 (localStorage), nothing is sent anywhere; export the workspace file to keep a copy (it is the same file an install
 keeps, so you can move to your AI chat later).
 
+**In your AI chat, one line, no clone** (Node.js 20.19+ and git): `npx -y github:baytechgenai-max/founderkit#main setup --write claude-desktop`
+shows the change to Claude Desktop's config and asks first; other chat apps: [Connect it in one line](#connect-it-in-one-line).
+
 Tell your assistant how the month went. FounderKit, an [MCP App](https://github.com/modelcontextprotocol/ext-apps),
 opens the update right in the conversation with every number taken from your own workspace: cash, net burn, runway
 and the month cash runs out, MRR and growth, customers, burn multiple, the round's commitments. Each comes with
@@ -95,8 +98,8 @@ It shows the change and asks first. It keeps a backup of the file and changes on
 The entry it writes is pinned to the commit you installed, so it does not change under you.
 Quit Claude Desktop fully and reopen it. `--remove claude-desktop` takes it out again.
 
-Claude Desktop and VS Code are MCP Apps hosts: that is where the dashboard views draw (not yet run inside
-them; see [Use it in your chat app](#use-it-in-your-chat-app)). The other hosts it knows are `vscode`, `claude-code`,
+Claude Desktop and VS Code are MCP Apps hosts: that is where the dashboard views draw (in VS Code with the
+`chat.mcp.apps.enabled` setting on; not yet run inside them; see [Use it in your chat app](#use-it-in-your-chat-app)). The other hosts it knows are `vscode`, `claude-code`,
 `codex`, `cursor` (add `--global` for every project) and `gemini`; Claude Code, Codex, Cursor and Gemini CLI get
 the answers in text. For `vscode` and `cursor`, run it in your project folder.
 
