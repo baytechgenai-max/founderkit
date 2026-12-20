@@ -4,11 +4,13 @@
  * The page itself is checked in headless Chrome by infra/web-demo/check.mjs.
  */
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { HEADERS, PAGE, bundleHost, scanForLeaks } from '../../infra/web-demo/build.mjs';
+import { SITE_HEADERS, resolveFile, serveDemo } from '../../infra/web-demo/serve.mjs';
 import { createHash as shimHash } from '../../infra/web-demo/shims/crypto.js';
 import { promises as shimFs, resetDemoFiles } from '../../infra/web-demo/shims/fs.js';
 
@@ -108,5 +110,41 @@ describe('web demo: what the page claims', () => {
     expect(notice).toMatch(/not yet tested in a live host/);
     expect(notice).not.toMatch(/ChatGPT/);
     expect(notice).not.toMatch(/in Claude, /);
+  });
+});
+
+describe('web demo: npm run demo (the local server)', () => {
+  it('serves files inside the build only, on 127.0.0.1, with the public demo\'s headers', async () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'fk-demo-serve-'));
+    const outside = mkdtempSync(path.join(os.tmpdir(), 'fk-demo-outside-'));
+    try {
+      writeFileSync(path.join(dir, 'index.html'), '<!doctype html><p>demo</p>');
+      mkdirSync(path.join(dir, 'sub'));
+      writeFileSync(path.join(outside, 'secret.txt'), 'no');
+      expect(resolveFile(dir, '/')).toBe(path.join(path.resolve(dir), 'index.html'));
+      expect(resolveFile(dir, '/sub')).toBeNull();
+      expect(resolveFile(dir, `/../${path.basename(outside)}/secret.txt`)).toBeNull();
+      expect(resolveFile(dir, `/%2e%2e/${path.basename(outside)}/secret.txt`)).toBeNull();
+      expect(resolveFile(dir, '/..%5c..%5csecret.txt')).toBeNull();
+      expect(resolveFile(dir, '/%E0%A4%A')).toBeNull();
+      expect(SITE_HEADERS['Content-Security-Policy']).toContain("connect-src 'none'");
+      const server = await serveDemo({ dir, port: 0 });
+      try {
+        const addr = server.address() as { address: string; port: number };
+        expect(addr.address).toBe('127.0.0.1');
+        const ok = await fetch(`http://127.0.0.1:${addr.port}/`);
+        expect(ok.status).toBe(200);
+        expect(ok.headers.get('content-type')).toContain('text/html');
+        expect(ok.headers.get('x-frame-options')).toBe('SAMEORIGIN');
+        expect(await ok.text()).toContain('<p>demo</p>');
+        expect((await fetch(`http://127.0.0.1:${addr.port}/nope.js`)).status).toBe(404);
+        expect((await fetch(`http://127.0.0.1:${addr.port}/`, { method: 'POST' })).status).toBe(405);
+      } finally {
+        await new Promise((r) => server.close(r));
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+      rmSync(outside, { recursive: true, force: true });
+    }
   });
 });
