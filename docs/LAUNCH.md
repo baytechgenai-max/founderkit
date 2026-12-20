@@ -13,8 +13,8 @@ limit is part of the pitch, and it is the answer to "why not just use Carta?"
 
 ## One-command install (after the npm release)
 
-FounderKit is **not on npm yet**, and the name `founderkit-mcp` is not reserved: it was free on 2026-12-15, so
-anyone could still register it. Until the owner reserves it and publishes, every public post points at the
+FounderKit is **not on npm yet**, and the name `founderkit-mcp` is not reserved: it was still free on 2026-12-20
+(registry 404), so anyone could register it. Until the owner reserves it and publishes, every public post points at the
 repository and the from-source quick start in the README, never at an `npx` command.
 
 The backend package is close to publish-ready (status: `reviews/2026-12-11-release-readiness.md`): esbuild
@@ -27,7 +27,8 @@ npm pack -w backend            # writes founderkit-mcp-<version>.tgz
 npm publish -w backend         # publishes the server package (owner only)
 ```
 
-After the release, the MCP client config will be (stdio config for MCP hosts; not yet tested in a live host):
+After the release, the MCP client config will be (stdio config for MCP hosts; not yet tested in Claude, ChatGPT or
+VS Code):
 
 ```json
 {
@@ -52,15 +53,16 @@ Publish checklist:
       `docs/ACCURACY.md`). YC no longer posts the original pre-money safe form, so that text itself was not read
 - [x] Set the GitHub home: `repository`, `homepage`, `bugs` and `mcpName` in `backend/package.json` point at
       `baytechgenai-max/founderkit`, the interim home (decision N4, 2026-12-15). If the repos move to an org, update
-      them; GitHub keeps redirects. The repository is private, so make it public before publishing
-- [x] Check that the npm name `founderkit-mcp` is free: it was on 2026-12-15 (registry 404). `founderkit` is taken
+      them; GitHub keeps redirects. The repository is public since 2026-12-20
+- [x] Check that the npm name `founderkit-mcp` is free: it was on 2026-12-15 and 2026-12-20 (registry 404). `founderkit` is taken
       by an unrelated package
 - [ ] Reserve `founderkit-mcp` on npm (owner). Until then no post may show an `npx` command for it
-- [ ] Live-host check (Claude, ChatGPT, VS Code): what each host forwards to the model, to settle whether model-tool
+- [ ] Live-host check (Claude, ChatGPT, VS Code; a robot has run it in MCP Inspector and Open WebUI,
+      `docs/HOST_RUNS.md`): what each host forwards to the model, to settle whether model-tool
       replies should shrink (`key_decisions/2026-12-11-response-shape.md`, decision 4)
 - [ ] `CHANGELOG.md`: give the 0.1.0 entry its release date
 - [ ] Install the packed tarball in a throwaway directory; `founderkit-mcp --version` and a stdio `tools/list`
-      must work (14 tools)
+      must work (15 tools: 11 for the model, 4 visible only to the view; 5 prompts)
 - [ ] `VERSION` in `backend/src/server.ts` matches `backend/package.json`
 - [ ] README: replace "not on npm yet" with `npx -y founderkit-mcp`
 - [ ] Tag the release (`v0.1.0`)
@@ -72,8 +74,9 @@ Build first (`npm run build`), then open `frontend/dist/app.html?autoplay&theme=
 dashboard, then walks Runway → Cap table → Metrics → Pipeline in about 15 seconds. The dashboard it reveals is the
 bundled sample company ($1.45M cash, 13.3 months), not the typed numbers, so caption the video "sample company".
 
-Record the window with macOS `Shift+Cmd+5` (or QuickTime → New Screen Recording), crop to the page, and put the
-MP4 or a GIF of it at the top of the README. No voiceover. The interaction is the pitch; a static dashboard
+Record the window with macOS `Shift+Cmd+5` (or QuickTime → New Screen Recording), crop to the page. No voiceover.
+The README already carries a 12-second clip recorded from the browser demo (`docs/screenshots/demo-clip.mp4` and
+`.gif`, remade with `infra/web-demo/record-clip.mjs`); that clip can be attached to the posts as it is. The interaction is the pitch; a static dashboard
 screenshot is not.
 
 ## Show HN
@@ -95,11 +98,17 @@ part of the post.]
 > - The math is a dependency-free TypeScript library with hand-checked tests. The server and the view share one
 >   engine, and tests check that the model's summary and the UI agree.
 > - Cap tables import from a Carta-style stockholder CSV.
+> - It also drafts the monthly investor update from the same numbers, each with the change since the update you
+>   last recorded as sent, and follows up last month's goals and asks.
 > - MIT. Built for MCP Apps hosts such as Claude and VS Code. So far it is tested in a local test host built on
->   the official MCP Apps SDK (AppBridge), not yet in a live host. Hosts without view support still get text answers.
+>   the official MCP Apps SDK (AppBridge), and a robot has run it in MCP Inspector and Open WebUI; not yet in
+>   Claude, ChatGPT or VS Code. Hosts without view support still get text answers. CI runs the tests on Linux,
+>   macOS and Windows.
+> - Try it in the browser first, on a fictional sample company: https://founderkit-a48.pages.dev/
 >
 > It's a planning tool, not your system of record — Carta and your lawyer keep the official books.
-> It is not on npm yet: clone the repo and follow the README quick start (`npm install && npm run build`).
+> It is not on npm yet: clone https://github.com/baytechgenai-max/founderkit and follow the README quick start
+> (Node 20.19+; `npm install && npm run build`).
 >
 > Happy to answer anything about the SAFE and option-pool fixed-point solve, or how the exit waterfall decides
 > which preferred converts.
@@ -108,7 +117,8 @@ part of the post.]
 
 [OWNER: an alternative to the draft above, built around the comparison; pick one. Same rule for the first person:
 keep only what is true for you. Every number below is from the bundled fictional sample company and can be
-reproduced in the web demo's "two term sheets" question once the demo is redeployed from this build.]
+reproduced in the web demo's "two term sheets" question at https://founderkit-a48.pages.dev/ (checked 2026-12-20:
+the deployed demo carries that question; the $396M and 0.31x counter-offers assume a $72M sale).]
 
 Title: `Show HN: FounderKit – compare term sheets on your own cap table, inside your AI chat`
 
@@ -128,7 +138,10 @@ Title: `Show HN: FounderKit – compare term sheets on your own cap table, insid
 >   waterfall, the crossovers and the counter-offers against a separately written brute-force waterfall on random
 >   cap tables.
 > - Local only: one JSON file, no account. Term sheets are never put in the read-only share links. MIT.
-> - Tested in a local MCP Apps test host built on the official SDK, not yet in Claude or ChatGPT.
+> - Tested in a local MCP Apps test host built on the official SDK, and a robot has run it in MCP Inspector and
+>   Open WebUI; not yet in Claude, ChatGPT or VS Code. CI runs on Linux, macOS and Windows.
+> - Not on npm yet: clone https://github.com/baytechgenai-max/founderkit (README quick start), or try it in the
+>   browser on the sample company: https://founderkit-a48.pages.dev/
 >
 > It is a planning model, not legal advice; board seats, protective provisions and anti-dilution are not compared.
 
@@ -139,20 +152,24 @@ benchmarks are rules of thumb), plus a short explanation of how post-money SAFEs
 
 1. Your startup's numbers should live where you already work: the chat.
 2. FounderKit is an MCP App. Ask "how long is my runway if we hire two engineers in March?" It is built to open a
-   dashboard you can click, not a paragraph (MCP Apps hosts; so far tested in our own AppBridge host).
+   dashboard you can click, not a paragraph (MCP Apps hosts; run in our test host, MCP Inspector and Open WebUI,
+   not yet in Claude or ChatGPT).
 3. Cap table: post-money and pre-money SAFEs, cap and discount, option-pool top-up, dilution. The SAFE conversion
    is a fixed-point solve, not a spreadsheet formula.
-4. Your data is one local JSON file. No account. MIT. Source and from-source quick start: <repo link>.
+4. It also drafts your monthly investor update, with what changed since the last one you sent. One local JSON
+   file, no account, MIT. Not on npm yet: https://github.com/baytechgenai-max/founderkit
+   Browser demo: https://founderkit-a48.pages.dev/
 5. Planning, not bookkeeping. Carta and your lawyer keep the official records.
 
-Attach the 15-second video to post 1.
+Attach the 12-second README clip (or a fresh 15-second recording) to post 1.
 
 ## Directory listings
 
 For awesome-mcp lists and MCP directories:
 
-> **FounderKit** — Interactive founder dashboard as an MCP App: runway simulator, cap table with SAFE conversion,
-> graded SaaS metrics, fundraising pipeline. Local-first workspace, MIT.
+> **FounderKit** — Interactive founder dashboard as an MCP App: monthly investor update drafted from your numbers,
+> runway simulator, cap table with SAFE conversion, term sheet comparison, graded SaaS metrics, fundraising
+> pipeline. Local-first workspace, MIT. Not on npm yet (run from source).
 
 Tags: `mcp`, `mcp-apps`, `founder`, `runway`, `cap-table`, `safe`, `fundraising`, `saas-metrics`.
 
