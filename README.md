@@ -120,7 +120,7 @@ assistant stops treating it as sample data.
 
 ## Use it in your chat app
 
-**Not yet run inside Claude, ChatGPT or VS Code themselves.** A robot has run it in two open-source MCP Apps hosts (MCP Inspector and Open WebUI); the real apps are next. The steps below follow each app's
+**Not yet run inside Claude, ChatGPT or VS Code themselves.** [A robot has run it in two open-source MCP Apps hosts (MCP Inspector and Open WebUI)](docs/HOST_RUNS.md); the real apps are next. The steps below follow each app's
 documented way to add an MCP server. Until the check is done, nothing here claims the dashboard
 renders in them. Build first (the quick start above).
 
