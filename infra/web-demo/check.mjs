@@ -3,14 +3,16 @@
  * Checks the built web demo in headless Chrome (playwright-core, channel 'chrome'):
  * it loads, the demo note is on screen, the real server answers inside the page, an edit
  * saves and survives a reload (localStorage), a canned question runs a what-if, the page
- * makes no request to another origin, and nothing throws. Screenshots go to --shots.
+ * makes no request to another origin, and nothing throws. "Use my own company" starts blank, takes typed
+ * numbers and a hand-written update, keeps them across a reload, exports and imports the workspace file, and
+ * fits 390 and 1280 px in light and dark. Screenshots go to --shots.
  *
  * Usage:
  *   node infra/web-demo/check.mjs [--url https://...] [--dir infra/web-demo/dist] [--shots dir]
  * Without --url it serves --dir on 127.0.0.1 itself. playwright-core is not a dependency of
  * this repo: it is loaded from node_modules or from $PLAYWRIGHT_CORE (a path to the package).
  */
-import { createReadStream, existsSync, mkdirSync } from 'node:fs';
+import { createReadStream, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
 import os from 'node:os';
@@ -645,6 +647,226 @@ try {
   const theme = await dp.frameLocator('#view').locator('html').getAttribute('data-theme');
   check('dark mode reaches the view', theme === 'dark', theme);
   await dp.screenshot({ path: path.join(SHOTS, 'overview-dark-1280.png'), fullPage: true });
+
+  // "Use my own company" (round 7c): no assistant, no install. A founder starts blank, types the numbers,
+  // writes last month's update by hand, copies and records it; this month's update then shows the change since
+  // and asks about last month's goals and asks. Everything persists across a reload, exports as the workspace
+  // file and imports back, and the sample company is still there, untouched, with its simulated assistant.
+  const ownCtx = await browser.newContext({ viewport: { width: 1280, height: 900 }, acceptDownloads: true, permissions: ['clipboard-read', 'clipboard-write'] });
+  const op = await ownCtx.newPage();
+  op.on('pageerror', (e) => errors.push(`own: ${String(e)}`));
+  op.on('console', (m) => m.type() === 'error' && errors.push(`own console: ${m.text()}`));
+  op.on('request', (r) => {
+    const u = r.url();
+    if (!u.startsWith(origin) && !u.startsWith('data:') && !u.startsWith('about:') && !u.startsWith('blob:')) foreign.push(u);
+  });
+  const ov = () => op.frameLocator('#view');
+  const ownIdle = () => ov().locator('[data-status]:not([data-tone="busy"])').waitFor({ state: 'attached', timeout: 20000 });
+  const opReady = async (mode) => {
+    await op.waitForSelector(`body[data-ready="1"][data-mode="${mode}"]`, { timeout: 60000 });
+    await ov().locator('#app header h1').waitFor({ timeout: 30000 });
+  };
+  /** Runs `act` (which navigates: a mode switch, import, delete or reload) and waits for the new document. */
+  const opNavigate = async (act, mode) => {
+    await op.evaluate(() => {
+      window.fkCheckOldDocument = true;
+    });
+    await act();
+    await op.waitForFunction(() => !window.fkCheckOldDocument && document.body?.dataset.ready === '1', null, { timeout: 60000 });
+    await opReady(mode);
+  };
+  const h1Of = () => ov().locator('#app header h1').innerText();
+  const ownKeys = () => op.evaluate(() => Object.keys(localStorage).sort());
+  const typeIn = async (selector, value) => {
+    const input = ov().locator(selector);
+    await ownIdle();
+    await input.fill(value);
+    await input.press('Tab');
+    await ownIdle();
+  };
+  const openOwn = async (tool, ready) => {
+    await op.locator(`#own [data-open='${tool}']`).click();
+    await ov().locator(ready).first().waitFor({ timeout: 20000 });
+  };
+  const sentRowsOwn = () => ov().locator("table:has(caption:text('Updates recorded as sent')) tr").count().catch(() => 0);
+
+  await op.goto(url);
+  await opReady('sample');
+  const sampleModes = await op.evaluate(() => ({ own: document.getElementById('mode-own')?.innerText, ownNote: !document.getElementById('own-note').hidden, lede: document.querySelector('.lede')?.textContent }));
+  check('the demo offers "Use my own company" next to the sample', /Use my own company/.test(sampleModes.own ?? '') && !sampleModes.ownNote && /no install and no account/.test(sampleModes.lede ?? ''), sampleModes);
+  await opNavigate(() => op.locator('#mode-own').click(), 'own');
+  const blank = {
+    h1: await h1Of(),
+    banner: await ov().locator('.banner').first().innerText().catch(() => ''),
+    pressed: await op.locator('#mode-own').getAttribute('aria-pressed'),
+    note: await op.locator('#own-note').innerText(),
+    tryShown: await op.locator('#try').isVisible(),
+    sampleNoteShown: await op.locator('#sample-note').isVisible(),
+    stepsShown: await op.locator('#own').isVisible(),
+    keys: await ownKeys(),
+  };
+  check(
+    'Use my own company starts blank, says plainly the data stays in this browser, and hides the simulated assistant',
+    /^My company/.test(blank.h1) && /Nothing entered yet/.test(blank.banner) && blank.pressed === 'true' && /stored only in this browser/.test(blank.note) && /nothing is sent anywhere/.test(blank.note) && /export a copy/i.test(blank.note) && !blank.tryShown && !blank.sampleNoteShown && blank.stepsShown && blank.keys.includes('founderkit-demo:my-company/workspace.json') && blank.keys.includes('founderkit-mode'),
+    blank,
+  );
+
+  // Name it, then the numbers, typed into the view.
+  await op.locator('#own-name').fill('Acme Robotics');
+  await op.locator('#own-save').click();
+  const named = await soft('waiting for the company name', ov().locator('#app header h1', { hasText: /Acme Robotics/ }).waitFor({ timeout: 20000 }));
+  await openOwn('runway_simulator', "input[data-s='runway'][data-k='cash']");
+  await typeIn("input[data-s='runway'][data-k='cash']", '900000');
+  await typeIn("input[data-s='runway'][data-k='monthlyRevenue']", '20000');
+  await typeIn("input[data-s='runway'][data-k='monthlyPayroll']", '60000');
+  await typeIn("input[data-s='runway'][data-k='monthlyOpex']", '15000');
+  await openOwn('saas_metrics_scorecard', "input[data-s='metrics'][data-k='mrr']");
+  await typeIn("input[data-s='metrics'][data-k='mrr']", '20000');
+  const numbersSaved = await op
+    .waitForFunction(() => [/"name":\s*"Acme Robotics"/, /"cash":\s*900000\b/, /"monthlyPayroll":\s*60000\b/, /"monthlyOpex":\s*15000\b/, /"mrr":\s*20000\b/].every((re) => re.test(localStorage.getItem('founderkit-demo:my-company/workspace.json') ?? '')), null, { timeout: 20000 })
+    .then(() => true, () => false);
+  check('the founder names the company and types cash, revenue, costs and MRR; each is saved in this browser', !named && numbersSaved, { named, numbersSaved });
+
+  // Last month's update, by hand: the words, the period, copy, record as sent (click twice).
+  const lastMonth = (() => {
+    const d = new Date();
+    return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() - 1, 1)).toLocaleString('en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+  })();
+  await openOwn('investor_update', '#upd-highlights');
+  await typeIn('#upd-period', lastMonth);
+  await typeIn('#upd-highlights', 'Signed our first two paying customers');
+  await typeIn('#upd-lowlights', 'The pilot with a third customer slipped to January');
+  await typeIn('#upd-goals', 'Hire a sales lead');
+  await typeIn('#upd-asks', 'Intros to heads of operations at warehouses');
+  const firstText = await ov().locator('#upd-text').inputValue();
+  await tap(op, ov().locator("[data-act='upd:copy']"));
+  await soft('waiting for the copy', ov().locator('[data-status]').filter({ hasText: /Copied|selected/ }).waitFor({ timeout: 10000 }));
+  const copied = await ov().locator('[data-status]').innerText();
+  const clipboard = await op.evaluate(() => navigator.clipboard.readText()).catch((e) => `unreadable: ${e?.message ?? e}`);
+  await tap(op, ov().locator("[data-act='upd:record']"));
+  await ov().locator("[data-act='upd:record']", { hasText: /Click again/ }).waitFor({ timeout: 20000 });
+  await tap(op, ov().locator("[data-act='upd:record']"));
+  const rec1 = await soft('waiting for "Recorded as sent"', ov().locator('[data-status]').filter({ hasText: /Recorded as sent/ }).waitFor({ timeout: 20000 }));
+  check(
+    'the founder writes last month\'s update by hand: every number from the workspace, the words, Copy, Record as sent',
+    /Acme Robotics/.test(firstText) && /\$900K/.test(firstText) && /Signed our first two paying customers/.test(firstText) && /Hire a sales lead/.test(firstText) && /Copied the update/.test(copied) && /Acme Robotics/.test(clipboard) && !rec1 && (await sentRowsOwn()) === 2,
+    { firstText: firstText.slice(0, 500), copied, clipboard: clipboard.slice(0, 120), rec1 },
+  );
+
+  // A reload keeps the company, the numbers and the recorded update.
+  await opNavigate(() => op.reload(), 'own');
+  await openOwn('investor_update', '#upd-highlights');
+  const kept = { h1: await h1Of(), sent: await sentRowsOwn(), mode: await op.locator('#mode-own').getAttribute('aria-pressed'), name: await op.locator('#own-name').inputValue() };
+  check('after a reload the own company, its numbers and the recorded update are still here', /Acme Robotics/.test(kept.h1) && kept.sent === 2 && kept.mode === 'true' && kept.name === 'Acme Robotics', kept);
+
+  // This month: the cash went down and MRR up; the update shows the change since last month's and asks about its goal and ask.
+  await openOwn('runway_simulator', "input[data-s='runway'][data-k='cash']");
+  await typeIn("input[data-s='runway'][data-k='cash']", '820000');
+  await openOwn('saas_metrics_scorecard', "input[data-s='metrics'][data-k='mrr']");
+  await typeIn("input[data-s='metrics'][data-k='mrr']", '23000');
+  await openOwn('investor_update', '#upd-highlights');
+  const cashRow = await ov().locator('table.upd-table tr', { hasText: 'Cash' }).first().innerText().catch(() => '');
+  const mrrRow = await ov().locator('table.upd-table tr', { hasText: 'MRR' }).first().innerText().catch(() => '');
+  const followRows = await ov().locator('table.upd-follow').innerText().catch(() => '');
+  await ownIdle();
+  await ov().locator('#upd-fu-goal-1-status').selectOption('done');
+  await ownIdle();
+  await typeIn('#upd-fu-goal-1-note', 'Sam starts on the 4th');
+  await ov().locator('#upd-fu-ask-1-status').selectOption('not-done');
+  await ownIdle();
+  await typeIn('#upd-highlights', 'MRR up 15%');
+  await typeIn('#upd-goals', 'Close the January pilot');
+  const secondText = await ov().locator('#upd-text').inputValue();
+  await tap(op, ov().locator("[data-act='upd:record']"));
+  await ov().locator("[data-act='upd:record']", { hasText: /Click again/ }).waitFor({ timeout: 20000 });
+  await tap(op, ov().locator("[data-act='upd:record']"));
+  const rec2 = await soft('waiting for the second "Recorded as sent"', ov().locator('[data-status]').filter({ hasText: /Recorded as sent/ }).waitFor({ timeout: 20000 }));
+  const sent2 = await sentRowsOwn();
+  check(
+    "this month's update shows the change since last month's and what became of its goal and ask, and records",
+    /\$820K/.test(cashRow) && /-\$80K/.test(cashRow) && /\$23K/.test(mrrRow) && /\+\$3,000|\+\$3K/.test(mrrRow) && /Hire a sales lead/.test(followRows) && /Intros to heads of operations/.test(followRows) &&
+      new RegExp(`change since our ${lastMonth} update`).test(secondText) && /Hire a sales lead: done\. Sam starts on the 4th/.test(secondText) && /MRR up 15%/.test(secondText) && !rec2 && sent2 === 3,
+    { cashRow, mrrRow, followRows: followRows.slice(0, 300), secondText: secondText.slice(0, 900), rec2, sent2 },
+  );
+  await op.screenshot({ path: path.join(SHOTS, 'own-update-1280.png'), fullPage: true });
+
+  // Export the workspace file, delete the company from this browser, import the file back.
+  const [download] = await Promise.all([op.waitForEvent('download', { timeout: 20000 }), op.locator('#own-export').click()]);
+  const exportPath = path.join(SHOTS, 'own-export.json');
+  await download.saveAs(exportPath);
+  const exported = JSON.parse(readFileSync(exportPath, 'utf8'));
+  check(
+    'Export downloads the workspace file: the company, its numbers and both updates sent',
+    /^founderkit-acme-robotics-\d{4}-\d{2}-\d{2}\.json$/.test(download.suggestedFilename()) && exported.company?.name === 'Acme Robotics' && exported.runway?.cash === 820000 && exported.metrics?.mrr === 23000 && exported.updates?.sent?.length === 2 && exported.isSample === false,
+    { file: download.suggestedFilename(), name: exported.company?.name, sent: exported.updates?.sent?.length },
+  );
+  await op.locator('#own-delete').click();
+  const confirmText = await op.locator('#own-delete').innerText();
+  await opNavigate(() => op.locator('#own-delete').click(), 'own');
+  const deleted = { h1: await h1Of(), status: await op.locator('#own-status').innerText(), stored: await op.evaluate(() => localStorage.getItem('founderkit-demo:my-company/workspace.json') ?? '') };
+  check('Delete asks for a second click, then leaves a blank workspace', /Click again/.test(confirmText) && /^My company/.test(deleted.h1) && /Deleted your company/.test(deleted.status) && !/Acme/.test(deleted.stored), { confirmText, ...deleted, stored: deleted.stored.slice(0, 80) });
+  await opNavigate(() => op.locator('#own-import').setInputFiles(exportPath), 'own');
+  await openOwn('investor_update', '#upd-highlights');
+  const imported = { h1: await h1Of(), status: await op.locator('#own-status').innerText(), sent: await sentRowsOwn() };
+  check('Import brings the exported workspace back: the company, and both updates recorded as sent', /Acme Robotics/.test(imported.h1) && /Imported Acme Robotics .*2 updates recorded as sent/.test(imported.status) && imported.sent === 3, imported);
+  const badPath = path.join(SHOTS, 'not-a-workspace.json');
+  writeFileSync(badPath, '[1, 2, 3]');
+  await op.locator('#own-import').setInputFiles(badPath);
+  const refused = await op.locator('#own-status').filter({ hasText: /not a FounderKit workspace/ }).innerText({ timeout: 10000 }).catch(() => '');
+  check('a file that is not a workspace is refused and nothing is replaced', /nothing was imported/.test(refused) && /Acme Robotics/.test(await h1Of()), refused);
+
+  // The sample is still there, with its simulated assistant; the own company survives the visit.
+  await opNavigate(() => op.locator('#mode-sample').click(), 'sample');
+  const backToSample = { h1: await h1Of(), tryShown: await op.locator('#try').isVisible(), keys: await ownKeys() };
+  await opNavigate(() => op.locator('#reset').click(), 'sample');
+  const ownAfterReset = await op.evaluate(() => /Acme Robotics/.test(localStorage.getItem('founderkit-demo:my-company/workspace.json') ?? ''));
+  await opNavigate(() => op.locator('#mode-own').click(), 'own');
+  const ownAgain = await h1Of();
+  check(
+    'switching to the sample shows Lumen Labs with the simulated assistant; resetting the sample keeps the own company',
+    /Lumen Labs/.test(backToSample.h1) && backToSample.tryShown && backToSample.keys.includes('founderkit-demo:my-company/workspace.json') && ownAfterReset && /Acme Robotics/.test(ownAgain),
+    { ...backToSample, ownAfterReset, ownAgain },
+  );
+
+  // The own-company page at 390 and 1280 px, light and dark: no sideways scroll, the storage note readable.
+  const ownLayouts = {};
+  for (const [w, h] of [[390, 844], [1280, 900]]) {
+    for (const scheme of ['light', 'dark']) {
+      await op.setViewportSize({ width: w, height: h });
+      await op.emulateMedia({ colorScheme: scheme });
+      await opNavigate(() => op.reload(), 'own');
+      await openOwn('investor_update', '#upd-highlights');
+      await settle(op);
+      ownLayouts[`${w}-${scheme}`] = await op.evaluate(() => {
+        const lum = (c) => {
+          const [r, g, b] = (c.match(/[\d.]+/g) || []).slice(0, 3).map((v) => {
+            const x = Number(v) / 255;
+            return x <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4;
+          });
+          return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        };
+        const ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((m, n) => n - m); return (x + 0.05) / (y + 0.05); };
+        const note = document.getElementById('own-note');
+        const steps = document.getElementById('own');
+        const boxes = [note, steps, document.getElementById('mode-own'), document.getElementById('own-export')].map((el) => el.getBoundingClientRect());
+        return {
+          overflow: document.documentElement.scrollWidth - window.innerWidth,
+          inside: boxes.every((b) => b.left >= 0 && b.right <= window.innerWidth + 0.5 && b.width > 0),
+          noteContrast: Math.round(ratio(getComputedStyle(note).color, getComputedStyle(note).backgroundColor) * 10) / 10,
+          mutedContrast: Math.round(ratio(getComputedStyle(steps.querySelector('.muted')).color, getComputedStyle(steps).backgroundColor) * 10) / 10,
+          viewTheme: null,
+        };
+      });
+      ownLayouts[`${w}-${scheme}`].viewTheme = await ov().locator('html').getAttribute('data-theme');
+      await op.screenshot({ path: path.join(SHOTS, `own-${w}-${scheme}.png`), fullPage: true });
+    }
+  }
+  check(
+    'the own-company page fits 390 and 1280 px in light and dark: no sideways scroll, the storage note and steps readable',
+    Object.entries(ownLayouts).every(([k, l]) => l.overflow <= 0 && l.inside && l.noteContrast >= 4.5 && l.mutedContrast >= 4.5 && l.viewTheme === k.split('-')[1]),
+    ownLayouts,
+  );
+  await ownCtx.close();
 
   check('no request leaves the site', foreign.length === 0, foreign);
   check('no page errors', errors.length === 0, errors.slice(0, 5));

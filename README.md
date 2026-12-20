@@ -4,6 +4,13 @@
 
 **Write your monthly investor update in your AI chat, with every number right and nothing you told investors forgotten.**
 
+**No AI chat, nothing to install?** Open [founderkit-a48.pages.dev](https://founderkit-a48.pages.dev/) and choose
+**Use my own company**: start blank (or import your cap table from a CSV or an Open Cap Table Format export), type
+your cash, costs and MRR, write this month's update yourself, copy the email and record it as sent. Next month's
+update then shows the change since and asks about the goals and asks you sent. It is kept only in your browser
+(localStorage), nothing is sent anywhere; export the workspace file to keep a copy (it is the same file an install
+keeps, so you can move to your AI chat later).
+
 Tell your assistant how the month went. FounderKit, an [MCP App](https://github.com/modelcontextprotocol/ext-apps),
 opens the update right in the conversation with every number taken from your own workspace: cash, net burn, runway
 and the month cash runs out, MRR and growth, customers, burn multiple, the round's commitments. Each comes with
@@ -24,8 +31,8 @@ there (its question maps to the tool call an assistant would make). How every nu
 [docs/ACCURACY.md](docs/ACCURACY.md#investor-update-codesrcupdatets)._
 
 **Try it in your browser:** [founderkit-a48.pages.dev](https://founderkit-a48.pages.dev/) runs the real view and
-server in the page, on a fictional sample company (ask it to draft the investor update); your edits stay in your browser. From a
-clone, `npm run demo` serves the same demo on your machine. Real use runs locally in your AI
+server in the page, on a fictional sample company with a simulated assistant (ask it to draft the investor update), or on
+your own company with no assistant (**Use my own company**, above); your edits stay in your browser. From a clone, `npm run demo` serves the same demo on your machine. Real use runs locally in your AI
 chat. How the numbers are worked out, with sources and limits: [docs/ACCURACY.md](docs/ACCURACY.md).
 
 The same workspace gives the rest of a founder's numbers, each as a view the assistant opens and you can click on:

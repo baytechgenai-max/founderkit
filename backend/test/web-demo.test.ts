@@ -58,6 +58,16 @@ describe('web demo: fs stand-in (the real Store on localStorage)', () => {
     expect(mem.size).toBe(0);
     await expect(shimFs.readFile('d/workspace.json')).rejects.toMatchObject({ code: 'ENOENT' });
   });
+
+  it('resets one workspace without touching the other (sample and own company)', async () => {
+    await shimFs.writeFile('sample/workspace.json', '{"s":1}');
+    await shimFs.writeFile('my-company/workspace.json', '{"m":1}');
+    mem.set('founderkit-mode', 'own');
+    resetDemoFiles('sample');
+    expect([...mem.keys()].sort()).toEqual(['founderkit-demo:my-company/workspace.json', 'founderkit-mode']);
+    await expect(shimFs.readFile('sample/workspace.json')).rejects.toMatchObject({ code: 'ENOENT' });
+    expect(await shimFs.readFile('my-company/workspace.json')).toBe('{"m":1}');
+  });
 });
 
 describe('web demo: nothing private ships', () => {

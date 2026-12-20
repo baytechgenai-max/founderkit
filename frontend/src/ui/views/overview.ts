@@ -67,7 +67,7 @@ const overview: ViewDefinition = {
       ws.pipeline.investors.length === 0 &&
       (ws.capTable.holders ?? []).length === 0;
     const emptyBanner = isEmpty
-      ? `<div class='banner'>Nothing entered yet. Tell the assistant your numbers, or <button data-act='sample'>load the sample company</button> to explore.</div>`
+      ? `<div class='banner'>Nothing entered yet. Type your cash and monthly costs on <button data-view='runway'>Runway</button> and your MRR on <button data-view='metrics'>Metrics</button>, import your cap table on <button data-view='captable'>Cap table</button>, or tell the assistant your numbers. Or <button data-act='sample'>load the sample company</button> to explore.</div>`
       : '';
     return `${emptyBanner}<div class='cards'>
       <div class='card' data-view='runway' role='link' tabindex='0'><h2>Runway</h2>

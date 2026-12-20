@@ -8,6 +8,11 @@
  * localStorage. The real built view (frontend/dist/app.html) runs in a sandboxed iframe and
  * talks to this page through the MCP Apps AppBridge, exactly as it does inside a chat.
  *
+ * Two workspaces, two modes: the fictional sample company (with the simulated assistant below) and the
+ * visitor's own company ("Use my own company": starts blank, no assistant; they type the numbers and the
+ * update's words in the view, export and import the workspace file). Each is its own Store folder, so
+ * neither mode's reset touches the other. A shared link (#s=...) opens as a copy in memory, as before.
+ *
  * What is simulated: the assistant. The "Try asking" buttons map a canned question to the tool
  * call an assistant would make (for the investor update, the founder's words become its highlights,
  * lowlights and asks, as an assistant would write them); the reply's first sentence is built from the
@@ -18,11 +23,16 @@ import { AppBridge, PostMessageTransport } from '@modelcontextprotocol/ext-apps/
 import { RESOURCE_MIME_TYPE } from '@modelcontextprotocol/ext-apps/server';
 import { decodeSnapshot, hasWords, workingDraft } from '@founderkit/core';
 import { createFounderKitServer } from '../../backend/src/server';
-import { currentMonth, repairWorkspace, Store } from '../../backend/src/store';
+import { currentMonth, emptyWorkspace, isoDate, repairWorkspace, Store } from '../../backend/src/store';
 import { keepInMemoryOnly, resetDemoFiles } from './shims/fs.js';
 
-/** Shown to the model as "Workspace file: ..."; it is the localStorage key prefix too. */
-const STORE_DIR = 'browser-localStorage';
+/** The sample's Store folder: shown to the model as "Workspace file: ..."; it is the localStorage key prefix too. */
+const SAMPLE_DIR = 'browser-localStorage';
+/** The visitor's own company: a second Store folder, so the sample's reset never deletes it. */
+const OWN_DIR = 'my-company';
+/** Which workspace this page opens. Not under the files' prefix: it is a preference, not a workspace. */
+const MODE_KEY = 'founderkit-mode';
+const FLASH_KEY = 'founderkit-flash';
 
 const $ = (id) => document.getElementById(id);
 const iframe = $('view');
@@ -61,6 +71,54 @@ function scrollChatTo(el) {
 let shared = null;
 let sharedError = null;
 const hash = new URLSearchParams(location.hash.slice(1)).get('s');
+
+const safely = (fn, fallback = null) => {
+  try {
+    return fn();
+  } catch {
+    return fallback; // Storage blocked (private mode settings).
+  }
+};
+/** A shared link always opens as its read-only copy; otherwise the mode the visitor chose last. */
+const mode = !hash && safely(() => localStorage.getItem(MODE_KEY)) === 'own' ? 'own' : 'sample';
+const own = mode === 'own';
+const STORE_DIR = own ? OWN_DIR : SAMPLE_DIR;
+document.body.dataset.mode = mode;
+$('mode-sample').setAttribute('aria-pressed', String(!own));
+$('mode-own').setAttribute('aria-pressed', String(own));
+$('sample-note').hidden = own;
+$('try').hidden = own;
+$('own-note').hidden = !own;
+$('own').hidden = !own;
+const ownStatus = (text) => {
+  $('own-status').textContent = text;
+};
+const flash = safely(() => sessionStorage.getItem(FLASH_KEY));
+if (flash && own) {
+  ownStatus(flash);
+  safely(() => sessionStorage.removeItem(FLASH_KEY));
+}
+
+/** Opens the page again in `next` mode (a reload: one server and store per page). */
+function switchTo(next, message) {
+  const stored = safely(() => {
+    if (next === 'own') localStorage.setItem(MODE_KEY, 'own');
+    else localStorage.removeItem(MODE_KEY);
+    return true;
+  }, false);
+  if (!stored && next === 'own') {
+    const note = $('shared');
+    note.hidden = false;
+    note.textContent = 'This browser does not let this site store anything, so your own company could not be kept here. Allow site data for this page, or install FounderKit to keep the workspace in a file.';
+    return;
+  }
+  if (message) safely(() => sessionStorage.setItem(FLASH_KEY, message));
+  // A navigation, not a hash change: it also leaves a shared link (#s=) for the chosen workspace.
+  location.replace(location.pathname + location.search);
+}
+$('mode-sample').addEventListener('click', () => own && switchTo('sample'));
+$('mode-own').addEventListener('click', () => (!own || hash) && switchTo('own'));
+
 if (hash) {
   keepInMemoryOnly();
   try {
@@ -73,7 +131,13 @@ if (hash) {
 // --- The real server, in this page -----------------------------------------------------
 
 const store = new Store(STORE_DIR);
-if (!shared) {
+if (own && !safely(() => localStorage.getItem(`founderkit-demo:${STORE_DIR}/workspace.json`))) {
+  // A founder's own company starts blank: none of the sample's numbers, nothing recorded as sent.
+  await store.update((w) => {
+    Object.assign(w, emptyWorkspace());
+  });
+}
+if (!shared && !own) {
   // The demo is the sample company: a visitor's what-ifs explore it. In a real install a what-if on the
   // still-untouched sample starts blank (the sample's numbers must not leak into a founder's question),
   // so here the visitor's copy is marked as theirs from the start.
@@ -127,6 +191,10 @@ bridge.onupdatemodelcontext = async (params) => {
   return {};
 };
 bridge.onmessage = async (params) => {
+  if (own) {
+    ownStatus('There is no assistant in this mode: type the words into the view yourself. In a chat app this button asks your assistant; the sample company shows a simulated one.');
+    return {};
+  }
   const text = (params.content ?? []).map((c) => (c.type === 'text' ? c.text : '')).join('\n').trim();
   bubble('user', text);
   bubble('assistant', 'In a real chat your assistant would answer this from the numbers above. This demo has no assistant, so try one of the questions below.');
@@ -377,9 +445,106 @@ $('reset').addEventListener('click', () => {
     location.replace(location.pathname + location.search);
     return;
   }
-  resetDemoFiles();
+  // Only the sample: the visitor's own company is kept.
+  resetDemoFiles(SAMPLE_DIR);
   location.reload();
 });
+
+// --- "Use my own company": no assistant; the visitor drives the same tools from buttons -----
+
+/** Runs a tool for a button of the own-company panel and brings the view into sight on a phone. */
+async function openTool(name, args = {}) {
+  if (busy) return null;
+  busy = true;
+  try {
+    const result = await runTool(name, args);
+    if (result.isError) ownStatus(toolText(result));
+    return result;
+  } catch (err) {
+    ownStatus(`That did not work: ${err?.message ?? err}`);
+    return null;
+  } finally {
+    busy = false;
+    if (narrow?.matches) window.scrollTo(0, Math.max(0, window.scrollY + iframe.getBoundingClientRect().top - 8));
+  }
+}
+for (const b of document.querySelectorAll('#own [data-open]')) b.addEventListener('click', () => void openTool(b.dataset.open));
+
+const slug = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'company';
+/** Imported files larger than this are refused before they are read (a workspace is tens of KB). */
+const MAX_IMPORT_BYTES = 5 * 1024 * 1024;
+
+if (own) {
+  const ws = await store.load();
+  $('own-name').value = ws.company.name;
+  $('own-currency').value = ws.company.currency;
+  $('own-save').addEventListener('click', async () => {
+    const name = $('own-name').value.trim();
+    const currency = $('own-currency').value.trim().toUpperCase();
+    const result = await openTool('set_company_profile', { ...(name ? { name } : {}), ...(currency ? { currency } : {}) });
+    if (result && !result.isError) ownStatus(`Saved: ${name || ws.company.name}${currency ? `, ${currency}` : ''}.`);
+  });
+
+  // The workspace file as FounderKit keeps it, so it opens in an install too (~/.founderkit/workspace.json).
+  $('own-export').addEventListener('click', async () => {
+    const current = await store.load();
+    const blob = new Blob([`${JSON.stringify(current, null, 2)}\n`], { type: 'application/json' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `founderkit-${slug(current.company.name)}-${isoDate(new Date())}.json`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 60_000);
+    ownStatus(`Exported ${current.company.name} as ${a.download}. Keep it somewhere safe; Import brings it back here or in another browser.`);
+  });
+
+  $('own-import').addEventListener('change', async (ev) => {
+    const input = ev.target;
+    const file = input.files?.[0];
+    input.value = '';
+    if (!file) return;
+    if (file.size > MAX_IMPORT_BYTES) return ownStatus(`${file.name} is too large for a FounderKit workspace (over 5 MB); nothing was imported.`);
+    let raw;
+    try {
+      raw = JSON.parse(await file.text());
+    } catch {
+      return ownStatus(`${file.name} is not a JSON file; nothing was imported.`);
+    }
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw) || !['company', 'runway', 'capTable', 'metrics'].some((k) => k in raw)) {
+      return ownStatus(`${file.name} is not a FounderKit workspace (it has no company, runway, cap table or metrics); nothing was imported.`);
+    }
+    // The store's own repair: a hand-edited or older file is made whole, exactly as an install reads it.
+    const next = repairWorkspace(raw);
+    await store.update((w) => {
+      for (const k of Object.keys(w)) delete w[k];
+      Object.assign(w, next);
+    });
+    const n = (list) => list?.length ?? 0;
+    switchTo(
+      'own',
+      `Imported ${next.company.name} from ${file.name}: ${n(next.capTable.holders)} shareholders, ${n(next.pipeline.investors)} investors, ${n(next.updates?.sent)} updates recorded as sent. It replaced what was here.`,
+    );
+  });
+
+  let confirmDelete = false;
+  const del = $('own-delete');
+  del.addEventListener('click', () => {
+    if (!confirmDelete) {
+      confirmDelete = true;
+      del.classList.add('confirm');
+      del.textContent = 'Click again to delete it (export first to keep a copy)';
+      return;
+    }
+    resetDemoFiles(OWN_DIR);
+    switchTo('own', 'Deleted your company from this browser. This is a blank workspace.');
+  });
+  del.addEventListener('blur', () => {
+    confirmDelete = false;
+    del.classList.remove('confirm');
+    del.textContent = 'Delete my company from this browser';
+  });
+}
 
 await initialized;
 await runTool('founder_dashboard', {});

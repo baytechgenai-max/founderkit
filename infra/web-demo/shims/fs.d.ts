@@ -1,5 +1,5 @@
 // Types for fs.js, used by backend/test/web-demo.test.ts.
-export declare function resetDemoFiles(): void;
+export declare function resetDemoFiles(dir?: string): void;
 export declare const promises: {
   readFile(p: string, enc?: string): Promise<string>;
   writeFile(p: string, data: string, opts?: { flag?: string; mode?: number }): Promise<void>;

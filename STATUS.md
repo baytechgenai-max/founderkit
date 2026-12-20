@@ -1,6 +1,6 @@
 # FounderKit — status
 
-Last updated: **2026-12-20** (round 6h, branch `r6/h-founder`: drafting again once the month is recorded starts from the recorded words and statuses). Before: 2026-12-20 (round 6e, branch `r6e/founder`: the out-of-order record trap and the update table at 390 px, from a stranger QA of the live demo). Before: 2026-12-20 (round 6b, branch `r6b/founder`: what became of last month's goals and asks; tool annotations; `npm run demo`). Before: 2026-12-20 (round 6, branch `r6/founder`: the investor update). Before: 2026-12-20 (round 5, branch `r5/r5-founder`: compare term sheets and counter-offers). Before: 2026-12-19 (round 4, branch `r4/flaky`: the flaky web demo check and wall-clock test bounds; branch `r4/founder`: convertible notes and pro rata rights). Before: 2026-12-17 (hexagon push, branch `hexagon/2026-12-17`: later rounds, a second-engine check, read-only links; branch `hexagon3/ocf-import`: OCF import). This is the single progress/status file for the product.
+Last updated: **2026-12-20** (round 7c, branch `r7c/founder`: "Use my own company" in the browser demo, for founders with no AI host). Before: 2026-12-20 (round 6h, branch `r6/h-founder`: drafting again once the month is recorded starts from the recorded words and statuses). Before: 2026-12-20 (round 6e, branch `r6e/founder`: the out-of-order record trap and the update table at 390 px, from a stranger QA of the live demo). Before: 2026-12-20 (round 6b, branch `r6b/founder`: what became of last month's goals and asks; tool annotations; `npm run demo`). Before: 2026-12-20 (round 6, branch `r6/founder`: the investor update). Before: 2026-12-20 (round 5, branch `r5/r5-founder`: compare term sheets and counter-offers). Before: 2026-12-19 (round 4, branch `r4/flaky`: the flaky web demo check and wall-clock test bounds; branch `r4/founder`: convertible notes and pro rata rights). Before: 2026-12-17 (hexagon push, branch `hexagon/2026-12-17`: later rounds, a second-engine check, read-only links; branch `hexagon3/ocf-import`: OCF import). This is the single progress/status file for the product.
 Keep it current after each work loop; dated detail lives in `logs/`.
 
 ## What this is
@@ -28,6 +28,18 @@ no telemetry. MIT.
 
 ## Working now
 
+- **The browser demo works for a founder's own company, with no install and no AI host** (2026-12-20, round 7c,
+  branch `r7c/founder`, not merged, not deployed). [log](logs/2026-12-20-r7c-own-company.md). An auditor scored fit
+  to the user 4/10: founders who live in Sheets, Visible or Carta won't clone a repo and edit MCP JSON. The demo page
+  now offers **Use my own company** next to the sample: a blank workspace in its own Store folder, no simulated
+  assistant, buttons that call the same tools (runway, metrics, cap table with CSV and OCF import, pipeline, the
+  investor update, the company name); the founder types the numbers and the update's words, copies the email and
+  records it as sent, and next month's update shows the change since and asks about its goals and asks. Stored only
+  in this browser, said plainly; **Export** downloads the workspace file an install uses, **Import** reads it back
+  (the store's repair), **Delete** asks twice. The sample's reset no longer deletes the own company. The view's
+  iframe now allows `clipboard-write` (Copy the update was blocked in the demo before and fell back to selecting the
+  text). Same CSP, no request leaves the page. Gates: verify **714/714**, demo check **51/51** (was 39; +12 for this
+  path, at 390 and 1280 px, light and dark), browser-check **45/45**, view-e2e **14/14**.
 - **Drafting again after the month is recorded no longer re-asks what was answered** (2026-12-20, round 6h, branch
   `r6/h-founder`, not merged, not deployed). QA: once December was recorded, "Draft this month's investor update"
   asked again about November's goals and asks. A recorded update now keeps all its words and follow-up statuses

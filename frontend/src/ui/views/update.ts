@@ -98,7 +98,7 @@ const update: ViewDefinition = {
     const followUp =
       prev && u.followUp.length
         ? `<h2>Since your ${esc(prev.period)} update</h2>
-    <p class='muted'>What you said you would do and what you asked investors for. Tell your assistant what happened and it fills these in; only the ones with a status go into the update.${open ? ` Still open: ${open}.` : ''}</p>
+    <p class='muted'>What you said you would do and what you asked investors for. Choose what happened here, or tell your assistant and it fills these in; only the ones with a status go into the update.${open ? ` Still open: ${open}.` : ''}</p>
     <div class='scroll' tabindex='0' role='region' aria-label='Goals and asks from the last update, scrollable'><table class='upd-follow'><caption class='sr-only'>Goals and asks from the ${esc(prev.period)} update</caption>
     <tr><th scope='col'>You said</th><th scope='col'>What happened</th><th scope='col'>Note</th></tr>${u.followUp.map(followUpRow).join('')}</table></div>`
         : '';
@@ -110,7 +110,7 @@ const update: ViewDefinition = {
     <tr class='upd-head'><th scope='col'>Figure</th><th scope='col'>Now</th>${prev ? `<th scope='col'>${esc(prev.period)}</th><th scope='col'>Change</th>` : ''}</tr>${rows}</table></div>
     ${followUp}
     <h2>Your words</h2>
-    <p class='muted'>Tell your assistant how the month went and it fills these in; edit them here too. One item per line.${u.missing.length ? ` Still empty: ${esc(u.missing.join(', '))}.` : ''}</p>
+    <p class='muted'>Write them here, one item per line, or tell your assistant how the month went and it fills these in.${u.missing.length ? ` Still empty: ${esc(u.missing.join(', '))}.` : ''}</p>
     <div class='upd-grid'>
       ${textarea('highlights', 'Highlights', 'Signed our largest customer', d)}
       ${textarea('lowlights', 'Lowlights', 'A pilot slipped to next quarter', d)}

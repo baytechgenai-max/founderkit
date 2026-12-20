@@ -38,9 +38,18 @@ in for the assistant. Node's `fs`, `os`, `path`, `crypto` and `process` are repl
 (`infra/web-demo/shims/`); the workspace is kept in the visitor's localStorage. No request leaves the site
 (`connect-src 'none'` in `_headers`).
 
+Two modes, chosen at the top of the page and remembered in the browser: the **sample company** (Lumen Labs,
+fictional) with the simulated assistant, and **Use my own company**, for a founder with no AI host. That one starts
+blank in its own Store folder (`my-company/`, so neither mode's reset touches the other), has no assistant, and
+offers buttons that call the same tools an assistant would (open the runway, metrics, cap table, pipeline and the
+investor update; set the company name). The founder types the numbers and the update's words in the view, copies the
+email and records it as sent. **Export** downloads the workspace file exactly as an install keeps it
+(`~/.founderkit/workspace.json`); **Import** reads one back through the store's own repair. The page says plainly
+that it is stored only in this browser and that clearing site data deletes it.
+
 ```bash
 npm run build && npm run demo:build      # writes infra/web-demo/dist/ (npm run verify does both)
-PLAYWRIGHT_CORE=/path/to/playwright-core npm run demo:check   # 16 checks in headless Chrome
+PLAYWRIGHT_CORE=/path/to/playwright-core npm run demo:check   # 51 checks in headless Chrome
 ```
 
 The build refuses to write if the output contains a local path, a personal email address or anything that looks

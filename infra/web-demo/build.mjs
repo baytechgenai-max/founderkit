@@ -74,7 +74,7 @@ export const PAGE = `<!doctype html>
 <meta charset='utf-8'>
 <meta name='viewport' content='width=device-width, initial-scale=1'>
 <title>FounderKit demo: investor updates, runway, cap table and fundraising in your AI chat</title>
-<meta name='description' content='Try FounderKit in your browser on a fictional sample company: a monthly investor update drafted from your numbers, runway, cap table with SAFE conversion, term sheets, SaaS metrics and a fundraising pipeline. Real use runs locally inside your AI chat.'>
+<meta name='description' content='Write your monthly investor update in your browser, for your own company or a fictional sample: every number and the change since your last update from your own figures, then copy the email. Runway, cap table with SAFE conversion and Open Cap Table Format import, term sheets, SaaS metrics and a fundraising pipeline. No install, no account; your data stays in your browser.'>
 <meta name='color-scheme' content='light dark'>
 <link rel='stylesheet' href='demo.css'>
 <link rel='icon' href='favicon.svg' type='image/svg+xml'>
@@ -82,16 +82,26 @@ export const PAGE = `<!doctype html>
 <body>
 <header class='top'>
   <h1>FounderKit <span>live demo</span></h1>
-  <p class='lede'>Write your monthly investor update with your assistant: FounderKit supplies every number and what changed since the update you last sent, and says what investors will ask about. Plus runway, cap table, term sheet comparison, SaaS metrics and a fundraising pipeline, as an interactive view inside your AI chat.</p>
+  <p class='lede'>Write your monthly investor update: FounderKit supplies every number and what changed since the update you last sent, and says what investors will ask about. Plus runway, cap table, term sheet comparison, SaaS metrics and a fundraising pipeline. Made to open inside your AI chat; here it runs in this page, with no install and no account.</p>
+  <div class='modes' role='group' aria-label='Whose numbers'>
+    <button type='button' id='mode-sample' aria-pressed='true'>Sample company <span>fictional, with a simulated assistant</span></button>
+    <button type='button' id='mode-own' aria-pressed='false'>Use my own company <span>start blank or import; you type, no assistant</span></button>
+  </div>
 </header>
-<aside class='notice' role='note' aria-label='About this demo'>
+<aside class='notice' id='sample-note' role='note' aria-label='About this demo'>
   <p><strong>This is a demo; real use runs locally in your AI chat.</strong> FounderKit is an MCP App: in an MCP Apps host (such as Claude or VS Code) the assistant opens this view and reads the same numbers. It has been tested in our own AppBridge host, and a robot has run it in two open-source MCP Apps hosts (MCP Inspector and Open WebUI); it has not yet run inside Claude, ChatGPT or VS Code themselves. Here, this page plays the host and the assistant is simulated.</p>
   <p><strong>Sample data:</strong> Lumen Labs and everyone in it are fictional. Your edits are stored only in this browser (localStorage) and nothing is sent anywhere. <button type='button' id='reset'>Reset the demo</button> <a class='jump' href='#try'>Try asking the simulated assistant</a></p>
+  <p>For your own numbers, choose <strong>Use my own company</strong> above: start blank or import a cap table, then write the update yourself.</p>
   <p id='shared' hidden></p>
+</aside>
+<aside class='own-note' id='own-note' role='note' aria-label='Your company: where it is stored' hidden>
+  <p><strong>Your company. It is stored only in this browser, on this device</strong> (localStorage): nothing is sent anywhere, there is no account, and no one else can see it. Clearing this site's data in your browser deletes it, so export a copy after each update. The export is the same file a FounderKit install keeps at <code>~/.founderkit/workspace.json</code>.</p>
+  <p class='own-actions'><button type='button' id='own-export'>Export workspace (.json)</button> <label class='file-button'><input type='file' id='own-import' accept='.json,application/json'>Import a workspace (.json)</label> <button type='button' id='own-delete'>Delete my company from this browser</button></p>
+  <p id='own-status' role='status' aria-live='polite'></p>
 </aside>
 <main class='grid'>
   <section class='stage' aria-label='FounderKit view, as your chat would show it'>
-    <iframe id='view' title='FounderKit view' sandbox='allow-scripts allow-forms allow-downloads'></iframe>
+    <iframe id='view' title='FounderKit view' sandbox='allow-scripts allow-forms allow-downloads' allow='clipboard-write'></iframe>
   </section>
   <section class='side' id='try' aria-label='Simulated chat'>
     <h2>Try asking</h2>
@@ -101,6 +111,26 @@ export const PAGE = `<!doctype html>
     <h2>What the assistant knows</h2>
     <p class='muted'>The view keeps the assistant up to date. After you edit a number, the latest note it sent appears here.</p>
     <pre id='model-context' class='ctx'>Nothing yet. Edit a number in the view.</pre>
+  </section>
+  <section class='side' id='own' aria-label='Your company, step by step' hidden>
+    <h2>Your company, step by step</h2>
+    <p class='muted'>No assistant here: you type the numbers and the words, and the same FounderKit engine an assistant would call works out everything else.</p>
+    <ol class='steps'>
+      <li><b>Name it.</b>
+        <span class='own-profile'><label>Company name <input id='own-name' maxlength='80' autocomplete='organization'></label>
+        <label>Currency <input id='own-currency' maxlength='5' size='5' list='own-currencies' autocomplete='off'></label>
+        <datalist id='own-currencies'><option value='USD'><option value='EUR'><option value='GBP'><option value='CAD'><option value='AUD'><option value='SGD'><option value='INR'><option value='JPY'><option value='CHF'></datalist>
+        <button type='button' id='own-save'>Save</button></span></li>
+      <li><b>Enter your numbers.</b> Each field saves when you leave it.
+        <span class='open-list'><button type='button' data-open='runway_simulator'>Cash, revenue and monthly costs (Runway)</button>
+        <button type='button' data-open='saas_metrics_scorecard'>MRR, churn and growth (Metrics)</button>
+        <button type='button' data-open='cap_table_modeler'>Cap table: type it, or import a CSV or an Open Cap Table Format export</button>
+        <button type='button' data-open='fundraising_pipeline'>Investors you are talking to (Pipeline)</button></span></li>
+      <li><b>Write this month's investor update.</b> Every number, and the change since your last update, comes from step 2; you write the highlights, lowlights, goals and asks, and what became of last month's.
+        <span class='open-list'><button type='button' data-open='investor_update'>Open the investor update</button></span>
+        Then <b>Copy the update</b> into your email, and <b>Record as sent</b>: next month's update shows what changed since and asks about these goals.</li>
+      <li><b>Keep a copy.</b> Export the workspace (above the view) after each update; import it here or on another computer.</li>
+    </ol>
   </section>
 </main>
 <button type='button' id='to-reply' class='to-reply' hidden>The assistant replied: read it</button>
@@ -115,19 +145,44 @@ export const PAGE = `<!doctype html>
 const FAVICON = `<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><rect width='64' height='64' rx='14' fill='#2457d6'/><path d='M18 46V18h26v7H26v6h15v7H26v8z' fill='#fff'/></svg>
 `;
 
-const CSS = `:root { --bg: #f4f5f7; --fg: #16181d; --muted: #5b616e; --card: #fff; --line: #d5d8de; --accent: #2457d6; --note: #fff6dd; --note-line: #e6c65c; }
-@media (prefers-color-scheme: dark) { :root { --bg: #111317; --fg: #e8eaee; --muted: #a2a8b4; --card: #1b1e24; --line: #2e333c; --accent: #8fb0ff; --note: #2a2414; --note-line: #7a6420; } }
+const CSS = `:root { --bg: #f4f5f7; --fg: #16181d; --muted: #5b616e; --card: #fff; --line: #d5d8de; --accent: #2457d6; --note: #fff6dd; --note-line: #e6c65c; --own: #e7f6ec; --own-line: #4fa86a; }
+@media (prefers-color-scheme: dark) { :root { --bg: #111317; --fg: #e8eaee; --muted: #a2a8b4; --card: #1b1e24; --line: #2e333c; --accent: #8fb0ff; --note: #2a2414; --note-line: #7a6420; --own: #13261a; --own-line: #3f7f52; } }
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--bg); color: var(--fg); font: 15px/1.5 system-ui, -apple-system, Segoe UI, Roboto, sans-serif; }
 .top { max-width: 1280px; margin: 0 auto; padding: 20px 16px 4px; }
 .top h1 { margin: 0; font-size: 24px; }
 .top h1 span { font-weight: 500; color: var(--muted); font-size: 16px; margin-left: 6px; }
 .lede { margin: 4px 0 0; color: var(--muted); }
-.notice { max-width: 1280px; margin: 12px auto; padding: 10px 14px; background: var(--note); border: 1px solid var(--note-line); border-radius: 10px; }
-.notice { margin-left: max(16px, calc((100% - 1280px) / 2)); margin-right: max(16px, calc((100% - 1280px) / 2)); }
-.notice p { margin: 4px 0; }
-.notice button, .prompts button { font: inherit; cursor: pointer; border-radius: 8px; border: 1px solid var(--line); background: var(--card); color: var(--fg); padding: 4px 10px; }
-.notice button:focus-visible, .prompts button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.notice, .own-note { max-width: 1280px; margin: 12px auto; padding: 10px 14px; background: var(--note); border: 1px solid var(--note-line); border-radius: 10px; }
+.notice, .own-note { margin-left: max(16px, calc((100% - 1280px) / 2)); margin-right: max(16px, calc((100% - 1280px) / 2)); }
+.own-note { background: var(--own); border-color: var(--own-line); }
+.notice p, .own-note p { margin: 4px 0; }
+.own-note code { font-size: 13px; overflow-wrap: anywhere; }
+[hidden] { display: none !important; }
+.notice button, .prompts button, .own-note button, .file-button, .side button, .modes button { font: inherit; cursor: pointer; border-radius: 8px; border: 1px solid var(--line); background: var(--card); color: var(--fg); padding: 4px 10px; }
+.notice button:focus-visible, .prompts button:focus-visible, .own-note button:focus-visible, .side button:focus-visible, .modes button:focus-visible, .file-button:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
+.own-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.file-button { position: relative; display: inline-block; }
+.file-button input { position: absolute; width: 1px; height: 1px; opacity: 0; overflow: hidden; }
+#own-delete.confirm { border-color: #c0392b; color: #c0392b; font-weight: 600; }
+@media (prefers-color-scheme: dark) { #own-delete.confirm { border-color: #ff8a80; color: #ff8a80; } }
+#own-status:empty { display: none; }
+.modes { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0 0; }
+.modes button { text-align: left; padding: 6px 12px; line-height: 1.3; }
+.modes button span { display: block; font-size: 12px; color: var(--muted); }
+.modes button[aria-pressed='true'] { border: 2px solid var(--accent); padding: 5px 11px; font-weight: 600; }
+.modes button[aria-pressed='true'] span { font-weight: 400; }
+.steps { margin: 6px 0 0; padding-left: 20px; display: flex; flex-direction: column; gap: 10px; font-size: 14px; }
+.steps li > span { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; align-items: end; }
+.steps .open-list { flex-direction: column; align-items: stretch; }
+.steps .open-list button { text-align: left; }
+.steps label { display: flex; flex-direction: column; font-size: 13px; color: var(--muted); }
+.steps input { font: inherit; color: var(--fg); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 4px 6px; max-width: 100%; }
+#own-name { width: 14em; }
+#own-currency { width: 5.5em; }
+#mode-own[aria-pressed='false'] { border-color: var(--accent); }
+/* On a phone the steps come first: each step's button then brings the view into sight. */
+@media (max-width: 960px) { body[data-mode='own'] #own { order: -1; } }
 .grid { max-width: 1280px; margin: 0 auto; padding: 0 16px 16px; display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 16px; align-items: start; }
 @media (max-width: 960px) { .grid { grid-template-columns: minmax(0, 1fr); } }
 .jump { color: var(--accent); white-space: nowrap; }

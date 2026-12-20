@@ -154,6 +154,8 @@ describe('view contracts', () => {
 
   it('has honest empty states', () => {
     expect(overview.render(state(EMPTY), ctx)).toContain('Nothing entered yet');
+    // With no assistant (the web demo's own-company mode), the empty overview still says where to type the numbers.
+    expect(overview.render(state(EMPTY), ctx)).toMatch(/<button data-view='runway'>Runway<\/button>[\s\S]*<button data-view='metrics'>Metrics<\/button>[\s\S]*<button data-view='captable'>Cap table<\/button>/);
     expect(runway.render(state(EMPTY, 'runway'), ctx)).toContain('Not set up');
     expect(captable.render(state(EMPTY, 'captable'), ctx)).toContain('No shareholders yet');
     expect(pipeline.render(state(EMPTY, 'pipeline'), ctx)).not.toMatch(/undefined|NaN/);

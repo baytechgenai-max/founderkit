@@ -54,14 +54,19 @@ function del(p) {
   if (persisted(p)) storage()?.removeItem(PREFIX + p);
 }
 
-/** Forgets every demo file, in memory and in localStorage (the "Reset demo" button). */
-export function resetDemoFiles() {
-  for (const p of [...files.keys()]) del(p);
+/**
+ * Forgets demo files, in memory and in localStorage: every one ("Reset the demo" before the
+ * own-company mode existed), or only those under `dir` (the sample's reset must not delete the
+ * visitor's own company, and the reverse).
+ */
+export function resetDemoFiles(dir) {
+  const under = (p) => !dir || p.startsWith(`${dir}/`);
+  for (const p of [...files.keys()]) if (under(p)) del(p);
   const s = storage();
   if (!s) return;
   for (let i = s.length - 1; i >= 0; i--) {
     const k = s.key(i);
-    if (k && k.startsWith(PREFIX)) s.removeItem(k);
+    if (k && k.startsWith(PREFIX) && under(k.slice(PREFIX.length))) s.removeItem(k);
   }
 }
 
