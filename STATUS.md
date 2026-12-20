@@ -824,7 +824,10 @@ Details: `logs/2026-12-11-engine-stream.md`, `logs/2026-12-11-ui-stream.md`.
    field-level merge). Optionally give `ActionApi.save()` an optional `base` so registered
    actions' field saves merge too.
 6. **Packaging** (dependencies fixed in loop 4, metadata placeholders 2026-12-11, set to
-   `baytechgenai-max` 2026-12-15): re-pack, run `npm publish --dry-run` online and
+   `baytechgenai-max` 2026-12-15; release workflow `.github/workflows/release.yml` added
+   2026-12-20: runs only on a pushed version tag, checks it against `backend/package.json`, runs
+   `npm run verify` on Node 24 and publishes `backend` with `--provenance`; npm-side setup in its
+   header): re-pack, run `npm publish --dry-run` online and
    the HTTP transport from the tarball.
 7. **Stateless HTTP**: read the 2026-07-28 per-request capability envelope so the text
    fallback knows whether the host renders views.

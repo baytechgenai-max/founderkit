@@ -1,0 +1,69 @@
+# Publishes founderkit-mcp (backend/) to npm with provenance. From the go-live template
+# (portfolio scripts/go-live/templates/release-one-package.yml); the gate is CI's: npm run verify.
+#
+# It runs only when the owner pushes a version tag (v0.1.0, v1.2.3-rc.1); the tag must name the
+# package.json version. Nothing else triggers it, and it has no manual run.
+#
+# npm side (owner), in this order:
+#   1. First publish (the package does not exist yet, so no trusted publisher can be set): an npm
+#      granular access token with publish rights as the secret NPM_TOKEN of the repo's `npm`
+#      environment (Settings -> Environments -> npm; add yourself as a required reviewer).
+#   2. Then, right before the next release (npm expires a configuration that has not published
+#      within 2 days): npmjs.com -> package -> Settings -> Trusted publisher -> GitHub Actions, this
+#      repo, workflow `release.yml`, environment `npm`. After that release: "Require two-factor
+#      authentication and disallow tokens", and delete the NPM_TOKEN secret. The npm CLI tries OIDC
+#      first and falls back to the token, so this file does not change between the two.
+# Trusted publishing needs npm CLI 11.5.1 or later and Node 22.14.0 or later
+# (https://docs.npmjs.com/trusted-publishers): Node 24 ships npm 11, and a step checks it.
+# Provenance only works from a public repository.
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+'
+      - 'v[0-9]+.[0-9]+.[0-9]+-*'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    environment: npm
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      id-token: write # OIDC: npm trusted publishing and provenance
+    env:
+      PKG_DIR: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+          # No dependency cache in a release build (npm's trusted-publishing guide).
+      # The tag must name the package version (v0.1.0 for 0.1.0).
+      - name: Tag matches the version
+        run: |
+          v=$(node -p "require('./$PKG_DIR/package.json').version")
+          test "v$v" = "$GITHUB_REF_NAME" || { echo "tag $GITHUB_REF_NAME does not match $PKG_DIR/package.json $v"; exit 1; }
+      - name: npm supports trusted publishing (11.5.1 or later)
+        run: |
+          npm --version
+          node -e "const [a,b,c]=process.argv[1].split('.').map(Number); if (a<11||(a===11&&(b<5||(b===5&&c<1)))) { console.error('npm '+process.argv[1]+' is older than 11.5.1, which trusted publishing needs'); process.exit(1) }" "$(npm --version)"
+      - name: Refuse placeholder or foreign repository URLs
+        run: |
+          node -e "const p=require('./$PKG_DIR/package.json'); const u=(p.repository&&p.repository.url)||''; if(!u.includes('github.com/'+process.env.GITHUB_REPOSITORY+'.git')){console.error('repository.url '+u+' is not '+process.env.GITHUB_REPOSITORY); process.exit(1)}"
+      - run: npm ci --no-audit --no-fund
+      # CI's gate: typecheck, every test, both builds and the web demo build.
+      - run: npm run verify
+      - run: npm publish --access public --provenance
+        working-directory: ${{ env.PKG_DIR }}
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }} # unused once trusted publishing is set up
