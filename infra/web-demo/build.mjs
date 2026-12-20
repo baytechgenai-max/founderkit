@@ -88,13 +88,13 @@ export const PAGE = `<!doctype html>
     <button type='button' id='mode-own' aria-pressed='false'>Use my own company <span>start blank or import; you type, no assistant</span></button>
   </div>
 </header>
-<aside class='notice' id='sample-note' role='note' aria-label='About this demo'>
+<aside class='notice' id='sample-note' aria-label='About this demo'>
   <p><strong>This is a demo; real use runs locally in your AI chat.</strong> FounderKit is an MCP App: in an MCP Apps host (such as Claude or VS Code) the assistant opens this view and reads the same numbers. It has been tested in our own AppBridge host, and a robot has run it in two open-source MCP Apps hosts (MCP Inspector and Open WebUI); it has not yet run inside Claude, ChatGPT or VS Code themselves. Here, this page plays the host and the assistant is simulated.</p>
   <p><strong>Sample data:</strong> Lumen Labs and everyone in it are fictional. Your edits are stored only in this browser (localStorage) and nothing is sent anywhere. <button type='button' id='reset'>Reset the demo</button> <a class='jump' href='#try'>Try asking the simulated assistant</a></p>
   <p>For your own numbers, choose <strong>Use my own company</strong> above: start blank or import a cap table, then write the update yourself.</p>
   <p id='shared' hidden></p>
 </aside>
-<aside class='own-note' id='own-note' role='note' aria-label='Your company: where it is stored' hidden>
+<aside class='own-note' id='own-note' aria-label='Your company: where it is stored' hidden>
   <p><strong>Your company. It is stored only in this browser, on this device</strong> (localStorage): nothing is sent anywhere, there is no account, and no one else can see it. Clearing this site's data in your browser deletes it, so export a copy after each update. The export is the same file a FounderKit install keeps at <code>~/.founderkit/workspace.json</code>.</p>
   <p class='own-actions'><button type='button' id='own-export'>Export workspace (.json)</button> <label class='file-button'><input type='file' id='own-import' accept='.json,application/json'>Import a workspace (.json)</label> <button type='button' id='own-delete'>Delete my company from this browser</button></p>
   <p id='own-status' role='status' aria-live='polite'></p>
@@ -132,8 +132,8 @@ export const PAGE = `<!doctype html>
       <li><b>Keep a copy.</b> Export the workspace (above the view) after each update; import it here or on another computer.</li>
     </ol>
   </section>
+  <button type='button' id='to-reply' class='to-reply' hidden>The assistant replied: read it</button>
 </main>
-<button type='button' id='to-reply' class='to-reply' hidden>The assistant replied: read it</button>
 <footer class='foot'>
   <p>MIT licensed: <a href='https://github.com/baytechgenai-max/founderkit' rel='noopener'>FounderKit on GitHub</a>. Local-first: in real use the workspace is one JSON file on your machine. No account, no cloud, no telemetry.</p>
 </footer>
@@ -167,6 +167,11 @@ body { margin: 0; background: var(--bg); color: var(--fg); font: 15px/1.5 system
 #own-delete.confirm { border-color: #c0392b; color: #c0392b; font-weight: 600; }
 @media (prefers-color-scheme: dark) { #own-delete.confirm { border-color: #ff8a80; color: #ff8a80; } }
 #own-status:empty { display: none; }
+/* Phones (and any touch screen): every control on the page is a 44 px touch target. */
+@media (max-width: 640px), (pointer: coarse) {
+  .notice button, .prompts button, .own-note button, .file-button, .side button, .modes button, .steps input, .to-reply { min-height: 44px; min-width: 44px; }
+  .file-button { display: inline-flex; align-items: center; }
+}
 .modes { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0 0; }
 .modes button { text-align: left; padding: 6px 12px; line-height: 1.3; }
 .modes button span { display: block; font-size: 12px; color: var(--muted); }

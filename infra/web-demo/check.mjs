@@ -64,7 +64,8 @@ const check = (name, pass, detail) => results.push({ name, pass: !!pass, ...(pas
 /** Resolves after `frame` has run two animation frames: the layout and paint it had queued are done. */
 const afterPaint = (frame) => frame.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
 /** The view's frame in a host page (the web demo puts the built app.html in an iframe). */
-const viewFrame = (p) => p.frames().find((f) => f !== p.mainFrame() && /\/app\.html/.test(f.url()));
+// (Cloudflare Pages serves it as /app, without .html, so --url runs match both.)
+const viewFrame = (p) => p.frames().find((f) => f !== p.mainFrame() && /\/app(\.html)?([?#]|$)/.test(f.url()));
 
 /**
  * Settles the view's size before a click into it. The view runs in a sandboxed iframe, which Chrome puts
@@ -934,6 +935,59 @@ try {
   const afterChoice = await lp.evaluate(() => ({ mode: document.body.dataset.mode, search: location.search }));
   check('?mode=own opens "Use my own company" directly; choosing the sample from there sticks', viaLink.mode === 'own' && viaLink.pressed === 'true' && viaLink.stored === 'own' && afterChoice.mode === 'sample' && afterChoice.search === '', { viaLink, afterChoice });
   await linkCtx.close();
+
+  // Phones, both modes: every control on the page and in the view is a 44 px touch target (a link inside a
+  // sentence is exempt, WCAG 2.5.8; the file input is reached through its label), and every visible part of
+  // the page sits in a landmark (axe "region": the demo notes were <aside role=note>, which is no landmark).
+  const smallTargets = () => {
+    const out = [];
+    for (const el of document.querySelectorAll('a[href], button, input, select, textarea, summary, [role=button], [role=tab], [tabindex]:not([tabindex="-1"])')) {
+      const r = el.getBoundingClientRect();
+      const st = getComputedStyle(el);
+      if (r.width === 0 || r.height === 0 || st.visibility === 'hidden' || el.closest('[hidden]')) continue;
+      if (el.tagName === 'A' && st.display === 'inline') continue;
+      if (el.tagName === 'INPUT' && /^(file|checkbox|radio)$/.test(el.type) && el.closest('label')) continue;
+      if (r.width < 44 || r.height < 44) out.push(`${el.tagName.toLowerCase()}${el.id ? '#' + el.id : ''} "${(el.getAttribute('aria-label') || el.textContent || '').trim().slice(0, 24)}" ${Math.round(r.width)}x${Math.round(r.height)}`);
+    }
+    return out;
+  };
+  const outsideLandmarks = () =>
+    [...document.body.children]
+      .filter((el) => !/^(SCRIPT|TEMPLATE|NOSCRIPT)$/.test(el.tagName) && !el.hidden && el.getClientRects().length > 0)
+      .filter((el) => {
+        const role = el.getAttribute('role');
+        if (role) return !/^(banner|main|contentinfo|complementary|navigation|region|search|form)$/.test(role);
+        return !/^(HEADER|MAIN|FOOTER|ASIDE|NAV)$/.test(el.tagName);
+      })
+      .map((el) => `${el.tagName.toLowerCase()}#${el.id}${el.getAttribute('role') ? ` role=${el.getAttribute('role')}` : ''}`);
+  const phoneTargets = {};
+  for (const mode of ['sample', 'own']) {
+    const pc = await browser.newContext({ viewport: { width: 390, height: 844 } });
+    const pp = await pc.newPage();
+    pp.on('pageerror', (e) => errors.push(`phone ${mode}: ${String(e)}`));
+    await pp.goto(new URL(mode === 'own' ? '?mode=own' : './', url).href);
+    await pp.waitForSelector('body[data-ready="1"]', { timeout: 60000 });
+    await pp.frameLocator('#view').locator('#app header h1').waitFor({ timeout: 30000 });
+    // On screen first: Chrome holds animation frames in an off-screen cross-origin frame, and settle waits on them.
+    await pp.locator('#view').scrollIntoViewIfNeeded();
+    await settle(pp);
+    const vf = viewFrame(pp);
+    phoneTargets[mode] = {
+      small: [...(await pp.evaluate(smallTargets)), ...(vf ? (await vf.evaluate(smallTargets)).map((x) => `view: ${x}`) : ['view frame not found'])],
+      outside: await pp.evaluate(outsideLandmarks),
+    };
+    await pc.close();
+  }
+  check(
+    'at 390 px every control on the page and in the view is at least 44 px, sample and own company',
+    phoneTargets.sample.small.length === 0 && phoneTargets.own.small.length === 0,
+    { sample: phoneTargets.sample.small.slice(0, 12), own: phoneTargets.own.small.slice(0, 12) },
+  );
+  check(
+    'every visible part of the page is inside a landmark, sample and own company',
+    phoneTargets.sample.outside.length === 0 && phoneTargets.own.outside.length === 0,
+    { sample: phoneTargets.sample.outside, own: phoneTargets.own.outside },
+  );
 
   check('no request leaves the site', foreign.length === 0, foreign);
   check('no page errors', errors.length === 0, errors.slice(0, 5));

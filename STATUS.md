@@ -28,6 +28,18 @@ no telemetry. MIT.
 
 ## Working now
 
+- **Accessibility of the web demo** (2026-12-20, round 8, branch `r8/a11y`, not merged, not deployed).
+  [log](logs/2026-12-20-r8-a11y.md). Audit of founderkit-a48.pages.dev (sample and `?mode=own`) at 390 and 1280 px,
+  light and dark, axe-core in the page and the view. Fixed: **the demo notes were outside every landmark** (axe
+  `region`: `<aside role="note">` is not a landmark; now labelled `aside` landmarks, and the "The assistant replied"
+  button sits in `main`); **touch targets on phones** (the view's tabs, layout menu and buttons 32 px, the page's
+  buttons 31-33 px, the own-company inputs 30 px; now 44 px: the view under 640 px wide, the page under 640 px or on
+  any coarse pointer; checkboxes and radios keep their size, reached through their labels). Already fine: contrast in
+  both schemes, Tab order page then view with a visible ring, no trap, nothing animates under reduced motion.
+  `demo:check` gains two checks (44 px controls in page and view, landmarks; both modes) that fail on the live demo;
+  its view-frame match now also finds `/app` (Cloudflare drops `.html`), so `--url` runs check the view too.
+  Gates: `demo:check` **60/60**, vitest **719/719** (53 files), typecheck clean.
+
 - **"Use my own company" after a stranger's QA** (2026-12-20, round 8, branch `r8/founder`, not merged, not
   deployed). [log](logs/2026-12-20-r8-own-company-qa.md). With only this month's update recorded the view no longer
   also says "No update recorded yet" (core, so every host). A host that does not offer `message` (the demo's own

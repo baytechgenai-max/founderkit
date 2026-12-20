@@ -276,8 +276,9 @@ button.on:focus-visible {
   .saferow.laterrow { grid-template-columns: minmax(120px, 1.4fr) 110px 125px 100px 100px 44px; }
   button[data-act='del-row'], button[data-act='del-note'] { min-height: 44px; min-width: 44px; }
   .noterow .f { flex-basis: 140px; }
-  /* Touch targets. */
-  button, select, input { min-height: 32px; }
+  /* Touch targets: 44 px (WCAG 2.5.5); checkboxes and radios are reached through their labels. */
+  button, select, input:not([type='checkbox']):not([type='radio']) { min-height: 44px; }
+  button { min-width: 44px; }
   .ui-tools button { padding: 6px 10px; }
   footer { flex-wrap: wrap; row-gap: 6px; }
   footer button { margin-left: auto; }
