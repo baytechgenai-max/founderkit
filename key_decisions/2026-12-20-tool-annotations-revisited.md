@@ -1,8 +1,11 @@
 # 2026-12-20: tool annotations revisited (destructive only where data is removed)
 
-Status: decided by agent `r6b-founder` (round 6b) on the lead's request after an independent stranger QA. It changes
-the decision the owner accepted on 2026-12-11 (`key_decisions/2026-12-11-tool-annotations.md`), whose own revisit
-condition this is; **the owner may overturn it** (one file: `backend/src/tools/annotations.ts`).
+Status: **proposed, waiting for the owner.** Written by agent `r6b-founder` (round 6b) after an independent stranger QA.
+It would change the decision the owner accepted on 2026-12-11 (`key_decisions/2026-12-11-tool-annotations.md`), so the
+lead kept the strict reading in the code for now. What did land: every hint is written out and pinned per tool, and the
+two read-only tools (`founder_dashboard`, `fk_get_state`) are marked read-only and not destructive (before,
+`founder_dashboard` left destructiveHint at its default, true). To adopt the proposal: set `destructiveHint: false` in
+`OVERWRITE` and `UPSERT` in `backend/src/tools/annotations.ts` and update the pins in `backend/test/server.e2e.test.ts`.
 
 ## Why
 

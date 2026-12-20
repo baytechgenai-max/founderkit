@@ -122,21 +122,21 @@ describe('founderkit server over stdio', () => {
   it('annotates every tool accurately: local-only, read-only only where nothing is written, destructive only where data is removed', async () => {
     const { tools } = await rpc('tools/list');
     expect(tools).toHaveLength(15);
-    // [readOnly, destructive, idempotent] per tool. Destructive only where data is removed (an investor, the
-    // workspace, a cap table replaced by an import); a view that saves the numbers given is not.
+    // [readOnly, destructive, idempotent] per tool. Strict reading (2026-12-11): every tool that can write is
+    // destructive; the two read-only tools are not. A proposal to relax this waits for the owner (2026-12-20 record).
     const expected: Record<string, [boolean, boolean, boolean]> = {
       founder_dashboard: [true, false, true],
       fk_get_state: [true, false, true],
-      runway_simulator: [false, false, true],
-      cap_table_modeler: [false, false, true],
-      compare_term_sheets: [false, false, true],
-      saas_metrics_scorecard: [false, false, true],
-      fundraising_pipeline: [false, false, true],
-      set_company_profile: [false, false, true],
-      fk_save_section: [false, false, true],
-      upsert_investor: [false, false, false],
-      fk_save_investor: [false, false, false],
-      investor_update: [false, false, false],
+      runway_simulator: [false, true, true],
+      cap_table_modeler: [false, true, true],
+      compare_term_sheets: [false, true, true],
+      saas_metrics_scorecard: [false, true, true],
+      fundraising_pipeline: [false, true, true],
+      set_company_profile: [false, true, true],
+      fk_save_section: [false, true, true],
+      upsert_investor: [false, true, false],
+      fk_save_investor: [false, true, false],
+      investor_update: [false, true, false],
       remove_investor: [false, true, true],
       reset_workspace: [false, true, true],
       fk_import_holders: [false, true, false],

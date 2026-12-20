@@ -6,12 +6,11 @@
  * destructiveHint true, idempotentHint false, openWorldHint true, so every hint is written
  * out. FounderKit only ever touches one local JSON file, so every tool is closed-world.
  *
- * destructiveHint is true only for tools that remove data the founder cannot get back from
- * FounderKit: removing an investor, resetting the workspace, an import that replaces the cap
- * table. A tool that shows a view and saves the numbers the founder just gave (or saves
- * nothing, with save=false) is not destructive, so hosts need not ask for confirmation each
- * time a view opens (key_decisions/2026-12-20-tool-annotations-revisited.md, which revisits
- * key_decisions/2026-12-11-tool-annotations.md).
+ * destructiveHint follows the strict reading the owner accepted on 2026-12-11
+ * (key_decisions/2026-12-11-tool-annotations.md): every tool that can write is destructive,
+ * because a saved list given to it replaces the old one. Only the read-only tools are not.
+ * key_decisions/2026-12-20-tool-annotations-revisited.md proposes marking OVERWRITE and UPSERT
+ * non-destructive (so hosts need not confirm each time a view opens); that waits for the owner.
  */
 import type { ToolAnnotations } from '@modelcontextprotocol/server';
 
@@ -24,7 +23,7 @@ export const READ_ONLY: ToolAnnotations = { readOnlyHint: true, destructiveHint:
  */
 export const OVERWRITE: ToolAnnotations = {
   readOnlyHint: false,
-  destructiveHint: false,
+  destructiveHint: true,
   idempotentHint: true,
   openWorldHint: false,
 };
@@ -32,7 +31,7 @@ export const OVERWRITE: ToolAnnotations = {
 /** Creates or updates one record; repeating it refreshes timestamps (or appends again), so not idempotent. */
 export const UPSERT: ToolAnnotations = {
   readOnlyHint: false,
-  destructiveHint: false,
+  destructiveHint: true,
   idempotentHint: false,
   openWorldHint: false,
 };

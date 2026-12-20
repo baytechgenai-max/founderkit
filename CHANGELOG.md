@@ -39,9 +39,9 @@ of it.
 - **`npm run demo`** (2026-12-20): builds and serves the web demo on 127.0.0.1, so the quick start ends with something
   to look at. At phone width the demo brings the changed view into sight after a question and offers a button to
   the reply.
-- **Tool annotations** (2026-12-20): `destructiveHint` only on tools that remove data (`remove_investor`,
-  `reset_workspace`, `fk_import_holders`); every hint written out and pinned per tool
-  (`key_decisions/2026-12-20-tool-annotations-revisited.md`).
+- **Tool annotations** (2026-12-20): every hint written out and pinned per tool; `founder_dashboard` and
+  `fk_get_state` marked read-only and not destructive. A proposal to mark only data-removing tools destructive
+  waits for the owner (`key_decisions/2026-12-20-tool-annotations-revisited.md`).
 - **Compare term sheets** (2026-12-20): a 14th tool, `compare_term_sheets`, and a section of the cap table view.
   Two to four offers for the next round, each on the saved cap table: ownership, price, the effective pre-money
   (less the option pool top-up), payouts by sale price through each offer's preferences, the exact crossovers, the

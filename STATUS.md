@@ -38,15 +38,15 @@ no telemetry. MIT.
   and a note per item. The sample's November update has two goals and an ask; the web demo's assistant opens with
   "Last month you said: hire our first account executive by January; ship SSO. Did they happen? You asked for intros
   to heads of finance at mid-market logistics companies: did any come in?", and the founder's answer fills it in.
-  Also: **tool annotations** revisited (destructive only for `remove_investor`, `reset_workspace`,
-  `fk_import_holders`; [record](key_decisions/2026-12-20-tool-annotations-revisited.md), owner may overturn);
+  Also: **tool annotations** written out and pinned per tool, the two read-only tools marked read-only; a proposal to
+  mark only data-removing tools destructive **waits for the owner** ([record](key_decisions/2026-12-20-tool-annotations-revisited.md));
   **`npm run demo`** serves the web demo on 127.0.0.1; at **390 px** the demo brings the changed view into sight
   after a question, with a button to the reply; the demo chat shows a long question and its reply from their start.
   Gate: `npm run verify` green, **706 tests / 53 files** on Node 24.22 and 20.19.4; web demo check **34/34** (was
   30: + the assistant's follow-up question, a follow-up changed in the view, the chat scroll, the 390 px scroll);
   browser-check **45/45**; view-e2e **14/14**; `mcp-app-check --render` (checker 0.3.0, throwaway
-  `FOUNDERKIT_HOME`) **55 passed, 0 warnings, 2 skipped** without `--allow-destructive` (the two skips are the
-  deleting tools), **59 passed, 1 warning** with it.
+  `FOUNDERKIT_HOME`) **55 passed, 0 warnings, 2 skipped** without `--allow-destructive` with the proposed annotations (measured by
+  the agent; with the strict ones kept, the writing tools are skipped without the flag), **59 passed, 1 warning** with it.
 
 - **The investor update** (2026-12-20, round 6, branch `r6/founder`, not merged, not deployed: the live demo shows
   it after the next deploy). [record](key_decisions/2026-12-20-investor-update.md) (owner may overturn),
