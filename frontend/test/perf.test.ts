@@ -144,6 +144,26 @@ const cpuNow: (() => number) | undefined =
       }
     : undefined;
 
+/**
+ * The CPU clock's step, in ms. It is microseconds on macOS and Linux, but one scheduler tick
+ * (15.6 ms) on Windows, where a render under a tick reads as 0 and one tick later as 15 ms.
+ * Measured once by spinning until the clock moves.
+ */
+const cpuStepMs: number = (() => {
+  if (!cpuNow) return Infinity;
+  let worst = 0;
+  for (let k = 0; k < 3; k++) {
+    const a = cpuNow();
+    let b = a;
+    const started = Date.now();
+    while (b === a && Date.now() - started < 100) b = cpuNow();
+    worst = Math.max(worst, b - a);
+  }
+  return worst;
+})();
+/** With a coarse CPU clock (over 1 ms per step) the wall clock alone is the measurement. */
+const cpuIsCoarse = cpuStepMs > 1;
+
 interface Renderer {
   name: string;
   render: () => string;
@@ -218,7 +238,7 @@ function measure(name: string, render: () => string, cpu: () => number, wall: ()
     const w = wall() - w0;
     cpuSamples.push(c);
     wallSamples.push(w);
-    busySamples.push(Math.min(c, w));
+    busySamples.push(cpuIsCoarse ? w : Math.min(c, w));
   }
   return { name, ...stats(busySamples), cpu: stats(cpuSamples), wall: stats(wallSamples), chars: warm.length };
 }

@@ -669,6 +669,25 @@ export class WorkspaceNotWritable extends Error {
   }
 }
 
+/**
+ * `fs.rename`, retried briefly on Windows. There, replacing a file that another process has open
+ * (a reader, an antivirus scan, the search indexer) fails with EPERM, EACCES or EBUSY for a few
+ * milliseconds; graceful-fs retries the same way. Elsewhere it is a plain rename.
+ */
+export async function renameReplacing(from: string, to: string, platform: NodeJS.Platform = process.platform): Promise<void> {
+  const transient = new Set(['EPERM', 'EACCES', 'EBUSY']);
+  for (let attempt = 0; ; attempt++) {
+    try {
+      await fs.rename(from, to);
+      return;
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code ?? '';
+      if (platform !== 'win32' || !transient.has(code) || attempt >= 12) throw err;
+      await new Promise((resolve) => setTimeout(resolve, Math.min(10 * 2 ** attempt, 250)));
+    }
+  }
+}
+
 /** `err` as a WorkspaceNotWritable when it is one of the CANNOT_WRITE codes, else `err` unchanged. */
 function asWriteError(err: unknown, dir: string): unknown {
   const code = (err as NodeJS.ErrnoException | null)?.code;
@@ -952,7 +971,7 @@ export class Store {
       }
       // A file system without hard links: fall back to the plain atomic rename.
       try {
-        await fs.rename(tmp, this.file);
+        await renameReplacing(tmp, this.file);
       } catch (renameErr) {
         await fs.rm(tmp, { force: true }).catch(() => undefined);
         throw renameErr;
@@ -969,7 +988,7 @@ export class Store {
     try {
       await fs.writeFile(tmp, `${JSON.stringify(ws, null, 2)}\n`, { mode: 0o600 });
       await beforeRename?.();
-      await fs.rename(tmp, this.file);
+      await renameReplacing(tmp, this.file);
     } catch (err) {
       // A full disk or a vanished directory must not leave a half-written temp file behind.
       await fs.rm(tmp, { force: true }).catch(() => undefined);

@@ -412,7 +412,8 @@ describe('first run with two servers starting at once', () => {
     const store = new Store(path.join(tmp(), 'nested', 'home'));
     const ws = await store.load();
     expect(ws.isSample).toBe(true);
-    expect(statSync(store.file).mode & 0o777).toBe(0o600);
+    // Windows has no POSIX permission bits (files report 0o666); the folder's ACL is what protects it there.
+    if (process.platform !== 'win32') expect(statSync(store.file).mode & 0o777).toBe(0o600);
     expect(readdirSync(store.dir)).toEqual(['workspace.json']);
   });
 });
