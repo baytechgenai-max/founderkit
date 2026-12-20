@@ -47,7 +47,7 @@ const SECTION_LABELS: Record<Section, string> = {
   pipeline: 'fundraising pipeline',
 };
 
-const views = ['overview', 'runway', 'captable', 'metrics', 'pipeline'] as const;
+const views = ['overview', 'runway', 'captable', 'metrics', 'pipeline', 'update'] as const;
 
 /** Size limits of an OCF import: per file and for the whole package (the zip reader's limits). */
 const OCF_MAX_FILE = 10 * 1024 * 1024;

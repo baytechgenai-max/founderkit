@@ -1,0 +1,83 @@
+/** investor_update: the monthly investor update, drafted from the workspace, with a record of what was sent. */
+import type { McpServer } from '@modelcontextprotocol/server';
+import { registerAppTool } from '@modelcontextprotocol/ext-apps/server';
+import { z } from 'zod';
+import { buildInvestorUpdate, type UpdateNarrative } from '@founderkit/core';
+import { MAX_SENT_UPDATES, UPDATE_LIMITS, currentMonth, isoDate, newId, repairNarrative, sectionRevisions } from '../store';
+import type { ToolDeps } from './deps';
+import { UPSERT } from './annotations';
+import { modelInput } from './schemas';
+
+const lines = (what: string) =>
+  z
+    .array(z.string().max(UPDATE_LIMITS.itemChars))
+    .max(UPDATE_LIMITS.items)
+    .optional()
+    .describe(`${what}, one short sentence each, in the founder's words. Replaces the draft's list; [] clears it; omit to keep it.`);
+
+export function registerUpdateTools(server: McpServer, deps: ToolDeps): void {
+  const { store, payload, fail, ui } = deps;
+
+  registerAppTool(
+    server,
+    'investor_update',
+    {
+      title: 'Investor update',
+      description:
+        "Draft the founder's monthly investor update. FounderKit supplies every number from the saved workspace (cash, net burn, runway and cash-out month, MRR and growth, customers, burn multiple, the round's committed amount), the change since the last update recorded as sent, and what investors will notice (a cash-out month that moved earlier, MRR that fell). You supply the words: highlights, lowlights and asks, written from what the founder told you in this conversation. Opens the update view, where the founder edits and copies it. Call it with no arguments to show the draft; pass highlights, lowlights or asks to fill it in (saved as the draft). Set record=true only when the founder says the update was sent: it stores the numbers and the text, so the next update compares with them and \"what did we tell investors in October?\" has an answer.",
+      inputSchema: modelInput({
+        period: z.string().max(UPDATE_LIMITS.period).optional().describe('Label of the period, e.g. "December 2026". Default: the current month.'),
+        highlights: lines('Highlights: wins, launches, hires, big customers'),
+        lowlights: lines('Lowlights: what went wrong or slipped'),
+        asks: lines('Asks: specific help wanted from investors (intros, hires, advice)'),
+        signoff: z.string().max(UPDATE_LIMITS.signoff).optional().describe('Who signs the update, e.g. "Maya". Default: the company name.'),
+        record: z.boolean().optional().describe('true = the founder sent this update: store its numbers and text as the new baseline and clear the draft. Only when the founder says so.'),
+      }),
+      annotations: UPSERT,
+      _meta: { ui },
+    },
+    async ({ record, ...given }) => {
+      const words = Object.fromEntries(Object.entries(given).filter(([, v]) => v !== undefined)) as UpdateNarrative;
+      const merge = (draft: UpdateNarrative | null | undefined): UpdateNarrative | null => repairNarrative({ ...(draft ?? {}), ...words });
+      const saved = await store.load();
+      if (saved.isSample) {
+        if (record) {
+          return fail(
+            'The workspace is still the bundled sample company, so there is no real update to record. Ask the founder for their numbers (cash, burn, MRR) and save them with the other tools first.',
+          );
+        }
+        // The draft is shown on the sample's fictional numbers without saving: words from the founder
+        // must not be mixed into the sample, and the sample must not be replaced by a draft.
+        const draft = structuredClone(saved);
+        draft.updates = { draft: merge(saved.updates?.draft), sent: saved.updates?.sent ?? [] };
+        return payload(
+          'update',
+          draft,
+          'The workspace is still the bundled SAMPLE company: these numbers are fictional and nothing was saved. Ask the founder for their real numbers before drafting a real update.',
+          { revisions: sectionRevisions(saved) },
+        );
+      }
+      if (!record && Object.keys(words).length === 0) return payload('update', saved);
+      let recorded: { date: string; period: string } | null = null;
+      const ws = await store.update((w) => {
+        const updates = w.updates ?? { draft: null, sent: [] };
+        const draft = merge(updates.draft);
+        if (record) {
+          const month = currentMonth();
+          const today = isoDate();
+          const built = buildInvestorUpdate(w, { month, today, narrative: draft, sent: updates.sent });
+          updates.sent = [...updates.sent, { id: newId('update'), date: today, period: built.period, figures: built.figures, text: built.text }].slice(-MAX_SENT_UPDATES);
+          updates.draft = null;
+          recorded = { date: today, period: built.period };
+        } else {
+          updates.draft = draft;
+        }
+        w.updates = updates;
+      });
+      const note = recorded
+        ? `Recorded the ${(recorded as { period: string }).period} update as sent on ${(recorded as { date: string }).date}. The next update is compared with it; the draft is cleared.`
+        : 'Saved the draft.';
+      return payload('update', ws, note);
+    },
+  );
+}

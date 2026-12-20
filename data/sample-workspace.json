@@ -61,5 +61,39 @@
       { "id": "inv-9", "name": "Lena Park", "firm": "Openfield Capital", "stage": "target", "checkSize": 1000000, "intro": "Ask Tom at Harbor" },
       { "id": "inv-10", "name": "Omar Haddad", "firm": "Signal Peak", "stage": "target", "checkSize": 1500000 }
     ]
+  },
+  "lastUpdate": {
+    "runway": {
+      "cash": 1580000,
+      "monthlyRevenue": 37600,
+      "revenueGrowthPct": 9,
+      "grossMarginPct": 82,
+      "monthlyPayroll": 102000,
+      "monthlyOpex": 26000,
+      "opexGrowthPct": 1,
+      "hires": [{ "month": 4, "title": "Senior engineer", "monthlyCost": 16000 }],
+      "raises": [],
+      "oneOffs": [{ "month": 3, "amount": 18000, "label": "SOC 2 audit" }],
+      "horizonMonths": 36
+    },
+    "metrics": {
+      "mrr": 37600,
+      "newMrr": 4300,
+      "expansionMrr": 900,
+      "churnedMrr": 1600,
+      "contractionMrr": 300,
+      "customers": 77,
+      "newCustomers": 8,
+      "salesMarketingSpend": 29000,
+      "grossMarginPct": 82,
+      "netBurn": 96000
+    },
+    "pipeline": { "target": 6000000, "committed": 250000 },
+    "narrative": {
+      "highlights": ["Signed Northpeak Logistics, our largest contract so far", "Shipped the audit-log export enterprise buyers asked for"],
+      "lowlights": ["Two pilots slipped to next quarter"],
+      "asks": ["Intros to heads of finance at mid-market logistics companies"],
+      "signoff": "Maya"
+    }
   }
 }

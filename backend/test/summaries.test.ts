@@ -12,7 +12,7 @@ import { largeWorkspace } from './fixtures/large-workspace';
 const NOW = new Date('2026-12-11T12:00:00Z');
 const TODAY = '2026-12-11';
 const FILE = '/home/founder/.founderkit/workspace.json';
-const VIEWS: View[] = ['overview', 'runway', 'captable', 'metrics', 'pipeline'];
+const VIEWS: View[] = ['overview', 'runway', 'captable', 'metrics', 'pipeline', 'update'];
 const TEXT_ONLY_FOOTER = `This host did not declare MCP Apps support, so the founder may not see FounderKit's interactive view: put the numbers that matter in your reply, and change them through these tools when asked. Workspace file: ${FILE}`;
 
 /** A small real company: two founders, profitable today, one investor, a target. */
@@ -164,7 +164,7 @@ describe('text summaries (what the model reads)', () => {
   it('each single view is the matching block of the overview, between the same header and footer', () => {
     const ws = sampleWorkspace(NOW);
     const overview = summarize('overview', ws, TODAY, FILE, 'no').split('\n\n');
-    const blocks: Record<Exclude<View, 'overview'>, number> = { runway: 1, captable: 2, metrics: 3, pipeline: 4 };
+    const blocks: Record<Exclude<View, 'overview' | 'update'>, number> = { runway: 1, captable: 2, metrics: 3, pipeline: 4 };
     for (const [view, i] of Object.entries(blocks)) {
       const text = summarize(view as View, ws, TODAY, FILE, 'no');
       expect(text).toBe([overview[0], overview[i], overview.at(-1)].join('\n\n'));
@@ -173,7 +173,7 @@ describe('text summaries (what the model reads)', () => {
 
   it('stays short on a large workspace (200 shareholders, 300 investors): names are capped with a count', () => {
     const big = repairWorkspace(largeWorkspace()); // as the store loads it
-    const budget: Record<View, number> = { overview: 2_200, runway: 700, captable: 900, metrics: 900, pipeline: 800 };
+    const budget: Record<View, number> = { overview: 2_200, runway: 700, captable: 900, metrics: 900, pipeline: 800, update: 2_600 };
     for (const view of VIEWS) {
       const text = summarize(view, big, TODAY, FILE, 'no');
       expect(text.length, view).toBeLessThanOrEqual(budget[view]);

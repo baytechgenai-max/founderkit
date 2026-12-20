@@ -121,7 +121,7 @@ describe('founderkit server over stdio', () => {
 
   it('annotates every tool accurately: local-only, read-only only where nothing is written', async () => {
     const { tools } = await rpc('tools/list');
-    expect(tools).toHaveLength(14);
+    expect(tools).toHaveLength(15);
     const readOnly = new Set(['founder_dashboard', 'fk_get_state']);
     for (const t of tools) {
       expect(t.annotations?.openWorldHint, t.name).toBe(false);

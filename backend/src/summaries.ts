@@ -3,6 +3,7 @@
  * Each section is one paragraph of plain sentences plus insight bullets.
  */
 import {
+  buildInvestorUpdate,
   compareOffers,
   computeCapTable,
   computeMetrics,
@@ -16,11 +17,13 @@ import {
   fmtPct,
   pipelineStats,
   requiredRaise,
+  runwayText,
   simulateRunway,
+  type SentUpdate,
 } from '@founderkit/core';
 import type { Workspace } from './store';
 
-export type View = 'overview' | 'runway' | 'captable' | 'metrics' | 'pipeline';
+export type View = 'overview' | 'runway' | 'captable' | 'metrics' | 'pipeline' | 'update';
 
 /**
  * Whether the connected host renders MCP Apps views. 'unknown' when the server never saw the
@@ -242,6 +245,41 @@ function pipelineLines(ws: Workspace, today: string): string[] {
   ];
 }
 
+const sentLine = (u: SentUpdate): string => {
+  const f = u.figures;
+  return `- ${u.date} (${u.period}): cash ${fmtMoney(f.cash, f.currency)}, MRR ${fmtMoney(f.mrr, f.currency)}, runway ${runwayText(f)}.`;
+};
+
+/**
+ * The investor update: the key numbers now, at the last update recorded as sent and the change, what
+ * investors will notice, how to fill in the words, the updates sent before, and the draft text itself
+ * (for hosts that do not show the view, and so the assistant can quote it).
+ */
+export function updateLines(ws: Workspace, today: string): string[] {
+  const sent = ws.updates?.sent ?? [];
+  const u = buildInvestorUpdate(ws, { month: today.slice(0, 7), today, narrative: ws.updates?.draft ?? null, sent });
+  const prev = u.previous;
+  const lines = [
+    prev
+      ? `Investor update for ${u.period}, compared with the update recorded as sent on ${prev.date} (${prev.period}).`
+      : `Investor update for ${u.period}. No earlier update is recorded, so there is nothing to compare with yet.`,
+    prev ? 'Key numbers (now | at the last update | change):' : 'Key numbers:',
+    ...u.rows.map((r) => (prev ? `- ${r.label}: ${r.now} | ${r.before ?? 'not reported'} | ${r.change ?? 'not compared'}` : `- ${r.label}: ${r.now}`)),
+  ];
+  if (u.flags.length) lines.push('What investors will notice:', ...u.flags.map((f) => `- ${f.text}`));
+  lines.push(
+    u.missing.length
+      ? `Still empty: ${u.missing.join(', ')}. Write them from what the founder told you in this conversation, in the founder's words, and call investor_update with them; ask for what you do not know. Never invent a number: every figure comes from the list above.`
+      : 'Highlights, lowlights and asks are filled in. Offer to tighten the wording; keep every number as listed above.',
+    'When the founder says it was sent, call investor_update with record=true: the next update is then compared with this one, and what was sent stays on file.',
+  );
+  if (sent.length) {
+    lines.push(`Updates recorded as sent (${sent.length}, most recent last):`, ...sent.slice(-12).map(sentLine));
+  }
+  lines.push('Draft text (what the founder will send):', ', u.text, ');
+  return lines;
+}
+
 export function summarize(view: View, ws: Workspace, today: string, file: string, ui: UiSupport = 'unknown'): string {
   const month = today.slice(0, 7);
   const lines: string[] = [`FounderKit: ${ws.company.name}`];
@@ -255,6 +293,7 @@ export function summarize(view: View, ws: Workspace, today: string, file: string
   if (view === 'overview' || view === 'captable') lines.push(...capTableLines(ws), '');
   if (view === 'overview' || view === 'metrics') lines.push(...metricsLines(ws), '');
   if (view === 'overview' || view === 'pipeline') lines.push(...pipelineLines(ws, today), '');
+  if (view === 'update') lines.push(...updateLines(ws, today), '');
   lines.push(
     ui === 'no'
       ? `This host did not declare MCP Apps support, so the founder may not see FounderKit's interactive view: put the numbers that matter in your reply, and change them through these tools when asked. Workspace file: ${file}`

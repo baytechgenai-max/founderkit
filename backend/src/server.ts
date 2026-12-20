@@ -29,6 +29,7 @@ import { registerMetricsTools } from './tools/metrics';
 import { registerPipelineTools } from './tools/pipeline';
 import { registerCompanyTools } from './tools/company';
 import { registerViewTools } from './tools/view';
+import { registerUpdateTools } from './tools/update';
 
 export type { View };
 
@@ -179,6 +180,7 @@ export function createFounderKitServer({ store, html }: ServerDeps): McpServer {
   registerMetricsTools(server, deps);
   registerPipelineTools(server, deps);
   registerCompanyTools(server, deps);
+  registerUpdateTools(server, deps);
   registerViewTools(server, deps);
 
   // ---- Prompts (shown in the host's prompt menu) ----------------------------
@@ -259,6 +261,22 @@ export function createFounderKitServer({ store, html }: ServerDeps): McpServer {
           'Help me compare the term sheets I have for my next round. For each one I need: the investor, the pre-money (or post-money) valuation, the amount, the option pool after the round, the liquidation preference multiple, participating or not (and any cap), and seniority. Ask me for anything missing; do not assume a term I did not give.',
           'Then call compare_term_sheets with all of them (save=false unless I say to keep them). If my cap table is not set up, ask for the shareholders, SAFEs and notes and pass them in the same call.',
           'Explain in plain words: the effective pre-money of each (after the option pool top-up), which offer pays the founders the most in which range of sale prices and where that flips, what each differing term costs us, and the counter-offer (the pre-money, or the lower preference, that would make the weaker offer as good) at the sale price I think is likely; ask me for it if I have not said. Say that this is a planning model, not legal advice, and that terms such as board seats, protective provisions and anti-dilution are not compared.',
+        ].join('\n'),
+      ),
+  );
+
+  server.registerPrompt(
+    'investor-update',
+    {
+      title: 'Write this month\'s investor update',
+      description: 'Draft the monthly investor update: the numbers and what changed come from FounderKit, the story from you.',
+    },
+    async () =>
+      userPrompt(
+        [
+          'Help me write this month\'s investor update. Call investor_update first to open the draft with this month\'s numbers and what changed since the last update I sent.',
+          'Then ask me, in one short message, what went well, what went badly and what I need from investors, unless I already told you in this conversation. Turn my answers into highlights, lowlights and asks (one short sentence each, my words, no new numbers) and call investor_update with them.',
+          'Point out anything in "what investors will notice" that the update does not explain yet, and suggest one sentence for it. When I say I sent it, call investor_update with record=true.',
         ].join('\n'),
       ),
   );

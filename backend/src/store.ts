@@ -20,8 +20,11 @@ import type {
   RunwayInput,
   Safe,
   ConvertibleNote,
+  SentUpdate,
+  UpdateFigures,
+  UpdateNarrative,
 } from '@founderkit/core';
-import { dayNumber, isStage, MAX_LATER_ROUNDS, MAX_OFFERS, plausibleDate } from '@founderkit/core';
+import { dayNumber, sampleSentUpdate, type SampleLastUpdate, isStage, MAX_LATER_ROUNDS, MAX_OFFERS, plausibleDate } from '@founderkit/core';
 import sample from '../../data/sample-workspace.json';
 
 export interface Workspace {
@@ -33,13 +36,26 @@ export interface Workspace {
   capTable: CapTableInput;
   metrics: MetricsInput;
   pipeline: { roundName?: string; target: number | null; investors: Investor[] };
+  /**
+   * Investor updates: the draft the assistant and the founder are writing, and the updates recorded as
+   * sent (oldest first, at most `MAX_SENT_UPDATES`). Not a revisioned section: recording appends under the
+   * store's lock, and the draft is free text where the last save wins. Optional only so older code and
+   * tests that build a workspace by hand still type-check; `repairWorkspace` always fills it in.
+   */
+  updates?: { draft: UpdateNarrative | null; sent: SentUpdate[] };
   updatedAt: string;
 }
+
+/** How many sent updates the workspace keeps (three years of monthly updates). */
+export const MAX_SENT_UPDATES = 36;
+/** Bounds of the update narrative, shared with the tool schema. */
+export const UPDATE_LIMITS = { items: 8, itemChars: 400, period: 80, signoff: 80, text: 20_000 } as const;
 
 const sampleData = sample as unknown as {
   company: { name: string };
   pipeline: { investors: Array<{ id?: string }> };
 };
+
 
 /** Name of the bundled sample company, used to decide whether a name was chosen by the founder. */
 export const SAMPLE_COMPANY_NAME = sampleData.company.name;
@@ -76,6 +92,7 @@ export function sampleWorkspace(now: Date = new Date()): Workspace {
       target: number | null;
       investors: Array<Investor & { lastContactDaysAgo?: number; nextStepDaysFromNow?: number }>;
     };
+    lastUpdate: SampleLastUpdate;
   };
   const stamp = now.toISOString();
   const shift = (days: number): string => isoDate(new Date(now.getTime() + days * 86_400_000));
@@ -96,6 +113,7 @@ export function sampleWorkspace(now: Date = new Date()): Workspace {
     capTable: raw.capTable,
     metrics: raw.metrics,
     pipeline: { roundName: raw.pipeline.roundName, target: raw.pipeline.target, investors },
+    updates: { draft: null, sent: [sampleSentUpdate(raw.company, raw.pipeline.roundName, raw.lastUpdate, now)] },
     updatedAt: stamp,
   };
   assignRowIds(ws);
@@ -111,6 +129,7 @@ export function emptyWorkspace(now: Date = new Date()): Workspace {
     capTable: { holders: [], optionsGranted: 0, optionPoolAvailable: 0, safes: [], round: null },
     metrics: { mrr: 0 },
     pipeline: { target: null, investors: [] },
+    updates: { draft: null, sent: [] },
     updatedAt: now.toISOString(),
   };
 }
@@ -132,6 +151,9 @@ export function adoptSample(w: Workspace): boolean {
   if (!w.isSample) return false;
   w.isSample = false;
   if (w.company.name === SAMPLE_COMPANY_NAME) w.company.name = emptyWorkspace().company.name;
+  // The sample's past investor update was never sent by this founder: it must not become the
+  // baseline their first real update is compared with.
+  if (w.updates) w.updates.sent = w.updates.sent.filter((u) => !u.sample);
   return true;
 }
 
@@ -499,6 +521,81 @@ export function repairInvestor(input: unknown): Investor | null {
   };
 }
 
+const MONTH = /^\d{4}-(0[1-9]|1[0-2])$/;
+const DAY = /^\d{4}-\d{2}-\d{2}$/;
+
+function repairLines(v: unknown): string[] | undefined {
+  if (!Array.isArray(v)) return undefined;
+  return v
+    .filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
+    .slice(0, UPDATE_LIMITS.items)
+    .map((x) => x.trim().slice(0, UPDATE_LIMITS.itemChars));
+}
+
+/** A draft narrative, or null when it has nothing in it. */
+export function repairNarrative(input: unknown): UpdateNarrative | null {
+  const d = dict(input);
+  const out: UpdateNarrative = {};
+  const period = strOr(d.period).trim().slice(0, UPDATE_LIMITS.period);
+  if (period) out.period = period;
+  for (const key of ['highlights', 'lowlights', 'asks'] as const) {
+    const lines = repairLines(d[key]);
+    if (lines && lines.length) out[key] = lines;
+  }
+  const signoff = strOr(d.signoff).trim().slice(0, UPDATE_LIMITS.signoff);
+  if (signoff) out.signoff = signoff;
+  return Object.keys(out).length ? out : null;
+}
+
+const nullableNum = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+const RUNWAY_STATUSES = ['not-started', 'no-burn', 'profitable', 'default-alive', 'default-dead', 'beyond-horizon'] as const;
+
+function repairFigures(input: unknown): UpdateFigures | null {
+  const f = dict(input);
+  if (typeof f.month !== 'string' || !MONTH.test(f.month)) return null;
+  const cashOut = typeof f.cashOut === 'string' && MONTH.test(f.cashOut) ? f.cashOut : null;
+  return {
+    month: f.month,
+    currency: strOr(f.currency).trim().slice(0, 12) || 'USD',
+    cash: numOr(f.cash),
+    netBurn: numOr(f.netBurn),
+    runwayMonths: cashOut === null ? null : nullableNum(f.runwayMonths),
+    cashOut,
+    status: (RUNWAY_STATUSES as readonly string[]).includes(f.status as string) ? (f.status as UpdateFigures['status']) : 'beyond-horizon',
+    horizonMonths: clamp(Math.round(numOr(f.horizonMonths, 36)), 1, 120),
+    mrr: Math.max(0, numOr(f.mrr)),
+    growthPct: nullableNum(f.growthPct),
+    customers: nullableNum(f.customers),
+    burnMultiple: nullableNum(f.burnMultiple),
+    committed: nullableNum(f.committed),
+    target: nullableNum(f.target),
+    roundName: strOr(f.roundName).trim().slice(0, 80) || null,
+  };
+}
+
+/** Investor updates: a draft, and the sent ones (dated, with their figures), oldest first. */
+export function repairUpdates(input: unknown): NonNullable<Workspace['updates']> {
+  const u = dict(input);
+  const sent: SentUpdate[] = [];
+  for (const [i, raw] of (Array.isArray(u.sent) ? u.sent : []).entries()) {
+    const e = dict(raw);
+    const figures = repairFigures(e.figures);
+    if (!figures || typeof e.date !== 'string' || !DAY.test(e.date)) continue;
+    const entry: SentUpdate = {
+      id: strOr(e.id).slice(0, 40) || `update-${i + 1}`,
+      date: e.date,
+      period: strOr(e.period).trim().slice(0, UPDATE_LIMITS.period) || figures.month,
+      figures,
+      text: strOr(e.text).slice(0, UPDATE_LIMITS.text),
+    };
+    if (e.sample === true) entry.sample = true;
+    sent.push(entry);
+  }
+  // Oldest first by the day sent (a stable sort keeps the recorded order within a day).
+  sent.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+  return { draft: repairNarrative(u.draft), sent: sent.slice(-MAX_SENT_UPDATES) };
+}
+
 /** Fill in anything missing so a hand-edited or older file never crashes a view. */
 export function repairWorkspace(input: unknown): Workspace {
   const base = emptyWorkspace();
@@ -525,6 +622,7 @@ export function repairWorkspace(input: unknown): Workspace {
       target: numOr(pipeline.target) > 0 ? numOr(pipeline.target) : null,
       investors,
     },
+    updates: repairUpdates(w.updates),
     updatedAt: typeof w.updatedAt === 'string' ? w.updatedAt : base.updatedAt,
   };
 }

@@ -9,3 +9,4 @@ export * from './share';
 export * from './ocf';
 export * from './zip';
 export * from './offers';
+export * from './update';

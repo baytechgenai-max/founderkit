@@ -159,7 +159,10 @@ describe('adopting the sample (key_decisions/2026-12-11-sample-semantics.md, opt
     expect(w.isSample).toBe(false);
     expect(before.company.name).toBe(SAMPLE_COMPANY_NAME);
     expect(w.company.name).toBe('My company');
-    expect({ ...w, isSample: true, company: before.company }).toEqual(before);
+    // The sample's past investor update was never sent by this founder: it is dropped, nothing else.
+    expect(before.updates?.sent).toHaveLength(1);
+    expect(w.updates?.sent).toEqual([]);
+    expect({ ...w, isSample: true, company: before.company, updates: before.updates }).toEqual(before);
     // Already adopted (or never a sample): nothing changes, and it says so.
     const again = structuredClone(w);
     expect(adoptSample(again)).toBe(false);

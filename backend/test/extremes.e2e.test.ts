@@ -119,6 +119,7 @@ describe('text fallback on extreme workspaces (stdio)', () => {
         // What-ifs at the edges: one holder and an exit-sized round; a target of a few cents.
         ['cap_table_modeler', { holders: [{ name: 'Solo', kind: 'founder', shares: 1 }], round: { preMoney: 0.01, investment: 1e12, targetPoolPct: 0 }, save: false }],
         ['fundraising_pipeline', { target: 0.004 }],
+        ['investor_update', {}],
       ];
       for (const [name, args] of runs) {
         const res = await tool(name, args);
@@ -130,7 +131,7 @@ describe('text fallback on extreme workspaces (stdio)', () => {
         if (/target \$0(?![.\d])|\$0 target/.test(textOf(res))) bad.push(`workspace ${i} ${name}: a $0 target`);
       }
     }
-    expect(calls).toBe(240);
+    expect(calls).toBe(270);
     expect(bad.slice(0, 8)).toEqual([]);
   });
 
@@ -142,7 +143,7 @@ describe('text fallback on extreme workspaces (stdio)', () => {
     expect(textOf(res)).not.toMatch(/over USD/);
   });
 
-  it('prints no garbage from any of the 14 tools with seeded arguments at the bounds (round 5 sweep)', async () => {
+  it('prints no garbage from any of the 15 tools with seeded arguments at the bounds (round 5 sweep)', async () => {
     // Every tool, the view-only ones included, on 20 extreme workspaces, with arguments drawn
     // at the schema bounds. A scratch run of the same sweep covered 1,000 workspaces (18,000+
     // calls, 4 seeds) with nothing found; this keeps a deterministic slice of it.
@@ -173,6 +174,7 @@ describe('text fallback on extreme workspaces (stdio)', () => {
         ['fk_save_investor', { name: `${who} 2`, stage: pick(['committed', 'meeting']), checkSize: pick(POS) }],
         ['fk_import_holders', { csv: pick(['Name;Shares\nAda;1.234.567\nBo;0,3\n', 'Ada\t1,000\nBo\t2,500\n', 'Lin; Ltd,100\nBo; Co,200\n', 'Name,Shares\nDust,0.3\nAda,7\n']), mode: pick(['replace', 'append']) }],
         ['remove_investor', { name: `${who} 2` }],
+        ['investor_update', clean({ period: opt(pick(['', 'Q4 2026', who])), highlights: opt([pick(['', 'Closed Acme for $1M', who.repeat(40)])]), lowlights: opt(pick([[], ['Lost a pilot']])), asks: opt([pick(['Intros to CFOs', who])]), signoff: opt(who), record: opt(rng() < 0.5) })],
         ...(['overview', 'runway', 'captable', 'metrics', 'pipeline'] as const).map((view): [string, Record<string, unknown>] => ['fk_get_state', { view }]),
       ];
       if (i % 10 === 9) runs.push(['reset_workspace', { mode: pick(['empty', 'sample']) }]);
@@ -184,7 +186,7 @@ describe('text fallback on extreme workspaces (stdio)', () => {
         if (/target \$0(?![.\d])|\$0 target|of \$0(?![.\d])/.test(text)) bad.push(`workspace ${i} ${name}: a $0 target`);
       }
     }
-    expect(tools.size).toBe(14);
+    expect(tools.size).toBe(15);
     expect(bad.slice(0, 8)).toEqual([]);
   });
 
