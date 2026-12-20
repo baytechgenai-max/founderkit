@@ -31,8 +31,14 @@ assistant's conversation, check which of the 14 tools already do it, and close t
   numbers (retyped or invented) and memory (it does not know what the founder told investors last month). The job
   needs both halves, which is the shape of an MCP App: the model writes, the server computes and remembers, the view
   lets the founder check and edit.
-- Paid tools for this exist (investor-update products for startups); none found that runs locally in the chat on the
-  founder's own model. Not compared feature by feature.
+- Others doing this (`gh search repos "investor update"`, 2026-12-20): Pitchdrive/investor-update-skill (4 stars, a
+  Claude Code skill from a VC): the model pulls KPIs from connected tools or asks for them, writes in the founder's
+  voice, tracks last month's promises, renders a branded page, and "never invents a number"; the arithmetic is the
+  model's, there is no runway projection and no interactive view. alanagoyal/rebase (12 stars): an email platform
+  for sending updates. Paid investor-update products exist too; not compared. FounderKit's difference: the figures
+  come from a tested engine (runway projection, cash-out month, metrics), the change since the last update sent is
+  computed and flagged, and the founder checks and edits in a view inside the chat, all local. Their promise
+  tracking is a good idea FounderKit does not have yet (see "Not done").
 
 ## Decisions
 
@@ -63,6 +69,7 @@ assistant's conversation, check which of the 14 tools already do it, and close t
 
 ## Not done
 
+- No tracking of last month's asks and promises (Pitchdrive's skill does this); a next step.
 - No quote check for pasted term sheets (the other candidate); no charts in the update; no sending (the founder copies
   the text; FounderKit makes no network requests).
 - Not tried with a founder's real update, nor in a live host.

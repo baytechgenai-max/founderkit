@@ -9,8 +9,8 @@ and the month cash runs out, MRR and growth, customers, burn multiple, the round
 update showed no cash-out on the plan; now cash runs out in January 2028"). Your assistant writes the highlights,
 lowlights and asks from what you said, in your words; you edit them in the view, copy the email, and **record it as
 sent**, so next month's update is compared with it and "what did we tell investors about runway last month?" has an
-answer. A spreadsheet has the numbers but cannot write the update; an assistant on its own writes fluently but
-retypes numbers and does not remember what you sent. It is built for MCP Apps hosts; so far it is tested in our own
+answer. A spreadsheet has the numbers but cannot write the update; an assistant on its own writes well but has
+to be handed the numbers, does the arithmetic itself and does not know what you sent last month. It is built for MCP Apps hosts; so far it is tested in our own
 AppBridge host, not yet in a live host such as Claude or VS Code.
 
 ![The FounderKit web demo after the founder's message "Draft this month's investor update. Good news: we signed Northwind Freight, our biggest customer yet, and shipped SSO. Bad news: the account executive hire slipped a month. Ask: intros to heads of finance at logistics companies." The view shows the December update of the fictional sample company: a warning that the November update showed no cash-out but cash now runs out in January 2028, the key numbers with last month's values and the change (cash $1.45M, -$130K; MRR $42K, +$4,400, +11.7%; Series A $1M committed, +$750K), the founder's highlights, lowlights and ask in editable boxes, and the email text ready to copy; the simulated assistant's reply names the same warning](docs/screenshots/investor-update.png)
