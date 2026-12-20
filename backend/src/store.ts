@@ -736,7 +736,7 @@ export function defaultHome(): string {
   return process.env.FOUNDERKIT_HOME ? path.resolve(process.env.FOUNDERKIT_HOME) : path.join(os.homedir(), '.founderkit');
 }
 
-/** Uniquifies corrupt-file backups when concurrent loads race. */
+/** Uniquifies corrupt-file backups made in the same millisecond. */
 let corruptBackupSeq = 0;
 
 /** A lock older than this is taken over even if its process still runs (a hung holder). */
@@ -885,6 +885,8 @@ export class Store {
   private queue: Promise<unknown> = Promise.resolve();
   private readonly staleMs: number;
   private readonly waitMs: number;
+  /** The sample shown while there is no readable file (see `unsavedSample`). */
+  private sample: Workspace | null = null;
 
   constructor(
     readonly dir: string = defaultHome(),
@@ -895,35 +897,42 @@ export class Store {
     this.waitMs = timing.lockWaitMs ?? LOCK_WAIT_MS;
   }
 
-  /** Load the workspace, creating it from the bundled sample on first run. */
+  /**
+   * Load the workspace. Reading never writes anything (no folder, no file, no backup): the
+   * read-only tools are annotated `readOnlyHint: true`, and hosts skip confirmation on that.
+   * With no file yet, or one that cannot be parsed, this returns the bundled sample, held in
+   * memory until the first save (`update`) writes it, with that save's change, as the workspace.
+   * An older file is repaired and migrated in memory; the next save writes the new form.
+   */
   async load(): Promise<Workspace> {
+    return (await this.read()).ws;
+  }
+
+  /**
+   * The in-memory sample for a missing or unreadable file: made once per store, so every read
+   * shows the same row ids, dates and revisions, and the first save persists exactly what the
+   * view showed (as when the sample was written on the first read). A copy each time, since
+   * `update` mutates what it is given.
+   */
+  private unsavedSample(): Workspace {
+    this.sample ??= sampleWorkspace();
+    return structuredClone(this.sample);
+  }
+
+  /** Reads the file without writing anything; `corrupt` when it exists but cannot be parsed. */
+  private async read(): Promise<{ ws: Workspace; corrupt: boolean }> {
     let text: string;
     try {
       text = await fs.readFile(this.file, 'utf8');
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
-      return this.create(sampleWorkspace());
+      return { ws: this.unsavedSample(), corrupt: false };
     }
     try {
-      return repairWorkspace(JSON.parse(text));
+      return { ws: repairWorkspace(JSON.parse(text)), corrupt: false };
     } catch {
-      // Keep the unreadable file for the founder to recover, then start clean.
-      // Concurrent loads can both see the corrupt file; the one that loses the
-      // rename race must reuse whatever the winner wrote instead of failing.
-      const backup = `${this.file}.corrupt-${Date.now()}-${process.pid}-${(corruptBackupSeq += 1)}`;
-      try {
-        await fs.rename(this.file, backup);
-      } catch (err) {
-        // A folder that cannot be written: leave the file as it is and show the sample,
-        // unsaved, as on a first run there; the first save says why it cannot be saved.
-        if (asWriteError(err, this.dir) instanceof WorkspaceNotWritable) return sampleWorkspace();
-        if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
-      }
-      try {
-        return repairWorkspace(JSON.parse(await fs.readFile(this.file, 'utf8')));
-      } catch {
-        return this.create(sampleWorkspace());
-      }
+      // Left as it is: the first save keeps it as a backup (`apply`) before writing the sample.
+      return { ws: this.unsavedSample(), corrupt: true };
     }
   }
 
@@ -948,7 +957,7 @@ export class Store {
     options: UpdateOptions,
     stillHeld: () => Promise<boolean>,
   ): Promise<Workspace> {
-    const ws = await this.load();
+    const { ws, corrupt } = await this.read();
     const expected = Object.entries(options.expect ?? {}).filter(([, rev]) => typeof rev === 'string') as Array<[Section, string]>;
     const stale: Section[] = [];
     if (expected.length > 0) {
@@ -964,6 +973,9 @@ export class Store {
     // Rows added by a tool (a model's new list, a CSV import) get their ids before they are saved.
     assignRowIds(ws);
     ws.updatedAt = new Date().toISOString();
+    // A file that could not be parsed is kept for the founder to recover before it is replaced.
+    // Only here, under the lock: a read never moves it.
+    if (corrupt) await this.keepCorrupt();
     await this.write(ws, async () => {
       // A holder past the stale time may have lost its lock to another save, which then wrote
       // a newer file: renaming this copy over it would lose that save.
@@ -1069,45 +1081,15 @@ export class Store {
     return age > this.staleMs ? text : null;
   }
 
-  /**
-   * First run: write the sample only if there is still no workspace. Another server (a
-   * second chat starting at the same moment) may have created the file, and even saved an
-   * edit to it, since this one saw it missing; a plain write would replace that edit with
-   * the sample. The temp file is hard-linked into place, which fails if the file exists.
-   */
-  private async create(fresh: Workspace): Promise<Workspace> {
-    const tmp = `${this.file}.${process.pid}.${randomUUID().slice(0, 8)}.tmp`;
+  /** Moves an unparseable workspace file aside as `workspace.json.corrupt-<time>-<pid>-<n>`. */
+  private async keepCorrupt(): Promise<void> {
+    const backup = `${this.file}.corrupt-${Date.now()}-${process.pid}-${(corruptBackupSeq += 1)}`;
     try {
-      await fs.mkdir(this.dir, { recursive: true });
-      await fs.writeFile(tmp, `${JSON.stringify(fresh, null, 2)}\n`, { mode: 0o600 });
+      await fs.rename(this.file, backup);
     } catch (err) {
-      // A folder that cannot be written (read-only, full): still show the sample, so reading
-      // tools work. It is not saved, and the first save says why (WorkspaceNotWritable).
-      if (asWriteError(err, this.dir) instanceof WorkspaceNotWritable) {
-        await fs.rm(tmp, { force: true }).catch(() => undefined);
-        return fresh;
-      }
-      throw err;
+      // Gone already (deleted by hand meanwhile): nothing to keep.
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw asWriteError(err, this.dir);
     }
-    try {
-      await fs.link(tmp, this.file);
-    } catch (err) {
-      const code = (err as NodeJS.ErrnoException).code;
-      if (code === 'EEXIST') {
-        await fs.rm(tmp, { force: true });
-        return this.load();
-      }
-      // A file system without hard links: fall back to the plain atomic rename.
-      try {
-        await renameReplacing(tmp, this.file);
-      } catch (renameErr) {
-        await fs.rm(tmp, { force: true }).catch(() => undefined);
-        throw renameErr;
-      }
-      return fresh;
-    }
-    await fs.rm(tmp, { force: true });
-    return fresh;
   }
 
   private async write(ws: Workspace, beforeRename?: () => Promise<void>): Promise<void> {

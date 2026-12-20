@@ -151,7 +151,8 @@ It starts with a fictional sample company so every view has something to show. T
 give the assistant replaces the sample. Investors you add and a company name you set are kept; only the fabricated
 financial sections are discarded. If you start by editing in the view instead, your first saved edit makes the
 sample your workspace in place: every number on screen is kept (delete the sample rows that do not apply), and the
-assistant stops treating it as sample data.
+assistant stops treating it as sample data. Until the first save, from the assistant or the view, nothing is written
+to disk: the sample is held in memory, so opening the dashboard creates no folder or file.
 
 ## Use it in your chat app
 
@@ -377,7 +378,7 @@ Set `FOUNDERKIT_HOME=./data/local` to keep a development workspace inside the cl
   `--allowed-hosts your-tunnel.example`.
 - **Port 3333 is in use.** Start with `--port 3400` (or set `PORT`).
 - **Where is my data?** `~/.founderkit/workspace.json`, or `$FOUNDERKIT_HOME/workspace.json`. Delete it to start
-  over; an unreadable file is kept as `workspace.json.corrupt-<timestamp>`.
+  over; an unreadable file is kept as `workspace.json.corrupt-<timestamp>` at the next save.
 - **Dates look off.** "Today" and the first projected month use your machine's local calendar, not UTC.
 - **Node too old.** Node.js 20.19+ (or 22.12+) is required.
 

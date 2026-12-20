@@ -5,7 +5,8 @@
 The server reads and writes one data file, `<workspace>/workspace.json`, with `<workspace>` defaulting to
 `~/.founderkit` and overridable through `FOUNDERKIT_HOME`. Next to it, and nowhere else, it may create a
 short-lived temporary file for each atomic write, `workspace.json.lock` while a save is in progress (so two chats
-cannot overwrite each other), and `workspace.json.corrupt-<timestamp>` when the file could not be read. All are
+cannot overwrite each other), and `workspace.json.corrupt-<timestamp>` when a save finds the file could not be read
+(reads write nothing). All are
 created with owner-only permissions except the corrupt backup, which keeps the original file's. It makes no outbound network requests. The view makes
 no network requests either; it talks to the host and the server only through MCP messages.
 

@@ -35,29 +35,40 @@ const noWaiting = (dir: string): Store => new Store(dir, { lockStaleMs: 3_600_00
 const msSince = (t0: bigint): number => Number(process.hrtime.bigint() - t0) / 1e6;
 
 describe('store', () => {
-  it('creates the sample workspace on first load', async () => {
-    const store = new Store(tmp());
+  it('shows the sample on first load without writing it; the first save writes it with the change (2026-12-21)', async () => {
+    const parent = tmp();
+    const store = new Store(path.join(parent, 'home'));
     const ws = await store.load();
     expect(ws.isSample).toBe(true);
     expect(ws.pipeline.investors.length).toBeGreaterThan(5);
+    // A read writes nothing: no folder, no file (founder_dashboard is annotated readOnlyHint).
+    expect(readdirSync(parent)).toEqual([]);
+    // The same sample on every read (ids, dates, revisions), and a copy: changing it changes nothing.
+    ws.runway.cash = -1;
+    const again = await store.load();
+    expect(again.runway.cash).not.toBe(-1);
+    expect(sectionRevisions(again)).toEqual(sectionRevisions(await store.load()));
+    expect(again.runway.hires!.map((h) => h.id)).toEqual(ws.runway.hires!.map((h) => h.id));
+    await store.update((w) => void (w.runway.cash = 7));
     const onDisk = JSON.parse(readFileSync(store.file, 'utf8'));
-    expect(onDisk.company.name).toBe(ws.company.name);
+    expect(onDisk.isSample).toBe(true);
+    expect(onDisk.runway.cash).toBe(7);
+    expect({ ...onDisk, runway: null, updatedAt: '' }).toEqual(JSON.parse(JSON.stringify({ ...again, runway: null, updatedAt: '' })));
   });
 
-  it('heals a corrupt workspace when several loads race', async () => {
+  it('reads a corrupt workspace as the sample, from several racing loads, and leaves the file alone', async () => {
     const dir = tmp();
     const store = new Store(dir);
     writeFileSync(store.file, '{ not json');
     const results = await Promise.all(Array.from({ length: 8 }, () => store.load()));
     expect(results).toHaveLength(8);
     for (const ws of results) {
+      expect(ws.isSample).toBe(true);
       expect(ws.runway).toBeDefined();
       expect(ws.capTable).toBeDefined();
     }
-    const healed = JSON.parse(readFileSync(store.file, 'utf8'));
-    expect(healed).toHaveProperty('runway');
-    expect(healed).toHaveProperty('pipeline.investors'.split('.')[0]);
-    expect(readdirSync(dir).some((name) => name.includes('.corrupt-'))).toBe(true);
+    expect(readFileSync(store.file, 'utf8')).toBe('{ not json');
+    expect(readdirSync(dir)).toEqual(['workspace.json']);
   });
 
   it('turns relative sample dates into real ones', () => {
@@ -89,13 +100,23 @@ describe('store', () => {
     expect(readdirSync(store.dir).filter((f) => f.endsWith('.tmp'))).toHaveLength(0);
   });
 
-  it('keeps a corrupt file as a backup and starts clean', async () => {
+  it('keeps a corrupt file as a backup on the first save, and starts from the sample', async () => {
     const store = new Store(tmp());
-    await store.load();
+    await store.update(() => undefined);
     writeFileSync(store.file, '{ not json');
     const ws = await store.load();
     expect(ws.isSample).toBe(true);
-    expect(readdirSync(store.dir).some((f) => f.includes('.corrupt-'))).toBe(true);
+    expect(readdirSync(store.dir)).toEqual(['workspace.json']);
+    // A refused save moves nothing either.
+    await expect(store.update(() => { throw new Error('refused'); })).rejects.toThrow('refused');
+    expect(readdirSync(store.dir)).toEqual(['workspace.json']);
+    await store.update((w) => void (w.runway.cash = 5));
+    const backups = readdirSync(store.dir).filter((f) => f.includes('.corrupt-'));
+    expect(backups).toHaveLength(1);
+    expect(readFileSync(path.join(store.dir, backups[0]!), 'utf8')).toBe('{ not json');
+    const onDisk = JSON.parse(readFileSync(store.file, 'utf8'));
+    expect(onDisk.isSample).toBe(true);
+    expect(onDisk.runway.cash).toBe(5);
   });
 
   it('repairs malformed nested sections instead of crashing', () => {
@@ -233,7 +254,8 @@ describe('adopting the sample (key_decisions/2026-12-11-sample-semantics.md, opt
         { expect: { runway: 'stale-revision' } },
       ),
     ).rejects.toBeInstanceOf(RevisionConflict);
-    expect(JSON.parse(readFileSync(store.file, 'utf8')).isSample).toBe(true);
+    // Refused: nothing written, not even the sample.
+    expect(existsSync(store.file)).toBe(false);
     const ws = await store.update(
       (w) => {
         w.runway.cash = 2_000_000;
@@ -313,7 +335,7 @@ describe('section revisions (optimistic concurrency)', () => {
 
   it('detects a hand edit of the file', async () => {
     const store = new Store(tmp());
-    const base = sectionRevisions(await store.load());
+    const base = sectionRevisions(await store.update(() => undefined));
     const onDisk = JSON.parse(readFileSync(store.file, 'utf8'));
     onDisk.metrics.mrr = 1;
     writeFileSync(store.file, JSON.stringify(onDisk));
@@ -436,7 +458,7 @@ describe('first run with two servers starting at once', () => {
     const a = new Store(dir);
     const b = new Store(dir);
     await a.update((w) => void (w.runway.cash = 123_456));
-    // B saw no file a moment ago (its read raced A's first write): its load must not overwrite A's edit.
+    // B saw no file a moment ago (its read raced A's first write): it shows the sample and writes nothing.
     const read = vi.spyOn(promises, 'readFile').mockRejectedValueOnce(Object.assign(new Error('missing'), { code: 'ENOENT' }));
     let ws;
     try {
@@ -444,15 +466,22 @@ describe('first run with two servers starting at once', () => {
     } finally {
       read.mockRestore();
     }
-    expect(ws.runway.cash).toBe(123_456);
+    expect(ws.isSample).toBe(true);
     expect((await a.load()).runway.cash).toBe(123_456);
+    // B's next save reads the file under the lock and builds on A's edit.
+    await b.update((w) => void (w.metrics.mrr = 5));
+    const both = await a.load();
+    expect(both.runway.cash).toBe(123_456);
+    expect(both.metrics.mrr).toBe(5);
     expect(readdirSync(dir).filter((f) => f.endsWith('.tmp'))).toEqual([]);
   });
 
-  it('still creates the sample, with owner-only permissions, when there is no file', async () => {
+  it('the first save creates the folder and the file, with owner-only permissions', async () => {
     const { statSync } = await import('node:fs');
     const store = new Store(path.join(tmp(), 'nested', 'home'));
-    const ws = await store.load();
+    expect((await store.load()).isSample).toBe(true);
+    expect(existsSync(store.dir)).toBe(false);
+    const ws = await store.update(() => undefined);
     expect(ws.isSample).toBe(true);
     // Windows has no POSIX permission bits (files report 0o666); the folder's ACL is what protects it there.
     if (process.platform !== 'win32') expect(statSync(store.file).mode & 0o777).toBe(0o600);
@@ -691,7 +720,7 @@ describe('clearing a metric input', () => {
 
   it('reads null in a hand-edited file as not entered (it used to become 0), and compares it equal to missing', async () => {
     const store = new Store(tmp());
-    await store.load();
+    await store.update(() => undefined);
     const onDisk = JSON.parse(readFileSync(store.file, 'utf8'));
     onDisk.metrics = { mrr: 30_000, newMrr: null, churnedMrr: null, grossMarginPct: null, netBurn: null, customers: 12 };
     writeFileSync(store.file, JSON.stringify(onDisk));

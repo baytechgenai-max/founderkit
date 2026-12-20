@@ -4,8 +4,8 @@
 //
 //   node infra/app-check-server.mjs      speaks MCP on stdin/stdout, like `node backend/dist/index.js`
 //
-// FOUNDERKIT_HOME points at a new temporary folder (the server writes the sample company there on
-// its first read), and the folder is removed when the server exits: the checker closes stdin,
+// FOUNDERKIT_HOME points at a new temporary folder (the checker's writing calls save there; reads
+// write nothing), and the folder is removed when the server exits: the checker closes stdin,
 // then sends SIGTERM. The server runs in this process, so nothing else writes to stdout.
 import { mkdtempSync, rmSync } from 'node:fs';
 import os from 'node:os';

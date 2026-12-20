@@ -465,7 +465,7 @@ const parseThrows = (text: string): boolean => {
 };
 
 describe('unparseable workspace files (seeded)', () => {
-  it('backs up each garbage file as workspace.json.corrupt-* and starts from the sample', async () => {
+  it('reads each garbage file as the sample without touching it; the first save backs it up as workspace.json.corrupt-*', async () => {
     const rnd = mulberry32(0xbadf00d);
     const valid = JSON.stringify(sampleWorkspace(new Date(0)), null, 2);
     const GARBAGE_CHARS = Array.from('{}[]",:0123456789abcdefNULL\n\t \u0000\u0001é世界💥');
@@ -503,14 +503,18 @@ describe('unparseable workspace files (seeded)', () => {
     for (const text of garbage) {
       const dir = tmp();
       const store = new Store(dir);
-      await store.load(); // creates the sample first, like a real corrupted workspace
+      await store.update(() => undefined); // a saved workspace first, like a real corrupted one
       writeFileSync(store.file, text, 'utf8');
 
       const ws = await store.load();
       expect(workspaceShapeProblems(ws)).toEqual([]);
       expect(ws.isSample).toBe(true);
       expect(ws.pipeline.investors.length).toBeGreaterThan(0);
+      // A read leaves the file as it is.
+      expect(readdirSync(dir)).toEqual(['workspace.json']);
+      expect(readFileSync(store.file).equals(Buffer.from(text, 'utf8'))).toBe(true);
 
+      await store.update(() => undefined);
       const backups = readdirSync(dir).filter((f) => f.startsWith('workspace.json.corrupt-'));
       expect(backups).toHaveLength(1);
       expect(readFileSync(path.join(dir, backups[0]!)).equals(Buffer.from(text, 'utf8'))).toBe(true);

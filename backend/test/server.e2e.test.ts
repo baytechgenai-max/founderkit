@@ -1,6 +1,6 @@
 /** Drives the real server over stdio, the same way an MCP host does. */
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
-import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -196,11 +196,13 @@ describe('founderkit server over stdio', () => {
   });
 
   it('does not save a what-if scenario', async () => {
+    const before = existsSync(workspaceFile) ? readFileSync(workspaceFile, 'utf8') : null;
     const res = await tool('runway_simulator', { cash: 123_456, save: false });
     expect(res.structuredContent.draft).toBe(true);
     expect(res.structuredContent.workspace.runway.cash).toBe(123_456);
-    expect(onDisk().isSample).toBe(true);
-    expect(onDisk().runway.cash).not.toBe(123_456);
+    expect(res.structuredContent.workspace.isSample).toBe(false); // a what-if on the sample starts blank
+    // Nothing written: on a first run there is still no file (reads keep the sample in memory).
+    expect(existsSync(workspaceFile) ? readFileSync(workspaceFile, 'utf8') : null).toBe(before);
   });
 
   it('replaces the sample company once real numbers arrive', async () => {

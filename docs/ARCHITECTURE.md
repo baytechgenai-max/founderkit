@@ -104,9 +104,11 @@ current numbers even though the last tool result in the transcript is stale.
 ## The workspace
 
 One JSON file, `~/.founderkit/workspace.json` (override with `FOUNDERKIT_HOME`). It holds `company`, `runway`,
-`capTable`, `metrics` and `pipeline`. Reads repair anything missing or wrong-typed, including nested arrays; a
-file that cannot be parsed is kept as `workspace.json.corrupt-<timestamp>` and a fresh sample is written, so a
-manual edit can never brick the tool.
+`capTable`, `metrics` and `pipeline`. Reads repair anything missing or wrong-typed, including nested arrays, and
+never write: with no file yet, or one that cannot be parsed, they show the bundled sample, held in memory; an
+older file is migrated in memory. The first save writes the sample with its change (moving an unparseable file
+aside as `workspace.json.corrupt-<timestamp>` first), so a manual edit can never brick the tool and the
+read-only tools (`readOnlyHint: true`) never touch the disk.
 
 Writes are serialized through an in-process queue and land with an atomic rename. Every chat runs its own
 server process, so the queue alone cannot order two chats: each update also holds `workspace.json.lock`
