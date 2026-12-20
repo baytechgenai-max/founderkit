@@ -63,7 +63,7 @@ import {
 } from './ui/sync';
 import { ocfBlocker, ocfExportHtml, ocfPreviewHtml } from './ui/ocf';
 import { financialsPreviewHtml } from './ui/financials';
-import { readToolResult } from './ui/tool-result';
+import { callFailureText, isRefusedCall, readToolResult } from './ui/tool-result';
 import { nextLaterRound } from './ui/views/captable';
 import { nextOffer } from './ui/views/offers';
 import { draftSectionFor } from './ui/whatif'; // also registers the what-if Keep / Discard actions
@@ -397,7 +397,12 @@ async function send(id: number, name: string, args: Record<string, unknown>, opt
     scheduleContext();
     return true;
   } catch (err) {
-    if (id === requestSeq) setStatus(`Could not reach the server: ${err instanceof Error ? err.message : String(err)}`, 'error');
+    if (id === requestSeq) {
+      const text = callFailureText(err);
+      // A refused save leaves the typed value in the field: say there that it was not saved.
+      if (isRefusedCall(err) && opts.field) setFieldMessage(opts.field, { text: 'Not saved: the chat app refused the call.', kind: 'error' });
+      setStatus(text, 'error');
+    }
     return false;
   }
 }

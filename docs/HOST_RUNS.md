@@ -5,6 +5,51 @@ robot** (a script with headless Chrome): they show that an independent host list
 the view, and passes the view's clicks back to the server. They say nothing yet about Claude, ChatGPT
 or VS Code, where FounderKit has not been run.
 
+## 2026-12-21: DeepSeek Harness (dsh)
+
+- **App:** branch `r13/dsh` from `main` at `ab28900`, `npm run build`, the stdio server through
+  `infra/app-check-server.mjs` (a throwaway `FOUNDERKIT_HOME`, removed on exit).
+- **Host:** DeepSeek Harness `@deepseek-ai/dsh` (`dsh web`) with the community host plugin
+  `dsh-mcp-apps` 0.3.1. Core dsh has no MCP Apps view of its own; this plugin draws the view in
+  the tool card.
+- **Machine:** macOS, Node 24.22.0, pnpm 11.19.0, Chrome headless with a throwaway profile
+  (playwright-core 1.65.2). No account, API key or model: a scripted stand-in on 127.0.0.1 plays
+  the model (calls `founder_dashboard`, then answers one fixed sentence).
+- **How:** `npm run check:dsh` ([`infra/dsh-check.mjs`](../infra/dsh-check.mjs)) installs both dsh
+  versions and the plugin into its own cache folder with a throwaway `HOME`, runs `dsh web` once per
+  `allowAppToolCalls` mode, opens Runway in the view and changes "Cash in bank today" (the view
+  saves through `fk_save_section`, a view-only tool). 22 of 22 checks on each version.
+
+| `allowAppToolCalls` | dsh 0.2.3-alpha.4 | dsh 0.3.0-rc.4 |
+|---|---|---|
+| install | `dsh plugin add dsh-mcp-apps@0.3.1` | refused (the plugin asks for dsh `^0.2.1-rc.5`) until `dsh plugin allow-version dsh-mcp-apps@0.3.1 --dsh-version 0.3.0-rc.4 --accept-risk` |
+| `allow` | the dashboard draws in the tool card (sample company, all tabs); the cash edit saves: "Saved. This is now your workspace…" | same |
+| `deny` (the default) | the dashboard draws; the edit is refused. Before this branch the view said "Could not reach the server: Tool "fk_save_section" is not permitted for this session"; now "The chat app did not let this view call FounderKit, so nothing changed (…). Ask in the chat instead, or allow this app's tool calls…" and the field says "Not saved" | same |
+| `approve` | the dashboard draws; an edit while the model's turn runs asks "Allow once" and saves; an edit after the turn ends is refused (`Cannot request approval while agent "…" is idle`), with the same new message | same |
+| what the model reads | the `founder_dashboard` text only, 2181 bytes, the same in every mode; 13 tools offered (the 4 view-only `fk_*` tools are not) | same |
+
+Notes:
+
+- dsh-mcp-apps 0.3.1 has no handler for `ui/update-model-context`: after an edit in the view the
+  model is not told (a second message in the `allow` run carried none of the view's context).
+- A long turn ends folded ("Completed in 40s", then "Called tools"); the view is inside.
+- So in dsh, set `allowAppToolCalls: allow` for FounderKit if you want to edit in the view: the
+  view's writes go only to your local workspace file. With the default `deny` you can read
+  everything in the view and make changes by asking in the chat.
+- Not covered: a real model, dsh's `tui` and desktop profiles, Windows and Linux.
+
+```yaml
+# $HOME/.dsh/profiles/web/cordis.patch.yml, after `dsh plugin --profile web add dsh-mcp-apps@0.3.1`
+- id: mcp-apps
+  config:
+    servers:
+      founderkit:
+        transport: stdio
+        command: node
+        args: ["/path/to/founderkit/backend/dist/index.js"]
+        allowAppToolCalls: allow
+```
+
 ## 2026-12-20
 
 - **App:** `main` at `90c8d79`, built from a copy of the checkout (`npm run build`), MCP server over Streamable HTTP on 127.0.0.1 (a throwaway `FOUNDERKIT_HOME`).

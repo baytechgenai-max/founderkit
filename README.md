@@ -103,6 +103,8 @@ Claude Desktop and VS Code are MCP Apps hosts: that is where the dashboard views
 `codex`, `cursor` (add `--global` for every project) and `gemini`; Claude Code, Codex, Cursor and Gemini CLI get
 the answers in text. For `vscode` and `cursor`, run it in your project folder.
 
+DeepSeek Harness (`dsh web`) draws the dashboard with the community `dsh-mcp-apps` 0.3.1 plugin (run by a robot with a stand-in model on dsh 0.2.3-alpha.4 and 0.3.0-rc.4); edits in the view save only with `allowAppToolCalls: allow` ([config and results](docs/HOST_RUNS.md#2026-12-21-deepseek-harness-dsh)).
+
 ## From a clone
 
 To change the code, or to run it without npx:
