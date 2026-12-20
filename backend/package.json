@@ -39,7 +39,7 @@
     "build": "node build.mjs",
     "start": "node dist/index.js",
     "typecheck": "tsc -p tsconfig.json",
-    "prepublishOnly": "node -e \"if (require('fs').readFileSync('package.json', 'utf8').includes('GITHUB-ORG-TBD')) { console.error('package.json still has the GITHUB-ORG-TBD placeholder: set the GitHub organization first (docs/LAUNCH.md).'); process.exit(1) }\""
+    "prepublishOnly": "node -e \"const p=require('./package.json'); if (JSON.stringify([p.repository, p.homepage, p.bugs]).includes('ORG-TBD')) { console.error('repository/homepage/bugs still hold the org placeholder: set the GitHub organization first (docs/LAUNCH.md).'); process.exit(1) }\""
   },
   "devDependencies": {
     "@founderkit/core": "*",
