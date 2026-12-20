@@ -356,9 +356,13 @@ describe('render budget', () => {
         .map((h) => {
           // Several checks per pair keep the quadratic part far above the per-row output, so
           // the canary grows close to 16x rather than being diluted toward 4x.
+          // Four passes keep even the small case well above the 0.05 ms floor in scaling(), which a
+          // fast runner otherwise hits and which then caps the measured growth (8.3x on a CI run).
           let same = 0;
-          for (const o of holders) if (o.kind === h.kind && o.name !== h.name && o.name.length >= h.name.length - 40) same++;
-          for (const o of holders) if (o.kind !== h.kind && o.name.length > 0) same--;
+          for (let pass = 0; pass < 4; pass++) {
+            for (const o of holders) if (o.kind === h.kind && o.name !== h.name && o.name.length >= h.name.length - 40) same++;
+            for (const o of holders) if (o.kind !== h.kind && o.name.length > 0) same--;
+          }
           return `<tr><th>${esc(h.name)}</th><td>${same}</td></tr>`;
         })
         .join('');
