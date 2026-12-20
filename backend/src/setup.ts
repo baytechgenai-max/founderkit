@@ -24,7 +24,7 @@ export const SERVER_NAME = 'founderkit';
 export const DEFAULT_SOURCE = 'github:baytechgenai-max/founderkit';
 export const SHORT_COMMIT = 7;
 
-export const HOSTS = ['claude-desktop', 'vscode', 'claude-code', 'codex', 'cursor', 'gemini', 'opencode'] as const;
+export const HOSTS = ['claude-desktop', 'vscode', 'claude-code', 'codex', 'cursor', 'gemini', 'opencode', 'copilot'] as const;
 export type Host = (typeof HOSTS)[number];
 export const HOST_NAMES: Record<Host, string> = {
   'claude-desktop': 'Claude Desktop',
@@ -34,6 +34,7 @@ export const HOST_NAMES: Record<Host, string> = {
   cursor: 'Cursor',
   gemini: 'Gemini CLI',
   opencode: 'OpenCode',
+  copilot: 'GitHub Copilot CLI',
 };
 /** Hosts that render MCP Apps views: the dashboard views draw there. Elsewhere the tools answer in text. */
 export const APPS_HOSTS: readonly Host[] = ['claude-desktop', 'vscode'];
@@ -66,10 +67,13 @@ export interface SetupInput {
 }
 
 export interface StdioEntry {
-  type?: 'stdio';
+  /** `stdio` (Claude Code, VS Code) or `local` (GitHub Copilot CLI's own word; it accepts both). */
+  type?: 'stdio' | 'local';
   command: string;
   args: string[];
   env?: Record<string, string>;
+  /** GitHub Copilot CLI: the tools it may use; `["*"]` is all of them. */
+  tools?: string[];
 }
 
 /** OpenCode's entry (its 1.x form, which 2.x also reads; setup-write.ts): one command array, switched on. */
@@ -170,6 +174,7 @@ export function entryFor(host: Host, input: SetupInput): StdioEntry | OpenCodeEn
   }
   const gui = GUI_HOSTS.includes(host);
   const [command, ...args] = serverWords(input, gui);
+  if (host === 'copilot') return { type: 'local', command: command!, args, tools: ['*'] };
   const entry: StdioEntry = { command: command!, args };
   // npx is a `#!/usr/bin/env node` script: Claude Desktop starts servers with a minimal PATH, where
   // `env` finds no Node from nvm, fnm or Volta, and npx needs git. Give it this Node's folder first.
@@ -187,7 +192,12 @@ export interface TargetOptions {
   global?: boolean;
   /** Whether a file exists (OpenCode uses the first of its file names that does). */
   exists?: (file: string) => boolean;
+  /** VS Code: `root` is the project's `.mcp.json` instead of `.vscode/mcp.json` (default `vscode`). */
+  vscodeFile?: VscodeFile;
 }
+
+/** The file VS Code's entry goes in: its own `.vscode/mcp.json` (its docs: deprecated, removed February 2027) or the project's `.mcp.json`. */
+export type VscodeFile = 'vscode' | 'root';
 
 const isFile = (file: string): boolean => {
   try {
@@ -228,7 +238,7 @@ export function configFile(host: Host, input: Pick<SetupInput, 'platform' | 'pro
       // https://code.visualstudio.com/docs/agents/reference/mcp-configuration).
       return p.join(env.XDG_CONFIG_HOME && p.isAbsolute(env.XDG_CONFIG_HOME) ? env.XDG_CONFIG_HOME : p.join(home, '.config'), 'Claude', 'claude_desktop_config.json');
     case 'vscode':
-      return p.join(input.project, '.vscode', 'mcp.json');
+      return options.vscodeFile === 'root' ? p.join(input.project, '.mcp.json') : p.join(input.project, '.vscode', 'mcp.json');
     case 'claude-code':
       return p.join(env.CLAUDE_CONFIG_DIR || home, '.claude.json');
     case 'codex':
@@ -239,6 +249,10 @@ export function configFile(host: Host, input: Pick<SetupInput, 'platform' | 'pro
       return p.join(env.GEMINI_CLI_HOME || home, '.gemini', 'settings.json');
     case 'opencode':
       return openCodeFile(p, options.global ? openCodeConfigDir(p, home, env) : input.project, options.exists);
+    case 'copilot':
+      return p.join(env.COPILOT_HOME || p.join(home, '.copilot'), 'mcp-config.json');
+    case 'copilot':
+      return p.join(env.COPILOT_HOME || p.join(home, '.copilot'), 'mcp-config.json');
   }
 }
 
@@ -285,6 +299,8 @@ export function setupText(input: SetupInput, options: TargetOptions): string {
     `VS Code (MCP Apps host), for this folder: put this in ${file('vscode')} (merge it if the file`,
     `exists), press Start above the entry, then use the Chat view in Agent mode.`,
     indent(jsonSnippet('servers', entryFor('vscode', input))),
+    `VS Code's docs mark .vscode/mcp.json deprecated (removed February 2027): add --vscode-file root to`,
+    `--write vscode to write the project's .mcp.json instead (${configFile('vscode', input, { ...options, vscodeFile: 'root' })}).`,
     ``,
     `Claude Code, for every project:`,
     `    claude mcp add --scope user ${SERVER_NAME} -- ${line('claude-code')}`,
@@ -301,6 +317,10 @@ export function setupText(input: SetupInput, options: TargetOptions): string {
     `OpenCode, for this folder: put this in ${file('opencode')} (or ~/.config/opencode/opencode.json for`,
     `every project). OpenCode's terminal does not draw the dashboard views: the tools answer in text.`,
     indent(jsonSnippet('mcp', entryFor('opencode', input))),
+    ``,
+    `GitHub Copilot CLI, for every project: merge this into "mcpServers" in ${file('copilot')} ($COPILOT_HOME/mcp-config.json when set)`,
+    `Copilot CLI is a terminal: it does not draw the dashboard views, the tools answer in text there.`,
+    indent(jsonSnippet('mcpServers', entryFor('copilot', input))),
     ``,
     `Then ask: "Show my founder dashboard."`,
     ``,
@@ -369,12 +389,16 @@ export const SETUP_USAGE = `Usage:
 Hosts: ${HOSTS.join(', ')}.
   [folder] is the project for vscode (.vscode/mcp.json), cursor (.cursor/mcp.json) and
   opencode (opencode.json, or the opencode.jsonc it has); default: the current folder.
+  copilot (GitHub Copilot CLI) writes ~/.copilot/mcp-config.json ($COPILOT_HOME when set).
 
 Flags:
   --yes, -y    write without asking (needed when not run in a terminal)
   --global     cursor: ~/.cursor/mcp.json instead of the project's file;
                opencode, the same way: ~/.config/opencode/opencode.json
-               ($OPENCODE_CONFIG_DIR, or $XDG_CONFIG_HOME/opencode, when set)`;
+               ($OPENCODE_CONFIG_DIR, or $XDG_CONFIG_HOME/opencode, when set)
+  --vscode-file root
+               vscode: the project's .mcp.json instead of .vscode/mcp.json (VS Code's docs mark
+               that one deprecated, removed February 2027); off by default`;
 
 export interface SetupArgs {
   action: 'print' | 'write' | 'remove' | 'help';
@@ -382,6 +406,8 @@ export interface SetupArgs {
   folder?: string;
   yes: boolean;
   global: boolean;
+  /** `--vscode-file root`: the project's `.mcp.json` for vscode; left out by default. */
+  vscodeFile?: VscodeFile;
 }
 
 /** Parses the words after `setup`. Throws an Error with the message to show (exit 2). */
@@ -392,6 +418,11 @@ export function parseSetupArgs(args: string[]): SetupArgs {
     if (a === '--help' || a === '-h') return { ...out, action: 'help' };
     if (a === '--yes' || a === '-y') out.yes = true;
     else if (a === '--global') out.global = true;
+    else if (a === '--vscode-file') {
+      const value = args[++i];
+      if (value !== 'root' && value !== 'vscode') throw new Error("--vscode-file needs root (the project's .mcp.json) or vscode (.vscode/mcp.json, the default).");
+      out.vscodeFile = value;
+    }
     else if (a === '--write' || a === '--remove') {
       if (out.action !== 'print') throw new Error('give one of --write or --remove, once.');
       const host = args[++i];
@@ -404,5 +435,6 @@ export function parseSetupArgs(args: string[]): SetupArgs {
     else throw new Error(`one folder only (got "${out.folder}" and "${a}").`);
   }
   if (out.global && out.host !== 'cursor' && out.host !== 'opencode') throw new Error('--global is for cursor and opencode only.');
+  if (out.vscodeFile && out.host !== 'vscode') throw new Error('--vscode-file is for --write / --remove vscode only.');
   return out;
 }

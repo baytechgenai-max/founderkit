@@ -52,10 +52,31 @@
  *   global file; the entry is Cursor's. MCP Apps: OpenCode's terminal does not draw them; 2.x's
  *   desktop app can, behind the experimental `mcp_apps` flag (packages/schema/src/config/flag.ts;
  *   packages/desktop/features/mcp-apps), not tried here.
+ * - GitHub Copilot CLI: `$COPILOT_HOME/mcp-config.json`, else `~/.copilot/mcp-config.json`, the servers
+ *   under a top-level `mcpServers`, each `{ "type": "local", "command", "args", "tools": ["*"] }`
+ *   (docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/add-mcp-servers, "Editing the
+ *   configuration file"; docs.github.com/en/copilot/reference/copilot-cli-reference/cli-config-dir-reference,
+ *   "COPILOT_HOME replaces the entire ~/.copilot path"). Checked in the published npm package
+ *   `@github/copilot` 1.0.40 (`app.js`, read, never run): the folder is `process.env.COPILOT_HOME`
+ *   when set, else `~/.copilot`; a server is `{ command, args, cwd?, env?, timeout?, tools, type?:
+ *   "local" | "stdio" }`; its own `mcp_validate` names `mcp-config.json` under that folder. A server
+ *   with no `cwd` starts in the folder Copilot runs in, so the entry has no project folder in it. The
+ *   file is read as JSON with comments (kept here); a file Copilot creates is private (mode 0600),
+ *   and one made here is too. Copilot expands `${NAME}` (and `$NAME`) in the command and arguments:
+ *   a path with a `$` in it is refused, not written wrongly. Copilot CLI is a terminal: it draws no
+ *   MCP Apps view, so the dashboard views do not draw there; the tools answer in text.
+ * - VS Code's project-root `.mcp.json` (`--vscode-file root`, off by default): VS Code's docs mark
+ *   `.vscode/mcp.json` deprecated, "removed in February 2027", and list the workspace-root `.mcp.json`
+ *   ("Portable configuration": a top-level `mcpServers` object, entries `{ "type": "stdio", "command",
+ *   "args", "tools"? }`, `${NAME}` expanded) as the file to use, https://code.visualstudio.com/docs/agents/reference/mcp-configuration
+ *   (read 2026-12-21). Its guided setup for the file sits behind the experimental setting
+ *   `chat.mcp.workspaceRootConfig.enabled`; an existing file is read either way. Claude Code and
+ *   Copilot CLI read that `.mcp.json` too, as plain JSON, so there the entry is the VS Code one (type
+ *   stdio, absolute paths), in `mcpServers`, comments refused, and a `$` in the command refused.
  */
 import fs from "node:fs";
 import path from "node:path";
-import { configFile, entryFor, HOST_NAMES, SERVER_NAME, type Host, type OpenCodeEntry, type SetupInput, type StdioEntry, type TargetOptions } from "./setup";
+import { configFile, entryFor, HOST_NAMES, SERVER_NAME, type Host, type OpenCodeEntry, type SetupInput, type StdioEntry, type TargetOptions, type VscodeFile } from "./setup";
 
 /** A config file that does not parse, or holds the entry in a form this does not edit. */
 export class ConfigError extends Error {}
@@ -64,9 +85,9 @@ export interface Target {
   host: Host;
   file: string;
   format: "json" | "toml";
-  /** The object that holds the servers: `servers` for VS Code, `mcp` for OpenCode, `mcpServers` for the other JSON hosts. */
+  /** The object that holds the servers: `servers` for VS Code's own file, `mcp` for OpenCode, `mcpServers` for the other JSON files (the project's `.mcp.json` too). */
   key: string;
-  /** JSON with `//` and `/* *\/` comments allowed (VS Code, Cursor, Gemini CLI, OpenCode read them). */
+  /** JSON with `//` and `/* *\/` comments allowed (VS Code's own file, Cursor, Gemini CLI, OpenCode, Copilot CLI read them). */
   comments: boolean;
   /** Trailing commas allowed too (OpenCode's JSONC). */
   trailingCommas: boolean;
@@ -74,12 +95,14 @@ export interface Target {
 }
 
 export function target(host: Host, input: SetupInput, options: TargetOptions): Target {
+  const ownVscodeFile = host === "vscode" && options.vscodeFile !== "root";
   return {
     host,
     file: configFile(host, input, options),
     format: host === "codex" ? "toml" : "json",
-    key: host === "vscode" ? "servers" : host === "opencode" ? "mcp" : "mcpServers",
-    comments: host === "vscode" || host === "cursor" || host === "gemini" || host === "opencode",
+    key: ownVscodeFile ? "servers" : host === "opencode" ? "mcp" : "mcpServers",
+    // The project's .mcp.json is shared with Claude Code, which reads plain JSON: no comments there.
+    comments: ownVscodeFile || host === "cursor" || host === "gemini" || host === "opencode" || host === "copilot",
     trailingCommas: host === "opencode",
     entry: entryFor(host, input),
   };
@@ -104,6 +127,9 @@ export function sameEntry(existing: unknown, wanted: StdioEntry | OpenCodeEntry)
   for (const [key, value] of Object.entries(record)) {
     if (key === "command" || key === "args") continue;
     if (key === "type" && value === "stdio") continue;
+    if (key === "type" && value === "local" && wanted.type === "local") continue;
+    // Copilot CLI: a missing `tools` is `["*"]`.
+    if (key === "tools" && wanted.tools && deepEqual(value, wanted.tools)) continue;
     if (key === "env" && (wanted.env ? deepEqual(value, wanted.env) : value && typeof value === "object" && !Array.isArray(value) && Object.keys(value).length === 0)) continue;
     return false;
   }
@@ -896,8 +922,10 @@ export interface SetupWriteRun {
   host: Host;
   /** Write without asking. */
   yes: boolean;
-  /** Cursor: the global file. */
+  /** Cursor and OpenCode: the global file. */
   global: boolean;
+  /** VS Code: `root` writes the project's `.mcp.json` instead of `.vscode/mcp.json` (default `vscode`). */
+  vscodeFile?: VscodeFile;
   input: SetupInput;
   home: string;
   env: Record<string, string | undefined>;
@@ -953,13 +981,13 @@ export function backup(file: string, date: Date): string {
 }
 
 /** Writes through a temporary file in the same folder and a rename, keeping the file's permissions. */
-function writeAtomic(file: string, text: string): void {
+function writeAtomic(file: string, text: string, newMode?: number): void {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   let mode: number | undefined;
   try {
     mode = fs.statSync(file).mode & 0o777;
   } catch {
-    mode = undefined;
+    mode = newMode;
   }
   const temp = `${file}.founderkit-${process.pid}.tmp`;
   fs.writeFileSync(temp, text, mode === undefined ? undefined : { mode });
@@ -981,11 +1009,18 @@ function localClaudeEntries(text: string | null, name: string): string[] {
 }
 
 /** What to do after a write, per host. */
-function nextStep(host: Host, input: SetupInput, global: boolean): string {
+function nextStep(host: Host, input: SetupInput, global: boolean, rootFile = false): string {
   switch (host) {
     case "claude-desktop":
       return `Quit Claude Desktop fully and reopen it. Claude Desktop is an MCP Apps host, so the dashboard views should draw in the chat.${input.platform === "linux" ? " Claude Desktop for Linux is a beta (Ubuntu 22.04+ and Debian 12+)." : ""}`;
     case "vscode":
+      if (rootFile) {
+        return [
+          `Open ${input.project} in VS Code (a trusted workspace). VS Code reads an existing workspace-root .mcp.json; its guided setup for the file is behind the experimental setting chat.mcp.workspaceRootConfig.enabled.`,
+          "VS Code is an MCP Apps host, so the dashboard views should draw in the chat when the setting chat.mcp.apps.enabled is on (MCP Apps are experimental in VS Code).",
+          "Claude Code and GitHub Copilot CLI read this .mcp.json too, so they start FounderKit for this project as well (Claude Code asks you to approve a project server once); there the tools answer in text.",
+        ].join("\n");
+      }
       return `Open ${input.project} in VS Code, press Start above the founderkit entry in .vscode/mcp.json, then use the Chat view in Agent mode. VS Code is an MCP Apps host, so the dashboard views should draw in the chat when the setting chat.mcp.apps.enabled is on (MCP Apps are experimental in VS Code).`;
     case "cursor":
       return global ? "Restart Cursor. The tools answer in text there." : `Open ${input.project} in Cursor. The tools answer in text there.`;
@@ -994,6 +1029,11 @@ function nextStep(host: Host, input: SetupInput, global: boolean): string {
         `${global ? "Start opencode in your project" : `Start opencode in ${input.project}`} (opencode mcp list shows the server).`,
         "OpenCode's terminal does not draw MCP Apps views, so the dashboard views do not draw there: the tools still answer in text.",
         "(OpenCode 2's desktop app draws MCP Apps behind its experimental mcp_apps flag; not tried with FounderKit.)",
+      ].join("\n");
+    case "copilot":
+      return [
+        "Start copilot (any folder: the server starts in the folder you run it in); /mcp lists the servers, /mcp reload picks up a change in a running session.",
+        "Copilot CLI is a terminal, so the dashboard views do not draw there: the tools still answer in text.",
       ].join("\n");
     default:
       return `Start ${HOST_NAMES[host]} (restart it if it is running). The tools answer in text there.`;
@@ -1014,10 +1054,21 @@ export function openCodeServersEntry(text: string, name = SERVER_NAME): boolean 
 /** `setup --write` / `--remove`. Returns the exit code. */
 export async function runSetupWrite(run: SetupWriteRun): Promise<number> {
   const { host, action, out } = run;
-  const t = target(host, run.input, { home: run.home, env: run.env, global: run.global });
+  const t = target(host, run.input, { home: run.home, env: run.env, global: run.global, ...(run.vscodeFile ? { vscodeFile: run.vscodeFile } : {}) });
   const label = HOST_NAMES[host];
   const say = (line = "") => out(`${line}\n`);
   const rerun = run.rerun ?? "founderkit";
+  const rootFile = host === "vscode" && run.vscodeFile === "root";
+
+  // Copilot CLI and the project's .mcp.json expand $NAME / ${NAME} in the command and arguments.
+  if (action === "write" && (host === "copilot" || rootFile)) {
+    const words = [(t.entry as StdioEntry).command, ...(t.entry as StdioEntry).args];
+    if (words.some((word) => word.includes("$"))) {
+      say(`${rootFile ? "The project's .mcp.json" : label} reads $ in a server's command and arguments as an environment variable, and a path here has one, so the entry would start the wrong thing. Nothing changed.`);
+      say(`Move or copy FounderKit to a folder without a $ in its path, or add the entry by hand (${rerun} setup prints it).`);
+      return 1;
+    }
+  }
 
   if (host === "codex" && run.env.CODEX_HOME && !fs.existsSync(run.env.CODEX_HOME)) {
     say(`CODEX_HOME is ${run.env.CODEX_HOME}, which does not exist (Codex refuses it too). Nothing changed.`);
@@ -1104,7 +1155,8 @@ export async function runSetupWrite(run: SetupWriteRun): Promise<number> {
       return 1;
     }
   } else {
-    writeAtomic(t.file, edit.text);
+    // Copilot CLI keeps its file private (mode 0600); a file made here is too.
+    writeAtomic(t.file, edit.text, host === "copilot" ? 0o600 : undefined);
   }
 
   if (action === "remove") {
@@ -1121,6 +1173,6 @@ export async function runSetupWrite(run: SetupWriteRun): Promise<number> {
     }
     if (!cli) say("The claude command was not found, so the file was edited directly.");
   }
-  say(nextStep(host, run.input, run.global));
+  say(nextStep(host, run.input, run.global, rootFile));
   return 0;
 }

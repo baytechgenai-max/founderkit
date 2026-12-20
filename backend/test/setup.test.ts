@@ -4,7 +4,7 @@
 // Adapted from TripCanvas's backend/test/setup.test.ts (same owner), on vitest here.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, posix, win32 } from 'node:path';
 import { test } from 'vitest';
@@ -21,6 +21,7 @@ import {
   shellQuote,
   type Host,
   type SetupInput,
+  type VscodeFile,
 } from '../src/setup';
 import { blankJsonComments, blankTrailingCommas, openCodeServersEntry, planJson, removeJson, runSetupWrite, scanToml, type ClaudeCli } from '../src/setup-write';
 import { setupMain } from '../src/setup-main';
@@ -62,6 +63,7 @@ interface RunOptions {
   yes?: boolean;
   confirm?: ((q: string) => Promise<boolean>) | null;
   global?: boolean;
+  vscodeFile?: VscodeFile;
   claude?: ClaudeCli;
 }
 
@@ -72,6 +74,7 @@ async function run(s: Sandbox, host: Host, action: 'write' | 'remove', o: RunOpt
     host,
     yes: o.yes ?? true,
     global: o.global ?? false,
+    ...(o.vscodeFile ? { vscodeFile: o.vscodeFile } : {}),
     input: s.input,
     home: s.home,
     env: s.env,
@@ -114,7 +117,8 @@ function fixture(host: Host, stale: boolean): { text: string; keep: string[] } {
       };
     case 'vscode':
     case 'cursor':
-    case 'gemini': {
+    case 'gemini':
+    case 'copilot': {
       const key = host === 'vscode' ? 'servers' : 'mcpServers';
       return {
         text: `{\n    // kept: a comment at the top\n    "theme": "dark",\n    "${key}": {\n        "other": { "command": "other-server", "args": ["--flag"] } /* kept: inline */${stale ? `,\n        "founderkit": { "command": "node", "args": [${old}] }` : ''}\n    }\n}\n`,
@@ -290,6 +294,13 @@ test('the files are where each host reads them, inside the temporary HOME, APPDA
     assert.equal(configFile('cursor', mac, opts), '/p/.cursor/mcp.json');
     assert.equal(configFile('cursor', mac, { ...opts, global: true }), '/h/.cursor/mcp.json');
     assert.equal(configFile('gemini', mac, opts), '/h/.gemini/settings.json');
+    assert.equal(configFile('copilot', mac, opts), '/h/.copilot/mcp-config.json');
+    assert.equal(configFile('copilot', mac, { ...opts, env: { COPILOT_HOME: '/c/copilot', XDG_CONFIG_HOME: '/x' } }), '/c/copilot/mcp-config.json', 'COPILOT_HOME replaces ~/.copilot, XDG is not used');
+    assert.equal(configFile('copilot', win, { home: 'C:\\Users\\u', env: {} }), 'C:\\Users\\u\\.copilot\\mcp-config.json');
+    assert.equal(configFile('copilot', win, { home: 'C:\\Users\\u', env: { COPILOT_HOME: 'D:\\cp' } }), 'D:\\cp\\mcp-config.json');
+    assert.equal(configFile('vscode', mac, { ...opts, vscodeFile: 'root' }), '/p/.mcp.json');
+    assert.equal(configFile('vscode', win, { ...opts, vscodeFile: 'root' }), 'C:\\p\\.mcp.json');
+    assert.equal(configFile('vscode', mac, { ...opts, vscodeFile: 'vscode' }), '/p/.vscode/mcp.json');
     // OpenCode: the project's opencode.json; --global the XDG folder on every platform (Windows
     // too), $OPENCODE_CONFIG_DIR first; an opencode.jsonc (or .opencode/ file) already there is used.
     const none = () => false;
@@ -505,7 +516,12 @@ test('the printed setup names every host, says where the dashboard draws, and wr
   try {
     const text = setupText(s.input, { home: s.home, env: s.env });
     assert.match(text, /Claude Desktop and VS Code are MCP Apps hosts: the dashboard\nviews draw there/);
-    for (const name of ['Claude Desktop', 'VS Code', 'Claude Code', 'Codex', 'Cursor', 'Gemini CLI', 'OpenCode']) assert.ok(text.includes(name), name);
+    for (const name of ['Claude Desktop', 'VS Code', 'Claude Code', 'Codex', 'Cursor', 'Gemini CLI', 'OpenCode', 'GitHub Copilot CLI']) assert.ok(text.includes(name), name);
+    assert.ok(text.includes(`merge this into "mcpServers" in ${join(s.home, '.copilot', 'mcp-config.json')}`), 'the Copilot CLI file');
+    assert.match(text, /Copilot CLI is a terminal: it does not draw the dashboard views, the tools answer in text there/);
+    assert.ok(text.includes(`"mcpServers": {\n        "founderkit": { "type": "local", "command": ${JSON.stringify(s.input.node)}, "args": [${JSON.stringify(s.input.script)}], "tools": ["*"] }`), text);
+    assert.match(text, /\.vscode\/mcp\.json deprecated \(removed February 2027\): add --vscode-file root/);
+    assert.ok(text.includes(join(s.project, '.mcp.json')), 'the root file is named');
     assert.ok(text.includes(`OpenCode, for this folder: put this in ${join(s.project, 'opencode.json')}`), text);
     assert.match(text, /OpenCode's terminal does not draw the dashboard views: the tools answer in text/);
     assert.ok(text.includes(`"mcp": {\n        "founderkit": { "type": "local", "command": [${JSON.stringify(s.input.nodeAbsolute)}, ${JSON.stringify(s.input.script)}], "enabled": true }`), text);
@@ -541,6 +557,15 @@ test('setup arguments: hosts, flags and mistakes', () => {
   assert.deepEqual(parseSetupArgs(['--remove', 'cursor', '--global', '-y']), { action: 'remove', host: 'cursor', yes: true, global: true });
   assert.deepEqual(parseSetupArgs(['--write', 'opencode', '--global']), { action: 'write', host: 'opencode', yes: false, global: true });
   assert.throws(() => parseSetupArgs(['--write', 'codex', '--global']), /--global is for cursor and opencode only/);
+  assert.deepEqual(parseSetupArgs(['--write', 'copilot', '-y']), { action: 'write', host: 'copilot', yes: true, global: false });
+  assert.throws(() => parseSetupArgs(['--write', 'copilot', '--global']), /--global is for/);
+  assert.deepEqual(parseSetupArgs(['--write', 'vscode', '--vscode-file', 'root']), { action: 'write', host: 'vscode', yes: false, global: false, vscodeFile: 'root' });
+  assert.deepEqual(parseSetupArgs(['--remove', 'vscode', '--vscode-file', 'vscode']), { action: 'remove', host: 'vscode', yes: false, global: false, vscodeFile: 'vscode' });
+  assert.throws(() => parseSetupArgs(['--write', 'vscode', '--vscode-file']), /--vscode-file needs root/);
+  assert.throws(() => parseSetupArgs(['--write', 'vscode', '--vscode-file', 'both']), /--vscode-file needs root/);
+  assert.throws(() => parseSetupArgs(['--write', 'cursor', '--vscode-file', 'root']), /--vscode-file is for --write \/ --remove vscode only/);
+  assert.throws(() => parseSetupArgs(['--vscode-file', 'root']), /--vscode-file is for/);
+  assert.throws(() => parseSetupArgs(['--write', 'vscode', '--vscode-file', 'root', '--global']), /--global is for/);
   assert.equal(parseSetupArgs(['--help']).action, 'help');
   assert.throws(() => parseSetupArgs(['--write']), /needs a host/);
   assert.throws(() => parseSetupArgs(['--write', 'notepad']), /unknown host "notepad"/);
@@ -593,6 +618,204 @@ test('the entry point: `setup` prints and writes (never serves); stdin not a ter
     assert.equal((JSON.parse(readFileSync(ocFile, 'utf8')) as { mcp: Record<string, { command: string[] }> }).mcp.founderkit!.command.at(-1), entry);
     assert.equal(cli('--remove', 'opencode', s.project, '--yes').status, 0);
     assert.deepEqual(JSON.parse(readFileSync(ocFile, 'utf8')), { mcp: {} });
+  } finally {
+    rmSync(s.root, { recursive: true, force: true });
+  }
+});
+
+// GitHub Copilot CLI: the generic guarantees run in the HOSTS loop above; these are its own parts.
+test('copilot: the entry is Copilot\'s own shape; COPILOT_HOME moves the file; a file made here is private; comments are kept', async () => {
+  const s = sandbox();
+  try {
+    assert.deepEqual(entryFor('copilot', s.input), { type: 'local', command: 'node', args: [s.input.script], tools: ['*'] });
+    const own = join(s.root, 'my-copilot');
+    s.env.COPILOT_HOME = own;
+    const file = join(own, 'mcp-config.json');
+    assert.equal(fileOf(s, 'copilot'), file);
+    const { code, out } = await run(s, 'copilot', 'write');
+    assert.equal(code, 0, out);
+    assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), { mcpServers: { founderkit: { type: 'local', command: 'node', args: [s.input.script], tools: ['*'] } } });
+    assert.ok(!existsSync(join(s.home, '.copilot')), 'the real ~/.copilot place is not used when COPILOT_HOME is set');
+    // The terminal host: the dashboard does not draw, the tools answer in text.
+    assert.match(out, /Copilot CLI is a terminal, so the dashboard views do not draw there: the tools still answer in text/);
+    assert.match(out, /\/mcp reload/);
+    if (process.platform !== 'win32') assert.equal(statSync(file).mode & 0o777, 0o600, 'a new file is private, as Copilot makes it');
+    // An existing file keeps its mode.
+    delete s.env.COPILOT_HOME;
+    const other = fileOf(s, 'copilot');
+    put(other, '{\n  // mine\n  "mcpServers": {}\n}\n');
+    assert.equal((await run(s, 'copilot', 'write')).code, 0);
+    assert.ok(readFileSync(other, 'utf8').includes('// mine'), 'the comment stays');
+    // A server that says `stdio` (which Copilot accepts) or leaves out `tools` (default all) is the same server.
+    put(other, JSON.stringify({ mcpServers: { founderkit: { type: 'stdio', command: 'node', args: [s.input.script] } } }));
+    assert.match((await run(s, 'copilot', 'write')).out, /nothing to change/);
+    // A switched-down tools list is another entry: it is replaced.
+    put(other, JSON.stringify({ mcpServers: { founderkit: { type: 'local', command: 'node', args: [s.input.script], tools: ['founder_dashboard'] } } }));
+    assert.match((await run(s, 'copilot', 'write')).out, /^Update the founderkit entry/m);
+  } finally {
+    rmSync(s.root, { recursive: true, force: true });
+  }
+});
+
+test('copilot and the root .mcp.json read $ in a command as a variable: a path with one is refused, nothing written', async () => {
+  const s = sandbox();
+  try {
+    const odd: SetupInput = { ...s.input, script: join(s.root, 'a$HOME', 'backend', 'dist', 'index.js') };
+    for (const [host, o] of [['copilot', {}], ['vscode', { vscodeFile: 'root' as const }]] as const) {
+      let out = '';
+      const code = await runSetupWrite({ action: 'write', host, yes: true, global: false, ...o, input: odd, home: s.home, env: s.env, confirm: null, out: (t) => void (out += t), claude: noClaude });
+      assert.equal(code, 1, out);
+      assert.match(out, /reads \$ in a server's command and arguments as an environment variable/);
+      assert.match(out, /Nothing changed/);
+    }
+    assert.ok(!existsSync(join(s.home, '.copilot')));
+    assert.ok(!existsSync(join(s.project, '.mcp.json')));
+    // --remove has no entry to get wrong: it still works.
+    assert.equal((await run(s, 'copilot', 'write')).code, 0);
+    let out = '';
+    assert.equal(await runSetupWrite({ action: 'remove', host: 'copilot', yes: true, global: false, input: odd, home: s.home, env: s.env, confirm: null, out: (t) => void (out += t), claude: noClaude }), 0, out);
+  } finally {
+    rmSync(s.root, { recursive: true, force: true });
+  }
+});
+
+// VS Code's project-root .mcp.json, behind --vscode-file root (off by default).
+const rootOpts = { vscodeFile: 'root' as const };
+const rootFile = (s: Sandbox) => configFile('vscode', s.input, { home: s.home, env: s.env, vscodeFile: 'root' });
+const rootServers = (text: string) => (JSON.parse(text) as { mcpServers?: Record<string, unknown> }).mcpServers ?? {};
+
+test('vscode --vscode-file root: a new .mcp.json, a re-run changes nothing, --remove undoes it; the default file is not touched', async () => {
+  const s = sandbox();
+  try {
+    const file = rootFile(s);
+    assert.equal(file, join(s.project, '.mcp.json'));
+    const first = await run(s, 'vscode', 'write', rootOpts);
+    assert.equal(first.code, 0, first.out);
+    assert.match(first.out, /^\+.*founderkit/m, 'the diff is shown');
+    const written = readFileSync(file, 'utf8');
+    // The VS Code entry (type stdio, absolute paths), under mcpServers.
+    assert.deepEqual(rootServers(written).founderkit, entryFor('vscode', s.input));
+    assert.ok(!existsSync(join(s.project, '.vscode')), '.vscode/mcp.json is left alone');
+    assert.match(first.out, /workspace-root \.mcp\.json/);
+    assert.match(first.out, /chat\.mcp\.workspaceRootConfig\.enabled/);
+    assert.match(first.out, /Claude Code and GitHub Copilot CLI read this \.mcp\.json too/);
+    assert.match(first.out, /chat\.mcp\.apps\.enabled/);
+
+    const again = await run(s, 'vscode', 'write', rootOpts);
+    assert.match(again.out, /nothing to change/);
+    assert.equal(readFileSync(file, 'utf8'), written);
+    assert.deepEqual(backups(file), []);
+
+    assert.equal((await run(s, 'vscode', 'remove', rootOpts)).code, 0);
+    assert.equal(rootServers(readFileSync(file, 'utf8')).founderkit, undefined);
+    assert.equal(backups(file).length, 1);
+    assert.match((await run(s, 'vscode', 'remove', rootOpts)).out, /nothing to remove/);
+  } finally {
+    rmSync(s.root, { recursive: true, force: true });
+  }
+});
+
+test('vscode --vscode-file root: other servers and the layout are kept, a backup is made, --remove gives the file back; stale replaced', async () => {
+  const s = sandbox();
+  try {
+    const file = rootFile(s);
+    const old = '"/old/place/backend/dist/index.js"';
+    const text = `{\n    "other": 1,\n    "mcpServers": {\n        "other": {\n            "command": "other-server",\n            "args": ["--flag"]\n        }\n    }\n}\n`;
+    put(file, text);
+    assert.equal((await run(s, 'vscode', 'write', rootOpts)).code, 0);
+    const written = readFileSync(file, 'utf8');
+    assert.deepEqual(rootServers(written).founderkit, entryFor('vscode', s.input));
+    for (const k of ['    "other": 1,', '        "other": {\n            "command": "other-server",\n            "args": ["--flag"]\n        }']) assert.ok(written.includes(k), `keeps ${JSON.stringify(k)}`);
+    const [copy, ...more] = backups(file);
+    assert.equal(more.length, 0);
+    assert.match(copy!, /^\.mcp\.json\.founderkit-20261221-030405\.bak$/);
+    assert.equal(readFileSync(join(dirname(file), copy!), 'utf8'), text, 'the backup is the original');
+    assert.equal((await run(s, 'vscode', 'remove', rootOpts)).code, 0);
+    assert.equal(readFileSync(file, 'utf8'), text, 'byte for byte');
+
+    const stale = text.replace('\n    }\n}\n', `,\n        "founderkit": { "type": "stdio", "command": "node", "args": [${old}] }\n    }\n}\n`);
+    put(file, stale);
+    const { code, out } = await run(s, 'vscode', 'write', rootOpts);
+    assert.equal(code, 0, out);
+    assert.match(out, /^Update the founderkit entry/m);
+    const fresh = readFileSync(file, 'utf8');
+    assert.ok(!fresh.includes('/old/place/'));
+    assert.deepEqual(Object.keys(rootServers(fresh)).sort(), ['founderkit', 'other']);
+  } finally {
+    rmSync(s.root, { recursive: true, force: true });
+  }
+});
+
+test('vscode --vscode-file root: an unparseable file (comments too: Claude Code reads it as plain JSON) is refused; no terminal and no --yes writes nothing', async () => {
+  const s = sandbox();
+  try {
+    const file = rootFile(s);
+    for (const broken of ['{ "mcpServers": { "other": { "command": "x", } \n', '{\n  // a comment\n  "mcpServers": {}\n}\n']) {
+      put(file, broken);
+      for (const action of ['write', 'remove'] as const) {
+        const { code, out } = await run(s, 'vscode', action, rootOpts);
+        assert.equal(code, 1, out);
+        assert.match(out, /not valid JSON/);
+        assert.match(out, /Nothing changed/);
+      }
+      assert.equal(readFileSync(file, 'utf8'), broken);
+      assert.deepEqual(backups(file), []);
+    }
+    rmSync(file);
+    const none = await run(s, 'vscode', 'write', { ...rootOpts, yes: false, confirm: null });
+    assert.equal(none.code, 1);
+    assert.match(none.out, /Nothing written: this is not a terminal/);
+    assert.match(none.out, /^\+.*founderkit/m);
+    assert.ok(!existsSync(file));
+    const questions: string[] = [];
+    const no = await run(s, 'vscode', 'write', { ...rootOpts, yes: false, confirm: async (q) => (questions.push(q), false) });
+    assert.equal(no.code, 0);
+    assert.match(no.out, /Nothing changed/);
+    assert.ok(!existsSync(file));
+    assert.equal(questions[0], `Write this change to ${file}? [y/N] `);
+    assert.equal((await run(s, 'vscode', 'write', { ...rootOpts, yes: false, confirm: async () => true })).code, 0);
+    assert.ok(rootServers(readFileSync(file, 'utf8')).founderkit);
+  } finally {
+    rmSync(s.root, { recursive: true, force: true });
+  }
+});
+
+test('vscode without --vscode-file: byte-identical to before (.vscode/mcp.json, key servers, no .mcp.json); --vscode-file vscode is the same', async () => {
+  const s = sandbox();
+  try {
+    const file = join(s.project, '.vscode', 'mcp.json');
+    for (const o of [{}, { vscodeFile: 'vscode' as const }]) {
+      const first = await run(s, 'vscode', 'write', o);
+      assert.equal(first.code, 0, first.out);
+      assert.equal(readFileSync(file, 'utf8'), `${JSON.stringify({ servers: { founderkit: { type: 'stdio', command: s.input.nodeAbsolute, args: [s.input.script] } } }, null, 2)}\n`);
+      assert.match(first.out, /press Start above the founderkit entry in \.vscode\/mcp\.json/);
+      assert.ok(!existsSync(join(s.project, '.mcp.json')));
+      assert.equal((await run(s, 'vscode', 'remove', o)).code, 0);
+      rmSync(file);
+    }
+  } finally {
+    rmSync(s.root, { recursive: true, force: true });
+  }
+});
+
+test('setupMain: --vscode-file root and copilot end to end in a temporary project and COPILOT_HOME', async () => {
+  const s = sandbox();
+  try {
+    let out = '';
+    let err = '';
+    s.env.COPILOT_HOME = join(s.root, 'cp');
+    const io = { env: s.env, cwd: s.project, out: (t: string) => void (out += t), err: (t: string) => void (err += t), confirm: null, claude: noClaude, input: s.input };
+    assert.equal(await setupMain(['--write', 'vscode', '--vscode-file', 'root'], s.input.script, io), 1, 'no terminal and no --yes');
+    assert.ok(!existsSync(join(s.project, '.mcp.json')));
+    assert.equal(await setupMain(['--write', 'vscode', '--vscode-file', 'root', '--yes'], s.input.script, io), 0);
+    assert.deepEqual(rootServers(readFileSync(join(s.project, '.mcp.json'), 'utf8')).founderkit, entryFor('vscode', s.input));
+    assert.equal(await setupMain(['--write', 'cursor', '--vscode-file', 'root'], s.input.script, io), 2);
+    assert.match(err, /--vscode-file is for --write \/ --remove vscode only/);
+    assert.equal(await setupMain(['--write', 'copilot', '--yes'], s.input.script, io), 0);
+    assert.deepEqual(JSON.parse(readFileSync(join(s.root, 'cp', 'mcp-config.json'), 'utf8')), { mcpServers: { founderkit: entryFor('copilot', s.input) } });
+    assert.equal(await setupMain(['--remove', 'copilot', '--yes'], s.input.script, io), 0);
+    assert.deepEqual(JSON.parse(readFileSync(join(s.root, 'cp', 'mcp-config.json'), 'utf8')), { mcpServers: {} });
+    assert.match(out, /--vscode-file root|workspace-root/);
   } finally {
     rmSync(s.root, { recursive: true, force: true });
   }
