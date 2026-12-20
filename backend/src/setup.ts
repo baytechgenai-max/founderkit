@@ -1,0 +1,358 @@
+/**
+ * `founderkit setup`: the exact config each chat app needs to start this FounderKit, with this
+ * machine's paths filled in, so nobody hand-edits JSON. It prints and changes nothing.
+ * `setup --write <host>` / `setup --remove <host>` make the change in that host's config file,
+ * after showing it as a diff and asking (setup-write.ts).
+ *
+ * The server line is the one that runs now: from a clone, `node <clone>/backend/dist/index.js`;
+ * from npx's install cache (`npx -y github:baytechgenai-max/founderkit#main setup`), whose folder
+ * npm may clean at any time, `npx -y github:baytechgenai-max/founderkit#<short commit> serve`,
+ * pinned to the commit that is running. The commit comes from `backend/dist/install.json`, which
+ * the git install's `prepare` writes (infra/prepare.mjs), else from npm's own record of
+ * the install, else the line follows `#main`. npm 10 (Node 20's) cannot fetch `github:o/r#<full
+ * 40-character hash>`, so the hash is cut to 7 characters.
+ *
+ * Adapted from TripCanvas's `setup` (backend/src/setup.ts in github.com/baytechgenai-max/tripcanvas,
+ * the same owner's project).
+ */
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+export const SERVER_NAME = 'founderkit';
+/** Where FounderKit comes from when the install does not say: the public repository. */
+export const DEFAULT_SOURCE = 'github:baytechgenai-max/founderkit';
+export const SHORT_COMMIT = 7;
+
+export const HOSTS = ['claude-desktop', 'vscode', 'claude-code', 'codex', 'cursor', 'gemini'] as const;
+export type Host = (typeof HOSTS)[number];
+export const HOST_NAMES: Record<Host, string> = {
+  'claude-desktop': 'Claude Desktop',
+  vscode: 'VS Code',
+  'claude-code': 'Claude Code',
+  codex: 'Codex',
+  cursor: 'Cursor',
+  gemini: 'Gemini CLI',
+};
+/** Hosts that render MCP Apps views: the dashboard views draw there. Elsewhere the tools answer in text. */
+export const APPS_HOSTS: readonly Host[] = ['claude-desktop', 'vscode'];
+/** Desktop apps that may start a server without the shell's PATH: they get absolute paths. */
+const GUI_HOSTS: readonly Host[] = ['claude-desktop', 'vscode', 'cursor'];
+
+export interface NpxLaunch {
+  /** What npx installs: `github:<owner>/<repo>#<short commit>`, or `...#main` when the commit is unknown. */
+  spec: string;
+  /** The short commit the spec is pinned to, or null when it follows `main`. */
+  commit: string | null;
+  /** npx as a terminal app starts it: `npx` when the PATH's node is this one, else the npx beside this Node. */
+  npx: string;
+  /** npx for desktop apps: the one beside the absolute Node. */
+  npxAbsolute: string;
+}
+
+export interface SetupInput {
+  /** The built server, absolute (`<clone>/backend/dist/index.js`). */
+  script: string;
+  /** How a terminal app should start Node: `node` when the PATH's node is this one, else an absolute path. */
+  node: string;
+  /** An absolute path to this Node, for desktop apps. */
+  nodeAbsolute: string;
+  /** The folder for project-level files (VS Code, Cursor), absolute. */
+  project: string;
+  platform: NodeJS.Platform;
+  /** Set when running from npx's install cache: the lines start FounderKit through npx. */
+  npx?: NpxLaunch;
+}
+
+export interface StdioEntry {
+  type?: 'stdio';
+  command: string;
+  args: string[];
+  env?: Record<string, string>;
+}
+
+/** Quotes one argument for the user's shell: POSIX single quotes, or cmd/PowerShell double quotes. */
+export function shellQuote(arg: string, platform: NodeJS.Platform): string {
+  // `#` is plain inside a word (`github:o/r#abc`); only a leading one starts a comment.
+  if (/^[\w@%+=:,./\\-][\w@%+=:,./\\#-]*$/.test(arg)) return arg;
+  if (platform === 'win32') return `"${arg.replace(/"/g, '\\"')}"`;
+  return `'${arg.replace(/'/g, `'\\''`)}'`;
+}
+
+/**
+ * True when `script` runs from npx's install cache, `<npm cache>/_npx/<hash>/node_modules/...`
+ * (npm names that folder `_npx` on every platform since npm 7).
+ */
+export function inNpxCache(script: string): boolean {
+  return script.split(/[\\/]+/).some((segment) => segment.toLowerCase() === '_npx');
+}
+
+/**
+ * npm's `resolved` for a git install (`git+ssh://git@github.com/o/r.git#<40 hex>`) as the source to
+ * give npx (`github:o/r`) and the full commit. Credentials in an https URL are dropped. Null when it
+ * names no full commit.
+ */
+export function parseResolved(resolved: string): { source: string; commit: string } | null {
+  const match = /^(.+)#([0-9a-f]{40})$/i.exec(resolved.trim());
+  if (!match) return null;
+  const url = match[1]!.replace(/^([a-z+]+:\/\/)[^@/]*@/i, (all, scheme: string) => (/^git\+ssh:|^ssh:/i.test(scheme) ? all : scheme));
+  const hosted = /^(?:git\+)?(?:ssh:\/\/[^@/]+@|https?:\/\/|git:\/\/)(github\.com|gitlab\.com|bitbucket\.org)[/:]([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/i.exec(url);
+  const source = hosted ? `${hosted[1]!.split('.')[0]!.toLowerCase()}:${hosted[2]}/${hosted[3]}` : url;
+  return { source, commit: match[2]!.toLowerCase() };
+}
+
+/**
+ * The npx spec for the running install: from `install.json` beside the bundle, else from npm's
+ * record of the install (`<npx folder>/node_modules/.package-lock.json`), else `#main`.
+ */
+export function npxSpec(script: string, read: (file: string) => string = (file) => fs.readFileSync(file, 'utf8')): { spec: string; commit: string | null } {
+  const attempt = (find: () => unknown): string | null => {
+    try {
+      const value = find();
+      return typeof value === 'string' ? value : null;
+    } catch {
+      return null;
+    }
+  };
+  const embedded = () => attempt(() => (JSON.parse(read(path.join(path.dirname(script), 'install.json'))) as { resolved?: unknown }).resolved);
+  const recorded = () =>
+    attempt(() => {
+      // `<npx folder>/node_modules/founderkit/backend/dist/index.js`: npm keys the package by its path.
+      const segments = path.resolve(path.dirname(script), '..', '..').split(/[\\/]+/);
+      const at = segments.lastIndexOf('node_modules');
+      if (at < 1) return null;
+      const lock = JSON.parse(read([...segments.slice(0, at + 1), '.package-lock.json'].join(path.sep))) as { packages?: Record<string, { resolved?: unknown }> };
+      return lock.packages?.[segments.slice(at).join('/')]?.resolved;
+    });
+  for (const resolved of [embedded(), recorded()]) {
+    const parsed = resolved ? parseResolved(resolved) : null;
+    if (parsed) {
+      const commit = parsed.commit.slice(0, SHORT_COMMIT);
+      return { spec: `${parsed.source}#${commit}`, commit };
+    }
+  }
+  return { spec: `${DEFAULT_SOURCE}#main`, commit: null };
+}
+
+/**
+ * The words that start the stdio server: `<node> <script>` from a clone, `npx -y <spec> serve` from
+ * npx's cache. On Windows npx is a `.cmd` script, which apps cannot start without a shell, so it goes
+ * through `cmd /c`. `gui`: absolute paths, for desktop apps that do not see the shell's PATH.
+ */
+export function serverWords(input: SetupInput, gui = false): string[] {
+  if (!input.npx) return [gui ? input.nodeAbsolute : input.node, input.script];
+  if (input.platform === 'win32') return ['cmd', '/c', 'npx', '-y', input.npx.spec, 'serve'];
+  return [gui ? input.npx.npxAbsolute : input.npx.npx, '-y', input.npx.spec, 'serve'];
+}
+
+/** The entry a host gets in its config. */
+export function entryFor(host: Host, input: SetupInput): StdioEntry {
+  const gui = GUI_HOSTS.includes(host);
+  const [command, ...args] = serverWords(input, gui);
+  const entry: StdioEntry = { command: command!, args };
+  // npx is a `#!/usr/bin/env node` script: Claude Desktop starts servers with a minimal PATH, where
+  // `env` finds no Node from nvm, fnm or Volta, and npx needs git. Give it this Node's folder first.
+  if (host === 'claude-desktop' && input.npx && input.platform !== 'win32') {
+    const dirs = [path.posix.dirname(input.nodeAbsolute), '/usr/local/bin', '/usr/bin', '/bin'];
+    entry.env = { PATH: [...new Set(dirs)].join(':') };
+  }
+  return host === 'vscode' || host === 'claude-code' ? { type: 'stdio', ...entry } : entry;
+}
+
+export interface TargetOptions {
+  home: string;
+  env: Record<string, string | undefined>;
+  /** Cursor only: `~/.cursor/mcp.json` instead of the project's `.cursor/mcp.json`. */
+  global?: boolean;
+}
+
+/**
+ * The file each host reads its MCP servers from, on the platform the input is for (official docs
+ * cited where each format is written, setup-write.ts).
+ */
+export function configFile(host: Host, input: Pick<SetupInput, 'platform' | 'project'>, options: TargetOptions): string {
+  const p = input.platform === 'win32' ? path.win32 : path.posix;
+  const { home, env } = options;
+  switch (host) {
+    case 'claude-desktop':
+      if (input.platform === 'win32') return p.join(env.APPDATA || p.join(home, 'AppData', 'Roaming'), 'Claude', 'claude_desktop_config.json');
+      if (input.platform === 'darwin') return p.join(home, 'Library', 'Application Support', 'Claude', 'claude_desktop_config.json');
+      // Linux: Claude Desktop for Linux is an official beta ("available on macOS, Windows, and Linux
+      // (beta)", https://support.claude.com/en/articles/10065433-install-claude-desktop); the file is
+      // `~/.config/Claude/claude_desktop_config.json`
+      // (https://modelcontextprotocol.io/docs/develop/connect-local-servers), and `$XDG_CONFIG_HOME`
+      // replaces `~/.config` when it is set to an absolute path (the XDG rule; VS Code's discovery
+      // table for Claude Desktop says the same:
+      // https://code.visualstudio.com/docs/agents/reference/mcp-configuration).
+      return p.join(env.XDG_CONFIG_HOME && p.isAbsolute(env.XDG_CONFIG_HOME) ? env.XDG_CONFIG_HOME : p.join(home, '.config'), 'Claude', 'claude_desktop_config.json');
+    case 'vscode':
+      return p.join(input.project, '.vscode', 'mcp.json');
+    case 'claude-code':
+      return p.join(env.CLAUDE_CONFIG_DIR || home, '.claude.json');
+    case 'codex':
+      return p.join(env.CODEX_HOME || p.join(home, '.codex'), 'config.toml');
+    case 'cursor':
+      return options.global ? p.join(home, '.cursor', 'mcp.json') : p.join(input.project, '.cursor', 'mcp.json');
+    case 'gemini':
+      return p.join(env.GEMINI_CLI_HOME || home, '.gemini', 'settings.json');
+  }
+}
+
+/** The JSON a host keeps its servers in, one line per server so the paths read at a glance. */
+export function jsonSnippet(key: string, entry: StdioEntry): string {
+  const fields = Object.entries(entry).map(([k, v]) => `${JSON.stringify(k)}: ${Array.isArray(v) ? `[${v.map((a) => JSON.stringify(a)).join(', ')}]` : JSON.stringify(v)}`);
+  return `{\n  ${JSON.stringify(key)}: {\n    ${JSON.stringify(SERVER_NAME)}: { ${fields.join(', ')} }\n  }\n}`;
+}
+
+/** The one line that says what an npx launch costs. */
+export function npxNote(input: SetupInput): string[] {
+  const launch = input.npx!;
+  const from = launch.commit ? `pinned to commit ${launch.commit}, the one running now` : 'following the latest commit on main';
+  const fetch = [input.platform === 'win32' ? 'npx' : launch.npx, '-y', launch.spec, 'serve', '--help'].map((a) => shellQuote(a, input.platform)).join(' ');
+  return [
+    `These start FounderKit through npx (${from}). The first start downloads and builds it (about`,
+    `10 s, longer on a slow network), which an app may not wait for. Run this once first:`,
+    `  ${fetch}`,
+  ];
+}
+
+export function setupText(input: SetupInput, options: TargetOptions): string {
+  const q = (arg: string) => shellQuote(arg, input.platform);
+  const line = (host: Host) => serverWords(input, GUI_HOSTS.includes(host)).map(q).join(' ');
+  const file = (host: Host) => configFile(host, input, options);
+  const indent = (text: string) => text.split('\n').map((l) => `    ${l}`).join('\n');
+  const rerun = input.npx ? [input.platform === 'win32' ? 'npx' : input.npx.npx, '-y', input.npx.spec] : [input.node, input.script];
+  const [geminiCommand, ...geminiArgs] = serverWords(input);
+  return [
+    `Connect FounderKit to your chat app. Claude Desktop and VS Code are MCP Apps hosts: the dashboard`,
+    `views draw there. In the others the same tools answer in text.`,
+    ...(input.npx ? npxNote(input) : []),
+    ``,
+    `Let FounderKit write the config for you (it shows the change, asks first and keeps a backup;`,
+    `--remove instead of --write undoes it). Hosts: ${HOSTS.join(', ')}.`,
+    `  ${[...rerun, 'setup', '--write', 'claude-desktop'].map(q).join(' ')}`,
+    ``,
+    `Or add it by hand:`,
+    ``,
+    `Claude Desktop (MCP Apps host): merge this into ${file('claude-desktop')},`,
+    `then quit Claude fully and reopen it.`,
+    indent(jsonSnippet('mcpServers', entryFor('claude-desktop', input))),
+    ``,
+    `VS Code (MCP Apps host), for this folder: put this in ${file('vscode')} (merge it if the file`,
+    `exists), press Start above the entry, then use the Chat view in Agent mode.`,
+    indent(jsonSnippet('servers', entryFor('vscode', input))),
+    ``,
+    `Claude Code, for every project:`,
+    `    claude mcp add --scope user ${SERVER_NAME} -- ${line('claude-code')}`,
+    ``,
+    `Codex, for every project (written to ${file('codex')}):`,
+    `    codex mcp add ${SERVER_NAME} -- ${line('codex')}`,
+    ``,
+    `Cursor, for this folder: put this in ${file('cursor')} (or ~/.cursor/mcp.json for every project)`,
+    indent(jsonSnippet('mcpServers', entryFor('cursor', input))),
+    ``,
+    `Gemini CLI, for every project (written to ${file('gemini')}):`,
+    `    gemini mcp add --scope user ${SERVER_NAME} ${[geminiCommand!, '--', ...geminiArgs].map(q).join(' ')}`,
+    ``,
+    `Then ask: "Show my founder dashboard."`,
+    ``,
+  ].join('\n');
+}
+
+/**
+ * The `node` a shell finds on PATH, when it is the Node running now (same real file): then terminal
+ * apps can say `node`, and desktop apps get that PATH entry (`/opt/homebrew/bin/node`, which survives
+ * an upgrade, rather than the versioned file it points to). Else null.
+ */
+export function nodeOnPath(env: Record<string, string | undefined>, execPath: string, platform: NodeJS.Platform): string | null {
+  const real = (file: string) => {
+    try {
+      return fs.realpathSync(file);
+    } catch {
+      return null;
+    }
+  };
+  const self = real(execPath);
+  const name = platform === 'win32' ? 'node.exe' : 'node';
+  for (const dir of (env.PATH ?? env.Path ?? '').split(platform === 'win32' ? ';' : ':')) {
+    if (!dir) continue;
+    const candidate = path.join(dir, name);
+    const found = real(candidate);
+    if (!found) continue;
+    // The first node on PATH is the one a shell runs: it is ours or it is not.
+    return found === self ? candidate : null;
+  }
+  return null;
+}
+
+/** The npx a shell would run beside `node` (npm installs them side by side), or plain `npx`. */
+function npxBeside(node: string, platform: NodeJS.Platform): string {
+  if (!path.isAbsolute(node)) return 'npx';
+  const candidate = path.join(path.dirname(node), platform === 'win32' ? 'npx.cmd' : 'npx');
+  return fs.existsSync(candidate) ? candidate : 'npx';
+}
+
+/** The input for this process: the running bundle, this Node, and the project folder. */
+export function setupInput(script: string, project: string, env: Record<string, string | undefined> = process.env): SetupInput {
+  const onPath = nodeOnPath(env, process.execPath, process.platform);
+  const input: SetupInput = {
+    script: path.resolve(script),
+    node: onPath ? 'node' : process.execPath,
+    nodeAbsolute: onPath ?? process.execPath,
+    project: path.resolve(project),
+    platform: process.platform,
+  };
+  if (inNpxCache(input.script)) {
+    input.npx = { ...npxSpec(input.script), npx: onPath ? 'npx' : npxBeside(process.execPath, process.platform), npxAbsolute: npxBeside(input.nodeAbsolute, process.platform) };
+  }
+  return input;
+}
+
+/** The home folder the hosts use: USERPROFILE on Windows, HOME elsewhere. */
+export function homeDir(env: Record<string, string | undefined>, platform: NodeJS.Platform): string {
+  return (platform === 'win32' ? env.USERPROFILE : env.HOME) || os.homedir();
+}
+
+export const SETUP_USAGE = `Usage:
+  founderkit setup [folder]                    print the config for every chat app
+  founderkit setup --write <host> [folder]     add FounderKit to that app's config
+  founderkit setup --remove <host> [folder]    take it out again
+
+Hosts: ${HOSTS.join(', ')}.
+  [folder] is the project for vscode (.vscode/mcp.json) and cursor (.cursor/mcp.json);
+  default: the current folder.
+
+Flags:
+  --yes, -y    write without asking (needed when not run in a terminal)
+  --global     cursor: ~/.cursor/mcp.json instead of the project's file`;
+
+export interface SetupArgs {
+  action: 'print' | 'write' | 'remove' | 'help';
+  host?: Host;
+  folder?: string;
+  yes: boolean;
+  global: boolean;
+}
+
+/** Parses the words after `setup`. Throws an Error with the message to show (exit 2). */
+export function parseSetupArgs(args: string[]): SetupArgs {
+  const out: SetupArgs = { action: 'print', yes: false, global: false };
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i]!;
+    if (a === '--help' || a === '-h') return { ...out, action: 'help' };
+    if (a === '--yes' || a === '-y') out.yes = true;
+    else if (a === '--global') out.global = true;
+    else if (a === '--write' || a === '--remove') {
+      if (out.action !== 'print') throw new Error('give one of --write or --remove, once.');
+      const host = args[++i];
+      if (!host || host.startsWith('-')) throw new Error(`${a} needs a host: ${HOSTS.join(', ')}.`);
+      if (!(HOSTS as readonly string[]).includes(host)) throw new Error(`unknown host "${host}". Hosts: ${HOSTS.join(', ')}.`);
+      out.action = a === '--write' ? 'write' : 'remove';
+      out.host = host as Host;
+    } else if (a.startsWith('-')) throw new Error(`unknown flag ${a}.`);
+    else if (out.folder === undefined) out.folder = a;
+    else throw new Error(`one folder only (got "${out.folder}" and "${a}").`);
+  }
+  if (out.global && out.host !== 'cursor') throw new Error('--global is for --write cursor / --remove cursor only.');
+  return out;
+}

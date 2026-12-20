@@ -1,0 +1,485 @@
+// `setup` (backend/src/setup.ts, setup-write.ts, setup-main.ts): the printed config and the edits
+// to each host's file, run in a temporary HOME / APPDATA / XDG folder and a temporary project, never
+// against a real config. The `claude` CLI is a fake that edits the temporary file; nothing real runs.
+// Adapted from TripCanvas's backend/test/setup.test.ts (same owner), on vitest here.
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { basename, dirname, join } from 'node:path';
+import { test } from 'vitest';
+import { fileURLToPath } from 'node:url';
+import {
+  configFile,
+  entryFor,
+  HOSTS,
+  npxSpec,
+  parseResolved,
+  parseSetupArgs,
+  serverWords,
+  setupText,
+  type Host,
+  type SetupInput,
+} from '../src/setup';
+import { blankJsonComments, planJson, removeJson, runSetupWrite, scanToml, type ClaudeCli } from '../src/setup-write';
+import { setupMain } from '../src/setup-main';
+
+interface Sandbox {
+  root: string;
+  home: string;
+  project: string;
+  env: Record<string, string>;
+  input: SetupInput;
+}
+
+function sandbox(): Sandbox {
+  const root = mkdtempSync(join(tmpdir(), 'founderkit-setup-'));
+  const home = join(root, 'home');
+  const project = join(root, 'project');
+  mkdirSync(home);
+  mkdirSync(project);
+  // Built from scratch: no CLAUDE_CONFIG_DIR, CODEX_HOME or GEMINI_CLI_HOME from the real environment.
+  const env = { HOME: home, USERPROFILE: home, APPDATA: join(home, 'AppData', 'Roaming'), XDG_CONFIG_HOME: join(home, '.config'), PATH: '' };
+  const input: SetupInput = {
+    script: join(root, 'clone', 'backend', 'dist', 'index.js'),
+    node: 'node',
+    nodeAbsolute: join(root, 'node', 'bin', 'node'),
+    project,
+    platform: process.platform,
+  };
+  return { root, home, project, env, input };
+}
+
+const noClaude: ClaudeCli = {
+  find: () => null,
+  run: () => {
+    throw new Error('the claude CLI must not run here');
+  },
+};
+
+interface RunOptions {
+  yes?: boolean;
+  confirm?: ((q: string) => Promise<boolean>) | null;
+  global?: boolean;
+  claude?: ClaudeCli;
+}
+
+async function run(s: Sandbox, host: Host, action: 'write' | 'remove', o: RunOptions = {}): Promise<{ code: number; out: string }> {
+  let out = '';
+  const code = await runSetupWrite({
+    action,
+    host,
+    yes: o.yes ?? true,
+    global: o.global ?? false,
+    input: s.input,
+    home: s.home,
+    env: s.env,
+    confirm: o.confirm === undefined ? null : o.confirm,
+    out: (t) => {
+      out += t;
+    },
+    claude: o.claude ?? noClaude,
+    now: () => new Date(2026, 11, 21, 3, 4, 5),
+  });
+  return { code, out };
+}
+
+const fileOf = (s: Sandbox, host: Host, global = false) => configFile(host, s.input, { home: s.home, env: s.env, global });
+const backups = (file: string) => (existsSync(dirname(file)) ? readdirSync(dirname(file)).filter((f) => f.startsWith(`${basename(file)}.founderkit-`) && f.endsWith('.bak')) : []);
+const put = (file: string, text: string) => {
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, text);
+};
+
+/** The founderkit entry and the other servers in a host's file, parsed. */
+function servers(host: Host, text: string): Record<string, unknown> {
+  if (host === 'codex') {
+    const out: Record<string, Record<string, string>> = {};
+    for (const st of scanToml(text)) if (st.kind === 'kv' && st.path[0] === 'mcp_servers') (out[st.path[1]!] ??= {})[st.path[2]!] = st.value!;
+    return out;
+  }
+  const parsed = JSON.parse(blankJsonComments(text)) as Record<string, Record<string, unknown>>;
+  return parsed[host === 'vscode' ? 'servers' : 'mcpServers'] ?? {};
+}
+
+/** A file with another server, comments where the host allows them, odd indentation, and optionally a stale founderkit entry. */
+function fixture(host: Host, stale: boolean): { text: string; keep: string[] } {
+  const old = '"/old/place/backend/dist/index.js"';
+  switch (host) {
+    case 'codex':
+      return {
+        text: `model = "gpt-5"\n\n# my servers\n[mcp_servers.other]\ncommand = "other-server"\nargs = ["--flag"]\n${stale ? `\n[mcp_servers.founderkit]\ncommand = "node"\nargs = [${old}]\n` : ''}`,
+        keep: ['model = "gpt-5"', '# my servers', '[mcp_servers.other]\ncommand = "other-server"\nargs = ["--flag"]'],
+      };
+    case 'vscode':
+    case 'cursor':
+    case 'gemini': {
+      const key = host === 'vscode' ? 'servers' : 'mcpServers';
+      return {
+        text: `{\n    // kept: a comment at the top\n    "theme": "dark",\n    "${key}": {\n        "other": { "command": "other-server", "args": ["--flag"] } /* kept: inline */${stale ? `,\n        "founderkit": { "command": "node", "args": [${old}] }` : ''}\n    }\n}\n`,
+        // The comment after the other server stays (on its line: a comma may come before it).
+        keep: ['    // kept: a comment at the top', '    "theme": "dark",', '        "other": { "command": "other-server", "args": ["--flag"] }', ' /* kept: inline */'],
+      };
+    }
+    default:
+      return {
+        text: `{\n    "numStartups": 3,\n    "mcpServers": {\n        "other": {\n            "command": "other-server",\n            "args": ["--flag"]\n        }${stale ? `,\n        "founderkit": {\n            "command": "node",\n            "args": [${old}]\n        }` : ''}\n    }\n}\n`,
+        keep: ['    "numStartups": 3,', '        "other": {\n            "command": "other-server",\n            "args": ["--flag"]\n        }'],
+      };
+  }
+}
+
+function assertEntry(s: Sandbox, host: Host, text: string): void {
+  const entry = entryFor(host, s.input);
+  const got = servers(host, text).founderkit as Record<string, unknown> | undefined;
+  assert.ok(got, `${host}: the founderkit entry is there`);
+  if (host === 'codex') {
+    assert.equal(got.command, JSON.stringify(entry.command));
+    assert.equal(got.args, `[${entry.args.map((a) => JSON.stringify(a)).join(', ')}]`);
+  } else assert.deepEqual(got, entry);
+}
+
+for (const host of HOSTS) {
+  test(`${host}: a new file, then a re-run changes nothing, then --remove undoes it`, async () => {
+    const s = sandbox();
+    try {
+      const file = fileOf(s, host);
+      const first = await run(s, host, 'write');
+      assert.equal(first.code, 0, first.out);
+      assert.match(first.out, /^\+.*founderkit/m, 'the diff is shown');
+      const written = readFileSync(file, 'utf8');
+      assertEntry(s, host, written);
+      assert.deepEqual(backups(file), [], 'nothing to back up for a new file');
+
+      const again = await run(s, host, 'write');
+      assert.equal(again.code, 0);
+      assert.match(again.out, /nothing to change/);
+      assert.equal(readFileSync(file, 'utf8'), written, 'a re-run leaves the file as it was');
+      assert.deepEqual(backups(file), [], 'and makes no backup');
+
+      const removed = await run(s, host, 'remove');
+      assert.equal(removed.code, 0, removed.out);
+      assert.equal(servers(host, readFileSync(file, 'utf8')).founderkit, undefined);
+      assert.equal(backups(file).length, 1, 'the remove backed up the file first');
+      assert.match((await run(s, host, 'remove')).out, /nothing to remove/);
+    } finally {
+      rmSync(s.root, { recursive: true, force: true });
+    }
+  });
+
+  test(`${host}: other servers, comments and indentation are kept; a backup is made; --remove gives the file back`, async () => {
+    const s = sandbox();
+    try {
+      const file = fileOf(s, host);
+      const { text, keep } = fixture(host, false);
+      put(file, text);
+      const { code, out } = await run(s, host, 'write');
+      assert.equal(code, 0, out);
+      const written = readFileSync(file, 'utf8');
+      assertEntry(s, host, written);
+      for (const k of keep) assert.ok(written.includes(k), `${host} keeps ${JSON.stringify(k)}`);
+      const [copy, ...more] = backups(file);
+      assert.equal(more.length, 0);
+      assert.match(copy!, /\.founderkit-20261221-030405\.bak$/);
+      assert.equal(readFileSync(join(dirname(file), copy!), 'utf8'), text, 'the backup is the original');
+      assert.match(out, /Backed up the original to /);
+
+      assert.match((await run(s, host, 'write')).out, /nothing to change/);
+      assert.equal(readFileSync(file, 'utf8'), written);
+
+      assert.equal((await run(s, host, 'remove')).code, 0);
+      assert.equal(readFileSync(file, 'utf8'), text, `${host}: --remove gives back the file byte for byte`);
+    } finally {
+      rmSync(s.root, { recursive: true, force: true });
+    }
+  });
+
+  test(`${host}: a stale founderkit entry is replaced, nothing else changes`, async () => {
+    const s = sandbox();
+    try {
+      const file = fileOf(s, host);
+      const { text, keep } = fixture(host, true);
+      put(file, text);
+      const { code, out } = await run(s, host, 'write');
+      assert.equal(code, 0, out);
+      assert.match(out, /^Update the founderkit entry/m);
+      const written = readFileSync(file, 'utf8');
+      assertEntry(s, host, written);
+      assert.ok(!written.includes('/old/place/'), 'the old path is gone');
+      for (const k of keep) assert.ok(written.includes(k), `${host} keeps ${JSON.stringify(k)}`);
+      assert.deepEqual(Object.keys(servers(host, written)).sort(), ['founderkit', 'other']);
+    } finally {
+      rmSync(s.root, { recursive: true, force: true });
+    }
+  });
+
+  test(`${host}: a file that does not parse is refused and left alone`, async () => {
+    const s = sandbox();
+    try {
+      const file = fileOf(s, host);
+      const broken = host === 'codex' ? '[mcp_servers.other\ncommand = "x"\n' : '{ "mcpServers": { "other": { "command": "x", } \n';
+      put(file, broken);
+      for (const action of ['write', 'remove'] as const) {
+        const { code, out } = await run(s, host, action);
+        assert.equal(code, 1, out);
+        assert.match(out, /not valid (JSON|TOML)/);
+        assert.match(out, /Nothing changed/);
+      }
+      assert.equal(readFileSync(file, 'utf8'), broken);
+      assert.deepEqual(backups(file), []);
+    } finally {
+      rmSync(s.root, { recursive: true, force: true });
+    }
+  });
+
+  test(`${host}: with no terminal and no --yes nothing is written; "no" changes nothing; "yes" writes`, async () => {
+    const s = sandbox();
+    try {
+      const file = fileOf(s, host);
+      const none = await run(s, host, 'write', { yes: false, confirm: null });
+      assert.equal(none.code, 1);
+      assert.match(none.out, /Nothing written: this is not a terminal/);
+      assert.match(none.out, /^\+.*founderkit/m, 'the change is still shown');
+      assert.ok(!existsSync(file), 'no file was created');
+
+      const { text } = fixture(host, false);
+      put(file, text);
+      assert.equal((await run(s, host, 'write', { yes: false, confirm: null })).code, 1);
+      const questions: string[] = [];
+      const no = await run(s, host, 'write', { yes: false, confirm: async (q) => (questions.push(q), false) });
+      assert.equal(no.code, 0);
+      assert.match(no.out, /Nothing changed/);
+      assert.equal(readFileSync(file, 'utf8'), text);
+      assert.deepEqual(backups(file), []);
+      assert.match(questions[0]!, /Write this change to .*\? \[y\/N\]/);
+
+      assert.equal((await run(s, host, 'write', { yes: false, confirm: async () => true })).code, 0);
+      assertEntry(s, host, readFileSync(file, 'utf8'));
+      assert.equal(backups(file).length, 1);
+    } finally {
+      rmSync(s.root, { recursive: true, force: true });
+    }
+  });
+}
+
+test('the files are where each host reads them, inside the temporary HOME, APPDATA and project', () => {
+  const s = sandbox();
+  try {
+    const opts = { home: '/h', env: { APPDATA: 'C:\\Users\\u\\AppData\\Roaming', XDG_CONFIG_HOME: '/h/.xdg' } };
+    const mac = { platform: 'darwin' as const, project: '/p' };
+    const win = { platform: 'win32' as const, project: 'C:\\p' };
+    const linux = { platform: 'linux' as const, project: '/p' };
+    assert.equal(configFile('claude-desktop', mac, opts), '/h/Library/Application Support/Claude/claude_desktop_config.json');
+    assert.equal(configFile('claude-desktop', win, opts), 'C:\\Users\\u\\AppData\\Roaming\\Claude\\claude_desktop_config.json');
+    assert.equal(configFile('claude-desktop', linux, opts), '/h/.xdg/Claude/claude_desktop_config.json');
+    // Linux (an official beta): ~/.config without XDG_CONFIG_HOME, and a relative one is ignored (the XDG rule).
+    assert.equal(configFile('claude-desktop', linux, { home: '/h', env: {} }), '/h/.config/Claude/claude_desktop_config.json');
+    assert.equal(configFile('claude-desktop', linux, { home: '/h', env: { XDG_CONFIG_HOME: 'relative/xdg' } }), '/h/.config/Claude/claude_desktop_config.json');
+    assert.equal(configFile('vscode', mac, opts), '/p/.vscode/mcp.json');
+    assert.equal(configFile('claude-code', mac, opts), '/h/.claude.json');
+    assert.equal(configFile('claude-code', mac, { ...opts, env: { CLAUDE_CONFIG_DIR: '/c' } }), '/c/.claude.json');
+    assert.equal(configFile('codex', mac, opts), '/h/.codex/config.toml');
+    assert.equal(configFile('cursor', mac, opts), '/p/.cursor/mcp.json');
+    assert.equal(configFile('cursor', mac, { ...opts, global: true }), '/h/.cursor/mcp.json');
+    assert.equal(configFile('gemini', mac, opts), '/h/.gemini/settings.json');
+    for (const host of HOSTS) {
+      const file = fileOf(s, host, host === 'cursor');
+      assert.ok(file.startsWith(s.root), `${host}: ${file} is in the sandbox`);
+    }
+  } finally {
+    rmSync(s.root, { recursive: true, force: true });
+  }
+});
+
+test.skipIf(process.platform === 'win32')('claude-desktop on Linux: written under the temporary XDG_CONFIG_HOME, with the beta note', async () => {
+  const s = sandbox();
+  try {
+    s.input = { ...s.input, platform: 'linux' };
+    s.env.XDG_CONFIG_HOME = join(s.root, 'xdg');
+    const { code, out } = await run(s, 'claude-desktop', 'write');
+    assert.equal(code, 0, out);
+    const file = join(s.root, 'xdg', 'Claude', 'claude_desktop_config.json');
+    assertEntry(s, 'claude-desktop', readFileSync(file, 'utf8'));
+    assert.match(out, /Claude Desktop for Linux is a beta/);
+    assert.equal((await run(s, 'claude-desktop', 'remove')).code, 0);
+    assert.equal(servers('claude-desktop', readFileSync(file, 'utf8')).founderkit, undefined);
+    assert.ok(!existsSync(join(s.home, '.config')), 'nothing outside XDG_CONFIG_HOME');
+  } finally {
+    rmSync(s.root, { recursive: true, force: true });
+  }
+});
+
+test('cursor --global writes ~/.cursor/mcp.json in the temporary HOME', async () => {
+  const s = sandbox();
+  try {
+    assert.equal((await run(s, 'cursor', 'write', { global: true })).code, 0);
+    assertEntry(s, 'cursor', readFileSync(join(s.home, '.cursor', 'mcp.json'), 'utf8'));
+    assert.ok(!existsSync(join(s.project, '.cursor')));
+  } finally {
+    rmSync(s.root, { recursive: true, force: true });
+  }
+});
+
+test('claude-code: with claude on PATH its own commands make the change (a fake here), stale entry removed first', async () => {
+  const s = sandbox();
+  try {
+    const file = fileOf(s, 'claude-code');
+    const calls: string[][] = [];
+    const fake: ClaudeCli = {
+      find: () => '/fake/bin/claude',
+      run: (exe, args) => {
+        assert.equal(exe, '/fake/bin/claude');
+        calls.push(args);
+        const text = existsSync(file) ? readFileSync(file, 'utf8') : null;
+        if (args[1] === 'remove') writeFileSync(file, removeJson(text).text);
+        else writeFileSync(file, planJson(text, { ...(JSON.parse(args[5]!) as { command: string; args: string[] }), env: {} } as never).text);
+        return { status: 0, stdout: '', stderr: '' };
+      },
+    };
+    put(file, fixture('claude-code', true).text);
+    const { code, out } = await run(s, 'claude-code', 'write', { claude: fake });
+    assert.equal(code, 0, out);
+    assert.deepEqual(calls.map((c) => c.slice(0, 5).join(' ')), ['mcp remove --scope user founderkit', 'mcp add-json --scope user founderkit']);
+    assert.deepEqual(JSON.parse(calls[1]![5]!), entryFor('claude-code', s.input));
+    assert.match(out, /Claude Code's own command makes the change/);
+    assert.equal(backups(file).length, 1);
+    calls.length = 0;
+    assert.match((await run(s, 'claude-code', 'write', { claude: fake })).out, /nothing to change/);
+    assert.equal(calls.length, 0);
+    assert.equal((await run(s, 'claude-code', 'remove', { claude: fake })).code, 0);
+    assert.deepEqual(calls.map((c) => c.slice(0, 5).join(' ')), ['mcp remove --scope user founderkit']);
+  } finally {
+    rmSync(s.root, { recursive: true, force: true });
+  }
+});
+
+test('the server line: node and the built bundle from a clone; a pinned npx line from the npx cache', () => {
+  const clone: SetupInput = { script: '/c/backend/dist/index.js', node: 'node', nodeAbsolute: '/n/bin/node', project: '/p', platform: 'darwin' };
+  assert.deepEqual(serverWords(clone), ['node', '/c/backend/dist/index.js']);
+  assert.deepEqual(entryFor('claude-desktop', clone), { command: '/n/bin/node', args: ['/c/backend/dist/index.js'] });
+  assert.deepEqual(entryFor('vscode', clone), { type: 'stdio', command: '/n/bin/node', args: ['/c/backend/dist/index.js'] });
+  assert.deepEqual(entryFor('codex', clone), { command: 'node', args: ['/c/backend/dist/index.js'] });
+
+  const resolved = 'git+ssh://git@github.com/baytechgenai-max/founderkit.git#5acad2e0123456789abcdef0123456789abcdef0';
+  assert.deepEqual(parseResolved(resolved), { source: 'github:baytechgenai-max/founderkit', commit: '5acad2e0123456789abcdef0123456789abcdef0' });
+  assert.equal(parseResolved('https://user:token@github.com/o/r.git#' + 'a'.repeat(40))!.source, 'github:o/r');
+  const script = '/u/.npm/_npx/abc/node_modules/founderkit/backend/dist/index.js';
+  const files: Record<string, string> = { '/u/.npm/_npx/abc/node_modules/founderkit/backend/dist/install.json': JSON.stringify({ resolved }) };
+  const read = (f: string) => {
+    if (!(f in files)) throw new Error('ENOENT');
+    return files[f]!;
+  };
+  assert.deepEqual(npxSpec(script, read), { spec: 'github:baytechgenai-max/founderkit#5acad2e', commit: '5acad2e' });
+  assert.deepEqual(npxSpec(script, () => {
+    throw new Error('ENOENT');
+  }), { spec: 'github:baytechgenai-max/founderkit#main', commit: null });
+
+  const npx: SetupInput = { ...clone, script, npx: { spec: 'github:baytechgenai-max/founderkit#5acad2e', commit: '5acad2e', npx: 'npx', npxAbsolute: '/n/bin/npx' } };
+  assert.deepEqual(serverWords(npx), ['npx', '-y', 'github:baytechgenai-max/founderkit#5acad2e', 'serve']);
+  assert.deepEqual(entryFor('claude-desktop', npx), {
+    command: '/n/bin/npx',
+    args: ['-y', 'github:baytechgenai-max/founderkit#5acad2e', 'serve'],
+    env: { PATH: '/n/bin:/usr/local/bin:/usr/bin:/bin' },
+  });
+  assert.deepEqual(serverWords({ ...npx, platform: 'win32' }), ['cmd', '/c', 'npx', '-y', 'github:baytechgenai-max/founderkit#5acad2e', 'serve']);
+  assert.equal(entryFor('claude-desktop', { ...npx, platform: 'win32' }).env, undefined);
+  const text = setupText(npx, { home: '/h', env: {} });
+  assert.match(text, /pinned to commit 5acad2e/);
+  assert.match(text, /npx -y github:baytechgenai-max\/founderkit#5acad2e serve --help/);
+  assert.match(text, /npx -y github:baytechgenai-max\/founderkit#5acad2e setup --write claude-desktop/);
+});
+
+test('the printed setup names every host, says where the dashboard draws, and writes nothing', () => {
+  const s = sandbox();
+  try {
+    const text = setupText(s.input, { home: s.home, env: s.env });
+    assert.match(text, /Claude Desktop and VS Code are MCP Apps hosts: the dashboard\nviews draw there/);
+    for (const name of ['Claude Desktop', 'VS Code', 'Claude Code', 'Codex', 'Cursor', 'Gemini CLI']) assert.ok(text.includes(name), name);
+    assert.ok(text.includes(`claude mcp add --scope user founderkit -- node ${s.input.script}`));
+    assert.ok(text.includes(`codex mcp add founderkit -- node ${s.input.script}`));
+    assert.ok(text.includes(JSON.stringify(s.input.nodeAbsolute)), 'desktop apps get an absolute node');
+    assert.deepEqual(readdirSync(s.home), []);
+    assert.deepEqual(readdirSync(s.project), []);
+  } finally {
+    rmSync(s.root, { recursive: true, force: true });
+  }
+});
+
+test('setup arguments: hosts, flags and mistakes', () => {
+  assert.deepEqual(parseSetupArgs([]), { action: 'print', yes: false, global: false });
+  assert.deepEqual(parseSetupArgs(['--write', 'vscode', 'proj', '--yes']), { action: 'write', host: 'vscode', folder: 'proj', yes: true, global: false });
+  assert.deepEqual(parseSetupArgs(['--remove', 'cursor', '--global', '-y']), { action: 'remove', host: 'cursor', yes: true, global: true });
+  assert.equal(parseSetupArgs(['--help']).action, 'help');
+  assert.throws(() => parseSetupArgs(['--write']), /needs a host/);
+  assert.throws(() => parseSetupArgs(['--write', 'notepad']), /unknown host "notepad"/);
+  assert.throws(() => parseSetupArgs(['--write', 'vscode', '--remove', 'vscode']), /one of --write or --remove/);
+  assert.throws(() => parseSetupArgs(['--global']), /--global is for/);
+  assert.throws(() => parseSetupArgs(['--frobnicate']), /unknown flag/);
+  assert.throws(() => parseSetupArgs(['a', 'b']), /one folder only/);
+});
+
+test('setupMain: a usage mistake exits 2; --write in a temporary project; no terminal means nothing written', async () => {
+  const s = sandbox();
+  try {
+    let out = '';
+    let err = '';
+    const io = { env: s.env, cwd: s.project, out: (t: string) => void (out += t), err: (t: string) => void (err += t), confirm: null, claude: noClaude, input: s.input };
+    assert.equal(await setupMain(['--write', 'notepad'], s.input.script, io), 2);
+    assert.match(err, /unknown host/);
+    assert.equal(await setupMain(['--write', 'vscode'], s.input.script, io), 1);
+    assert.ok(!existsSync(join(s.project, '.vscode')));
+    assert.equal(await setupMain(['--write', 'vscode', '--yes'], s.input.script, io), 0);
+    assertEntry(s, 'vscode', readFileSync(join(s.project, '.vscode', 'mcp.json'), 'utf8'));
+    assert.match(out, /draws the dashboard views/);
+  } finally {
+    rmSync(s.root, { recursive: true, force: true });
+  }
+});
+
+test('the entry point: `setup` prints and writes (never serves); stdin not a terminal writes nothing without --yes', () => {
+  const s = sandbox();
+  try {
+    const entry = join(dirname(fileURLToPath(import.meta.url)), '..', 'src', 'index.ts');
+    const env = { ...s.env, PATH: process.env.PATH ?? '' };
+    const cli = (...args: string[]) => spawnSync(process.execPath, ['--import', 'tsx', entry, 'setup', ...args], { cwd: join(dirname(entry), '..'), env, encoding: 'utf8', input: '', timeout: 60_000 });
+    const printed = cli();
+    assert.equal(printed.status, 0, printed.stderr);
+    assert.match(printed.stdout, /MCP Apps hosts/);
+    const asked = cli('--write', 'claude-desktop');
+    assert.equal(asked.status, 1, asked.stderr);
+    assert.match(asked.stdout, /Nothing written: this is not a terminal/);
+    const file = configFile('claude-desktop', { ...s.input, platform: process.platform }, { home: s.home, env: s.env });
+    assert.ok(!existsSync(file));
+    const yes = cli('--write', 'claude-desktop', '--yes');
+    assert.equal(yes.status, 0, yes.stdout + yes.stderr);
+    const entryWritten = (JSON.parse(readFileSync(file, 'utf8')) as { mcpServers: Record<string, { args: string[] }> }).mcpServers.founderkit!;
+    assert.equal(entryWritten.args.at(-1), entry, 'the entry starts the script that ran setup');
+  } finally {
+    rmSync(s.root, { recursive: true, force: true });
+  }
+});
+
+test('edits are one splice: add then remove gives every file back byte for byte, comments in place', () => {
+  const entry = { type: 'stdio' as const, command: '/n/bin/node', args: ['/c/backend/dist/index.js'] };
+  const jsonc = [
+    '{\n  "servers": {\n    // add servers here\n  }\n}\n',
+    '{\r\n  "servers": {\r\n    "a": { "command": "x" } // a\r\n  }\r\n}\r\n',
+    '\ufeff{\n\t"servers": {\n\t\t"a": {\n\t\t\t"command": "x"\n\t\t}\n\t}\n}\n',
+    '{"servers":{"a":{"command":"x"}}}',
+    '{ "servers": { /* none yet */ } }\n',
+    '{\n  // no servers yet\n  "inputs": []\n}\n',
+  ];
+  for (const text of jsonc) {
+    const added = planJson(text, entry, { comments: true, key: 'servers' });
+    assert.equal(added.status, 'add');
+    assert.deepEqual((JSON.parse(blankJsonComments(added.text.replace(/^\ufeff/, ''))) as { servers: Record<string, unknown> }).servers.founderkit, entry);
+    for (const comment of text.match(/\/\/[^\r\n]*|\/\*.*?\*\//g) ?? []) assert.ok(added.text.includes(comment), `${JSON.stringify(text)} keeps ${comment}`);
+    if (text.includes('\r\n')) assert.ok(!/[^\r]\n/.test(added.text), 'CRLF stays CRLF');
+    assert.equal(planJson(added.text, entry, { comments: true, key: 'servers' }).status, 'same');
+    const removed = removeJson(added.text, { comments: true, key: 'servers' });
+    if (text.includes('"servers"')) assert.equal(removed.text, text, `round trip of ${JSON.stringify(text)}`);
+    else assert.deepEqual(JSON.parse(blankJsonComments(removed.text)), { inputs: [], servers: {} });
+  }
+  assert.throws(() => planJson('{"servers": []}', entry, { key: 'servers' }), /"servers" is not an object/);
+  assert.throws(() => planJson('{"mcpServers": {"founderkit": {}, "founderkit": {}}}', entry), /names "founderkit" 2 times/);
+});

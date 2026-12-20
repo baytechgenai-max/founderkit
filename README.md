@@ -77,9 +77,32 @@ cloud, no telemetry. To show a co-founder or an investor, **Share a read-only li
 the runway, cap table and metrics travel inside the link after the `#`, which browsers never send to a website, and
 open in the browser demo as a copy that saves nothing. The investor pipeline, the term sheets you are comparing and your investor updates are never included. Current test results are in the latest CI run (the badge at the top); [STATUS.md](STATUS.md) keeps the dated history, the next queue and the work log.
 
-## Quick start
+## Connect it in one line
 
-Requires Node.js 20.19+ (or 22.12+ on Node 22). FounderKit is not on npm yet, so run it from a clone:
+You need Node.js 20.19+ (or 22.12+ on Node 22) and git. No clone. This prints the config for each chat app:
+
+```bash
+npx -y github:baytechgenai-max/founderkit#main setup
+```
+
+The first run downloads and builds FounderKit once (about 10 seconds on a fast connection). Then let it add itself to Claude Desktop:
+
+```bash
+npx -y github:baytechgenai-max/founderkit#main setup --write claude-desktop
+```
+
+It shows the change and asks first. It keeps a backup of the file and changes only the `founderkit` entry.
+The entry it writes is pinned to the commit you installed, so it does not change under you.
+Quit Claude Desktop fully and reopen it. `--remove claude-desktop` takes it out again.
+
+Claude Desktop and VS Code are MCP Apps hosts: that is where the dashboard views draw (not yet run inside
+them; see [Use it in your chat app](#use-it-in-your-chat-app)). The other hosts it knows are `vscode`, `claude-code`,
+`codex`, `cursor` (add `--global` for every project) and `gemini`; Claude Code, Codex, Cursor and Gemini CLI get
+the answers in text. For `vscode` and `cursor`, run it in your project folder.
+
+## From a clone
+
+To change the code, or to run it without npx:
 
 <!-- quickstart -->
 ```bash
@@ -88,13 +111,15 @@ npm install
 npm run build
 ```
 
+`node backend/dist/index.js setup` prints the config for this clone, and `setup --write claude-desktop` writes it.
+
 To look before you set up a host, `npm run demo` builds and serves the browser demo on
 [http://127.0.0.1:4173/](http://127.0.0.1:4173/) (the real view and server in your browser, on the fictional sample
 company; your edits stay in that browser; Ctrl+C stops it).
 
-Then add it to an MCP host that supports MCP Apps, such as Claude, VS Code or Goose (not yet tested in Claude,
+To add it by hand to an MCP host that supports MCP Apps, such as Claude, VS Code or Goose (not yet tested in Claude,
 ChatGPT or VS Code: so far it runs in a local test host built on the official MCP Apps SDK, and a robot has run it in
-MCP Inspector and Open WebUI; see Development). For hosts that launch
+MCP Inspector and Open WebUI; see Development): for hosts that launch
 stdio servers, add this to the host's MCP config, with your real path:
 
 ```json
@@ -129,12 +154,12 @@ assistant stops treating it as sample data.
 
 **Not yet run inside Claude, ChatGPT or VS Code themselves.** [A robot has run it in two open-source MCP Apps hosts (MCP Inspector and Open WebUI)](docs/HOST_RUNS.md); the real apps are next. The steps below follow each app's
 documented way to add an MCP server. Until the check is done, nothing here claims the dashboard
-renders in them. Build first (the quick start above).
+renders in them. `setup --write <host>` (above) makes these changes for you; this is how to do them by hand.
 
 ### Claude Desktop
 
 Open Claude > Settings > Developer > Edit Config (`claude_desktop_config.json`), merge the
-`mcpServers` entry from the quick start into it, then quit Claude fully and reopen it. Claude
+`mcpServers` entry from "From a clone" into it, then quit Claude fully and reopen it. Claude
 Desktop starts servers without your shell's `PATH`, so if `node` comes from nvm, fnm or Volta, put
 the full path from `which node` in `"command"`.
 

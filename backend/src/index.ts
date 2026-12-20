@@ -4,6 +4,7 @@
  *
  *   founderkit-mcp            stdio transport (what MCP clients launch)
  *   founderkit-mcp --http     Streamable HTTP on http://127.0.0.1:3333/mcp
+ *   founderkit-mcp setup      connect it to a chat app (setup.ts; prints or writes a config, never serves)
  *
  * Flags: --port <n>, --host <addr>, --allowed-hosts <a,b>  (for tunnels)
  * Env:   FOUNDERKIT_HOME (workspace directory), PORT
@@ -64,6 +65,7 @@ async function main(): Promise<void> {
         'Usage:',
         '  founderkit-mcp                 Serve MCP over stdio (for Claude Desktop, VS Code, Goose, ...)',
         '  founderkit-mcp --http          Serve Streamable HTTP on http://127.0.0.1:3333/mcp',
+        '  founderkit-mcp setup           Connect it to Claude Desktop, VS Code and other apps (setup --help)',
         '',
         'Options:',
         '  --port <n>                     HTTP port (default 3333, or $PORT)',
@@ -139,7 +141,13 @@ async function main(): Promise<void> {
   process.on('SIGTERM', shutdown);
 }
 
-main().catch((err) => {
-  console.error('[founderkit] fatal:', err);
-  process.exit(1);
-});
+// `setup` prints or writes a chat app's config and exits; with anything else the server runs as before.
+if (process.argv[2] === 'setup') {
+  const { setupMain } = await import('./setup-main');
+  process.exitCode = await setupMain(process.argv.slice(3), fileURLToPath(import.meta.url));
+} else {
+  main().catch((err) => {
+    console.error('[founderkit] fatal:', err);
+    process.exit(1);
+  });
+}
