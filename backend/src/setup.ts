@@ -24,7 +24,7 @@ export const SERVER_NAME = 'founderkit';
 export const DEFAULT_SOURCE = 'github:baytechgenai-max/founderkit';
 export const SHORT_COMMIT = 7;
 
-export const HOSTS = ['claude-desktop', 'vscode', 'claude-code', 'codex', 'cursor', 'gemini', 'opencode', 'copilot', 'cline', 'roo', 'kilo', 'zed', 'continue', 'goose', 'qwen', 'kimi'] as const;
+export const HOSTS = ['claude-desktop', 'vscode', 'claude-code', 'codex', 'cursor', 'gemini', 'opencode', 'copilot', 'cline', 'roo', 'kilo', 'zed', 'continue', 'goose', 'qwen', 'kimi', 'crush'] as const;
 export type Host = (typeof HOSTS)[number];
 export const HOST_NAMES: Record<Host, string> = {
   'claude-desktop': 'Claude Desktop',
@@ -43,6 +43,7 @@ export const HOST_NAMES: Record<Host, string> = {
   goose: 'Goose',
   qwen: 'Qwen Code',
   kimi: 'Kimi CLI',
+  crush: 'Crush',
 };
 /** Hosts that render MCP Apps views: the dashboard views draw there. Elsewhere the tools answer in text. */
 export const APPS_HOSTS: readonly Host[] = ['claude-desktop', 'vscode'];
@@ -183,6 +184,8 @@ export function entryFor(host: Host, input: SetupInput): StdioEntry | OpenCodeEn
   const gui = GUI_HOSTS.includes(host);
   const [command, ...args] = serverWords(input, gui);
   if (host === 'copilot') return { type: 'local', command: command!, args, tools: ['*'] };
+  // Crush, a terminal: its own `type`, and both expanded by its shell first, so `$`, backquotes and backslashes before them are escaped.
+  if (host === 'crush') return { type: 'stdio', command: crushLiteral(command!), args: args.map(crushLiteral) };
   const entry: StdioEntry = { command: command!, args };
   // npx is a `#!/usr/bin/env node` script: Claude Desktop starts servers with a minimal PATH, where
   // `env` finds no Node from nvm, fnm or Volta, and npx needs git. Give it this Node's folder first.
@@ -466,6 +469,8 @@ export function configFile(host: Host, input: Pick<SetupInput, 'platform' | 'pro
       return p.join(qwenGlobalDir(p, home, env, input.project), 'settings.json');
     case 'kimi':
       return p.join(kimiShareDir(p, home, env, input.project), 'mcp.json');
+    case 'crush':
+      return p.join(crushConfigDir(p, home, env), 'crush.json');
     case 'opencode':
       return openCodeFile(p, options.global ? openCodeConfigDir(p, home, env) : input.project, options.exists);
     case 'copilot':
@@ -484,6 +489,31 @@ export function configFile(host: Host, input: Pick<SetupInput, 'platform' | 'pro
       // One file for every project: --global is not taken.
       return p.join(gooseConfigDir(p, input.platform, home, env), 'config.yaml');
   }
+}
+
+/**
+ * Crush's global config folder (`GlobalConfig`, internal/config/load.go, charmbracelet/crush tag v1.1.0):
+ * `$CRUSH_GLOBAL_CONFIG`, else `crush` in `$XDG_CONFIG_HOME` or `~/.config`, on Windows too (internal/home
+ * `Config()` has no Windows branch).
+ */
+export function crushConfigDir(p: typeof path.posix, home: string, env: Record<string, string | undefined>): string {
+  return env.CRUSH_GLOBAL_CONFIG || p.join(env.XDG_CONFIG_HOME || p.join(home, '.config'), 'crush');
+}
+
+/**
+ * A value for Crush's `command` / `args`, which Crush expands as a here-document word (`ResolveValue`,
+ * mvdan.cc/sh v3.15.0 `expand.Document`): there a backslash escapes only `\`, `$` and a backquote, so
+ * escaping those three gives the value back as written (Crush's crushrc loader escapes the same three,
+ * internal/shellconfig/flags.go `templateEscaper`). A value with no `$`, no backquote and no backslash
+ * before one of them comes back unchanged anyway, and is left so (a Windows path stays readable).
+ */
+export function crushLiteral(value: string): string {
+  return /[$`]|\\[\\$`]/.test(value) ? value.replace(/[\\$`]/g, '\\$&') : value;
+}
+
+/** A word for a Bash script (a crushrc): bare when safe, else in single quotes. */
+export function bashWord(arg: string): string {
+  return /^[\w@%+=:,./-]+$/.test(arg) ? arg : `'${arg.replace(/'/g, `'\\''`)}'`;
 }
 
 /** The JSON a host keeps its servers in, one line per server so the paths read at a glance. */
@@ -557,6 +587,15 @@ export function setupText(input: SetupInput, options: TargetOptions): string {
     `Or merge this into "mcpServers" there (plain JSON: Kimi CLI reads no comments). No Kimi CLI front end (the terminal, kimi web,`,
     `an editor over ACP) draws MCP Apps views, so the dashboard views do not draw there: the tools answer in text.`,
     indent(jsonSnippet('mcpServers', entryFor('kimi', input))),
+    ``,
+    // A crushrc is Bash on every system (Crush's own interpreter, docs/configuration/06-commands.md):
+    // single quotes keep a Windows path's backslashes. Its loader escapes `$` and the rest itself.
+    `Crush, for every project: add this line to your crushrc (~/.config/crush/crushrc, $CRUSH_GLOBAL_CONFIG/crushrc`,
+    `when set), or merge the entry into "mcp" in ${file('crush')}, the crush.json beside it (plain JSON;`,
+    `--write crush does it). Crush starts the server in its workspace folder. Crush is a terminal and draws no`,
+    `MCP Apps views, so the dashboard views do not draw there: the tools answer in text.`,
+    `    ${['mcp', 'add', SERVER_NAME, '--command', geminiCommand!, ...geminiArgs.flatMap((a) => ['--args', a])].map(bashWord).join(' ')}`,
+    indent(jsonSnippet('mcp', entryFor('crush', input))),
     ``,
     `OpenCode, for this folder: put this in ${file('opencode')} (or ~/.config/opencode/opencode.json for`,
     `every project). OpenCode's terminal does not draw the dashboard views: the tools answer in text.`,
@@ -684,6 +723,9 @@ Hosts: ${HOSTS.join(', ')}.
   kimi (Kimi CLI) writes "mcpServers" in ~/.kimi/mcp.json ($KIMI_SHARE_DIR/mcp.json when set), one
   file for every project; plain JSON, no comments. No Kimi CLI front end draws MCP Apps views: its
   tools answer in text.
+  crush (Crush) writes "mcp" in ~/.config/crush/crush.json ($CRUSH_GLOBAL_CONFIG/crush.json,
+  $XDG_CONFIG_HOME/crush when set; Windows too), one file for every project; plain JSON. A crushrc
+  beside it wins on the same key. Crush draws no MCP Apps views: its tools answer in text.
 
 Flags:
   --yes, -y    write without asking (needed when not run in a terminal)
@@ -742,7 +784,7 @@ export function parseSetupArgs(args: string[]): SetupArgs {
     else if (out.folder === undefined) out.folder = a;
     else throw new Error(`one folder only (got "${out.folder}" and "${a}").`);
   }
-  if (out.global && out.host !== 'cursor' && out.host !== 'opencode' && out.host !== 'roo' && out.host !== 'kilo' && out.host !== 'zed' && out.host !== 'continue') throw new Error('--global is for cursor, opencode, roo, kilo, zed and continue only (goose, qwen and kimi have one config for every project).');
+  if (out.global && out.host !== 'cursor' && out.host !== 'opencode' && out.host !== 'roo' && out.host !== 'kilo' && out.host !== 'zed' && out.host !== 'continue') throw new Error('--global is for cursor, opencode, roo, kilo, zed and continue only (goose, qwen, kimi and crush have one config for every project).');
   if (out.vscodeFile && out.host !== 'vscode') throw new Error('--vscode-file is for --write / --remove vscode only.');
   if (out.editor && out.host !== 'cline' && out.host !== 'roo') throw new Error('--editor is for --write / --remove cline or roo only.');
   if (out.editor && out.host === 'roo') {

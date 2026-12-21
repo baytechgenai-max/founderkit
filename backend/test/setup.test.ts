@@ -11,10 +11,12 @@ import { test } from 'vitest';
 import { fileURLToPath } from 'node:url';
 import {
   clineFiles,
+  bashWord,
   configFile,
   continueConfigDir,
   continueEnvProblem,
   continueYaml,
+  crushLiteral,
   entryFor,
   gooseEntryLines,
   HOSTS,
@@ -120,7 +122,7 @@ function servers(host: Host, text: string): Record<string, unknown> {
     return out;
   }
   const parsed = JSON.parse(blankTrailingCommas(blankJsonComments(text))) as Record<string, Record<string, unknown>>;
-  return parsed[host === 'vscode' ? 'servers' : host === 'opencode' || host === 'kilo' ? 'mcp' : host === 'zed' ? 'context_servers' : 'mcpServers'] ?? {};
+  return parsed[host === 'vscode' ? 'servers' : host === 'opencode' || host === 'kilo' || host === 'crush' ? 'mcp' : host === 'zed' ? 'context_servers' : 'mcpServers'] ?? {};
 }
 
 /** A file with another server, comments where the host allows them, odd indentation, and optionally a stale founderkit entry. */
@@ -137,6 +139,12 @@ function fixture(host: Host, stale: boolean): { text: string; keep: string[] } {
       return {
         text: `// Zed settings\n{\n  "theme": "One Dark",\n  "context_servers": {\n    "other": {\n      "command": "other-server",\n      "args": ["--flag"],\n    }, // kept: after the other server\n${stale ? `    "founderkit": { "command": "node", "args": [${old}] },\n` : ''}  },\n  "agent": { "default_model": { "provider": "anthropic", "model": "claude-sonnet-4" } },\n}\n`,
         keep: ['// Zed settings', '  "theme": "One Dark",', '      "args": ["--flag"],\n    }, // kept: after the other server\n', '  "agent": { "default_model": { "provider": "anthropic", "model": "claude-sonnet-4" } },\n}\n'],
+      };
+    case 'crush':
+      // Plain JSON as Crush's docs write it ($schema, options), its own `type` on each entry.
+      return {
+        text: `{\n  "$schema": "https://charm.land/crush.json",\n  "options": { "debug": false },\n  "mcp": {\n    "other": {\n      "type": "stdio",\n      "command": "other-server",\n      "args": ["--flag"]\n    }${stale ? `,\n    "founderkit": {\n      "type": "stdio",\n      "command": "node",\n      "args": [${old}]\n    }` : ''}\n  }\n}\n`,
+        keep: ['  "$schema": "https://charm.land/crush.json",', '  "options": { "debug": false },', '    "other": {\n      "type": "stdio",\n      "command": "other-server",\n      "args": ["--flag"]\n    }'],
       };
     case 'vscode':
     case 'cursor':
@@ -610,10 +618,10 @@ test('setup arguments: hosts, flags and mistakes', () => {
   assert.deepEqual(parseSetupArgs(['--remove', 'continue']), { action: 'remove', host: 'continue', yes: false, global: false });
   assert.deepEqual(parseSetupArgs(['--write', 'goose', '--yes']), { action: 'write', host: 'goose', yes: true, global: false });
   assert.deepEqual(parseSetupArgs(['--remove', 'goose']), { action: 'remove', host: 'goose', yes: false, global: false });
-  assert.throws(() => parseSetupArgs(['--write', 'goose', '--global']), /goose, qwen and kimi have one config for every project/);
+  assert.throws(() => parseSetupArgs(['--write', 'goose', '--global']), /goose, qwen, kimi and crush have one config for every project/);
   assert.deepEqual(parseSetupArgs(['--write', 'qwen', '--yes']), { action: 'write', host: 'qwen', yes: true, global: false });
   assert.deepEqual(parseSetupArgs(['--remove', 'qwen']), { action: 'remove', host: 'qwen', yes: false, global: false });
-  assert.throws(() => parseSetupArgs(['--write', 'qwen', '--global']), /--global is for cursor, opencode, roo, kilo, zed and continue only \(goose, qwen and kimi have one config/);
+  assert.throws(() => parseSetupArgs(['--write', 'qwen', '--global']), /--global is for cursor, opencode, roo, kilo, zed and continue only \(goose, qwen, kimi and crush have one config/);
   assert.throws(() => parseSetupArgs(['--write', 'qwen', '--editor', 'code']), /--editor is for --write \/ --remove cline or roo only/);
   for (const host of ['continue', 'goose']) assert.throws(() => parseSetupArgs(['--write', host, '--editor', 'code']), /--editor is for --write \/ --remove cline or roo only/);
   assert.deepEqual(parseSetupArgs(['--write', 'zed', '--global', '--yes']), { action: 'write', host: 'zed', yes: true, global: true });
@@ -1920,7 +1928,7 @@ test('qwen: the entry is Gemini CLI\'s, JSON with comments; setup prints qwen mc
     assert.ok(text.includes(`Qwen Code, for every project (written to ${fileOf(s, 'qwen')}; $QWEN_HOME/settings.json when set):`), 'the Qwen Code file');
     assert.match(text, /Its Web Shell \(qwen serve, also the Qwen Code desktop app\) renders MCP Apps views/);
     assert.match(text, /the qwen terminal answers in text\. Qwen Code connects no MCP server in an untrusted folder/);
-    assert.match(text, /Hosts: .*goose, qwen, kimi\.$/m);
+    assert.match(text, /Hosts: .*goose, qwen, kimi, crush\.$/m);
   } finally {
     rmSync(s.root, { recursive: true, force: true });
   }
@@ -1990,7 +1998,7 @@ test('kimi: ~/.kimi/mcp.json, $KIMI_SHARE_DIR replaces ~/.kimi (taken as given, 
   assert.equal(configFile('kimi', w, { home: winHome, env: { KIMI_SHARE_DIR: 'cfg' } }), win32.join(w.project, 'cfg', 'mcp.json'));
   assert.deepEqual(parseSetupArgs(['--write', 'kimi', '--yes']), { action: 'write', host: 'kimi', yes: true, global: false });
   assert.deepEqual(parseSetupArgs(['--remove', 'kimi']), { action: 'remove', host: 'kimi', yes: false, global: false });
-  assert.throws(() => parseSetupArgs(['--write', 'kimi', '--global']), /--global is for cursor, opencode, roo, kilo, zed and continue only \(goose, qwen and kimi have one config/);
+  assert.throws(() => parseSetupArgs(['--write', 'kimi', '--global']), /--global is for cursor, opencode, roo, kilo, zed and continue only \(goose, qwen, kimi and crush have one config/);
   assert.throws(() => parseSetupArgs(['--write', 'kimi', '--editor', 'code']), /--editor is for --write \/ --remove cline or roo only/);
 });
 
@@ -2091,6 +2099,166 @@ test('kimi through setupMain: write with --yes into the sandbox ~/.kimi, write a
     assert.equal(await setupMain(['--remove', 'kimi', '--yes'], s.input.script, io), 0);
     assert.equal(servers('kimi', readFileSync(file, 'utf8')).founderkit, undefined);
     assert.equal(await setupMain(['--write', 'kimi', '--global'], s.input.script, io), 2);
+    assert.match(err, /--global is for/);
+  } finally {
+    rmSync(s.root, { recursive: true, force: true });
+  }
+});
+
+// Crush (charmbracelet/crush tag v1.1.0, commit fab3133, read in its source, never run): { type: "stdio", command, args }
+// under "mcp" in its global crush.json ($CRUSH_GLOBAL_CONFIG, else crush/ in $XDG_CONFIG_HOME or ~/.config, Windows too),
+// plain JSON (json.Valid). The new-file and stale-entry cases run in the loop over HOSTS above; these cover the paths,
+// the escaping, the printed lines and its own file. Hand-written files only, in the sandbox.
+test('crush: crush.json in $CRUSH_GLOBAL_CONFIG, else crush/ in $XDG_CONFIG_HOME or ~/.config (Windows too); --global refused', () => {
+  const p = { platform: 'linux' as const, project: '/home/ana/work/shop' };
+  const mac = { ...p, platform: 'darwin' as const };
+  const w = { platform: 'win32' as const, project: 'C:\\work\\shop' };
+  const home = '/home/ana';
+  assert.equal(configFile('crush', p, { home, env: {} }), posix.join(home, '.config', 'crush', 'crush.json'));
+  assert.equal(configFile('crush', mac, { home, env: {} }), posix.join(home, '.config', 'crush', 'crush.json'), 'not Library/Application Support on macOS');
+  assert.equal(configFile('crush', p, { home, env: { XDG_CONFIG_HOME: '/x/cfg' } }), posix.join('/x/cfg', 'crush', 'crush.json'));
+  assert.equal(configFile('crush', p, { home, env: { CRUSH_GLOBAL_CONFIG: '/srv/crush', XDG_CONFIG_HOME: '/x/cfg' } }), posix.join('/srv/crush', 'crush.json'), 'CRUSH_GLOBAL_CONFIG is the folder itself');
+  assert.equal(configFile('crush', p, { home, env: { CRUSH_GLOBAL_CONFIG: '' } }), posix.join(home, '.config', 'crush', 'crush.json'), 'an empty one is not set');
+  assert.equal(configFile('crush', p, { home, env: {}, global: true }), posix.join(home, '.config', 'crush', 'crush.json'), 'one file for every project');
+  const winHome = 'C:\\Users\\Ana Li';
+  assert.equal(configFile('crush', w, { home: winHome, env: { APPDATA: win32.join(winHome, 'AppData', 'Roaming') } }), win32.join(winHome, '.config', 'crush', 'crush.json'), 'no Windows branch: ~/.config there too');
+  assert.equal(configFile('crush', w, { home: winHome, env: { CRUSH_GLOBAL_CONFIG: 'D:\\crush' } }), win32.join('D:\\crush', 'crush.json'));
+  assert.deepEqual(parseSetupArgs(['--write', 'crush', '--yes']), { action: 'write', host: 'crush', yes: true, global: false });
+  assert.deepEqual(parseSetupArgs(['--remove', 'crush']), { action: 'remove', host: 'crush', yes: false, global: false });
+  assert.throws(() => parseSetupArgs(['--write', 'crush', '--global']), /--global is for cursor, opencode, roo, kilo, zed and continue only \(goose, qwen, kimi and crush have one config/);
+  assert.throws(() => parseSetupArgs(['--write', 'crush', '--editor', 'code']), /--editor is for --write \/ --remove cline or roo only/);
+});
+
+test('crush: $, backquotes and the backslashes before them are escaped for Crush\'s shell expansion; other values are left as they are', () => {
+  assert.equal(crushLiteral('/home/ana/clone/backend/dist/index.js'), '/home/ana/clone/backend/dist/index.js');
+  assert.equal(crushLiteral('C:\\Users\\Ana Li\\clone\\backend\\dist\\index.js'), 'C:\\Users\\Ana Li\\clone\\backend\\dist\\index.js', 'a Windows path stays readable');
+  assert.equal(crushLiteral('/srv/$work/index.js'), '/srv/\\$work/index.js');
+  assert.equal(crushLiteral('/srv/`pwd`/x'), '/srv/\\`pwd\\`/x');
+  assert.equal(crushLiteral('C:\\$cash\\x'), 'C:\\\\\\$cash\\\\x', 'every backslash doubled once any escaping is needed');
+  assert.equal(crushLiteral('a\\\\b'), 'a\\\\\\\\b', 'a backslash before a backslash: a here-document gives two back as one, so both are escaped');
+  assert.equal(bashWord('/srv/clone/index.js'), '/srv/clone/index.js');
+  assert.equal(bashWord("it's here"), "'it'\\''s here'");
+});
+
+test('crush: the entry is { type: "stdio", command, args }, plain JSON under "mcp"; setup prints the crushrc line and that the dashboard does not draw there', () => {
+  const s = sandbox();
+  try {
+    assert.deepEqual(entryFor('crush', s.input), { type: 'stdio', command: s.input.node, args: [crushLiteral(s.input.script)] });
+    const viaNpx: SetupInput = { ...s.input, platform: 'linux', npx: { spec: 'github:baytechgenai-max/founderkit#5acad2e', commit: '5acad2e', npx: 'npx', npxAbsolute: '/n/bin/npx' } };
+    assert.deepEqual(entryFor('crush', viaNpx), { type: 'stdio', command: 'npx', args: ['-y', 'github:baytechgenai-max/founderkit#5acad2e', 'serve'] }, 'no PATH env: crush is a terminal with the shell\'s');
+    assert.deepEqual(entryFor('crush', { ...s.input, platform: 'linux', script: '/srv/$work/`x`/index.js' }), { type: 'stdio', command: 'node', args: ['/srv/\\$work/\\`x\\`/index.js'] });
+    const t = target('crush', s.input, { home: s.home, env: s.env });
+    assert.equal(t.format, 'json');
+    assert.equal(t.key, 'mcp');
+    assert.equal(t.comments, false, 'Crush checks the file with json.Valid');
+    assert.equal(t.trailingCommas, false);
+    assert.deepEqual(t.keep, ['disabled', 'disabled_tools', 'enabled_tools', 'timeout', 'sessionless']);
+    const text = setupText(s.input, { home: s.home, env: s.env });
+    const [command, ...args] = serverWords(s.input);
+    const line = text.split('\n').find((l) => l.trim().startsWith('mcp add founderkit'))!.trim();
+    assert.equal(line, `mcp add founderkit --command ${bashWord(command!)} ${args.map((a) => `--args ${bashWord(a)}`).join(' ')}`);
+    assert.ok(text.includes(`or merge the entry into "mcp" in ${fileOf(s, 'crush')}, the crush.json beside it (plain JSON;`), 'the Crush file');
+    const block = text.slice(text.indexOf('Crush, for every project'));
+    assert.ok(block.includes(`"mcp": {\n        "founderkit": { "type": "stdio", "command": ${JSON.stringify(s.input.node)}, "args": [${JSON.stringify(crushLiteral(s.input.script))}] }`), 'the Crush snippet');
+    assert.match(text, /Crush is a terminal and draws no\nMCP Apps views, so the dashboard views do not draw there: the tools answer in text/);
+    assert.match(text, /Crush starts the server in its workspace folder/);
+    assert.ok(!/Crush[^\n]*render MCP Apps/.test(text), 'Crush is not named as an MCP Apps host');
+    assert.match(SETUP_USAGE, /crush \(Crush\) writes "mcp" in ~\/\.config\/crush\/crush\.json/);
+    const npxText = setupText(viaNpx, { home: '/h', env: {} });
+    assert.ok(npxText.includes(`    mcp add founderkit --command npx --args -y --args 'github:baytechgenai-max/founderkit#5acad2e' --args serve\n`), 'a # is quoted, to be safe in Bash');
+    assert.ok(npxText.includes(`"mcp" in ${posix.join('/h', '.config', 'crush', 'crush.json')}, the crush.json`));
+    const winText = setupText({ ...s.input, platform: 'win32', script: 'C:\\Users\\Ana Li\\founderkit\\backend\\dist\\index.js' }, { home: 'C:\\Users\\Ana Li', env: { CRUSH_GLOBAL_CONFIG: 'D:\\crush' } });
+    assert.ok(winText.includes("    mcp add founderkit --command node --args 'C:\\Users\\Ana Li\\founderkit\\backend\\dist\\index.js'\n"), 'single quotes keep a Windows path whole in the Bash crushrc');
+    assert.ok(winText.includes(`"mcp" in ${win32.join('D:\\crush', 'crush.json')}, the crush.json`));
+  } finally {
+    rmSync(s.root, { recursive: true, force: true });
+  }
+});
+
+const CRUSH_JSON = '{\n  "$schema": "https://charm.land/crush.json",\n  "options": { "debug": false },\n  "mcp": {\n    "github": {\n      "type": "stdio",\n      "command": "gh-mcp",\n      "args": [],\n      "env": { "GITHUB_TOKEN": "$(cat ~/.gh-token)" },\n      "disabled_tools": ["delete_repo"]\n    },\n    "context7": {\n      "type": "http",\n      "url": "https://mcp.context7.com/mcp"\n    }\n  }\n}\n';
+
+test('crush: its own crush.json kept (options, an HTTP server, a stdio one with env), still plain JSON; $CRUSH_GLOBAL_CONFIG moves the file; --remove gives it back', async () => {
+  const s = sandbox();
+  try {
+    const dir = join(s.root, 'crush-cfg');
+    const env = { ...s.env, CRUSH_GLOBAL_CONFIG: dir };
+    const file = join(dir, 'crush.json');
+    put(file, CRUSH_JSON);
+    let r = await run(s, 'crush', 'write', { env });
+    assert.equal(r.code, 0, r.out);
+    const after = readFileSync(file, 'utf8');
+    const parsed = JSON.parse(after) as { options: unknown; mcp: Record<string, unknown> };
+    assert.deepEqual(parsed.options, { debug: false });
+    assert.deepEqual(Object.keys(parsed.mcp), ['github', 'context7', 'founderkit']);
+    assert.deepEqual(parsed.mcp.github, { type: 'stdio', command: 'gh-mcp', args: [], env: { GITHUB_TOKEN: '$(cat ~/.gh-token)' }, disabled_tools: ['delete_repo'] });
+    assert.deepEqual(parsed.mcp.context7, { type: 'http', url: 'https://mcp.context7.com/mcp' });
+    assert.deepEqual(parsed.mcp.founderkit, entryFor('crush', s.input));
+    assert.ok(!/\/\/|\/\*/.test(after.replace(/"[^"]*"/g, '""')), 'no comment written');
+    assert.equal(backups(file).length, 1);
+    assert.match(r.out, /Crush's global JSON config: it applies to every project/);
+    assert.match(r.out, /A crushrc of yours beside it still wins on any key it sets/);
+    assert.match(r.out, /its sidebar lists founderkit under MCPs/);
+    assert.match(r.out, /Crush is a terminal and draws no MCP Apps views, so the dashboard views do not draw there:\nits tools answer in text/);
+    assert.ok(!existsSync(join(s.home, '.config', 'crush')), 'the default folder was not touched');
+    assert.match((await run(s, 'crush', 'write', { env })).out, /nothing to change/);
+    r = await run(s, 'crush', 'remove', { env });
+    assert.equal(r.code, 0, r.out);
+    assert.match(r.out, /Removed FounderKit from Crush/);
+    assert.equal(readFileSync(file, 'utf8'), CRUSH_JSON, 'byte for byte');
+  } finally {
+    rmSync(s.root, { recursive: true, force: true });
+  }
+});
+
+test('crush: the user\'s disabled, disabled_tools, enabled_tools and timeout on the entry are kept when it is updated, and do not make it stale', async () => {
+  const s = sandbox();
+  try {
+    const file = fileOf(s, 'crush');
+    assert.equal(file, join(s.home, '.config', 'crush', 'crush.json'));
+    const mine = { disabled: true, disabled_tools: ['delete_customer'], enabled_tools: ['dashboard'], timeout: 90 };
+    put(file, JSON.stringify({ mcp: { founderkit: { type: 'stdio', command: 'node', args: ['/old/place/backend/dist/index.js'], ...mine } } }, null, 2) + '\n');
+    const r = await run(s, 'crush', 'write');
+    assert.equal(r.code, 0, r.out);
+    assert.deepEqual(servers('crush', readFileSync(file, 'utf8')).founderkit, { ...entryFor('crush', s.input), ...mine });
+    assert.match((await run(s, 'crush', 'write')).out, /nothing to change/);
+  } finally {
+    rmSync(s.root, { recursive: true, force: true });
+  }
+});
+
+test('crush: a file with comments or a trailing comma is refused (Crush checks it with json.Valid) and left as it was', async () => {
+  const s = sandbox();
+  try {
+    const file = fileOf(s, 'crush');
+    for (const broken of ['{\n  // my servers\n  "mcp": {}\n}\n', '{\n  "mcp": {\n    "other": { "type": "stdio", "command": "x", "args": [] },\n  }\n}\n']) {
+      put(file, broken);
+      for (const action of ['write', 'remove'] as const) {
+        const { code, out } = await run(s, 'crush', action);
+        assert.equal(code, 1, out);
+        assert.match(out, /Nothing changed/);
+      }
+      assert.equal(readFileSync(file, 'utf8'), broken);
+      assert.deepEqual(backups(file), []);
+    }
+  } finally {
+    rmSync(s.root, { recursive: true, force: true });
+  }
+});
+
+test('crush through setupMain: write with --yes into the sandbox XDG folder, write again, remove; --global crush exits 2', async () => {
+  const s = sandbox();
+  try {
+    let out = '';
+    let err = '';
+    const io = { env: s.env, cwd: s.project, out: (t: string) => void (out += t), err: (t: string) => void (err += t), confirm: null, claude: noClaude, input: s.input };
+    const file = fileOf(s, 'crush');
+    assert.equal(await setupMain(['--write', 'crush', '--yes'], s.input.script, io), 0, out + err);
+    assert.deepEqual(servers('crush', readFileSync(file, 'utf8')).founderkit, entryFor('crush', s.input));
+    assert.equal(await setupMain(['--write', 'crush', '--yes'], s.input.script, io), 0);
+    assert.match(out, /nothing to change/);
+    assert.equal(await setupMain(['--remove', 'crush', '--yes'], s.input.script, io), 0);
+    assert.equal(servers('crush', readFileSync(file, 'utf8')).founderkit, undefined);
+    assert.equal(await setupMain(['--write', 'crush', '--global'], s.input.script, io), 2);
     assert.match(err, /--global is for/);
   } finally {
     rmSync(s.root, { recursive: true, force: true });
