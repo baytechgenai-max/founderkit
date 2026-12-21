@@ -49,7 +49,7 @@ button (import_stripe with no csv) next to the accounting import; demo check imp
 
 ## Tests
 
-- `code/test/stripe.test.ts` (18): six months worked by hand (monthly, yearly, trial, cancel, upgrade and downgrade by
+- `code/test/stripe.test.ts` (19): six months worked by hand (monthly, yearly, trial, cancel, upgrade and downgrade by
   replacement, past_due, reactivation, trialing, incomplete, canceled in trial), Stripe's $12,500 example, interval
   normalisation, NRR 75% by hand, refusals (multi-currency, workspace currency, quantity, coupon, missing / cents
   columns, bad rows, decimal comma, no paying subs, months out of range), dates, round trip into computeMetrics, and
@@ -64,4 +64,6 @@ button (import_stripe with no csv) next to the accounting import; demo check imp
 
 ## Gates
 
-See STATUS.md's round 17 line for the numbers.
+- `npm run verify`: typecheck, 922 passing and 1 skipped in 64 files (baseline 896), build, demo build.
+- `npm run check:app` (strict, --render): 70 passed, 0 warnings, 0 failed; 14 of 18 tools called (4 app-only),
+  including import_stripe with an inline export (preview), and the view drew its result.
