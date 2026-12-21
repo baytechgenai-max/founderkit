@@ -4,7 +4,7 @@
 // Adapted from TripCanvas's backend/test/setup.test.ts (same owner), on vitest here.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path, { basename, dirname, join, posix, win32 } from 'node:path';
 import { test } from 'vitest';
@@ -12,7 +12,11 @@ import { fileURLToPath } from 'node:url';
 import {
   clineFiles,
   configFile,
+  continueConfigDir,
+  continueEnvProblem,
+  continueYaml,
   entryFor,
+  gooseEntryLines,
   HOSTS,
   npxSpec,
   parseResolved,
@@ -27,7 +31,7 @@ import {
   type SetupInput,
   type VscodeFile,
 } from '../src/setup';
-import { blankJsonComments, blankTrailingCommas, openCodeServersEntry, planJson, removeJson, runSetupWrite, scanToml, type ClaudeCli } from '../src/setup-write';
+import { blankJsonComments, blankTrailingCommas, ConfigError, openCodeServersEntry, planJson, planYaml, removeJson, removeYaml, runSetupWrite, scanToml, target, type ClaudeCli } from '../src/setup-write';
 import { setupMain } from '../src/setup-main';
 
 interface Sandbox {
@@ -170,7 +174,8 @@ function assertEntry(s: Sandbox, host: Host, text: string, global = false): void
   } else assert.deepEqual(got, entry);
 }
 
-for (const host of HOSTS) {
+// Continue writes a block file of FounderKit's own (YAML) and Goose's config.yaml must already exist: their tests are further down.
+for (const host of HOSTS.filter((h) => h !== 'continue' && h !== 'goose')) {
   test(`${host}: a new file, then a re-run changes nothing, then --remove undoes it`, async () => {
     const s = sandbox();
     try {
@@ -537,7 +542,7 @@ test('the printed setup names every host, says where the dashboard draws, and wr
   try {
     const text = setupText(s.input, { home: s.home, env: s.env });
     assert.match(text, /Claude Desktop and VS Code are MCP Apps hosts: the dashboard\nviews draw there/);
-    for (const name of ['Claude Desktop', 'VS Code', 'Claude Code', 'Codex', 'Cursor', 'Gemini CLI', 'OpenCode', 'GitHub Copilot CLI', 'Cline', 'Roo Code', 'Kilo Code', 'Zed']) assert.ok(text.includes(name), name);
+    for (const name of ['Claude Desktop', 'VS Code', 'Claude Code', 'Codex', 'Cursor', 'Gemini CLI', 'OpenCode', 'GitHub Copilot CLI', 'Cline', 'Roo Code', 'Kilo Code', 'Zed', 'Continue', 'Goose']) assert.ok(text.includes(name), name);
     assert.ok(text.includes(`Roo Code, for this folder: merge this into "mcpServers" in ${join(s.project, '.roo', 'mcp.json')} (every project:`), 'the Roo Code file');
     assert.match(text, /Roo Code's chat does not draw the dashboard views: the tools answer in text there/);
     assert.ok(text.includes(`"mcpServers": {\n        "founderkit": { "type": "stdio", "command": ${JSON.stringify(s.input.nodeAbsolute)}, "args": [${JSON.stringify(s.input.script)}] }`), 'Roo Code: absolute Node, type stdio');
@@ -547,6 +552,14 @@ test('the printed setup names every host, says where the dashboard draws, and wr
     assert.ok(text.includes(`Zed, for this folder: merge this into "context_servers" in ${join(s.project, '.zed', 'settings.json')} (every project: ${s.input.platform === 'win32' ? '%APPDATA%\\Zed\\settings.json' : '~/.config/zed/settings.json'}, --write zed --global)`), 'the Zed file');
     assert.match(text, /Zed starts a project's server only in a trusted worktree\. Zed does not draw the dashboard views: the tools answer in text there/);
     assert.ok(text.includes(`"context_servers": {\n        "founderkit": { "command": ${JSON.stringify(s.input.nodeAbsolute)}, "args": [${JSON.stringify(s.input.script)}] }`), 'Zed: absolute Node, no type');
+    const win = s.input.platform === 'win32';
+    assert.ok(text.includes(`Continue, for this folder: save this as ${join(s.project, '.continue', 'mcpServers', 'founderkit.yaml')} (every project: ${win ? '%USERPROFILE%\\.continue\\mcpServers\\founderkit.yaml' : '~/.continue/mcpServers/founderkit.yaml'}, --write continue --global)`), 'the Continue file');
+    assert.ok(text.includes(`    name: FounderKit\n    version: 0.0.1\n    schema: v1\n    mcpServers:\n      - name: founderkit\n        type: stdio\n        command: ${JSON.stringify(s.input.nodeAbsolute)}\n`), 'the Continue block, indented');
+    assert.match(text, /cn command line reads ~\/\.continue\/config\.yaml instead/);
+    assert.ok(text.includes(`Goose, for every project: add this under "extensions:" in ${win ? '%APPDATA%\\Block\\goose\\config\\config.yaml' : '~/.config/goose/config.yaml'} (--write goose does it; run goose configure once first)`), 'the Goose file');
+    assert.ok(text.includes(`    founderkit:\n      name: founderkit\n      type: stdio\n      enabled: true\n`), 'the Goose entry, indented');
+    assert.ok(text.includes(`      cmd: ${JSON.stringify(s.input.nodeAbsolute)}\n      args: [${JSON.stringify(s.input.script)}]\n      timeout: 300`), 'Goose: absolute Node, no --root');
+    assert.match(text, /the Goose CLI is a terminal: the tools answer in text there/);
     assert.ok(text.includes(`merge this into "mcpServers" in ${clineFile(s, 'shared')} (the file Cline 4.x reads;`), 'the Cline file');
     assert.match(text, /Cline's chat does not draw the dashboard views: the tools answer in text there/);
     assert.ok(text.includes(`"mcpServers": {\n        "founderkit": { "type": "stdio", "command": ${JSON.stringify(s.input.nodeAbsolute)}, "args": [${JSON.stringify(s.input.script)}] }`), 'Cline: absolute Node, type stdio');
@@ -590,7 +603,13 @@ test('setup arguments: hosts, flags and mistakes', () => {
   assert.deepEqual(parseSetupArgs(['--write', 'vscode', 'proj', '--yes']), { action: 'write', host: 'vscode', folder: 'proj', yes: true, global: false });
   assert.deepEqual(parseSetupArgs(['--remove', 'cursor', '--global', '-y']), { action: 'remove', host: 'cursor', yes: true, global: true });
   assert.deepEqual(parseSetupArgs(['--write', 'opencode', '--global']), { action: 'write', host: 'opencode', yes: false, global: true });
-  assert.throws(() => parseSetupArgs(['--write', 'codex', '--global']), /--global is for cursor, opencode, roo, kilo and zed only/);
+  assert.throws(() => parseSetupArgs(['--write', 'codex', '--global']), /--global is for cursor, opencode, roo, kilo, zed and continue only/);
+  assert.deepEqual(parseSetupArgs(['--write', 'continue', '--global', '-y']), { action: 'write', host: 'continue', yes: true, global: true });
+  assert.deepEqual(parseSetupArgs(['--remove', 'continue']), { action: 'remove', host: 'continue', yes: false, global: false });
+  assert.deepEqual(parseSetupArgs(['--write', 'goose', '--yes']), { action: 'write', host: 'goose', yes: true, global: false });
+  assert.deepEqual(parseSetupArgs(['--remove', 'goose']), { action: 'remove', host: 'goose', yes: false, global: false });
+  assert.throws(() => parseSetupArgs(['--write', 'goose', '--global']), /goose has one config for every project/);
+  for (const host of ['continue', 'goose']) assert.throws(() => parseSetupArgs(['--write', host, '--editor', 'code']), /--editor is for --write \/ --remove cline or roo only/);
   assert.deepEqual(parseSetupArgs(['--write', 'zed', '--global', '--yes']), { action: 'write', host: 'zed', yes: true, global: true });
   assert.deepEqual(parseSetupArgs(['--remove', 'zed']), { action: 'remove', host: 'zed', yes: false, global: false });
   assert.throws(() => parseSetupArgs(['--write', 'zed', '--editor', 'code']), /--editor is for --write \/ --remove cline or roo only/);
@@ -1507,6 +1526,321 @@ test('zed: a file with no context_servers gets one, the rest untouched; the keys
     assert.equal(await setupMain(['--remove', 'zed', '--yes'], s.input.script, io), 0);
     assert.match(out, /nothing to remove/);
     assert.equal(await setupMain(['--write', 'zed', '--editor', 'code', '--yes'], s.input.script, io), 2);
+  } finally {
+    rmSync(s.root, { recursive: true, force: true });
+  }
+});
+
+// Continue (continue.dev): a block file of FounderKit's own, .continue/mcpServers/founderkit.yaml in the project or
+// in Continue's global folder; the YAML is Continue's block shape (name, version, schema, one mcpServers entry).
+// The files are hand-checked strings: no YAML library, nothing real read.
+const continueBlock = (s: Sandbox) => continueYaml(entryFor('continue', s.input));
+
+test("continue: the project's .continue/mcpServers/founderkit.yaml, or ~/.continue (an absolute $CONTINUE_GLOBAL_DIR) with --global, on every platform", () => {
+  const posix = { platform: 'linux' as const, project: '/p' };
+  const win = { platform: 'win32' as const, project: 'C:\\p' };
+  assert.equal(configFile('continue', posix, { home: '/home/ana', env: {} }), '/p/.continue/mcpServers/founderkit.yaml');
+  assert.equal(configFile('continue', posix, { home: '/home/ana', env: {}, global: true }), '/home/ana/.continue/mcpServers/founderkit.yaml');
+  assert.equal(configFile('continue', { ...posix, platform: 'darwin' }, { home: '/home/ana', env: { XDG_CONFIG_HOME: '/x' }, global: true }), '/home/ana/.continue/mcpServers/founderkit.yaml');
+  assert.equal(configFile('continue', posix, { home: '/home/ana', env: { CONTINUE_GLOBAL_DIR: '/srv/continue' }, global: true }), '/srv/continue/mcpServers/founderkit.yaml');
+  assert.equal(configFile('continue', posix, { home: '/home/ana', env: { CONTINUE_GLOBAL_DIR: '/srv/continue' } }), '/p/.continue/mcpServers/founderkit.yaml', 'the project file does not move');
+  assert.equal(configFile('continue', win, { home: 'C:\\Users\\Ana Li', env: {}, global: true }), 'C:\\Users\\Ana Li\\.continue\\mcpServers\\founderkit.yaml');
+  assert.equal(configFile('continue', win, { home: 'C:\\Users\\Ana Li', env: {} }), 'C:\\p\\.continue\\mcpServers\\founderkit.yaml');
+  assert.equal(continueConfigDir(path.posix, '/home/ana', { CONTINUE_GLOBAL_DIR: 'rel' }), '/home/ana/.continue');
+  assert.match(continueEnvProblem(path.posix, { CONTINUE_GLOBAL_DIR: 'rel' }) ?? '', /relative path/);
+  assert.equal(continueEnvProblem(path.posix, { CONTINUE_GLOBAL_DIR: '/abs' }), null);
+  assert.equal(continueEnvProblem(path.posix, {}), null);
+});
+
+test('continue: the YAML is the block shape, strings double-quoted; the entry is absolute Node, the PATH through npx, no --root', () => {
+  const entry = { command: '/n/node', args: ['/a/index.js'], env: { PATH: '/n:/usr/bin' } };
+  assert.equal(continueYaml(entry), 'name: FounderKit\nversion: 0.0.1\nschema: v1\nmcpServers:\n  - name: founderkit\n    type: stdio\n    command: "/n/node"\n    args:\n      - "/a/index.js"\n    env:\n      PATH: "/n:/usr/bin"\n');
+  assert.ok(continueYaml({ command: 'C:\\Program Files\\nodejs\\node.exe', args: [] }, '\r\n', '30').includes('    connectionTimeout: 30\r\n    type: stdio\r\n    command: "C:\\\\Program Files\\\\nodejs\\\\node.exe"\r\n'));
+  const s = sandbox();
+  try {
+    assert.deepEqual(entryFor('continue', s.input), { command: s.input.nodeAbsolute, args: [s.input.script] });
+    const viaNpx: SetupInput = { ...s.input, platform: 'linux', npx: { spec: 'github:baytechgenai-max/founderkit#abc1234', commit: 'abc1234', npx: 'npx', npxAbsolute: '/opt/node/bin/npx' } };
+    assert.deepEqual(entryFor('continue', viaNpx), { command: '/opt/node/bin/npx', args: ['-y', 'github:baytechgenai-max/founderkit#abc1234', 'serve'], env: entryFor('zed', viaNpx).env });
+    assert.equal(target('continue', s.input, { home: s.home, env: s.env }).format, 'yaml');
+  } finally {
+    rmSync(s.root, { recursive: true, force: true });
+  }
+});
+
+test('continue: plan and remove: add, same, update (line ends kept), refused when the file is not ours; remove only ours', () => {
+  const entry = { command: '/n/node', args: ['/a/index.js'] };
+  assert.deepEqual(planYaml(null, entry), { status: 'add', text: continueYaml(entry) });
+  assert.equal(planYaml('  \n', entry).status, 'add');
+  assert.equal(planYaml(continueYaml(entry), entry).status, 'same');
+  const crlf = continueYaml({ ...entry, command: '/old/node' }, '\r\n');
+  assert.deepEqual(planYaml(crlf, entry), { status: 'update', text: continueYaml(entry, '\r\n') });
+  assert.throws(() => planYaml('name: Other\nmcpServers:\n  - name: founderkit\n', entry), ConfigError);
+  assert.throws(() => planYaml('name: FounderKit\nversion: 1\n', entry), ConfigError);
+  assert.deepEqual(removeYaml(continueYaml(entry)), { status: 'remove', text: '' });
+  assert.equal(removeYaml(null).status, 'absent');
+  assert.equal(removeYaml('name: Other\nmcpServers:\n  - name: founderkit\n').status, 'absent');
+});
+
+test("continue: the project's block file is written whole, a re-run changes nothing, a moved clone is an update with a backup, --remove deletes the file", async () => {
+  const s = sandbox();
+  try {
+    const file = fileOf(s, 'continue');
+    assert.equal(file, join(s.project, '.continue', 'mcpServers', 'founderkit.yaml'));
+    let r = await run(s, 'continue', 'write');
+    assert.equal(r.code, 0, r.out);
+    const written = readFileSync(file, 'utf8');
+    assert.equal(written, continueBlock(s));
+    assert.ok(r.out.includes(`+++ ${file}`), 'the diff is shown');
+    assert.match(r.out, /Agent mode/);
+    assert.match(r.out, /should draw in the chat/);
+    assert.match(r.out, /cn command line reads ~\/\.continue\/config\.yaml/);
+    assert.deepEqual(readdirSync(join(s.project, '.continue')), ['mcpServers']);
+    assert.deepEqual(readdirSync(join(s.project, '.continue', 'mcpServers')), ['founderkit.yaml']);
+    assert.ok(!existsSync(join(s.home, '.continue')), 'nothing in the global folder');
+    assert.deepEqual(backups(file), []);
+
+    r = await run(s, 'continue', 'write');
+    assert.match(r.out, /nothing to change/);
+    assert.deepEqual(backups(file), []);
+
+    const moved = { ...s.input, script: join(s.root, 'moved', 'backend', 'dist', 'index.js') };
+    r = await run(s, 'continue', 'write', { input: moved });
+    assert.equal(r.code, 0, r.out);
+    assert.match(r.out, /^Update the founderkit entry/m);
+    assert.equal(readFileSync(file, 'utf8'), continueYaml(entryFor('continue', moved)));
+    const [copy] = backups(file);
+    assert.equal(readFileSync(join(dirname(file), copy!), 'utf8'), written, 'the backup is the original');
+
+    r = await run(s, 'continue', 'remove', { input: moved });
+    assert.equal(r.code, 0, r.out);
+    assert.match(r.out, /Removed FounderKit from Continue/);
+    assert.ok(!existsSync(file), 'the block file is gone');
+    assert.equal(backups(file).length, 2, "the update's backup and the removal's");
+    assert.match((await run(s, 'continue', 'remove')).out, /nothing to remove/);
+  } finally {
+    rmSync(s.root, { recursive: true, force: true });
+  }
+});
+
+test('continue --global: the block file in ~/.continue (or an absolute $CONTINUE_GLOBAL_DIR); a relative one is refused; the project file is not made', async () => {
+  const s = sandbox();
+  try {
+    const user = join(s.home, '.continue', 'mcpServers', 'founderkit.yaml');
+    assert.equal(fileOf(s, 'continue', true), user);
+    let r = await run(s, 'continue', 'write', { global: true });
+    assert.equal(r.code, 0, r.out);
+    assert.equal(readFileSync(user, 'utf8'), continueBlock(s));
+    assert.ok(!existsSync(fileOf(s, 'continue')), 'the project file was not made');
+    assert.match(r.out, /applies to every project/);
+    assert.equal((await run(s, 'continue', 'remove', { global: true })).code, 0);
+    assert.ok(!existsSync(user));
+    const custom = join(s.root, 'elsewhere', 'continue-data');
+    assert.equal((await run(s, 'continue', 'write', { global: true, env: { ...s.env, CONTINUE_GLOBAL_DIR: custom } })).code, 0);
+    assert.ok(existsSync(join(custom, 'mcpServers', 'founderkit.yaml')));
+    r = await run(s, 'continue', 'write', { global: true, env: { ...s.env, CONTINUE_GLOBAL_DIR: join('rel', 'dir') } });
+    assert.equal(r.code, 1, r.out);
+    assert.match(r.out, /relative path/);
+    assert.match(r.out, /Nothing changed/);
+    // The project's file does not depend on it.
+    assert.equal((await run(s, 'continue', 'write', { env: { ...s.env, CONTINUE_GLOBAL_DIR: join('rel', 'dir') } })).code, 0);
+  } finally {
+    rmSync(s.root, { recursive: true, force: true });
+  }
+});
+
+test("continue: the user's connectionTimeout stays; a file of that name that is not ours is refused and left alone; a blank one is filled; no terminal, no write", async () => {
+  const s = sandbox();
+  try {
+    const file = fileOf(s, 'continue');
+    put(file, continueYaml(entryFor('continue', s.input), '\n', '90'));
+    assert.match((await run(s, 'continue', 'write')).out, /nothing to change/);
+    put(file, 'name: FounderKit\nversion: 0.0.1\nschema: v1\nmcpServers:\n  - name: founderkit\n    connectionTimeout: 90\n    command: node\n    args:\n      - /old/index.js\n');
+    assert.equal((await run(s, 'continue', 'write')).code, 0);
+    assert.equal(readFileSync(file, 'utf8'), continueYaml(entryFor('continue', s.input), '\n', '90'));
+    // Not ours: Continue's own docs example under our file name.
+    const theirs = 'name: Playwright mcpServer\nversion: 0.0.1\nschema: v1\nmcpServers:\n  - name: Browser search\n    command: npx\n    args:\n      - "@playwright/mcp@latest"\n';
+    put(file, theirs);
+    let r = await run(s, 'continue', 'write');
+    assert.equal(r.code, 1, r.out);
+    assert.match(r.out, /not the file FounderKit writes/);
+    assert.match(r.out, /Nothing changed/);
+    assert.equal(readFileSync(file, 'utf8'), theirs);
+    r = await run(s, 'continue', 'remove');
+    assert.equal(r.code, 0, r.out);
+    assert.match(r.out, /nothing to remove/);
+    assert.equal(readFileSync(file, 'utf8'), theirs);
+    put(file, '\n');
+    assert.equal((await run(s, 'continue', 'write')).code, 0);
+    assert.equal(readFileSync(file, 'utf8'), continueBlock(s));
+    rmSync(file);
+    r = await run(s, 'continue', 'write', { yes: false, confirm: null });
+    assert.equal(r.code, 1);
+    assert.match(r.out, /Nothing written: this is not a terminal/);
+    assert.ok(!existsSync(file));
+  } finally {
+    rmSync(s.root, { recursive: true, force: true });
+  }
+});
+
+test('continue reads ${{ ... }} in a block file as a template: a path with one is refused and nothing is written; setupMain end to end', async () => {
+  const s = sandbox();
+  try {
+    const r = await run(s, 'continue', 'write', { input: { ...s.input, script: join(s.root, '${{ x }}', 'index.js') } });
+    assert.equal(r.code, 1, r.out);
+    assert.match(r.out, /template/);
+    assert.match(r.out, /Nothing changed/);
+    assert.ok(!existsSync(fileOf(s, 'continue')));
+    let out = '';
+    let err = '';
+    const io = { env: s.env, cwd: s.project, out: (t: string) => void (out += t), err: (t: string) => void (err += t), confirm: null, claude: noClaude, input: s.input };
+    assert.equal(await setupMain(['--write', 'continue', '--yes'], s.input.script, io), 0, out + err);
+    assert.equal(readFileSync(fileOf(s, 'continue'), 'utf8'), continueBlock(s));
+    assert.equal(await setupMain(['--remove', 'continue', '--yes'], s.input.script, io), 0, out + err);
+    assert.ok(!existsSync(fileOf(s, 'continue')));
+    assert.equal(await setupMain(['--write', 'continue', '--editor', 'code', '--yes'], s.input.script, io), 2);
+  } finally {
+    rmSync(s.root, { recursive: true, force: true });
+  }
+});
+
+// Goose: the `founderkit` extension in Goose's config.yaml, which must already exist. The edit itself is in
+// setup-yaml.test.ts; these run setup --write goose against hand-written files in the sandbox.
+const GOOSE_CONFIG = `GOOSE_PROVIDER: anthropic
+GOOSE_MODEL: claude-sonnet-4
+extensions:
+  developer:
+    bundled: true
+    enabled: true
+    name: developer
+    timeout: 300
+    type: builtin
+GOOSE_MODE: auto
+`;
+
+test('goose: config.yaml in ~/.config/goose (macOS and Linux, $XDG_CONFIG_HOME first), %APPDATA%\\Block\\goose\\config, or under an absolute $GOOSE_PATH_ROOT', () => {
+  const posix = { platform: 'linux' as const, project: '/p' };
+  const win = { platform: 'win32' as const, project: 'C:\\p' };
+  const home = '/home/ana';
+  assert.equal(configFile('goose', posix, { home, env: {} }), '/home/ana/.config/goose/config.yaml');
+  assert.equal(configFile('goose', { ...posix, platform: 'darwin' }, { home: '/home/ana', env: {} }), '/home/ana/.config/goose/config.yaml');
+  assert.equal(configFile('goose', posix, { home, env: { XDG_CONFIG_HOME: '/srv/xdg' } }), '/srv/xdg/goose/config.yaml');
+  assert.equal(configFile('goose', posix, { home, env: { XDG_CONFIG_HOME: 'rel' } }), '/home/ana/.config/goose/config.yaml');
+  assert.equal(configFile('goose', posix, { home, env: { GOOSE_PATH_ROOT: '/srv/goose', XDG_CONFIG_HOME: '/srv/xdg' } }), '/srv/goose/config/config.yaml');
+  assert.equal(configFile('goose', posix, { home, env: { GOOSE_PATH_ROOT: 'rel' } }), '/home/ana/.config/goose/config.yaml');
+  assert.equal(configFile('goose', win, { home: 'C:\\Users\\Ana Li', env: { APPDATA: 'D:\\Roaming' } }), 'D:\\Roaming\\Block\\goose\\config\\config.yaml');
+  assert.equal(configFile('goose', win, { home: 'C:\\Users\\Ana Li', env: {} }), 'C:\\Users\\Ana Li\\AppData\\Roaming\\Block\\goose\\config\\config.yaml');
+  assert.equal(configFile('goose', posix, { home, env: {}, global: true }), '/home/ana/.config/goose/config.yaml', 'one file for every project');
+});
+
+test('goose: the entry is absolute Node, no --root, the PATH through npx; its YAML lines', () => {
+  const s = sandbox();
+  try {
+    assert.deepEqual(entryFor('goose', s.input), { command: s.input.nodeAbsolute, args: [s.input.script] });
+    const viaNpx: SetupInput = { ...s.input, platform: 'darwin', npx: { spec: 'github:baytechgenai-max/founderkit#abc1234', commit: 'abc1234', npx: 'npx', npxAbsolute: '/opt/node/bin/npx' } };
+    assert.deepEqual(entryFor('goose', viaNpx), { command: '/opt/node/bin/npx', args: ['-y', 'github:baytechgenai-max/founderkit#abc1234', 'serve'], env: entryFor('zed', viaNpx).env });
+    assert.deepEqual(entryFor('goose', { ...viaNpx, platform: 'win32' }), { command: 'cmd', args: ['/c', 'npx', '-y', 'github:baytechgenai-max/founderkit#abc1234', 'serve'] });
+    const t = target('goose', s.input, { home: s.home, env: s.env });
+    assert.equal(t.format, 'goose-yaml');
+    assert.equal(t.key, 'extensions');
+    assert.ok(gooseEntryLines({ command: 'node', args: ['a b'], env: { PATH: '/p' } }).includes('  envs: {"PATH": "/p"}'));
+  } finally {
+    rmSync(s.root, { recursive: true, force: true });
+  }
+});
+
+test('goose: no config.yaml: nothing is created, and it says to run goose configure first', async () => {
+  const s = sandbox();
+  try {
+    const file = fileOf(s, 'goose');
+    let r = await run(s, 'goose', 'write');
+    assert.equal(r.code, 1, r.out);
+    assert.match(r.out, /does not exist/);
+    assert.match(r.out, /goose configure/);
+    assert.match(r.out, /Nothing changed/);
+    assert.ok(!existsSync(dirname(file)), 'no folder was made');
+    r = await run(s, 'goose', 'remove');
+    assert.equal(r.code, 0, r.out);
+    assert.match(r.out, /does not exist: nothing to remove/);
+  } finally {
+    rmSync(s.root, { recursive: true, force: true });
+  }
+});
+
+test('goose: an existing file: the diff, a backup, the entry added, re-run changes nothing, a moved clone updates, --remove gives the file back', async () => {
+  const s = sandbox();
+  try {
+    const file = fileOf(s, 'goose');
+    put(file, GOOSE_CONFIG);
+    if (process.platform !== 'win32') chmodSync(file, 0o600);
+    let r = await run(s, 'goose', 'write');
+    assert.equal(r.code, 0, r.out);
+    assert.ok(r.out.includes(`+++ ${file}`));
+    assert.match(r.out, /^\+  founderkit:$/m);
+    assert.deepEqual(backups(file), ['config.yaml.founderkit-20261221-030405.bak']);
+    assert.equal(readFileSync(join(dirname(file), backups(file)[0]!), 'utf8'), GOOSE_CONFIG);
+    const written = readFileSync(file, 'utf8');
+    assert.equal(written, `${GOOSE_CONFIG.replace('GOOSE_MODE: auto\n', '')}${gooseEntryLines(entryFor('goose', s.input)).map((l) => `  ${l}`).join('\n')}\nGOOSE_MODE: auto\n`);
+    if (process.platform !== 'win32') assert.equal(statSync(file).mode & 0o777, 0o600, 'the file keeps its permissions');
+    assert.match(r.out, /start a new session/);
+    assert.match(r.out, /goose info -v/);
+    assert.match(r.out, /Goose Desktop renders MCP Apps views/);
+    assert.match(r.out, /the Goose CLI is a terminal and does not/);
+
+    r = await run(s, 'goose', 'write');
+    assert.match(r.out, /nothing to change/);
+    assert.equal(readFileSync(file, 'utf8'), written);
+
+    const moved = { ...s.input, script: join(s.root, 'moved', 'backend', 'dist', 'index.js') };
+    r = await run(s, 'goose', 'write', { input: moved });
+    assert.equal(r.code, 0, r.out);
+    assert.match(r.out, /^Update the founderkit entry/m);
+    assert.ok(readFileSync(file, 'utf8').includes(JSON.stringify(moved.script)));
+
+    r = await run(s, 'goose', 'remove');
+    assert.equal(r.code, 0, r.out);
+    assert.match(r.out, /Removed FounderKit from Goose/);
+    assert.equal(readFileSync(file, 'utf8'), GOOSE_CONFIG, 'byte for byte');
+    assert.match((await run(s, 'goose', 'remove')).out, /has no founderkit entry: nothing to remove/);
+    // Only config.yaml and its backups in Goose's folder.
+    assert.deepEqual(readdirSync(dirname(file)).filter((f) => !f.endsWith('.bak')), ['config.yaml']);
+  } finally {
+    rmSync(s.root, { recursive: true, force: true });
+  }
+});
+
+test('goose: $GOOSE_PATH_ROOT moves the file; a file it does not edit is refused and left alone; without --yes nothing is written unless asked', async () => {
+  const s = sandbox();
+  try {
+    const rootDir = join(s.root, 'goose-root');
+    const env = { ...s.env, GOOSE_PATH_ROOT: rootDir };
+    const file = join(rootDir, 'config', 'config.yaml');
+    const odd = 'extensions: {a: {type: builtin, enabled: true}}\n';
+    put(file, odd);
+    let r = await run(s, 'goose', 'write', { env });
+    assert.equal(r.code, 1, r.out);
+    assert.match(r.out, /not as a block of entries/);
+    assert.match(r.out, /Nothing changed/);
+    assert.equal(readFileSync(file, 'utf8'), odd);
+    assert.deepEqual(backups(file), []);
+    assert.equal((await run(s, 'goose', 'remove', { env })).code, 1);
+    put(file, GOOSE_CONFIG);
+    r = await run(s, 'goose', 'write', { env, yes: false, confirm: null });
+    assert.equal(r.code, 1);
+    assert.match(r.out, /Nothing written/);
+    assert.equal(readFileSync(file, 'utf8'), GOOSE_CONFIG);
+    const asked: string[] = [];
+    assert.equal((await run(s, 'goose', 'write', { env, yes: false, confirm: async (q) => (asked.push(q), false) })).code, 0);
+    assert.deepEqual(asked, [`Write this change to ${file}? [y/N] `]);
+    assert.equal(readFileSync(file, 'utf8'), GOOSE_CONFIG);
+    assert.equal((await run(s, 'goose', 'write', { env, yes: false, confirm: async () => true })).code, 0);
+    assert.match(readFileSync(file, 'utf8'), /^ {2}founderkit:$/m);
+    assert.ok(!existsSync(fileOf(s, 'goose')), 'the default folder was not touched');
+    let out = '';
+    let err = '';
+    const io = { env, cwd: s.project, out: (t: string) => void (out += t), err: (t: string) => void (err += t), confirm: null, claude: noClaude, input: s.input };
+    assert.equal(await setupMain(['--remove', 'goose', '--yes'], s.input.script, io), 0, out + err);
+    assert.equal(readFileSync(file, 'utf8'), GOOSE_CONFIG);
+    assert.equal(await setupMain(['--write', 'goose', '--global', '--yes'], s.input.script, io), 2);
   } finally {
     rmSync(s.root, { recursive: true, force: true });
   }
