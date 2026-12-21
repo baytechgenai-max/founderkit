@@ -143,7 +143,7 @@ describe('text fallback on extreme workspaces (stdio)', () => {
     expect(textOf(res)).not.toMatch(/over USD/);
   });
 
-  it('prints no garbage from any of the 17 tools with seeded arguments at the bounds (round 5 sweep)', async () => {
+  it('prints no garbage from any of the 18 tools with seeded arguments at the bounds (round 5 sweep)', async () => {
     // Every tool, the view-only ones included, on 20 extreme workspaces, with arguments drawn
     // at the schema bounds. A scratch run of the same sweep covered 1,000 workspaces (18,000+
     // calls, 4 seeds) with nothing found; this keeps a deterministic slice of it.
@@ -176,6 +176,7 @@ describe('text fallback on extreme workspaces (stdio)', () => {
         ['remove_investor', { name: `${who} 2` }],
         ['investor_update', clean({ period: opt(pick(['', 'Q4 2026', who])), highlights: opt([pick(['', 'Closed Acme for $1M', who.repeat(40)])]), lowlights: opt(pick([[], ['Lost a pilot']])), asks: opt([pick(['Intros to CFOs', who])]), signoff: opt(who), record: opt(rng() < 0.5) })],
         ['import_financials', { csv: pick(['Month,Cash,Revenue,Costs,MRR\n2026-12,"(1,000,000,000,000.00)",0.004,"999,999,999,999.99",0\n', 'Month;Cash;Revenue;Costs\n2026-12;1.234;0,40;9.999,60\n', 'Month,Cash\n2026-11,0.004\n2026-12,1e12\n', `Month,Revenue\n2026-12,${who}\n`]), save: rng() < 0.5 }],
+        ['import_stripe', { csv: pick([`id,Customer ID,Status,Currency,Interval,Amount,Created (UTC)\nsub_1,cus_1,active,${pick(['usd', 'eur', 'jpy'])},${pick(['month', 'year', 'week', 'day'])},${pick(['0.004', '999999999999.99', '1.234', '0', who])},${pick(['2026-01-01', '1970-01-01', '2026-12-31 23:59'])}\n`, 'id,Status,Amount\nsub_1,active,1\n', '']), save: rng() < 0.5 }],
         ['export_ocf', clean({ formationDate: opt(pick(EDGE_DATES)), country: opt(pick(['US', 'gb', 'ZZ'])), format: opt(pick(['zip', 'files'])) })],
         ...(['overview', 'runway', 'captable', 'metrics', 'pipeline'] as const).map((view): [string, Record<string, unknown>] => ['fk_get_state', { view }]),
       ];
@@ -188,7 +189,7 @@ describe('text fallback on extreme workspaces (stdio)', () => {
         if (/target \$0(?![.\d])|\$0 target|of \$0(?![.\d])/.test(text)) bad.push(`workspace ${i} ${name}: a $0 target`);
       }
     }
-    expect(tools.size).toBe(17);
+    expect(tools.size).toBe(18);
     expect(bad.slice(0, 8)).toEqual([]);
   });
 

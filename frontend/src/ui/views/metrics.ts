@@ -66,6 +66,7 @@ const metrics: ViewDefinition = {
       ${field('metrics', 'contractionMrr', 'Contraction MRR', m.contractionMrr, c)}
     </div>
     ${mrrNote(m.mrr, ws.runway.monthlyRevenue, c)}
+    <p class='muted'>Bill through Stripe? "Import from Stripe" in the Runway tab fills MRR, its movements and customers from a Stripe subscriptions export.</p>
     <h2>Acquisition and efficiency</h2>
     <div class='fields'>
       ${optionalField('metrics', 'customers', 'Customers', m.customers)}

@@ -16,6 +16,9 @@ import {
   exportOcfZip,
   bytesToBase64,
   readFinancials,
+  readStripeSubscriptions,
+  stripePlan,
+  type StripeImport,
   type FinancialsImport,
   looksLikeZip,
   MAX_OFFERS,
@@ -63,6 +66,7 @@ import {
 } from './ui/sync';
 import { ocfBlocker, ocfExportHtml, ocfPreviewHtml } from './ui/ocf';
 import { financialsPreviewHtml } from './ui/financials';
+import { renderStripePreview, stripePreviewModel } from './ui/stripe';
 import { callFailureText, isRefusedCall, readToolResult } from './ui/tool-result';
 import { nextLaterRound } from './ui/views/captable';
 import { nextOffer } from './ui/views/offers';
@@ -101,6 +105,11 @@ let ocfCountry = '';
 let ocfPreview: { files: Array<{ name: string; text: string }>; result: OcfImport; source: string } | null = null;
 /** Accounting exports read and previewed, waiting for "Save these numbers" (or Cancel). */
 let finPreview: { files: Array<{ name: string; text: string }>; result: FinancialsImport; source: string; decimal?: '.' | ',' } | null = null;
+/** A Stripe subscriptions export read and previewed, waiting for "Save these numbers" (or Cancel). */
+let stripePreview: { text: string; source: string; result: StripeImport } | null = null;
+/** The Stripe import's choices: whether Amount is per unit, and how coupons count ("" = refuse). */
+let stripeAmount: '' | 'per-unit' | 'total' = '';
+let stripeCoupons: '' | 'list-price' = '';
 /** The decimal mark chosen for the accounting exports ("" = read it from the file). */
 let finDecimal: '' | '.' | ',' = '';
 /** "Start empty" wipes the workspace, so it takes a second click. */
@@ -245,7 +254,7 @@ type Reply = Partial<State> & {
 };
 
 /** Panels a tool result can open (`open`): the `details[data-keep]` id and the control to focus in it. */
-const OPENABLE: Record<string, string> = { financials: '#fin-file' };
+const OPENABLE: Record<string, string> = { financials: '#fin-file', stripe: '#stripe-file' };
 /** Set by a result that opens a panel; the next render opens it, scrolls it into sight and focuses its control. */
 let reveal: string | null = null;
 
@@ -727,6 +736,19 @@ function render(): void {
       replacesSample: state.workspace.isSample === true,
     });
   }
+  const stripeBox = root.querySelector<HTMLElement>('#stripe-preview');
+  if (stripeBox && stripePreview && state) {
+    const model = stripePreviewModel(stripePreview.result, stripePlan(stripePreview.result, finBase()), {
+      source: stripePreview.source,
+      currency: state.workspace.company.currency,
+      replacesSample: state.workspace.isSample === true,
+    });
+    stripeBox.replaceChildren(renderStripePreview(document, model));
+  }
+  const stripeAmountSelect = root.querySelector<HTMLSelectElement>('#stripe-amount');
+  if (stripeAmountSelect) stripeAmountSelect.value = stripeAmount;
+  const stripeCouponSelect = root.querySelector<HTMLSelectElement>('#stripe-coupons');
+  if (stripeCouponSelect) stripeCouponSelect.value = stripeCoupons;
   const finSelect = root.querySelector<HTMLSelectElement>('#fin-decimal');
   if (finSelect) finSelect.value = finDecimal;
   for (const [id, value] of [
@@ -1073,6 +1095,55 @@ function applyFinancials(): void {
   void call('import_financials', { files, month: result.month, ...(decimal ? { decimal } : {}), save: true }, { ok: summary, field: '#fin-file', onSuccess: () => (finPreview = null) });
 }
 
+/** Reads a Stripe subscriptions export (CSV), previews what it changes in the scorecard, and waits for a click. */
+async function readStripeFile(file: File): Promise<void> {
+  if (file.size > 4 * 1024 * 1024) {
+    setFieldMessage('#stripe-file', { text: 'Choose a CSV file under 4 MB.', kind: 'error' });
+    setStatus('The Stripe export is too large to import here.', 'error');
+    return;
+  }
+  setFieldMessage('#stripe-file', null);
+  previewStripe(await file.text(), file.name);
+}
+
+function stripeOptions(): { amountIs?: 'per-unit' | 'total'; coupons?: 'list-price' } {
+  return { ...(stripeAmount ? { amountIs: stripeAmount } : {}), ...(stripeCoupons ? { coupons: stripeCoupons } : {}) };
+}
+
+function previewStripe(text: string, source: string): void {
+  if (!state) return;
+  const result = readStripeSubscriptions(text, source, { currentMonth: state.month, currency: state.workspace.company.currency, ...stripeOptions() });
+  stripePreview = { text, source, result };
+  render();
+  if (!result.ok) {
+    setStatus(`Nothing can be imported from ${source}: ${result.errors[0]}`, 'error');
+    return;
+  }
+  const n = stripePlan(result, finBase()).changes.length;
+  setStatus(n ? `Read ${source}: ${n} metric${n === 1 ? '' : 's'} would change. Check them, then Save these numbers.` : `Read ${source}: these numbers are already saved.`, 'warn');
+}
+
+/** Saves the previewed Stripe import through import_stripe (the same reading, on the server). */
+function applyStripe(): void {
+  if (!state || !stripePreview || !stripePreview.result.ok) return;
+  if (state.draft) {
+    setStatus('What-if scenario: changes are not saved. Keep or discard the scenario first.', 'warn');
+    return;
+  }
+  const { result, text, source } = stripePreview;
+  const plan = stripePlan(result, finBase());
+  undo = null;
+  const summary = `Imported ${plan.changes.length} metric${plan.changes.length === 1 ? '' : 's'} for ${result.month} from ${source}`;
+  if (demo) {
+    state.workspace.metrics = { ...state.workspace.metrics, ...plan.metrics };
+    stripePreview = null;
+    render();
+    setStatus(`${summary} (demo, not saved).`, 'ok');
+    return;
+  }
+  void call('import_stripe', { csv: text, month: result.month, ...stripeOptions(), save: true }, { ok: summary, field: '#stripe-file', onSuccess: () => (stripePreview = null) });
+}
+
 /**
  * "Download OCF package": builds the package from the workspace the view shows (the same `exportOcf` as the
  * server's export_ocf tool), then asks the host to save it (MCP Apps `ui/download-file`) when the host offers that,
@@ -1252,6 +1323,14 @@ root.addEventListener('click', (ev) => {
   if (act === 'import-ocf') return applyOcf();
   if (act === 'export-ocf') return void downloadOcf();
   if (act === 'import-financials') return applyFinancials();
+  if (act === 'import-stripe') return applyStripe();
+  if (act === 'stripe-cancel') {
+    stripePreview = null;
+    forceFocus = { selector: '#stripe-file' };
+    render();
+    setStatus('Stripe import cancelled. Nothing was changed.');
+    return;
+  }
   if (act === 'financials-cancel') {
     finPreview = null;
     forceFocus = { selector: '#fin-file' };
@@ -1401,6 +1480,16 @@ root.addEventListener('change', (ev) => {
   }
   if (el.id === 'fin-file' && el instanceof HTMLInputElement && el.files?.length) {
     void readFinancialsFiles([...el.files]);
+    return;
+  }
+  if (el.id === 'stripe-file' && el instanceof HTMLInputElement && el.files?.[0]) {
+    void readStripeFile(el.files[0]);
+    return;
+  }
+  if ((el.id === 'stripe-amount' || el.id === 'stripe-coupons') && el instanceof HTMLSelectElement) {
+    if (el.id === 'stripe-amount') stripeAmount = el.value === 'per-unit' || el.value === 'total' ? el.value : '';
+    else stripeCoupons = el.value === 'list-price' ? 'list-price' : '';
+    if (stripePreview) previewStripe(stripePreview.text, stripePreview.source);
     return;
   }
   if (el.id === 'fin-decimal' && el instanceof HTMLSelectElement) {

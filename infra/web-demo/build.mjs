@@ -145,7 +145,9 @@ document.addEventListener('click', function (e) {
         <button type='button' data-open='cap_table_modeler'>Cap table: type it, or import a CSV or an Open Cap Table Format export</button>
         <button type='button' data-open='fundraising_pipeline'>Investors you are talking to (Pipeline)</button></span>
         <b>Or import them</b> from QuickBooks Online, Xero or a spreadsheet: export the Profit and Loss and the Balance Sheet to CSV, one column per month, then choose the files under Runway, <i>Import from your accounting tool</i>. You see every change before it is saved.
-        <span class='open-list'><button type='button' data-open='runway_simulator' data-import>Import from QuickBooks, Xero or a CSV</button></span></li>
+        <span class='open-list'><button type='button' data-open='runway_simulator' data-import>Import from QuickBooks, Xero or a CSV</button></span>
+        <b>Bill through Stripe?</b> In the Stripe Dashboard, export Subscriptions (All) to CSV and choose it under Runway, <i>Import from Stripe</i>: MRR, its movements and customers for the Metrics, month by month.
+        <span class='open-list'><button type='button' data-open='saas_metrics_scorecard' data-import='stripe'>Import from Stripe</button></span></li>
       <li><b>Write this month's investor update.</b> Every number, and the change since your last update, comes from step 2; you write the highlights, lowlights, goals and asks, and what became of last month's.
         <span class='open-list'><button type='button' data-open='investor_update'>Open the investor update</button></span>
         Then <b>Copy the update</b> into your email, and <b>Record as sent</b>: next month's update shows what changed since and asks about these goals.</li>

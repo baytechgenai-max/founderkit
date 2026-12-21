@@ -210,6 +210,16 @@ const runway: ViewDefinition = {
       </div>
       <div id='fin-preview'></div>
     </details>
+    <details class='detail csv' data-keep='stripe'>
+      <summary>Import from Stripe (MRR, churn and customers for the SaaS metrics)</summary>
+      <p class='muted'>Instead of typing MRR and its movements: in the Stripe Dashboard open Subscriptions, choose All, Export to CSV, and choose the file. MRR is computed month by month as Stripe defines it (trials, free and canceled subscriptions excluded); the latest complete month goes into the Metrics tab. You see what changes, and what is left out and why, before anything is saved. The file stays in this window.</p>
+      <div class='csv-bar'>
+        <input type='file' id='stripe-file' accept='.csv,text/csv,text/plain' aria-label='Choose the Stripe subscriptions export (CSV)'>
+        <label class='f'><span>Quantity above 1</span><select id='stripe-amount' aria-label='Whether Amount is per unit when the quantity is above 1'><option value=''>Ask me (refuse)</option><option value='per-unit'>Amount is per unit</option><option value='total'>Amount is the total</option></select></label>
+        <label class='f'><span>Coupons</span><select id='stripe-coupons' aria-label='How subscriptions with a coupon count'><option value=''>Refuse (discount unknown)</option><option value='list-price'>Count at the price before the discount</option></select></label>
+      </div>
+      <div id='stripe-preview'></div>
+    </details>
     <h2>Plans</h2>
     <p class='muted'>Applied month by month. Month 1 is the first projected month.</p>
     <details class='detail' data-keep='runway-plans-hiring'>

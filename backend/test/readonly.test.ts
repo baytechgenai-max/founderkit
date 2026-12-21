@@ -79,7 +79,7 @@ async function readEverything(home: string): Promise<string[]> {
     const { resources } = await client.listResources();
     for (const r of resources) await client.readResource({ uri: r.uri });
     // Tools that can write, called so that they do not.
-    for (const name of ['runway_simulator', 'cap_table_modeler', 'saas_metrics_scorecard', 'fundraising_pipeline', 'set_company_profile', 'import_financials', 'investor_update', 'compare_term_sheets']) {
+    for (const name of ['runway_simulator', 'cap_table_modeler', 'saas_metrics_scorecard', 'fundraising_pipeline', 'set_company_profile', 'import_financials', 'import_stripe', 'investor_update', 'compare_term_sheets']) {
       if (tools.some((t) => t.name === name)) await call(name, {});
     }
     await call('runway_simulator', { cash: 123_456, monthlyPayroll: 40_000, save: false });

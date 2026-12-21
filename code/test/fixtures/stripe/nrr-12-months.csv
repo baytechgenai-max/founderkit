@@ -1,0 +1,5 @@
+id,Customer ID,Customer Email,Plan,Product,Quantity,Currency,Interval,Amount,Status,Created (UTC),Start (UTC),Current Period Start (UTC),Current Period End (UTC),Trial Start (UTC),Trial End (UTC),Canceled At (UTC),Cancel At Period End,Ended At (UTC),Coupon
+sub_X1,cus_X,x@example.com,price_basic_m,Basic,1,usd,month,100.00,active,2025-01-05 10:00,2025-01-05 10:00,2026-01-05 10:00,2026-02-05 10:00,,,,false,,
+sub_X2,cus_X,x@example.com,price_addon_m,Add-on,1,usd,month,50.00,active,2025-06-01 10:00,2025-06-01 10:00,2026-01-01 10:00,2026-02-01 10:00,,,,false,,
+sub_Y1,cus_Y,y@example.com,price_basic_m,Basic,1,usd,month,100.00,canceled,2025-01-10 10:00,2025-01-10 10:00,2025-07-10 10:00,2025-08-10 10:00,,,2025-08-01 00:00,false,2025-08-01 00:00,
+sub_Z1,cus_Z,z@example.com,price_basic_y,Basic,1,usd,year,1200.00,active,2025-03-01 10:00,2025-03-01 10:00,2026-03-01 10:00,2027-03-01 10:00,,,,false,,

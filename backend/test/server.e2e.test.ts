@@ -121,7 +121,7 @@ describe('founderkit server over stdio', () => {
 
   it('annotates every tool accurately: local-only, read-only only where nothing is written, destructive only where data is removed', async () => {
     const { tools } = await rpc('tools/list');
-    expect(tools).toHaveLength(17);
+    expect(tools).toHaveLength(18);
     // [readOnly, destructive, idempotent] per tool. Strict reading (2026-12-11): every tool that can write is
     // destructive; the two read-only tools are not. A proposal to relax this waits for the owner (2026-12-20 record).
     const expected: Record<string, [boolean, boolean, boolean]> = {
@@ -141,6 +141,7 @@ describe('founderkit server over stdio', () => {
       reset_workspace: [false, true, true],
       fk_import_holders: [false, true, false],
       import_financials: [false, true, true],
+      import_stripe: [false, true, true],
       export_ocf: [true, false, true],
     };
     const got = Object.fromEntries(
@@ -1644,6 +1645,63 @@ describe('import_financials over stdio (round 9)', () => {
     expect(res.content[0].text).toMatch(/^No files were passed, so nothing changed\. The Runway view is open at "Import from your accounting tool"/);
     expect(res.structuredContent).toMatchObject({ view: 'runway', open: 'financials' });
     expect(JSON.stringify(onDisk())).toBe(before);
+  });
+});
+
+describe('import_stripe over stdio (round 17)', () => {
+  const fixtures = path.join(repoRoot, 'code', 'test', 'fixtures', 'stripe');
+  const csv = (name: string) => readFileSync(path.join(fixtures, name), 'utf8');
+
+  it('previews May 2026 from the subscriptions export (worked by hand in code/test/stripe.test.ts); nothing is saved', async () => {
+    await tool('reset_workspace', { mode: 'empty' });
+    await tool('saas_metrics_scorecard', { mrr: 300, salesMarketingSpend: 900 });
+    const before = JSON.stringify(onDisk().metrics);
+    const res = await tool('import_stripe', { csv: csv('subscriptions.csv'), month: '2026-05' });
+    expect(res.isError).toBeFalsy();
+    const text = res.content[0].text as string;
+    expect(text).toContain('Preview, nothing saved yet.');
+    expect(text).toContain('May 2026: MRR $420.00 + new $50.00 + expansion $100.00 - contraction $0.00 - churned $0.00 = $570.00; 6 customers, ARPA $95.00');
+    expect(text).toContain('MRR (end of month): $300.00 -> $570.00');
+    expect(text).toMatch(/Not imported: 1 subscription trialing/);
+    expect(text).toContain('save=true');
+    expect(res.structuredContent.stripe.month).toBe('2026-05');
+    expect(JSON.stringify(onDisk().metrics)).toBe(before);
+  });
+
+  it('save=true writes the scorecard fields, and the scorecard and the investor update use them', async () => {
+    const res = await tool('import_stripe', { csv: csv('subscriptions.csv'), month: '2026-05', save: true });
+    expect(res.isError).toBeFalsy();
+    expect(res.structuredContent.view).toBe('metrics');
+    expect(onDisk().metrics).toMatchObject({ mrr: 570, newMrr: 50, expansionMrr: 100, contractionMrr: 0, churnedMrr: 0, customers: 6, newCustomers: 1, salesMarketingSpend: 900 });
+    const card = await tool('saas_metrics_scorecard', {});
+    // Start 420, net new 150: growth 150 / 420 = 35.7%.
+    expect(card.content[0].text).toMatch(/35\.7%/);
+    const update = await tool('investor_update', {});
+    expect(update.content[0].text).toContain('$570');
+  });
+
+  it('refuses several currencies and changes nothing; with no csv, opens the Runway view at its Stripe panel', async () => {
+    const before = JSON.stringify(onDisk());
+    const bad = await tool('import_stripe', { csv: csv('multi-currency.csv'), save: true });
+    expect(bad.isError).toBe(true);
+    expect(bad.content[0].text).toMatch(/Nothing was imported or changed[\s\S]*USD \(2\), EUR \(1\)/);
+    const seats = await tool('import_stripe', { csv: csv('seats-and-coupon.csv'), save: true });
+    expect(seats.isError).toBe(true);
+    expect(seats.content[0].text).toContain('amountIs');
+    expect(JSON.stringify(onDisk())).toBe(before);
+    const open = await tool('import_stripe', {});
+    expect(open.isError).toBeFalsy();
+    expect(open.content[0].text).toMatch(/^No export was passed, so nothing changed\. The Runway view is open at "Import from Stripe"/);
+    expect(open.structuredContent).toMatchObject({ view: 'runway', open: 'stripe' });
+    expect(JSON.stringify(onDisk())).toBe(before);
+  });
+
+  it('refuses an export in another currency than the workspace', async () => {
+    await tool('set_company_profile', { currency: 'EUR' });
+    const res = await tool('import_stripe', { csv: csv('subscriptions.csv') });
+    expect(res.isError).toBe(true);
+    expect(res.content[0].text).toContain('is in USD and this workspace is in EUR');
+    await tool('set_company_profile', { currency: 'USD' });
   });
 });
 

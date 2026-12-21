@@ -8,6 +8,13 @@ First published release. Not tagged or dated yet: it is published once the GitHu
 are settled (launch checklist in `docs/LAUNCH.md`). Everything that was listed as Unreleased on 2026-12-11 is part
 of it.
 
+- **SaaS metrics from Stripe** (`import_stripe`, the Runway view's "Import from Stripe", and the web demo's
+  own-company mode): a Stripe Dashboard Subscriptions CSV export fills the scorecard's MRR, new, expansion,
+  contraction and churned MRR, customers and new customers, computed month by month (UTC) as Stripe defines MRR
+  (active and past_due, normalised to a month; trials, free, incomplete, paused and canceled excluded; per customer),
+  with ARPA, logo churn and 12-month net revenue retention in the preview. Previews first, lists what it left out and
+  why; refuses several currencies, coupons whose discount the export does not show (unless list prices are chosen),
+  quantities whose unit price is unclear, and anything it cannot read one way.
 - **Exit waterfall: a participation cap at or below the preference pays as non-participating.** Such a series can
   never participate (the cap counts the preference), but it was counted in a SAFE's Liquidity Capitalization in a
   sale before a priced round, which paid the SAFE more than the same series written as non-participating ($39.6M

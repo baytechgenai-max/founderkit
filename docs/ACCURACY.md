@@ -24,6 +24,8 @@ Last reviewed: 2026-12-21 (a participation cap at or below the preference pays a
 | Nivi, "The Option Pool Shuffle", Venture Hacks, April 10, 2007 (venturehacks.com/option-pool-shuffle) | The effective pre-money: a pool counted in the pre-money lowers it by the pool's value. Its example: $2M on $8M pre, 6M shares, a pool of 20% of the post-money gives $1.00 a share and a $6M effective valuation; a 10% pool gives $7M and $1.17 | Read 2026-12-20; both examples are now tests (`code/test/offers.test.ts`) |
 | Paul Graham, "Default Alive or Default Dead?", October 2015 | The default alive / default dead question | Read 2026-12-15 |
 | David Sacks, "The Burn Multiple", April 23, 2020 | Burn multiple = net burn / net new ARR | Read 2026-12-15 (the formula is in the text; the grading table is an image and was not read) |
+| Stripe, "Analytics" (Billing analytics), docs.stripe.com/billing/subscriptions/analytics | MRR (active and past_due, normalised to a month; trials, free plans, metered prices and tax excluded; canceled and unpaid are churn), MRR growth, active subscribers, churned revenue, revenue retention cohorts, discounts settings | Read 2026-12-21 (the page's Markdown form); its MRR example is a test |
+| Stripe, "How subscriptions work", docs.stripe.com/billing/subscriptions/overview | The subscription statuses (trialing, active, past_due, canceled, unpaid, incomplete, incomplete_expired, paused) | Read 2026-12-21 |
 
 Not checked (pages refused automated access or moved): David Skok's SaaS metrics articles (LTV : CAC, CAC payback),
 the Social Capital quick ratio article, Scale Venture Partners' magic number page, and the NVCA model certificate of
@@ -671,6 +673,80 @@ still in progress, a month in the future. Amounts are read with the cap table im
 runway that follows (QuickBooks: burn 30,600.50, 662,340.75 / 30,600.50 = 21.64 months; Xero: burn 9,235.40, 24.28
 months). `backend/test/server.e2e.test.ts`: preview then save over stdio. `infra/web-demo/check.mjs`: the import in
 the own-company demo, in a browser.
+
+## SaaS metrics from a Stripe subscriptions export (`code/src/stripe.ts`, 2026-12-21)
+
+What it reads. Stripe's documentation names the Dashboard's subscription export but does not publish its column
+layout, so the importer assumes none: it matches clearly named columns by heading, in any order, with or without a
+"(UTC)" suffix, and refuses a file that lacks a required one. Required: a subscription id (`id`), `Customer ID`,
+`Status`, `Amount`, `Interval`, and `Created (UTC)` or `Start (UTC)`. Read when present: `Quantity`,
+`Interval Count`, `Currency`, `Trial End (UTC)`, `Canceled At (UTC)`, `Ended At (UTC)`,
+`Current Period Start (UTC)`, `Coupon`, `Usage Type`. Every other column is listed as not used. `Amount` is in the
+currency's main unit (49.00, as the Dashboard shows prices); a cents column from the API (`unit_amount`) is refused.
+Dates are read as UTC (2026-01-15, 2026-01-15 10:23, ISO times with an offset, Unix seconds); "1/2/2026" is refused.
+The fixtures in `code/test/fixtures/stripe/` are synthetic files with those headings; no real export was available to
+compare with.
+
+The MRR rules follow Stripe's own definitions (https://docs.stripe.com/billing/subscriptions/analytics.md, sections
+"Monthly Recurring Revenue (MRR)", "MRR growth", "Active subscribers", "Churned revenue", "Revenue retention";
+statuses from https://docs.stripe.com/billing/subscriptions/overview.md, read 2026-12-21):
+
+- **MRR** is the monthly value of `active` and `past_due` subscriptions: Amount x Quantity (when Amount is per unit)
+  normalised to a month: monthly / interval count, yearly / 12, weekly x 52 / 12, daily x 365 / 12 (Stripe documents
+  the year rule, its example being 100 x $100/month + 50 x $600/year = $12,500, a test; the week and day factors are
+  FounderKit's). Each subscription's monthly value is rounded to the cent once, so all sums are exact.
+- **Months** are UTC calendar months, measured at each month's end (00:00 UTC on the 1st of the next month). A
+  subscription counts from its start, or from the end of its trial, to the moment it ended. Stripe's analytics charts
+  use the account's time zone (its prebuilt reports use UTC), so its monthly totals can differ near a month's edge.
+- **Excluded**: `trialing` (trials are not MRR), `incomplete` and `incomplete_expired` (never paid), `paused` (a trial
+  ended without a payment method), free prices (amount 0), metered prices (`Usage Type` metered), a subscription that
+  ended before its trial did. Tax is not in a price. All are listed as not imported, with the subscription ids.
+- **Churn**: `canceled` stops counting at `Ended At` (or `Canceled At` when there is no `Ended At`; a canceled row with
+  neither is refused). `unpaid` is churn in Stripe; the export does not say when it became unpaid, so it stops at
+  `Current Period Start` (the period whose invoice is unpaid), and the preview says so; without that column it is
+  refused.
+- **Movements are per customer** (one customer with several subscriptions counts once, as in Stripe's "active
+  subscribers"): between two month ends, a customer going from 0 to some MRR is new (or reactivation, if they paid at an
+  earlier month end), up is expansion, down is contraction, to 0 is churn. So MRR at a month's end = MRR at the month
+  before + new + reactivation + expansion - contraction - churned, to the cent (a property test, 200 random exports).
+  An upgrade made by replacing a subscription (cancel and create) is expansion; adding a second subscription is too.
+- **Saved into the scorecard** for the picked month (default: the latest complete month): MRR, new MRR (new plus
+  reactivation: the scorecard has no reactivation field, and MRR must still add up), expansion, contraction, churned
+  MRR, customers (paying at the month's end) and new customers (first-time only: reactivated customers were not
+  acquired by that month's spend). The preview and the tool's text also give ARPA (MRR / customers), logo churn
+  (customers churned / customers at the start) and **net revenue retention over 12 months**: the customers paying at the
+  end of the month 12 months earlier, their MRR now over their MRR then (expansion counts, new customers do not). It is
+  given only when the export reaches back 12 months; it is not saved (the scorecard's NRR is the month's rate
+  annualised).
+- **Discounts**: the export shows which coupon a subscription has, not how much it takes off, so MRR after discounts
+  cannot be computed. A counted subscription with a coupon is refused unless the founder chooses list prices
+  (`coupons: "list-price"`): MRR before discounts, stated in the preview. Stripe subtracts permanent coupons by default,
+  so its MRR can be lower.
+
+Refused, never guessed, with the line: several currencies (exchange rates are not modelled; export one currency at a
+time), a currency other than the workspace's, quantities above 1 unless it is said whether Amount is per unit or the
+total (`amountIs`), a coupon (above), an unknown status, one subscription on two rows, an unreadable date, amount,
+interval or quantity, a missing Customer ID, a month in the future or before the first paying subscription.
+
+### Limits
+
+- **Prices changed in place.** The export has each subscription's price today. A plan changed on the same
+  subscription counts at today's price from its start, so that change is not seen as expansion or contraction, and the
+  months before it carry today's price. Every preview says so. The latest month is right; earlier months
+  are as right as the export allows.
+- **An active-only export** has no churn in it. When there is no canceled subscription at all the preview asks for an
+  export with All statuses.
+- A customer who started and left between two month ends never shows (MRR is measured at month ends, as a monthly
+  report is). Multi-item subscriptions (one row per item) are refused as duplicates. FX adjustments are not modelled.
+
+### Independent checks
+
+`code/test/stripe.test.ts`: six months of a hand-built export worked out by hand in the test (monthly, yearly, a
+trial, cancellations, an upgrade and a downgrade by replacement, a past_due, a reactivation, a trialing, an
+incomplete and a canceled-in-trial subscription), Stripe's own $12,500 example, interval normalisation, 12-month NRR
+(75% by hand), every refusal, a round trip into `computeMetrics`, and the roll-forward property on 200 random exports.
+`backend/test/server.e2e.test.ts`: preview, save, scorecard and investor update over stdio. `infra/web-demo/check.mjs`:
+the import in the own-company demo, in a browser.
 
 ## What would raise confidence further
 

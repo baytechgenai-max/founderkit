@@ -490,15 +490,16 @@ async function openTool(name, args = {}, { reveal = false } = {}) {
   }
 }
 /**
- * "Import from QuickBooks, Xero or a CSV": import_financials with no files opens the Runway view at its import
- * panel. The frame gets the focus first: the view puts it on the file input only when the frame has it.
+ * "Import from QuickBooks, Xero or a CSV" (import_financials) and "Import from Stripe" (import_stripe, `data-import='stripe'`):
+ * the tool with no file opens the Runway view at its import panel. The frame gets the focus first: the view puts it on
+ * the file input only when the frame has it.
  */
-function openImport() {
+function openImport(which) {
   iframe.focus();
-  return openTool('import_financials', {}, { reveal: true });
+  return openTool(which === 'stripe' ? 'import_stripe' : 'import_financials', {}, { reveal: true });
 }
 for (const b of document.querySelectorAll('#own [data-open]')) {
-  b.addEventListener('click', () => void (b.hasAttribute('data-import') ? openImport() : openTool(b.dataset.open)));
+  b.addEventListener('click', () => void (b.hasAttribute('data-import') ? openImport(b.dataset.import) : openTool(b.dataset.open)));
 }
 
 const slug = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'company';

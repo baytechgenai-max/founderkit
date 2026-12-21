@@ -242,6 +242,7 @@ result, are calls from the view to the server, and the plugin denies those by de
 - "Import my shareholders from the Cap table tab's CSV box."
 - In the Cap table tab, "Import a whole cap table (Open Cap Table Format)": choose your system's OCF export.
 - In the Runway tab, "Import from your accounting tool": choose your QuickBooks Online or Xero Profit and Loss and Balance Sheet exported to CSV (or a CSV with Month, Cash, Revenue, Costs, MRR), check what changes, save. Or in chat: "Here is my P&L export, update my runway."
+- In the Runway tab, "Import from Stripe": choose your Stripe Dashboard Subscriptions export (All statuses, CSV); MRR, new, expansion, contraction and churned MRR and customers for the Metrics are computed month by month as Stripe defines MRR, shown before anything is saved. Or in chat: "Here is my Stripe subscriptions export, update my SaaS metrics."
 - "I met Priya from Northwind today, she wants the data room. Cheque is about $500K."
 - "Which investors do I need to follow up with?"
 
@@ -262,6 +263,7 @@ next question you ask is answered from current numbers.
 | `set_company_profile`, `reset_workspace` | Name, currency, stage; start over |
 | `investor_update` | This month's investor update: every number from your workspace with the change since the last update you recorded as sent, last month's goals and asks followed up in your words; `record: true` records it as sent |
 | `import_financials` | This month's cash, revenue and costs (and MRR) from a QuickBooks Online or Xero Profit and Loss and Balance Sheet CSV export, or a month-by-row CSV: previews every change first, lists what it did not import and why, refuses what it cannot read without guessing; `save: true` saves it |
+| `import_stripe` | The SaaS scorecard's MRR, new, expansion, contraction and churned MRR, customers and new customers from a Stripe Dashboard Subscriptions CSV export, computed month by month (UTC) as Stripe defines MRR (trials, free, incomplete and canceled excluded; per customer), with ARPA, logo churn and 12-month net revenue retention: previews every change first, lists what it did not import and why, refuses several currencies, unknown coupon discounts and anything it cannot read one way; `save: true` saves it. Rules: [docs/ACCURACY.md](docs/ACCURACY.md#saas-metrics-from-a-stripe-subscriptions-export-codesrcstripets-2026-12-21) |
 | `export_ocf` | The cap table as an Open Cap Table Format (OCF 1.2.1) `.ocf.zip`, the open standard Carta, Pulley and law firms' systems import: shareholders, stock classes with their preferred terms, options and pool, SAFEs and notes; lists what OCF cannot hold and every required field it had to fill in. Read-only; the cap table view's "Download OCF package" saves the same file |
 
 Four more tools (`fk_get_state`, `fk_save_section`, `fk_save_investor`, `fk_import_holders`) are visible only to the
