@@ -1,0 +1,16 @@
+subscription_id,customer_id,customer_email,subscription_status,subscription_created_at,subscription_started_at,subscription_billing_interval,subscription_billing_frequency,subscription_last_billed_cycle_amount,subscription_last_billed_currency_code,subscription_last_billed_cycle_amount_in_balance_currency,balance_currency_code,subscription_trial_ended_at,subscription_paused_at,subscription_canceled_at,subscription_ends_at,subscription_scheduled_change_action,subscription_has_recurring_discount,subscription_total_units
+sub_A1,ctm_A,a@example.com,active,2026-01-10T09:00:00.12Z,2026-01-10T09:00:03.00Z,month,1,100.00,USD,100.00,USD,,,,2026-09-01T00:00:00Z,cancel,false,1
+sub_B1,ctm_B,b@example.com,active,2026-01-20T12:00:00Z,2026-01-20T12:00:02Z,year,1,1200.00,USD,1200.00,USD,,,,,,false,1
+sub_C1,ctm_C,c@example.com,active,2026-02-01T08:00:00Z,2026-02-01T08:00:01Z,month,1,50.00,USD,50.00,USD,2026-02-15T08:00:00Z,,,,,false,1
+sub_D1,ctm_D,d@example.com,canceled,2026-02-05T10:00:00Z,2026-02-05T10:00:01Z,month,1,80.00,USD,80.00,USD,,,2026-04-10T16:00:00Z,2026-04-10T16:00:00Z,,false,1
+sub_E1,ctm_E,e@example.com,active,2026-03-03T10:00:00Z,2026-03-03T10:00:01Z,month,3,150.00,USD,150.00,USD,,,,,,false,1
+sub_F1,ctm_F,f@example.com,active,2026-01-05T10:00:00Z,2026-01-05T10:00:01Z,month,1,200.00,USD,200.00,USD,,,,,,false,5
+sub_F2,ctm_F,f@example.com,active,2026-05-12T10:00:00Z,2026-05-12T10:00:01Z,month,1,30.00,USD,30.00,USD,,,,,,false,1
+sub_G1,ctm_G,g@example.com,trialing,2026-06-20T10:00:00Z,2026-06-20T10:00:01Z,month,1,99.00,USD,99.00,USD,2026-07-04T10:00:00Z,,,,,false,1
+sub_H1,ctm_H,h@example.com,paused,2026-01-15T10:00:00Z,2026-01-15T10:00:01Z,month,1,60.00,USD,60.00,USD,,2026-05-20T10:00:00Z,,2026-05-20T10:00:00Z,resume,false,1
+sub_I1,ctm_I,i@example.com,canceled,2026-03-01T10:00:00Z,,month,1,,,,,,,2026-03-05T10:00:00Z,2026-03-05T10:00:00Z,,false,1
+sub_J1,ctm_J,j@example.com,past_due,2026-05-01T10:00:00Z,2026-05-01T10:00:01Z,year,1,600.00,USD,600.00,USD,,,,,,false,1
+sub_K1,ctm_K,k@example.com,canceled,2026-01-15T10:00:00Z,2026-01-15T10:00:01Z,month,1,40.00,USD,40.00,USD,,,2026-02-20T10:00:00Z,2026-02-20T10:00:00Z,,false,1
+sub_K2,ctm_K,k@example.com,active,2026-06-03T10:00:00Z,2026-06-03T10:00:01Z,month,1,40.00,USD,40.00,USD,,,,,,false,1
+sub_L1,ctm_L,l@example.com,active,2026-04-02T10:00:00Z,2026-04-02T10:00:01Z,month,1,45.00,USD,45.00,USD,,,,,,true,1
+sub_M1,ctm_M,m@example.com,active,2026-06-10T10:00:00Z,2026-06-10T10:00:01Z,week,2,24.00,USD,24.00,USD,,,,,,false,1

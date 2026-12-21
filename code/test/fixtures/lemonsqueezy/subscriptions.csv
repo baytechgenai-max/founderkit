@@ -1,0 +1,16 @@
+id,customer_id,user_email,status,status_formatted,created_at,updated_at,ends_at,first_paid_at,renewal_interval_unit,renewal_interval_quantity,quantity,currency,subtotal,discount_total,tax,tax_inclusive,test_mode,is_usage_based
+ls_A1,cus_A,a@example.com,active,Active,2026-01-10T09:00:00.000000Z,2026-06-10T09:00:00.000000Z,,,month,1,1,USD,10000,0,0,false,false,false
+ls_B1,cus_B,b@example.com,active,Active,2026-01-20T12:00:00.000000Z,2026-01-20T12:00:00.000000Z,,,year,1,1,USD,120000,0,0,false,false,false
+ls_C1,cus_C,c@example.com,active,Active,2026-02-01T08:00:00.000000Z,2026-06-15T08:00:00.000000Z,,2026-02-15T08:00:00.000000Z,month,1,1,USD,5000,0,950,false,false,false
+ls_D1,cus_D,d@example.com,expired,Expired,2026-02-05T10:00:00.000000Z,2026-04-10T16:00:00.000000Z,2026-04-10T16:00:00.000000Z,,month,1,1,USD,8000,0,0,false,false,false
+ls_E1,cus_E,e@example.com,cancelled,Cancelled,2026-03-03T10:00:00.000000Z,2026-05-20T10:00:00.000000Z,2026-06-15T10:00:00.000000Z,,month,1,1,USD,4000,0,0,false,false,false
+ls_F1,cus_F,f@example.com,active,Active,2026-01-05T10:00:00.000000Z,2026-06-05T10:00:00.000000Z,,,month,1,1,USD,20000,0,0,false,false,false
+ls_F2,cus_F,f@example.com,active,Active,2026-05-12T10:00:00.000000Z,2026-06-12T10:00:00.000000Z,,,month,1,1,USD,3000,0,0,false,false,false
+ls_G1,cus_G,g@example.com,on_trial,On trial,2026-06-20T10:00:00.000000Z,2026-06-20T10:00:00.000000Z,,,month,1,1,USD,9900,0,0,false,false,false
+ls_H1,cus_H,h@example.com,paused,Paused,2026-01-15T10:00:00.000000Z,2026-05-20T10:00:00.000000Z,,,month,1,1,USD,6000,0,0,false,false,false
+ls_I1,cus_I,i@example.com,unpaid,Unpaid,2026-03-01T10:00:00.000000Z,2026-06-08T10:00:00.000000Z,,,month,1,1,USD,2500,0,0,false,false,false
+ls_J1,cus_J,j@example.com,past_due,Past due,2026-05-01T10:00:00.000000Z,2026-06-20T10:00:00.000000Z,,,year,1,1,USD,60000,0,0,false,false,false
+ls_K1,cus_K,k@example.com,expired,Expired,2026-01-15T10:00:00.000000Z,2026-02-20T10:00:00.000000Z,2026-02-20T10:00:00.000000Z,,month,1,1,USD,4000,0,0,false,false,false
+ls_K2,cus_K,k@example.com,active,Active,2026-06-03T10:00:00.000000Z,2026-06-03T10:00:00.000000Z,,,month,1,1,USD,4000,0,0,false,false,false
+ls_L1,cus_L,l@example.com,active,Active,2026-04-02T10:00:00.000000Z,2026-04-02T10:00:00.000000Z,,,month,1,1,USD,9900,0,0,false,true,false
+ls_M1,cus_M,m@example.com,active,Active,2026-04-15T10:00:00.000000Z,2026-04-15T10:00:00.000000Z,,,month,1,0,USD,0,0,0,false,false,true

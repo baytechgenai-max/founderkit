@@ -1,0 +1,377 @@
+/**
+ * What differs between billing systems' subscription exports: the column headings, the statuses and what each
+ * means for MRR, whether amounts are in cents, per unit or for the whole cycle, tax and discounts. The engine is
+ * `subscriptions.ts`; docs/ACCURACY.md ("SaaS metrics from a subscriptions export") has the tables in prose.
+ *
+ * Stripe: the Dashboard export's columns are not published; the layout below is the clearly named one
+ * `import_stripe` has always required. MRR rules: https://docs.stripe.com/billing/subscriptions/analytics.md;
+ * statuses: https://docs.stripe.com/billing/subscriptions/overview.md.
+ *
+ * Paddle Billing: the subscriptions report IS documented, column by column, at
+ * https://developer.paddle.com/build/reports/subscriptions.md (a CSV: https://developer.paddle.com/build/reports.md,
+ * "Paddle exports CSV files using UTF-8/Unicode character encoding, with a comma as the delimiter"). The headings
+ * "mirror fields in the Paddle API" (snake_case). Statuses: active, canceled, past_due, paused, trialing. The
+ * price is `subscription_last_billed_cycle_amount`: what the last paid cycle billed, "excluding tax and net of
+ * discounts", "a decimal amount in the major unit of the currency", in `subscription_last_billed_currency_code`.
+ *
+ * Lemon Squeezy: the public docs document a CSV export for orders only (https://docs.lemonsqueezy.com/help/orders/
+ * exporting-orders); the migration page (https://docs.lemonsqueezy.com/migration) tells merchants to export
+ * "customers, orders, and subscriptions" without a layout. So the columns below are the ones the documented API
+ * objects name: the Subscription object (https://docs.lemonsqueezy.com/api/subscriptions: statuses on_trial,
+ * active, paused, past_due, unpaid, cancelled, expired; ends_at; updated_at), the Subscription invoice's
+ * subtotal / discount_total / tax_inclusive / currency, in cents (https://docs.lemonsqueezy.com/api/
+ * subscription-invoices) and the Price's renewal interval (https://docs.lemonsqueezy.com/api/prices). Lemon
+ * Squeezy is winding down (no new stores from 16 Nov 2026; transactions stop 31 Mar 2027:
+ * https://docs.lemonsqueezy.com/migration), which is why a founder leaving it wants its history in the scorecard.
+ */
+import type { Col, StatusRule, SubscriptionProfile, SubscriptionSource } from './subscriptions';
+import { readSubscriptions, type SubscriptionImport, type SubscriptionOptions } from './subscriptions';
+
+const plural = (n: number, one: string, many = `${one}s`): string => `${n} ${n === 1 ? one : many}`;
+const truthy = (v: string): boolean => /^(true|yes|1)$/i.test(v.trim());
+
+// ---------------------------------------------------------------------------------------------------------------
+// Stripe
+
+const STRIPE_HEADINGS: Record<string, Col> = {
+  id: 'id',
+  'subscription id': 'id',
+  'customer id': 'customer',
+  customer: 'customer',
+  status: 'status',
+  amount: 'amount',
+  'plan amount': 'amount',
+  'price amount': 'amount',
+  quantity: 'quantity',
+  'plan quantity': 'quantity',
+  interval: 'interval',
+  'plan interval': 'interval',
+  'price interval': 'interval',
+  'billing interval': 'interval',
+  'interval count': 'intervalCount',
+  'plan interval count': 'intervalCount',
+  'price interval count': 'intervalCount',
+  currency: 'currency',
+  'plan currency': 'currency',
+  'price currency': 'currency',
+  start: 'start',
+  'start date': 'start',
+  'started at': 'start',
+  created: 'created',
+  'created at': 'created',
+  'created date': 'created',
+  'trial end': 'trialEnd',
+  'trial end date': 'trialEnd',
+  'canceled at': 'canceledAt',
+  'cancelled at': 'canceledAt',
+  'ended at': 'endedAt',
+  'ended date': 'endedAt',
+  'current period start': 'periodStart',
+  coupon: 'coupon',
+  'coupon id': 'coupon',
+  discount: 'coupon',
+  discounts: 'coupon',
+  'usage type': 'usageType',
+  'price usage type': 'usageType',
+  'plan usage type': 'usageType',
+};
+
+/** Headings that look like an amount but are the API's cents ("unit_amount"): refused, never read as main units. */
+const STRIPE_CENTS = new Set(['unit amount', 'plan.amount', 'price.unit_amount', 'amount (cents)']);
+
+export const STRIPE_REQUIRED_COLUMNS = ['id', 'Customer ID', 'Status', 'Amount', 'Interval', 'Created (UTC) or Start (UTC)'];
+
+const canceled = (what: string): StatusRule => ({ stop: ['endedAt', 'canceledAt'], noDate: `it is ${what} but has no Ended At or Canceled At date, so the month it stopped paying is unknown.`, ended: true });
+
+export const STRIPE: SubscriptionProfile = {
+  source: 'stripe',
+  vendor: 'Stripe',
+  fileName: 'the Stripe export',
+  what: 'a Stripe subscriptions export',
+  headings: STRIPE_HEADINGS,
+  labels: {
+    id: 'id',
+    customer: 'Customer ID',
+    status: 'Status',
+    amount: 'Amount',
+    quantity: 'Quantity',
+    interval: 'Interval',
+    intervalCount: 'Interval Count',
+    currency: 'Currency',
+    start: 'Start (UTC)',
+    created: 'Created (UTC)',
+    trialEnd: 'Trial End (UTC)',
+    canceledAt: 'Canceled At (UTC)',
+    endedAt: 'Ended At (UTC)',
+    periodStart: 'Current Period Start (UTC)',
+    coupon: 'Coupon',
+    usageType: 'Usage Type',
+  },
+  required: STRIPE_REQUIRED_COLUMNS,
+  exportHelp: 'In the Stripe Dashboard, open Subscriptions, choose All (not only Active), Export, and keep those columns.',
+  statuses: {
+    trialing: { skip: 'trialing: not in MRR until the trial ends and they pay (Stripe excludes trials)' },
+    incomplete: { skip: 'incomplete: the first payment never succeeded, so they never counted' },
+    incomplete_expired: { skip: 'incomplete: the first payment never succeeded, so they never counted' },
+    paused: { skip: 'paused: a trial ended without a payment method, so they never paid' },
+    active: {},
+    past_due: {},
+    canceled: canceled('canceled'),
+    cancelled: canceled('canceled'),
+    // Stripe counts an unpaid subscription as churned; the export does not say when it became unpaid. It stops
+    // counting at the start of the period whose invoice is unpaid (docs/ACCURACY.md).
+    unpaid: {
+      stop: ['periodStart'],
+      noDate: 'it is unpaid, and without Current Period Start the month it stopped paying is unknown.',
+      approx: (n) => `${plural(n, 'unpaid subscription')} ${n === 1 ? 'stops' : 'stop'} counting at the start of the current period (the unpaid invoice's period): Stripe counts unpaid as churn and the export does not say the exact day.`,
+    },
+  },
+  statusList: 'active, past_due, trialing, canceled, unpaid, incomplete, incomplete_expired, paused',
+  askAmountIs: true,
+  amountNote: 'Stripe exports do not say whether Amount is per unit; that is the one place amountIs is asked.',
+  endedName: 'canceled',
+  amountRefusal: {
+    headings: STRIPE_CENTS,
+    message: (found) => `the amount column (${found.join(', ')}) is the API's amount in cents; FounderKit reads "Amount" in the currency's main unit (49.00), as the Dashboard export writes it.`,
+  },
+  row: (cell) => (/metered/i.test(cell('usageType')) ? { skip: 'metered (usage-based) prices: Stripe leaves them out of MRR' } : null),
+  discount: {
+    of: (raw) => (raw.trim() ? raw.trim() : null),
+    refuse: (coupon) =>
+      `it has a coupon (${coupon}). The export does not show how much a coupon takes off, so MRR after discounts cannot be computed. To use MRR before discounts (Stripe subtracts permanent coupons), import again choosing list prices (coupons: "list-price"); or export without the coupon column if you count MRR before discounts.`,
+    counted: (n) => `${plural(n, 'subscription')} with a coupon ${n === 1 ? 'is' : 'are'} counted at the price before the discount, as asked: MRR is before discounts (Stripe subtracts permanent coupons, so its MRR can be lower).`,
+  },
+  freeWhy: 'free (amount 0): Stripe leaves free plans out of MRR',
+  priceNote:
+    "Each subscription is counted at the price in the export (today's) in every month: a plan changed in place (same subscription) shows today's price in the months before the change. Plan changes that replaced a subscription are read as expansion or contraction.",
+  filterHint: 'If it was filtered to active ones, past months miss their churn: export with All statuses.',
+};
+
+// ---------------------------------------------------------------------------------------------------------------
+// Paddle Billing
+
+const PADDLE_HEADINGS: Record<string, Col> = {
+  'subscription id': 'id',
+  'customer id': 'customer',
+  'subscription status': 'status',
+  'subscription created at': 'created',
+  'subscription started at': 'start',
+  'subscription last billed cycle amount': 'amount',
+  'subscription last billed currency code': 'currency',
+  'subscription billing interval': 'interval',
+  'subscription billing frequency': 'intervalCount',
+  'subscription trial ended at': 'trialEnd',
+  'subscription canceled at': 'canceledAt',
+  'subscription ends at': 'endedAt',
+  'subscription paused at': 'pausedAt',
+  'subscription has recurring discount': 'netDiscount',
+};
+
+export const PADDLE_REQUIRED_COLUMNS = [
+  'subscription_id',
+  'customer_id',
+  'subscription_status',
+  'subscription_last_billed_cycle_amount',
+  'subscription_billing_interval',
+  'subscription_billing_frequency',
+  'subscription_created_at or subscription_started_at',
+];
+
+export const PADDLE: SubscriptionProfile = {
+  source: 'paddle',
+  vendor: 'Paddle',
+  fileName: 'the Paddle export',
+  what: 'a Paddle subscriptions report',
+  requireAlso: ['intervalCount'],
+  headings: PADDLE_HEADINGS,
+  labels: {
+    id: 'subscription_id',
+    customer: 'customer_id',
+    status: 'subscription_status',
+    amount: 'subscription_last_billed_cycle_amount',
+    interval: 'subscription_billing_interval',
+    intervalCount: 'subscription_billing_frequency',
+    currency: 'subscription_last_billed_currency_code',
+    start: 'subscription_started_at',
+    created: 'subscription_created_at',
+    trialEnd: 'subscription_trial_ended_at',
+    canceledAt: 'subscription_canceled_at',
+    endedAt: 'subscription_ends_at',
+    pausedAt: 'subscription_paused_at',
+    netDiscount: 'subscription_has_recurring_discount',
+  },
+  required: PADDLE_REQUIRED_COLUMNS,
+  exportHelp: 'In the Paddle dashboard open Reports, create a Subscriptions report with every status and no created-at filter, and keep its columns (the CSV is documented at developer.paddle.com/build/reports/subscriptions).',
+  statuses: {
+    trialing: { skip: 'trialing: not in MRR until the trial converts and they pay (the last billed cycle of a trial is the trial charge)' },
+    active: {},
+    past_due: {},
+    canceled: {
+      stop: ['endedAt', 'canceledAt'],
+      noDate: 'it is canceled but has neither subscription_ends_at nor subscription_canceled_at, so the month it stopped paying is unknown.',
+      ended: true,
+    },
+    paused: {
+      stop: ['pausedAt', 'endedAt'],
+      noDate: 'it is paused but has neither subscription_paused_at nor subscription_ends_at, so the month it stopped paying is unknown.',
+    },
+  },
+  statusList: 'active, past_due, trialing, paused, canceled',
+  amountIsTotal: true,
+  amountNote: "Paddle's subscriptions report gives what a whole billing cycle charged, so there is nothing to choose.",
+  endedName: 'canceled',
+  blankAmount: {
+    skip: 'never billed (the report has no last billed cycle amount), so they never paid',
+    fail: 'no subscription_last_billed_cycle_amount: it is paying according to its status, but the report shows no billed cycle, so its price is unknown.',
+  },
+  blankInterval:
+    'subscription_billing_interval is empty: Paddle leaves it empty when the billing cadence is not an exact multiple of a day, week, month or year, so its monthly value cannot be worked out.',
+  netDiscount: {
+    of: truthy,
+    warning: (n) =>
+      `${plural(n, 'subscription')} ${n === 1 ? 'has' : 'have'} a recurring discount in force: ${n === 1 ? 'it is' : 'they are'} counted at what the last billed cycle charged, which is net of the discount (MRR after discounts, as Stripe computes it). A discount that applied to that cycle only cannot be told apart in the report.`,
+  },
+  freeWhy: 'free (last billed cycle 0): left out of MRR, as Stripe leaves free plans out',
+  priceNote:
+    "Each subscription is counted at what its last paid billing cycle charged (Paddle: excluding tax, net of discounts, excluding proration, one-off and card verification charges) in every month it counts. The report shows the current state only, so a plan or price changed since is carried back in time, and a subscription that was paused and resumed shows no pause. A subscription scheduled to cancel is still active, and counts until the cancellation takes effect.",
+  filterHint: 'If the report was filtered by status or created date, past months miss their churn or customers: create it with every status and no created-at filter.',
+};
+
+// ---------------------------------------------------------------------------------------------------------------
+// Lemon Squeezy
+
+const LS_HEADINGS: Record<string, Col> = {
+  id: 'id',
+  'subscription id': 'id',
+  'customer id': 'customer',
+  'user email': 'customerEmail',
+  status: 'status',
+  'created at': 'created',
+  subtotal: 'amount',
+  'unit price': 'unitPrice',
+  quantity: 'quantity',
+  'renewal interval unit': 'interval',
+  'renewal interval quantity': 'intervalCount',
+  currency: 'currency',
+  'trial ends at': 'trialEnd',
+  'first paid at': 'firstPaid',
+  'ends at': 'endedAt',
+  'updated at': 'updatedAt',
+  'discount total': 'coupon',
+  'tax inclusive': 'taxInclusive',
+  'is usage based': 'usageType',
+  'test mode': 'testMode',
+};
+
+/** Headings that are the order total (tax included, after discounts) rather than the subtotal. */
+const LS_TAX_INCLUDED = new Set(['total', 'total usd', 'amount', 'price', 'total formatted']);
+
+export const LEMONSQUEEZY_REQUIRED_COLUMNS = [
+  'id',
+  'customer_id (or user_email)',
+  'status',
+  'created_at',
+  'subtotal (cents, before tax) or unit_price (cents) with quantity',
+  'renewal_interval_unit',
+];
+
+const gone = (what: string): StatusRule => ({
+  stop: ['endedAt'],
+  noDate: `it is ${what} but has no ends_at date, so the month it stopped paying is unknown.`,
+  ended: true,
+});
+
+export const LEMONSQUEEZY: SubscriptionProfile = {
+  source: 'lemonsqueezy',
+  vendor: 'Lemon Squeezy',
+  fileName: 'the Lemon Squeezy export',
+  what: 'a Lemon Squeezy subscriptions export',
+  headings: LS_HEADINGS,
+  labels: {
+    id: 'id',
+    customer: 'customer_id',
+    status: 'status',
+    amount: 'subtotal',
+    unitPrice: 'unit_price',
+    quantity: 'quantity',
+    interval: 'renewal_interval_unit',
+    intervalCount: 'renewal_interval_quantity',
+    currency: 'currency',
+    start: 'created_at',
+    created: 'created_at',
+    trialEnd: 'trial_ends_at',
+    firstPaid: 'first_paid_at',
+    endedAt: 'ends_at',
+    updatedAt: 'updated_at',
+    coupon: 'discount_total',
+    taxInclusive: 'tax_inclusive',
+    usageType: 'is_usage_based',
+    testMode: 'test_mode',
+  },
+  required: LEMONSQUEEZY_REQUIRED_COLUMNS,
+  exportHelp:
+    "Lemon Squeezy's public documentation describes a CSV export for orders only (Help Center, Exporting orders) and does not publish a layout for subscriptions, so FounderKit needs a subscriptions CSV with those columns, named as in the Lemon Squeezy API (the Subscription object, the subtotal in cents from the subscription's latest invoice, and the renewal interval from its price), with every status, not only active ones.",
+  statuses: {
+    on_trial: { skip: 'on trial: not in MRR until the trial ends and they pay' },
+    active: {},
+    past_due: {},
+    // "cancelled": the customer cancelled future payments, but the subscription stays valid until ends_at (the end
+    // of the period already paid). "expired": it has ended at ends_at.
+    cancelled: gone('cancelled'),
+    expired: gone('expired'),
+    // Lemon Squeezy gives no date for when a pause began or a subscription went unpaid: updated_at is the nearest
+    // documented date, and a paused or unpaid subscription pays nothing.
+    paused: {
+      stop: ['updatedAt'],
+      noDate: 'it is paused but has no updated_at date, so the month its payments stopped is unknown.',
+      approx: (n) => `${plural(n, 'paused subscription')} ${n === 1 ? 'stops' : 'stop'} counting at ${n === 1 ? 'its' : 'their'} updated_at date: a paused subscription collects no payment, and Lemon Squeezy's export does not say when the pause began.`,
+    },
+    unpaid: {
+      stop: ['updatedAt'],
+      noDate: 'it is unpaid but has no updated_at date, so the month its payments stopped is unknown.',
+      approx: (n) => `${plural(n, 'unpaid subscription')} ${n === 1 ? 'stops' : 'stop'} counting at ${n === 1 ? 'its' : 'their'} updated_at date: Lemon Squeezy counts a subscription unpaid after its last payment retry fails, and the export does not say the exact day.`,
+    },
+  },
+  statusList: 'on_trial, active, paused, past_due, unpaid, cancelled, expired',
+  cents: true,
+  amountIsTotal: true,
+  amountNote: "Lemon Squeezy's subtotal is the whole invoice and unit_price is per unit, so there is nothing to choose.",
+  endedName: 'cancelled or expired',
+  amountRefusal: {
+    headings: LS_TAX_INCLUDED,
+    message: (found) => `the amount column (${found.join(', ')}) is the order or invoice total, which includes tax (Lemon Squeezy is the merchant of record and adds VAT or sales tax). MRR is without tax: FounderKit reads "subtotal" (cents, before tax) or "unit_price" (cents) with quantity.`,
+  },
+  blankInterval: 'renewal_interval_unit is empty: Lemon Squeezy leaves it empty for products that are not subscriptions.',
+  row: (cell) => {
+    if (truthy(cell('testMode'))) return { skip: 'test mode: not real revenue' };
+    if (truthy(cell('usageType'))) return { skip: 'usage-based billing: the amount varies with usage, so (like Stripe metered prices) they are left out of MRR' };
+    if (truthy(cell('taxInclusive'))) {
+      return { fail: 'its invoice is tax inclusive (tax_inclusive is true), so the subtotal includes tax and MRR without tax cannot be worked out. Export it with the price before tax.' };
+    }
+    return null;
+  },
+  discount: {
+    of: (raw) => (raw.trim() && !/^0+$/.test(raw.trim()) ? raw.trim() : null),
+    refuse: (cents) =>
+      `it has a discount (discount_total ${cents}). The export does not show whether the discount recurs, so MRR after discounts cannot be computed. To use MRR before discounts (subtotal is before them), import again choosing list prices (coupons: "list-price"); or export without the discount_total column if you count MRR before discounts.`,
+    counted: (n) => `${plural(n, 'subscription')} with a discount ${n === 1 ? 'is' : 'are'} counted at the subtotal, before the discount, as asked: MRR is before discounts.`,
+  },
+  freeWhy: 'free (subtotal 0): left out of MRR, as Stripe leaves free plans out',
+  priceNote:
+    "Each subscription is counted at the subtotal (or unit price) in the export in every month it counts: Lemon Squeezy keeps an existing subscription at the price it was created with, but a plan change on the same subscription replaces it, so the new price shows in the months before the change. A cancelled subscription counts until its ends_at (it stays valid until then).",
+  filterHint: 'If it was filtered to active ones, past months miss their churn: export with every status.',
+  notes: (has) =>
+    has('firstPaid')
+      ? []
+      : ["Lemon Squeezy clears trial_ends_at once a trial is over, so a subscription that began with a free trial is counted from its created_at date (the start of the trial), which brings its first month forward. Add a first_paid_at column (the created_at of its first paid invoice) to count it from its first payment."],
+};
+
+export const PROFILES: Record<SubscriptionSource, SubscriptionProfile> = { stripe: STRIPE, paddle: PADDLE, lemonsqueezy: LEMONSQUEEZY };
+
+/** The sources' names for messages and the view. */
+export const SOURCE_NAMES: Record<SubscriptionSource, string> = { stripe: 'Stripe', paddle: 'Paddle', lemonsqueezy: 'Lemon Squeezy' };
+
+/** Reads a subscriptions export from the named source. */
+export function readSubscriptionExport(source: SubscriptionSource, text: string, name?: string, opts: SubscriptionOptions = {}): SubscriptionImport {
+  return readSubscriptions(PROFILES[source], text, name, opts);
+}
