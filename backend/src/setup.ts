@@ -24,7 +24,7 @@ export const SERVER_NAME = 'founderkit';
 export const DEFAULT_SOURCE = 'github:baytechgenai-max/founderkit';
 export const SHORT_COMMIT = 7;
 
-export const HOSTS = ['claude-desktop', 'vscode', 'claude-code', 'codex', 'cursor', 'gemini', 'opencode', 'copilot', 'cline'] as const;
+export const HOSTS = ['claude-desktop', 'vscode', 'claude-code', 'codex', 'cursor', 'gemini', 'opencode', 'copilot', 'cline', 'roo', 'kilo'] as const;
 export type Host = (typeof HOSTS)[number];
 export const HOST_NAMES: Record<Host, string> = {
   'claude-desktop': 'Claude Desktop',
@@ -36,11 +36,13 @@ export const HOST_NAMES: Record<Host, string> = {
   opencode: 'OpenCode',
   copilot: 'GitHub Copilot CLI',
   cline: 'Cline',
+  roo: 'Roo Code',
+  kilo: 'Kilo Code',
 };
 /** Hosts that render MCP Apps views: the dashboard views draw there. Elsewhere the tools answer in text. */
 export const APPS_HOSTS: readonly Host[] = ['claude-desktop', 'vscode'];
 /** Desktop apps that may start a server without the shell's PATH: they get absolute paths. */
-const GUI_HOSTS: readonly Host[] = ['claude-desktop', 'vscode', 'cursor', 'cline'];
+const GUI_HOSTS: readonly Host[] = ['claude-desktop', 'vscode', 'cursor', 'cline', 'roo', 'kilo'];
 
 export interface NpxLaunch {
   /** What npx installs: `github:<owner>/<repo>#<short commit>`, or `...#main` when the commit is unknown. */
@@ -164,14 +166,14 @@ export function serverWords(input: SetupInput, gui = false): string[] {
   return [gui ? input.npx.npxAbsolute : input.npx.npx, '-y', input.npx.spec, 'serve'];
 }
 
-/** The entry a host gets in its config. OpenCode gets Cursor's, in its own shape. */
-export function entryFor(host: 'opencode', input: SetupInput): OpenCodeEntry;
-export function entryFor(host: Exclude<Host, 'opencode'>, input: SetupInput): StdioEntry;
+/** The entry a host gets in its config. OpenCode gets Cursor's, in its own shape; Kilo Code (an OpenCode fork) the same with the PATH npx needs. */
+export function entryFor(host: 'opencode' | 'kilo', input: SetupInput): OpenCodeEntry;
+export function entryFor(host: Exclude<Host, 'opencode' | 'kilo'>, input: SetupInput): StdioEntry;
 export function entryFor(host: Host, input: SetupInput): StdioEntry | OpenCodeEntry;
 export function entryFor(host: Host, input: SetupInput): StdioEntry | OpenCodeEntry {
-  if (host === 'opencode') {
-    const cursor = entryFor('cursor', input);
-    return { type: 'local', command: [cursor.command, ...cursor.args], enabled: true, ...(cursor.env ? { environment: cursor.env } : {}) };
+  if (host === 'opencode' || host === 'kilo') {
+    const base = entryFor(host === 'kilo' ? 'claude-desktop' : 'cursor', input);
+    return { type: 'local', command: [base.command, ...base.args], enabled: true, ...(base.env ? { environment: base.env } : {}) };
   }
   const gui = GUI_HOSTS.includes(host);
   const [command, ...args] = serverWords(input, gui);
@@ -179,24 +181,24 @@ export function entryFor(host: Host, input: SetupInput): StdioEntry | OpenCodeEn
   const entry: StdioEntry = { command: command!, args };
   // npx is a `#!/usr/bin/env node` script: Claude Desktop starts servers with a minimal PATH, where
   // `env` finds no Node from nvm, fnm or Volta, and npx needs git. Give it this Node's folder first.
-  // Cline's extension host does the same (it hands a server its default environment plus the entry's `env`).
-  if ((host === 'claude-desktop' || host === 'cline') && input.npx && input.platform !== 'win32') {
+  // Cline's extension host does the same (it hands a server its default environment plus the entry's `env`), and so do Roo Code's and Kilo Code's.
+  if ((host === 'claude-desktop' || host === 'cline' || host === 'roo') && input.npx && input.platform !== 'win32') {
     const dirs = [path.posix.dirname(input.nodeAbsolute), '/usr/local/bin', '/usr/bin', '/bin'];
     entry.env = { PATH: [...new Set(dirs)].join(':') };
   }
-  return host === 'vscode' || host === 'claude-code' || host === 'cline' ? { type: 'stdio', ...entry } : entry;
+  return host === 'vscode' || host === 'claude-code' || host === 'cline' || host === 'roo' ? { type: 'stdio', ...entry } : entry;
 }
 
 export interface TargetOptions {
   home: string;
   env: Record<string, string | undefined>;
-  /** Cursor and OpenCode: the user's file instead of the project's. */
+  /** Cursor, OpenCode, Roo Code and Kilo Code: the user's file instead of the project's. */
   global?: boolean;
   /** Whether a file exists (OpenCode uses the first of its file names that does). */
   exists?: (file: string) => boolean;
   /** VS Code: `root` is the project's `.mcp.json` instead of `.vscode/mcp.json` (default `vscode`). */
   vscodeFile?: VscodeFile;
-  /** Cline: which file (default: the shared one if it exists, else the first 3.x one that exists, else the shared one). */
+  /** Cline: which file (default: the shared one if it exists, else the first 3.x one that exists, else the shared one). Roo Code: which editor's storage (default: the first with a file, else VS Code's). */
   editor?: ClineEditor;
 }
 
@@ -204,6 +206,8 @@ export interface TargetOptions {
 export const CLINE_EDITORS = ['shared', 'code', 'insiders', 'vscodium', 'cursor', 'windsurf'] as const;
 export type ClineEditor = (typeof CLINE_EDITORS)[number];
 const CLINE_USER_DATA: Record<Exclude<ClineEditor, 'shared'>, string> = { code: 'Code', insiders: 'Code - Insiders', vscodium: 'VSCodium', cursor: 'Cursor', windsurf: 'Windsurf' };
+/** Roo Code's global file lives in an editor's storage only: Cline's editors without `shared`. */
+export type RooEditor = Exclude<ClineEditor, 'shared'>;
 
 /** The file VS Code's entry goes in: its own `.vscode/mcp.json` (its docs: deprecated, removed February 2027) or the project's `.mcp.json`. */
 export type VscodeFile = 'vscode' | 'root';
@@ -236,19 +240,51 @@ export function clineEnvProblem(p: typeof path.posix, env: Record<string, string
   return null;
 }
 
+/** The folder that holds each VS Code family editor's own folder (`Code`, `Cursor`...). */
+function vsCodeUserData(p: typeof path.posix, platform: NodeJS.Platform, home: string, env: Record<string, string | undefined>): string {
+  return platform === 'win32'
+    ? env.APPDATA || p.join(home, 'AppData', 'Roaming')
+    : platform === 'darwin'
+      ? p.join(home, 'Library', 'Application Support')
+      : env.XDG_CONFIG_HOME && p.isAbsolute(env.XDG_CONFIG_HOME)
+        ? env.XDG_CONFIG_HOME
+        : p.join(home, '.config');
+}
+
+/** Roo Code's `mcp_settings.json` in each editor's global storage. */
+export function rooFiles(p: typeof path.posix, platform: NodeJS.Platform, home: string, env: Record<string, string | undefined>): Record<RooEditor, string> {
+  const userData = vsCodeUserData(p, platform, home, env);
+  return Object.fromEntries(
+    (Object.entries(CLINE_USER_DATA) as [RooEditor, string][]).map(([editor, folder]) => [editor, p.join(userData, folder, 'User', 'globalStorage', 'rooveterinaryinc.roo-cline', 'settings', 'mcp_settings.json')]),
+  ) as Record<RooEditor, string>;
+}
+
+/** Which Roo Code global file: the editor named, else the first editor whose file exists, else VS Code's. */
+export function rooSettings(p: typeof path.posix, platform: NodeJS.Platform, home: string, env: Record<string, string | undefined>, editor?: RooEditor, exists: (file: string) => boolean = isFile): { file: string; editor: RooEditor; auto: boolean } {
+  const files = rooFiles(p, platform, home, env);
+  if (editor) return { file: files[editor], editor, auto: false };
+  for (const [name, file] of Object.entries(files)) if (exists(file)) return { file, editor: name as RooEditor, auto: true };
+  return { file: files.code, editor: 'code', auto: true };
+}
+
+/** Kilo's global config folder: `$KILO_CONFIG_DIR`, else `$XDG_CONFIG_HOME/kilo`, else `~/.config/kilo`, on every platform. */
+export function kiloConfigDir(p: typeof path.posix, home: string, env: Record<string, string | undefined>): string {
+  return env.KILO_CONFIG_DIR || p.join(env.XDG_CONFIG_HOME || p.join(home, '.config'), 'kilo');
+}
+
+/** The file `kilo mcp add` writes: the first that exists of `kilo.jsonc`, `kilo.json`, `opencode.jsonc`, `opencode.json` in `.kilo/`, `.kilocode/` and the folder itself (the folder only, for the global one), else `kilo.json`. */
+export function kiloFile(p: typeof path.posix, folder: string, global: boolean, exists: (file: string) => boolean = isFile): string {
+  const names = ['kilo.jsonc', 'kilo.json', 'opencode.jsonc', 'opencode.json'];
+  const candidates = global ? names.map((n) => p.join(folder, n)) : ['.kilo', '.kilocode', ''].flatMap((dir) => names.map((n) => p.join(folder, dir, n)));
+  return candidates.find((file) => exists(file)) ?? p.join(folder, 'kilo.json');
+}
+
 /** Cline's settings files: the shared one (4.x, its CLI, JetBrains) and each editor's 3.x one. */
 export function clineFiles(p: typeof path.posix, platform: NodeJS.Platform, home: string, env: Record<string, string | undefined>): { shared: string; editors: Record<Exclude<ClineEditor, 'shared'>, string> } {
   const name = 'cline_mcp_settings.json';
   const given = (key: string) => env[key]?.trim() || undefined;
   const shared = given('CLINE_MCP_SETTINGS_PATH') ?? p.join(given('CLINE_DATA_DIR') ?? p.join(given('CLINE_DIR') ?? p.join(home, '.cline'), 'data'), 'settings', name);
-  const userData =
-    platform === 'win32'
-      ? env.APPDATA || p.join(home, 'AppData', 'Roaming')
-      : platform === 'darwin'
-        ? p.join(home, 'Library', 'Application Support')
-        : env.XDG_CONFIG_HOME && p.isAbsolute(env.XDG_CONFIG_HOME)
-          ? env.XDG_CONFIG_HOME
-          : p.join(home, '.config');
+  const userData = vsCodeUserData(p, platform, home, env);
   const editors = Object.fromEntries(
     (Object.entries(CLINE_USER_DATA) as [Exclude<ClineEditor, 'shared'>, string][]).map(([editor, folder]) => [editor, p.join(userData, folder, 'User', 'globalStorage', 'saoudrizwan.claude-dev', 'settings', name)]),
   ) as Record<Exclude<ClineEditor, 'shared'>, string>;
@@ -307,6 +343,10 @@ export function configFile(host: Host, input: Pick<SetupInput, 'platform' | 'pro
       return p.join(env.COPILOT_HOME || p.join(home, '.copilot'), 'mcp-config.json');
     case 'cline':
       return clineSettings(p, input.platform, home, env, options.editor, options.exists).file;
+    case 'roo':
+      return options.global ? rooSettings(p, input.platform, home, env, options.editor === 'shared' ? undefined : options.editor, options.exists).file : p.join(input.project, '.roo', 'mcp.json');
+    case 'kilo':
+      return kiloFile(p, options.global ? kiloConfigDir(p, home, env) : input.project, options.global === true, options.exists);
   }
 }
 
@@ -381,6 +421,14 @@ export function setupText(input: SetupInput, options: TargetOptions): string {
     `Cline's chat does not draw the dashboard views: the tools answer in text there.`,
     indent(jsonSnippet('mcpServers', entryFor('cline', input))),
     ``,
+    `Roo Code, for this folder: merge this into "mcpServers" in ${file('roo')} (every project: mcp_settings.json in Roo's storage folder, --write roo --global)`,
+    `Roo Code's chat does not draw the dashboard views: the tools answer in text there.`,
+    indent(jsonSnippet('mcpServers', entryFor('roo', input))),
+    ``,
+    `Kilo Code, for this folder: merge this into "mcp" in ${file('kilo')} (or .kilo/kilo.jsonc; every project: ${(input.platform === 'win32' ? path.win32 : path.posix).join(kiloConfigDir(input.platform === 'win32' ? path.win32 : path.posix, options.home, options.env), 'kilo.json')}, --write kilo --global)`,
+    `Kilo Code does not draw the dashboard views: the tools answer in text there.`,
+    indent(jsonSnippet('mcp', entryFor('kilo', input))),
+    ``,
     `Then ask: "Show my founder dashboard."`,
     ``,
   ].join('\n');
@@ -452,19 +500,27 @@ Hosts: ${HOSTS.join(', ')}.
   cline writes cline_mcp_settings.json: the file Cline 4.x reads (~/.cline/data/settings/, or
   $CLINE_MCP_SETTINGS_PATH, $CLINE_DATA_DIR, $CLINE_DIR) or, when only an older VS Code file
   exists, that one; --editor picks. Cline does not draw the dashboard views: its tools answer in text.
+  roo (Roo Code) writes the project's .roo/mcp.json, or with --global mcp_settings.json in an
+  editor's Roo storage (<VS Code user data>/User/globalStorage/rooveterinaryinc.roo-cline/settings/;
+  --editor code|insiders|vscodium|cursor|windsurf picks, else the first that exists).
+  kilo (Kilo Code) writes the project's kilo.json (or the .kilo/kilo.jsonc, kilo.jsonc... it has),
+  or with --global ~/.config/kilo/kilo.json ($KILO_CONFIG_DIR, $XDG_CONFIG_HOME). Neither draws the
+  dashboard views: their tools answer in text.
 
 Flags:
   --yes, -y    write without asking (needed when not run in a terminal)
   --global     cursor: ~/.cursor/mcp.json instead of the project's file;
                opencode, the same way: ~/.config/opencode/opencode.json
-               ($OPENCODE_CONFIG_DIR, or $XDG_CONFIG_HOME/opencode, when set)
+               ($OPENCODE_CONFIG_DIR, or $XDG_CONFIG_HOME/opencode, when set);
+               roo, mcp_settings.json in the editor's Roo storage; kilo, ~/.config/kilo/kilo.json
   --vscode-file root
                vscode: the project's .mcp.json instead of .vscode/mcp.json (VS Code's docs mark
                that one deprecated, removed February 2027); off by default
   --editor shared|code|insiders|vscodium|cursor|windsurf
                cline: which settings file (shared: the one Cline 4.x, its CLI and JetBrains read;
                the others: Cline 3.x's file in that editor's storage); default: the shared file
-               if it exists, else the first older file that exists, else the shared one`;
+               if it exists, else the first older file that exists, else the shared one;
+               roo (with --global): which editor's storage (shared is not an option there)`;
 
 export interface SetupArgs {
   action: 'print' | 'write' | 'remove' | 'help';
@@ -474,7 +530,7 @@ export interface SetupArgs {
   global: boolean;
   /** `--vscode-file root`: the project's `.mcp.json` for vscode; left out by default. */
   vscodeFile?: VscodeFile;
-  /** `--editor code`: Cline 3.x's file in that editor's storage (`shared`: the 4.x file); left out: found by looking. */
+  /** `--editor code`: Cline 3.x's file in that editor's storage (`shared`: the 4.x file); left out: found by looking. Roo Code with --global: that editor's storage. */
   editor?: ClineEditor;
 }
 
@@ -493,7 +549,7 @@ export function parseSetupArgs(args: string[]): SetupArgs {
     }
     else if (a === '--editor') {
       const value = args[++i];
-      if (!(CLINE_EDITORS as readonly string[]).includes(value ?? '')) throw new Error("--editor needs shared (the file Cline 4.x, its CLI and JetBrains share), code, insiders, vscodium, cursor or windsurf (Cline 3.x's file in that editor).");
+      if (!(CLINE_EDITORS as readonly string[]).includes(value ?? '')) throw new Error("--editor needs shared (the file Cline 4.x, its CLI and JetBrains share), code, insiders, vscodium, cursor or windsurf (Cline 3.x's file in that editor, or Roo Code's).");
       out.editor = value as ClineEditor;
     }
     else if (a === '--write' || a === '--remove') {
@@ -507,8 +563,12 @@ export function parseSetupArgs(args: string[]): SetupArgs {
     else if (out.folder === undefined) out.folder = a;
     else throw new Error(`one folder only (got "${out.folder}" and "${a}").`);
   }
-  if (out.global && out.host !== 'cursor' && out.host !== 'opencode') throw new Error('--global is for cursor and opencode only.');
+  if (out.global && out.host !== 'cursor' && out.host !== 'opencode' && out.host !== 'roo' && out.host !== 'kilo') throw new Error('--global is for cursor, opencode, roo and kilo only.');
   if (out.vscodeFile && out.host !== 'vscode') throw new Error('--vscode-file is for --write / --remove vscode only.');
-  if (out.editor && out.host !== 'cline') throw new Error('--editor is for --write / --remove cline only.');
+  if (out.editor && out.host !== 'cline' && out.host !== 'roo') throw new Error('--editor is for --write / --remove cline or roo only.');
+  if (out.editor && out.host === 'roo') {
+    if (out.editor === 'shared') throw new Error("--editor shared is Cline's own file; Roo Code's is in an editor's storage: code, insiders, vscodium, cursor or windsurf.");
+    if (!out.global) throw new Error("--editor picks the editor of Roo Code's user file: use it with --global (the project's .roo/mcp.json has none).");
+  }
   return out;
 }
