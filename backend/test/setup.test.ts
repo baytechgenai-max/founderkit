@@ -10,6 +10,7 @@ import { basename, dirname, join, posix, win32 } from 'node:path';
 import { test } from 'vitest';
 import { fileURLToPath } from 'node:url';
 import {
+  clineFiles,
   configFile,
   entryFor,
   HOSTS,
@@ -19,6 +20,7 @@ import {
   serverWords,
   setupText,
   shellQuote,
+  type ClineEditor,
   type Host,
   type SetupInput,
   type VscodeFile,
@@ -64,6 +66,11 @@ interface RunOptions {
   confirm?: ((q: string) => Promise<boolean>) | null;
   global?: boolean;
   vscodeFile?: VscodeFile;
+  /** Cline: which settings file. */
+  editor?: ClineEditor;
+  /** Replaces the sandbox's environment (Cline's CLINE_* variables). */
+  env?: Record<string, string | undefined>;
+  input?: SetupInput;
   claude?: ClaudeCli;
 }
 
@@ -75,9 +82,10 @@ async function run(s: Sandbox, host: Host, action: 'write' | 'remove', o: RunOpt
     yes: o.yes ?? true,
     global: o.global ?? false,
     ...(o.vscodeFile ? { vscodeFile: o.vscodeFile } : {}),
-    input: s.input,
+    ...(o.editor ? { editor: o.editor } : {}),
+    input: o.input ?? s.input,
     home: s.home,
-    env: s.env,
+    env: o.env ?? s.env,
     confirm: o.confirm === undefined ? null : o.confirm,
     out: (t) => {
       out += t;
@@ -89,6 +97,7 @@ async function run(s: Sandbox, host: Host, action: 'write' | 'remove', o: RunOpt
 }
 
 const fileOf = (s: Sandbox, host: Host, global = false) => configFile(host, s.input, { home: s.home, env: s.env, global });
+const clineFile = (s: Sandbox, editor?: ClineEditor) => configFile('cline', s.input, { home: s.home, env: s.env, ...(editor ? { editor } : {}) });
 const backups = (file: string) => (existsSync(dirname(file)) ? readdirSync(dirname(file)).filter((f) => f.startsWith(`${basename(file)}.founderkit-`) && f.endsWith('.bak')) : []);
 const put = (file: string, text: string) => {
   mkdirSync(dirname(file), { recursive: true });
@@ -516,7 +525,11 @@ test('the printed setup names every host, says where the dashboard draws, and wr
   try {
     const text = setupText(s.input, { home: s.home, env: s.env });
     assert.match(text, /Claude Desktop and VS Code are MCP Apps hosts: the dashboard\nviews draw there/);
-    for (const name of ['Claude Desktop', 'VS Code', 'Claude Code', 'Codex', 'Cursor', 'Gemini CLI', 'OpenCode', 'GitHub Copilot CLI']) assert.ok(text.includes(name), name);
+    for (const name of ['Claude Desktop', 'VS Code', 'Claude Code', 'Codex', 'Cursor', 'Gemini CLI', 'OpenCode', 'GitHub Copilot CLI', 'Cline']) assert.ok(text.includes(name), name);
+    assert.ok(text.includes(`merge this into "mcpServers" in ${clineFile(s, 'shared')} (the file Cline 4.x reads;`), 'the Cline file');
+    assert.match(text, /Cline's chat does not draw the dashboard views: the tools answer in text there/);
+    assert.ok(text.includes(`"mcpServers": {\n        "founderkit": { "type": "stdio", "command": ${JSON.stringify(s.input.nodeAbsolute)}, "args": [${JSON.stringify(s.input.script)}] }`), 'Cline: absolute Node, type stdio');
+    assert.ok(text.includes('saoudrizwan.claude-dev'), "Cline 3.x's file is named");
     assert.ok(text.includes(`merge this into "mcpServers" in ${join(s.home, '.copilot', 'mcp-config.json')}`), 'the Copilot CLI file');
     assert.match(text, /Copilot CLI is a terminal: it does not draw the dashboard views, the tools answer in text there/);
     assert.ok(text.includes(`"mcpServers": {\n        "founderkit": { "type": "local", "command": ${JSON.stringify(s.input.node)}, "args": [${JSON.stringify(s.input.script)}], "tools": ["*"] }`), text);
@@ -559,6 +572,11 @@ test('setup arguments: hosts, flags and mistakes', () => {
   assert.throws(() => parseSetupArgs(['--write', 'codex', '--global']), /--global is for cursor and opencode only/);
   assert.deepEqual(parseSetupArgs(['--write', 'copilot', '-y']), { action: 'write', host: 'copilot', yes: true, global: false });
   assert.throws(() => parseSetupArgs(['--write', 'copilot', '--global']), /--global is for/);
+  assert.deepEqual(parseSetupArgs(['--write', 'cline', '-y']), { action: 'write', host: 'cline', yes: true, global: false });
+  for (const editor of ['shared', 'code', 'insiders', 'vscodium', 'cursor', 'windsurf']) assert.equal(parseSetupArgs(['--remove', 'cline', '--editor', editor]).editor, editor);
+  for (const bad of [['--write', 'cline', '--editor'], ['--write', 'cline', '--editor', 'zed'], ['--write', 'codex', '--editor', 'code'], ['--editor', 'code'], ['--write', 'cline', '--global']]) assert.throws(() => parseSetupArgs(bad), Error);
+  assert.throws(() => parseSetupArgs(['--write', 'cline', '--editor', 'zed']), /--editor needs shared/);
+  assert.throws(() => parseSetupArgs(['--write', 'cursor', '--editor', 'code']), /--editor is for --write \/ --remove cline only/);
   assert.deepEqual(parseSetupArgs(['--write', 'vscode', '--vscode-file', 'root']), { action: 'write', host: 'vscode', yes: false, global: false, vscodeFile: 'root' });
   assert.deepEqual(parseSetupArgs(['--remove', 'vscode', '--vscode-file', 'vscode']), { action: 'remove', host: 'vscode', yes: false, global: false, vscodeFile: 'vscode' });
   assert.throws(() => parseSetupArgs(['--write', 'vscode', '--vscode-file']), /--vscode-file needs root/);
@@ -816,6 +834,223 @@ test('setupMain: --vscode-file root and copilot end to end in a temporary projec
     assert.equal(await setupMain(['--remove', 'copilot', '--yes'], s.input.script, io), 0);
     assert.deepEqual(JSON.parse(readFileSync(join(s.root, 'cp', 'mcp-config.json'), 'utf8')), { mcpServers: {} });
     assert.match(out, /--vscode-file root|workspace-root/);
+  } finally {
+    rmSync(s.root, { recursive: true, force: true });
+  }
+});
+
+test('cline: the shared 4.x file, or an editor\'s 3.x file; the environment variables Cline\'s own code reads', () => {
+  const unix = { platform: 'linux' as const, project: '/p' };
+  const mac = { platform: 'darwin' as const, project: '/p' };
+  const win = { platform: 'win32' as const, project: 'C:\\p' };
+  const options = { home: '/home/ana', env: {} };
+  const shared = '/home/ana/.cline/data/settings/cline_mcp_settings.json';
+  const under = (folder: string) => `${folder}/User/globalStorage/saoudrizwan.claude-dev/settings/cline_mcp_settings.json`;
+  assert.equal(configFile('cline', unix, options), shared);
+  assert.equal(configFile('cline', unix, { ...options, editor: 'shared' }), shared);
+  assert.equal(configFile('cline', unix, { ...options, editor: 'code' }), under('/home/ana/.config/Code'));
+  assert.equal(configFile('cline', mac, { ...options, editor: 'code' }), under('/home/ana/Library/Application Support/Code'));
+  assert.equal(configFile('cline', unix, { ...options, editor: 'insiders' }), under('/home/ana/.config/Code - Insiders'));
+  assert.equal(configFile('cline', unix, { ...options, editor: 'vscodium' }), under('/home/ana/.config/VSCodium'));
+  assert.equal(configFile('cline', unix, { ...options, editor: 'cursor' }), under('/home/ana/.config/Cursor'));
+  assert.equal(configFile('cline', unix, { ...options, editor: 'windsurf' }), under('/home/ana/.config/Windsurf'));
+  // Linux: an absolute $XDG_CONFIG_HOME moves VS Code's folder, a relative one does not.
+  assert.equal(configFile('cline', unix, { home: '/home/ana', env: { XDG_CONFIG_HOME: '/srv/xdg' }, editor: 'code' }), under('/srv/xdg/Code'));
+  assert.equal(configFile('cline', unix, { home: '/home/ana', env: { XDG_CONFIG_HOME: 'rel' }, editor: 'code' }), under('/home/ana/.config/Code'));
+  // 4.x: CLINE_MCP_SETTINGS_PATH, else CLINE_DATA_DIR/settings, else CLINE_DIR/data/settings (empty counts as unset).
+  assert.equal(configFile('cline', unix, { home: '/home/ana', env: { CLINE_DIR: '/srv/cline' } }), '/srv/cline/data/settings/cline_mcp_settings.json');
+  assert.equal(configFile('cline', unix, { home: '/home/ana', env: { CLINE_DIR: '/srv/cline', CLINE_DATA_DIR: '/srv/data' } }), '/srv/data/settings/cline_mcp_settings.json');
+  assert.equal(configFile('cline', unix, { home: '/home/ana', env: { CLINE_DIR: '/srv/cline', CLINE_DATA_DIR: '/srv/data', CLINE_MCP_SETTINGS_PATH: '/srv/mcp.json' } }), '/srv/mcp.json');
+  assert.equal(configFile('cline', unix, { home: '/home/ana', env: { CLINE_DIR: '', CLINE_DATA_DIR: '  ', CLINE_MCP_SETTINGS_PATH: '' } }), shared);
+  // Without --editor: the shared file if it exists, else the first 3.x file that exists, else the shared one.
+  const has = (...files: string[]) => ({ home: '/home/ana', env: {}, exists: (file: string) => files.includes(file) });
+  const code3 = under('/home/ana/.config/Code');
+  const cursor3 = under('/home/ana/.config/Cursor');
+  assert.equal(configFile('cline', unix, has()), shared);
+  assert.equal(configFile('cline', unix, has(code3)), code3);
+  assert.equal(configFile('cline', unix, has(cursor3, code3)), code3);
+  assert.equal(configFile('cline', unix, has(cursor3)), cursor3);
+  assert.equal(configFile('cline', unix, has(code3, shared)), shared);
+  assert.equal(configFile('cline', unix, { ...has(shared), editor: 'code' }), code3, '--editor wins over what exists');
+  assert.equal(clineFiles(posix, 'linux', '/home/ana', {}).shared, shared);
+  // Windows.
+  const w = { home: 'C:\\Users\\Ana Li', env: {} };
+  assert.equal(configFile('cline', win, w), 'C:\\Users\\Ana Li\\.cline\\data\\settings\\cline_mcp_settings.json');
+  assert.equal(configFile('cline', win, { ...w, editor: 'code' }), 'C:\\Users\\Ana Li\\AppData\\Roaming\\Code\\User\\globalStorage\\saoudrizwan.claude-dev\\settings\\cline_mcp_settings.json');
+  assert.equal(configFile('cline', win, { home: w.home, env: { APPDATA: 'D:\\Roaming', CLINE_DIR: 'D:\\cline' }, editor: 'vscodium' }), 'D:\\Roaming\\VSCodium\\User\\globalStorage\\saoudrizwan.claude-dev\\settings\\cline_mcp_settings.json');
+  assert.equal(configFile('cline', win, { home: w.home, env: { CLINE_DIR: 'D:\\cline' } }), 'D:\\cline\\data\\settings\\cline_mcp_settings.json');
+});
+
+test('cline: the entry is Claude Desktop\'s (absolute Node; PATH through npx) with Cline\'s own type; no --root, the server is not tied to a folder', () => {
+  const s = sandbox();
+  try {
+    assert.deepEqual(entryFor('cline', s.input), { type: 'stdio', command: s.input.nodeAbsolute, args: [s.input.script] });
+    const viaNpx: SetupInput = { ...s.input, platform: 'linux', npx: { spec: 'github:baytechgenai-max/founderkit#abc1234', commit: 'abc1234', npx: 'npx', npxAbsolute: '/opt/node/bin/npx' } };
+    const entry = entryFor('cline', viaNpx);
+    assert.equal(entry.type, 'stdio');
+    assert.equal(entry.command, '/opt/node/bin/npx');
+    assert.deepEqual(entry.args, ['-y', 'github:baytechgenai-max/founderkit#abc1234', 'serve']);
+    assert.ok(entry.env?.PATH, 'a PATH with Node\'s folder first');
+    assert.deepEqual(entryFor('cline', { ...viaNpx, platform: 'win32' }), { type: 'stdio', command: 'cmd', args: ['/c', 'npx', '-y', 'github:baytechgenai-max/founderkit#abc1234', 'serve'] });
+  } finally {
+    rmSync(s.root, { recursive: true, force: true });
+  }
+});
+
+test('cline: the shared 4.x file by default; the reply says the dashboard does not draw, how to reach Cline 3.x\'s file, and what Cline asks', async () => {
+  const s = sandbox();
+  try {
+    const file = clineFile(s);
+    const { code, out } = await run(s, 'cline', 'write');
+    assert.equal(code, 0, out);
+    assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), { mcpServers: { founderkit: entryFor('cline', s.input) } });
+    assert.ok(out.includes(file));
+    assert.match(out, /the settings file Cline 4\.x reads/);
+    assert.match(out, /--editor code/);
+    assert.match(out, /does not draw MCP Apps views/);
+    assert.match(out, /the tools still answer in text/);
+    assert.match(out, /MCP Servers panel/);
+    assert.ok(!existsSync(clineFile(s, 'code')));
+  } finally {
+    rmSync(s.root, { recursive: true, force: true });
+  }
+});
+
+test('cline: without --editor an existing 3.x file is the one written; --editor decides; the shared file wins once it exists; --remove finds the entry and names the others', async () => {
+  const s = sandbox();
+  try {
+    const code3 = clineFile(s, 'code');
+    put(code3, '{\n  "mcpServers": {}\n}\n');
+    let r = await run(s, 'cline', 'write');
+    assert.equal(r.code, 0, r.out);
+    assert.equal((servers('cline', readFileSync(code3, 'utf8')).founderkit as { type: string }).type, 'stdio');
+    assert.ok(!existsSync(clineFile(s, 'shared')));
+    assert.match(r.out, /Cline 3\.x's file in VS Code's storage/);
+    assert.match(r.out, /--editor shared/);
+    // --remove finds the entry where it is.
+    r = await run(s, 'cline', 'remove');
+    assert.equal(r.code, 0, r.out);
+    assert.equal(readFileSync(code3, 'utf8'), '{\n  "mcpServers": {}\n}\n');
+    assert.ok(!existsSync(clineFile(s, 'shared')));
+    // --editor cursor makes Cursor's file though VS Code's exists.
+    r = await run(s, 'cline', 'write', { editor: 'cursor' });
+    assert.equal(r.code, 0, r.out);
+    assert.ok(existsSync(clineFile(s, 'cursor')));
+    assert.match(r.out, /Cursor's storage/);
+    // --editor shared, and the shared file once it exists, win over the 3.x files.
+    assert.equal((await run(s, 'cline', 'write', { editor: 'shared' })).code, 0);
+    assert.ok(existsSync(clineFile(s, 'shared')));
+    put(code3, '{\n  "mcpServers": {}\n}\n');
+    const moved: SetupInput = { ...s.input, script: join(s.root, 'moved', 'index.js') };
+    assert.equal((await run(s, 'cline', 'write', { input: moved })).code, 0);
+    assert.ok(readFileSync(clineFile(s, 'shared'), 'utf8').includes('moved'));
+    assert.equal(readFileSync(code3, 'utf8'), '{\n  "mcpServers": {}\n}\n');
+    // --remove with no --editor takes it out of the first file that has it, and names the others.
+    r = await run(s, 'cline', 'remove');
+    assert.equal(r.code, 0, r.out);
+    assert.ok(r.out.includes(`${clineFile(s, 'cursor')} has a founderkit entry too: run this again with --editor cursor`), r.out);
+    assert.ok(!readFileSync(clineFile(s, 'shared'), 'utf8').includes('founderkit'));
+  } finally {
+    rmSync(s.root, { recursive: true, force: true });
+  }
+});
+
+test('cline: disabled, autoApprove, timeout and metadata are the user\'s: not a difference, kept on update; the CLI\'s nested form is the same entry', async () => {
+  const s = sandbox();
+  try {
+    const file = clineFile(s);
+    const base = entryFor('cline', s.input);
+    const mine = { disabled: true, autoApprove: ['open_dashboard'], timeout: 120, metadata: { note: 'x' } };
+    const text = `${JSON.stringify({ mcpServers: { founderkit: { ...base, ...mine } } }, null, 2)}\n`;
+    put(file, text);
+    let r = await run(s, 'cline', 'write');
+    assert.match(r.out, /nothing to change/);
+    assert.equal(readFileSync(file, 'utf8'), text);
+    // Cline 4's CLI writes { transport: {...}, disabled }: the same server.
+    const nested = `${JSON.stringify({ mcpServers: { founderkit: { transport: { type: 'stdio', command: base.command, args: base.args }, disabled: false } } }, null, 2)}\n`;
+    put(file, nested);
+    r = await run(s, 'cline', 'write');
+    assert.match(r.out, /nothing to change/);
+    assert.equal(readFileSync(file, 'utf8'), nested);
+    // The clone moved: the command changes, the user's keys stay.
+    put(file, text);
+    const moved: SetupInput = { ...s.input, script: join(s.root, 'moved', 'index.js') };
+    r = await run(s, 'cline', 'write', { input: moved });
+    assert.equal(r.code, 0, r.out);
+    assert.deepEqual(servers('cline', readFileSync(file, 'utf8')).founderkit, { ...entryFor('cline', moved), ...mine });
+    assert.equal(backups(file).length, 1);
+    // A key that is not Cline's own makes the entry stale.
+    put(file, JSON.stringify({ mcpServers: { founderkit: { ...base, cwd: '/elsewhere' } } }));
+    r = await run(s, 'cline', 'write');
+    assert.equal(r.code, 0, r.out);
+    assert.deepEqual(servers('cline', readFileSync(file, 'utf8')).founderkit, base);
+    // Other servers (with Cline's own keys) stay as they were.
+    const other = { command: 'other-server', args: [], disabled: false, autoApprove: ['x'], timeout: 60 };
+    put(file, `${JSON.stringify({ mcpServers: { other } }, null, 2)}\n`);
+    assert.equal((await run(s, 'cline', 'write')).code, 0);
+    assert.deepEqual(servers('cline', readFileSync(file, 'utf8')), { other, founderkit: base });
+    assert.equal((await run(s, 'cline', 'remove')).code, 0);
+    assert.deepEqual(servers('cline', readFileSync(file, 'utf8')), { other });
+  } finally {
+    rmSync(s.root, { recursive: true, force: true });
+  }
+});
+
+test('cline reads strict JSON: comments are refused and the file left alone; so is a path Cline would expand (${env:...}) and a relative CLINE_* path', async () => {
+  const s = sandbox();
+  try {
+    const file = clineFile(s);
+    const commented = '{\n  // mine\n  "mcpServers": {}\n}\n';
+    put(file, commented);
+    let r = await run(s, 'cline', 'write');
+    assert.equal(r.code, 1);
+    assert.match(r.out, /not valid JSON/);
+    assert.equal(readFileSync(file, 'utf8'), commented);
+    rmSync(file);
+    const odd: SetupInput = { ...s.input, script: '/opt/${env:HOME}/founderkit/index.js' };
+    r = await run(s, 'cline', 'write', { input: odd });
+    assert.equal(r.code, 1);
+    assert.match(r.out, /Cline reads \${env:NAME}/);
+    assert.ok(!existsSync(file));
+    // A plain $ is not Cline's syntax.
+    assert.equal((await run(s, 'cline', 'write', { input: { ...s.input, script: '/opt/$HOME/founderkit/index.js' } })).code, 0);
+    for (const name of ['CLINE_DIR', 'CLINE_DATA_DIR', 'CLINE_MCP_SETTINGS_PATH']) {
+      r = await run(s, 'cline', 'write', { env: { ...s.env, [name]: 'relative/cline' } });
+      assert.equal(r.code, 1, name);
+      assert.ok(r.out.includes(`${name} is "relative/cline", a relative path`), r.out);
+      assert.ok(!existsSync(join(s.project, 'relative')));
+    }
+  } finally {
+    rmSync(s.root, { recursive: true, force: true });
+  }
+});
+
+test('cline: the environment variables Cline reads move the file; setupMain --editor end to end', async () => {
+  const s = sandbox();
+  try {
+    const dir = join(s.root, 'cline-dir');
+    assert.equal((await run(s, 'cline', 'write', { env: { ...s.env, CLINE_DIR: dir } })).code, 0);
+    assert.ok(existsSync(join(dir, 'data', 'settings', 'cline_mcp_settings.json')));
+    const exact = join(s.root, 'somewhere', 'mcp.json');
+    assert.equal((await run(s, 'cline', 'write', { env: { ...s.env, CLINE_DIR: dir, CLINE_MCP_SETTINGS_PATH: exact } })).code, 0);
+    assert.equal((servers('cline', readFileSync(exact, 'utf8')).founderkit as { type: string }).type, 'stdio');
+    assert.ok(!existsSync(clineFile(s)));
+
+    let out = '';
+    let err = '';
+    const io = { env: s.env, cwd: s.project, out: (t: string) => void (out += t), err: (t: string) => void (err += t), confirm: null, claude: noClaude, input: s.input };
+    assert.equal(await setupMain(['--write', 'cline'], s.input.script, io), 1, 'no terminal and no --yes');
+    assert.ok(!existsSync(clineFile(s)));
+    assert.equal(await setupMain(['--write', 'cline', '--yes'], s.input.script, io), 0, out);
+    assert.deepEqual(JSON.parse(readFileSync(clineFile(s), 'utf8')), { mcpServers: { founderkit: entryFor('cline', s.input) } });
+    assert.equal(await setupMain(['--write', 'cline', '--editor', 'zed'], s.input.script, io), 2);
+    assert.match(err, /--editor needs shared/);
+    assert.equal(await setupMain(['--write', 'cline', '--editor', 'code', '--yes'], s.input.script, io), 0);
+    assert.ok(existsSync(clineFile(s, 'code')));
+    assert.equal(await setupMain(['--remove', 'cline', '--yes'], s.input.script, io), 0);
+    assert.deepEqual(JSON.parse(readFileSync(clineFile(s), 'utf8')), { mcpServers: {} });
+    assert.equal(await setupMain(['--remove', 'cline', '--editor', 'code', '--yes'], s.input.script, io), 0);
+    assert.deepEqual(JSON.parse(readFileSync(clineFile(s, 'code'), 'utf8')), { mcpServers: {} });
   } finally {
     rmSync(s.root, { recursive: true, force: true });
   }

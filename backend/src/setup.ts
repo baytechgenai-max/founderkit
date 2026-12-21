@@ -24,7 +24,7 @@ export const SERVER_NAME = 'founderkit';
 export const DEFAULT_SOURCE = 'github:baytechgenai-max/founderkit';
 export const SHORT_COMMIT = 7;
 
-export const HOSTS = ['claude-desktop', 'vscode', 'claude-code', 'codex', 'cursor', 'gemini', 'opencode', 'copilot'] as const;
+export const HOSTS = ['claude-desktop', 'vscode', 'claude-code', 'codex', 'cursor', 'gemini', 'opencode', 'copilot', 'cline'] as const;
 export type Host = (typeof HOSTS)[number];
 export const HOST_NAMES: Record<Host, string> = {
   'claude-desktop': 'Claude Desktop',
@@ -35,11 +35,12 @@ export const HOST_NAMES: Record<Host, string> = {
   gemini: 'Gemini CLI',
   opencode: 'OpenCode',
   copilot: 'GitHub Copilot CLI',
+  cline: 'Cline',
 };
 /** Hosts that render MCP Apps views: the dashboard views draw there. Elsewhere the tools answer in text. */
 export const APPS_HOSTS: readonly Host[] = ['claude-desktop', 'vscode'];
 /** Desktop apps that may start a server without the shell's PATH: they get absolute paths. */
-const GUI_HOSTS: readonly Host[] = ['claude-desktop', 'vscode', 'cursor'];
+const GUI_HOSTS: readonly Host[] = ['claude-desktop', 'vscode', 'cursor', 'cline'];
 
 export interface NpxLaunch {
   /** What npx installs: `github:<owner>/<repo>#<short commit>`, or `...#main` when the commit is unknown. */
@@ -178,11 +179,12 @@ export function entryFor(host: Host, input: SetupInput): StdioEntry | OpenCodeEn
   const entry: StdioEntry = { command: command!, args };
   // npx is a `#!/usr/bin/env node` script: Claude Desktop starts servers with a minimal PATH, where
   // `env` finds no Node from nvm, fnm or Volta, and npx needs git. Give it this Node's folder first.
-  if (host === 'claude-desktop' && input.npx && input.platform !== 'win32') {
+  // Cline's extension host does the same (it hands a server its default environment plus the entry's `env`).
+  if ((host === 'claude-desktop' || host === 'cline') && input.npx && input.platform !== 'win32') {
     const dirs = [path.posix.dirname(input.nodeAbsolute), '/usr/local/bin', '/usr/bin', '/bin'];
     entry.env = { PATH: [...new Set(dirs)].join(':') };
   }
-  return host === 'vscode' || host === 'claude-code' ? { type: 'stdio', ...entry } : entry;
+  return host === 'vscode' || host === 'claude-code' || host === 'cline' ? { type: 'stdio', ...entry } : entry;
 }
 
 export interface TargetOptions {
@@ -194,7 +196,14 @@ export interface TargetOptions {
   exists?: (file: string) => boolean;
   /** VS Code: `root` is the project's `.mcp.json` instead of `.vscode/mcp.json` (default `vscode`). */
   vscodeFile?: VscodeFile;
+  /** Cline: which file (default: the shared one if it exists, else the first 3.x one that exists, else the shared one). */
+  editor?: ClineEditor;
 }
+
+/** Where Cline 3.x kept `cline_mcp_settings.json`: that editor's user data folder. `shared` is the file Cline 4.x, its CLI and JetBrains share. */
+export const CLINE_EDITORS = ['shared', 'code', 'insiders', 'vscodium', 'cursor', 'windsurf'] as const;
+export type ClineEditor = (typeof CLINE_EDITORS)[number];
+const CLINE_USER_DATA: Record<Exclude<ClineEditor, 'shared'>, string> = { code: 'Code', insiders: 'Code - Insiders', vscodium: 'VSCodium', cursor: 'Cursor', windsurf: 'Windsurf' };
 
 /** The file VS Code's entry goes in: its own `.vscode/mcp.json` (its docs: deprecated, removed February 2027) or the project's `.mcp.json`. */
 export type VscodeFile = 'vscode' | 'root';
@@ -216,6 +225,51 @@ export function openCodeConfigDir(p: typeof path.posix, home: string, env: Recor
 export function openCodeFile(p: typeof path.posix, folder: string, exists: (file: string) => boolean = isFile): string {
   const candidates = [p.join(folder, 'opencode.json'), p.join(folder, 'opencode.jsonc'), p.join(folder, '.opencode', 'opencode.json'), p.join(folder, '.opencode', 'opencode.jsonc')];
   return candidates.find((file) => exists(file)) ?? candidates[0]!;
+}
+
+/** What is wrong with the folders Cline's environment variables name (a relative one means its own working folder, not ours), or null. */
+export function clineEnvProblem(p: typeof path.posix, env: Record<string, string | undefined>): string | null {
+  for (const name of ['CLINE_MCP_SETTINGS_PATH', 'CLINE_DATA_DIR', 'CLINE_DIR']) {
+    const value = env[name]?.trim();
+    if (value && !p.isAbsolute(value)) return `${name} is "${value}", a relative path: Cline would read it from its own working folder. Use an absolute path.`;
+  }
+  return null;
+}
+
+/** Cline's settings files: the shared one (4.x, its CLI, JetBrains) and each editor's 3.x one. */
+export function clineFiles(p: typeof path.posix, platform: NodeJS.Platform, home: string, env: Record<string, string | undefined>): { shared: string; editors: Record<Exclude<ClineEditor, 'shared'>, string> } {
+  const name = 'cline_mcp_settings.json';
+  const given = (key: string) => env[key]?.trim() || undefined;
+  const shared = given('CLINE_MCP_SETTINGS_PATH') ?? p.join(given('CLINE_DATA_DIR') ?? p.join(given('CLINE_DIR') ?? p.join(home, '.cline'), 'data'), 'settings', name);
+  const userData =
+    platform === 'win32'
+      ? env.APPDATA || p.join(home, 'AppData', 'Roaming')
+      : platform === 'darwin'
+        ? p.join(home, 'Library', 'Application Support')
+        : env.XDG_CONFIG_HOME && p.isAbsolute(env.XDG_CONFIG_HOME)
+          ? env.XDG_CONFIG_HOME
+          : p.join(home, '.config');
+  const editors = Object.fromEntries(
+    (Object.entries(CLINE_USER_DATA) as [Exclude<ClineEditor, 'shared'>, string][]).map(([editor, folder]) => [editor, p.join(userData, folder, 'User', 'globalStorage', 'saoudrizwan.claude-dev', 'settings', name)]),
+  ) as Record<Exclude<ClineEditor, 'shared'>, string>;
+  return { shared, editors };
+}
+
+/** Which Cline file, and whether `--editor` said so (`auto` false) or the files found did. */
+export function clineSettings(p: typeof path.posix, platform: NodeJS.Platform, home: string, env: Record<string, string | undefined>, editor?: ClineEditor, exists: (file: string) => boolean = isFile): { file: string; editor: ClineEditor; auto: boolean } {
+  const files = clineFiles(p, platform, home, env);
+  if (editor) return { file: editor === 'shared' ? files.shared : files.editors[editor], editor, auto: false };
+  if (exists(files.shared)) return { file: files.shared, editor: 'shared', auto: true };
+  for (const [name, file] of Object.entries(files.editors)) if (exists(file)) return { file, editor: name as ClineEditor, auto: true };
+  return { file: files.shared, editor: 'shared', auto: true };
+}
+
+/** Where Cline 3.x keeps its MCP settings (VS Code's storage), as printed. */
+export function clineShownFile(platform: NodeJS.Platform): string {
+  const tail = 'saoudrizwan.claude-dev/settings/cline_mcp_settings.json';
+  if (platform === 'win32') return `%APPDATA%\\Code\\User\\globalStorage\\${tail.replace(/\//g, '\\')}`;
+  if (platform === 'darwin') return `~/Library/Application Support/Code/User/globalStorage/${tail}`;
+  return `~/.config/Code/User/globalStorage/${tail}`;
 }
 
 /**
@@ -251,8 +305,8 @@ export function configFile(host: Host, input: Pick<SetupInput, 'platform' | 'pro
       return openCodeFile(p, options.global ? openCodeConfigDir(p, home, env) : input.project, options.exists);
     case 'copilot':
       return p.join(env.COPILOT_HOME || p.join(home, '.copilot'), 'mcp-config.json');
-    case 'copilot':
-      return p.join(env.COPILOT_HOME || p.join(home, '.copilot'), 'mcp-config.json');
+    case 'cline':
+      return clineSettings(p, input.platform, home, env, options.editor, options.exists).file;
   }
 }
 
@@ -322,6 +376,11 @@ export function setupText(input: SetupInput, options: TargetOptions): string {
     `Copilot CLI is a terminal: it does not draw the dashboard views, the tools answer in text there.`,
     indent(jsonSnippet('mcpServers', entryFor('copilot', input))),
     ``,
+    `Cline, for every project: merge this into "mcpServers" in ${configFile('cline', input, { ...options, editor: 'shared' })} (the file Cline 4.x reads; Cline 3.x reads`,
+    `${clineShownFile(input.platform)}: --write cline --editor code picks that one)`,
+    `Cline's chat does not draw the dashboard views: the tools answer in text there.`,
+    indent(jsonSnippet('mcpServers', entryFor('cline', input))),
+    ``,
     `Then ask: "Show my founder dashboard."`,
     ``,
   ].join('\n');
@@ -390,6 +449,9 @@ Hosts: ${HOSTS.join(', ')}.
   [folder] is the project for vscode (.vscode/mcp.json), cursor (.cursor/mcp.json) and
   opencode (opencode.json, or the opencode.jsonc it has); default: the current folder.
   copilot (GitHub Copilot CLI) writes ~/.copilot/mcp-config.json ($COPILOT_HOME when set).
+  cline writes cline_mcp_settings.json: the file Cline 4.x reads (~/.cline/data/settings/, or
+  $CLINE_MCP_SETTINGS_PATH, $CLINE_DATA_DIR, $CLINE_DIR) or, when only an older VS Code file
+  exists, that one; --editor picks. Cline does not draw the dashboard views: its tools answer in text.
 
 Flags:
   --yes, -y    write without asking (needed when not run in a terminal)
@@ -398,7 +460,11 @@ Flags:
                ($OPENCODE_CONFIG_DIR, or $XDG_CONFIG_HOME/opencode, when set)
   --vscode-file root
                vscode: the project's .mcp.json instead of .vscode/mcp.json (VS Code's docs mark
-               that one deprecated, removed February 2027); off by default`;
+               that one deprecated, removed February 2027); off by default
+  --editor shared|code|insiders|vscodium|cursor|windsurf
+               cline: which settings file (shared: the one Cline 4.x, its CLI and JetBrains read;
+               the others: Cline 3.x's file in that editor's storage); default: the shared file
+               if it exists, else the first older file that exists, else the shared one`;
 
 export interface SetupArgs {
   action: 'print' | 'write' | 'remove' | 'help';
@@ -408,6 +474,8 @@ export interface SetupArgs {
   global: boolean;
   /** `--vscode-file root`: the project's `.mcp.json` for vscode; left out by default. */
   vscodeFile?: VscodeFile;
+  /** `--editor code`: Cline 3.x's file in that editor's storage (`shared`: the 4.x file); left out: found by looking. */
+  editor?: ClineEditor;
 }
 
 /** Parses the words after `setup`. Throws an Error with the message to show (exit 2). */
@@ -423,6 +491,11 @@ export function parseSetupArgs(args: string[]): SetupArgs {
       if (value !== 'root' && value !== 'vscode') throw new Error("--vscode-file needs root (the project's .mcp.json) or vscode (.vscode/mcp.json, the default).");
       out.vscodeFile = value;
     }
+    else if (a === '--editor') {
+      const value = args[++i];
+      if (!(CLINE_EDITORS as readonly string[]).includes(value ?? '')) throw new Error("--editor needs shared (the file Cline 4.x, its CLI and JetBrains share), code, insiders, vscodium, cursor or windsurf (Cline 3.x's file in that editor).");
+      out.editor = value as ClineEditor;
+    }
     else if (a === '--write' || a === '--remove') {
       if (out.action !== 'print') throw new Error('give one of --write or --remove, once.');
       const host = args[++i];
@@ -436,5 +509,6 @@ export function parseSetupArgs(args: string[]): SetupArgs {
   }
   if (out.global && out.host !== 'cursor' && out.host !== 'opencode') throw new Error('--global is for cursor and opencode only.');
   if (out.vscodeFile && out.host !== 'vscode') throw new Error('--vscode-file is for --write / --remove vscode only.');
+  if (out.editor && out.host !== 'cline') throw new Error('--editor is for --write / --remove cline only.');
   return out;
 }
