@@ -800,17 +800,19 @@ export class WorkspaceNotWritable extends Error {
 /**
  * `fs.rename`, retried briefly on Windows. There, replacing a file that another process has open
  * (a reader, an antivirus scan, the search indexer) fails with EPERM, EACCES or EBUSY for a few
- * milliseconds; graceful-fs retries the same way. Elsewhere it is a plain rename.
+ * milliseconds, or longer while a busy reader keeps reopening it; graceful-fs retries the same way (for
+ * up to a minute). Here: up to about 10 s, then the error. Elsewhere it is a plain rename.
  */
 export async function renameReplacing(from: string, to: string, platform: NodeJS.Platform = process.platform): Promise<void> {
   const transient = new Set(['EPERM', 'EACCES', 'EBUSY']);
+  const started = Date.now();
   for (let attempt = 0; ; attempt++) {
     try {
       await fs.rename(from, to);
       return;
     } catch (err) {
       const code = (err as NodeJS.ErrnoException).code ?? '';
-      if (platform !== 'win32' || !transient.has(code) || attempt >= 12) throw err;
+      if (platform !== 'win32' || !transient.has(code) || Date.now() - started > 10_000) throw err;
       await new Promise((resolve) => setTimeout(resolve, Math.min(10 * 2 ** attempt, 250)));
     }
   }
