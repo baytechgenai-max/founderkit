@@ -30,6 +30,8 @@ Last reviewed: 2026-12-21 (a participation cap at or below the preference pays a
 | Lemon Squeezy, "Exporting Orders", docs.lemonsqueezy.com/help/orders/exporting-orders | The only CSV export the docs describe is of orders (amounts in USD cents, `total` includes tax); no subscriptions export layout is published | Read 2026-12-22 |
 | Lemon Squeezy, API reference: Subscriptions, Subscription invoices, Subscription items, Prices (docs.lemonsqueezy.com/api/...) | Subscription statuses (on_trial, active, paused, past_due, unpaid, cancelled, expired), `ends_at`, `updated_at`, `trial_ends_at` (null unless on trial); the invoice's `subtotal`, `discount_total`, `tax`, `tax_inclusive`, `currency` in cents; the price's `renewal_interval_unit` and `renewal_interval_quantity`, `unit_price`; the quantity on the subscription item | Read 2026-12-22 |
 | Lemon Squeezy, "Subscriptions" (help) and "Migration" (docs.lemonsqueezy.com/help/products/subscriptions, /migration) | What each status means ("cancelled": valid until the end of the period; "paused": collection paused; "unpaid": all retries failed); an existing subscription keeps its price until its plan is changed; Lemon Squeezy stops processing on 31 March 2027 and told merchants to export "customers, orders, and subscriptions" without a layout | Read 2026-12-22 |
+| Polar, "Subscriptions" (polar.sh/docs/features/subscriptions/introduction#export-subscriptions), "Orders & subscriptions" (/docs/concepts/orders-and-subscriptions), "Managing subscriptions" (/docs/features/subscriptions/manage#pause-and-resume), "Tax-inclusive pricing" (/docs/features/tax-inclusive-pricing), "Discounts" (/docs/features/discounts) | The dashboard's Export CSV (Sales, Subscriptions, actions menu, pick the columns; dashboard only); the statuses and that incomplete_expired and unpaid are ended; a pause takes effect at current_period_end; tax behaviour "Location based" (the default) is inclusive outside the US, Canada and India; discounts run once, for some months or forever | Read 2026-12-22 (the live pages and the same files in the repository) |
+| Polar, open source: github.com/polarsource/polar at commit d9e4dc7834db8134657c89412c21662fdb8391ad (2026-12-21): `server/polar/subscription/export.py`, `server/polar/models/subscription.py`, `server/polar/models/subscription_product_price.py`, `clients/apps/web/src/components/Subscriptions/ExportSubscriptionsModal.tsx` | The export's headings, default columns and formats (amount = stored cents / 100; ISO dates in the chosen zone; "3 months"; no id); Amount is after the discount and includes inclusive tax, Net Amount is "the recurring amount net of inclusive tax"; a metered price adds 0 to the amount; seats are included | Read 2026-12-22 |
 
 Not checked (pages refused automated access or moved): David Skok's SaaS metrics articles (LTV : CAC, CAC payback),
 the Social Capital quick ratio article, Scale Venture Partners' magic number page, and the NVCA model certificate of
@@ -680,11 +682,11 @@ the own-company demo, in a browser.
 
 ## SaaS metrics from a subscriptions export
 
-Stripe (round 17, 2026-12-21), then Paddle and Lemon Squeezy (round 19, 2026-12-22). One engine
+Stripe (round 17, 2026-12-21), then Paddle, Lemon Squeezy and Polar (round 19, 2026-12-22). One engine
 (`code/src/subscriptions.ts`: the months, the movements, net revenue retention, the scorecard plan) and one profile
 per source (`code/src/subscription-profiles.ts`: headings, statuses, amounts), so the MRR rules are the same code for
-all three where the sources' statuses mean the same thing. This section describes Stripe, then Paddle and Lemon
-Squeezy, then what is common.
+all four where the sources' statuses mean the same thing. This section describes Stripe, then Paddle, Lemon
+Squeezy and Polar, then what is common.
 
 ### Stripe
 
@@ -810,25 +812,75 @@ cycle, before tax) or `unit_price` (cents, per unit, times `quantity`). Read whe
 - **Wind-down.** Lemon Squeezy stopped accepting new stores on 16 November 2026 and stops processing on 31 March 2027
   (its migration page): the import is for a founder who wants the history in the scorecard while moving.
 
+### Polar (the dashboard's subscriptions export)
+
+What it reads. Polar documents a subscriptions CSV export in the dashboard ("Open Sales -> Subscriptions, then choose
+Export CSV from the actions menu in the toolbar. Pick the columns and download the file"; dashboard only, not the CLI or
+MCP server: https://polar.sh/docs/features/subscriptions/introduction#export-subscriptions, read 2026-12-22). The docs do
+not list the columns; Polar is open source, and the exporter is `server/polar/subscription/export.py` in
+github.com/polarsource/polar (read at commit d9e4dc7834db, 2026-12-21). Its headings: `Email`, `Started At`, `Product`,
+`Amount`, `Currency`, `Status`, `Billing Interval` (the default columns), and on request `Customer Name`, `Billing Name`,
+`Billing Country`, `Net Amount`, `Discount`, `Seats`, `Current Period Start`, `Current Period End`,
+`Cancels At Period End`, `Canceled At`, `Ends At`, `Ended At`, `Cancellation Reason`, `Trial Start`, `Trial End`.
+Amounts are the stored cents divided by 100 ("50.0"); dates are ISO 8601 in the time zone chosen in the dialog, with its
+offset; the interval is "month", or "3 months" when the count is above 1; Python's csv writer (comma, CRLF). There is no
+subscription id. Required: `Email`, `Status`, `Net Amount`, `Currency`, `Billing Interval`, `Started At`. Read when
+present: `Trial End`, `Canceled At`, `Ends At`, `Ended At`, `Current Period Start`, `Current Period End`, `Discount`.
+The fixtures in `code/test/fixtures/polar/` are written the way the exporter writes (same writer, same formats, newest
+first), in UTC and in UTC+08:00; no real export was available to compare with.
+
+- **Net Amount, not Amount.** `Amount` is the subscription's recurring amount after the discount in force
+  (`Subscription.update_amount_and_currency`) and, for a tax-inclusive price, includes the tax; `Net Amount` is "the
+  recurring amount net of inclusive tax" (`Subscription.update_net_amount_from`). Polar's default tax behaviour, "Location
+  based", is inclusive for every country but the United States, Canada and India, and the file does not say which rows
+  those are, so a file with `Amount` and no `Net Amount` is refused with that reason (the dashboard's default columns
+  hit this: tick Net Amount). For a tax-inclusive price, Net Amount is derived from the tax share of the last charge.
+- **Customers** are the `Email` (case folded): Polar keeps one email per customer in an organization. Rows have no id, so
+  messages name them by line, and a row identical in every cell to another (the start is written to the microsecond)
+  is refused as the same subscription twice.
+- **Statuses** (https://polar.sh/docs/concepts/orders-and-subscriptions). `active` and `past_due` count. `trialing`,
+  `trial_ended` (the trial ended without a payment method), `incomplete` and `incomplete_expired` are left out.
+  `canceled` ("Ended, including after payment retries run out") and `unpaid` (the docs: "treat ... unpaid as ended") stop
+  at `Ended At`, else `Ends At`, else `Canceled At`; with none of them they are refused. A subscription scheduled to
+  cancel is `active` until it ends and counts until then. `paused` stops at `Current Period End`: "Setting
+  pause_at_period_end keeps the subscription active ... until current_period_end. Then it moves to paused", and a paused
+  subscription's period does not move on; without that column it is refused.
+- **Amounts are the whole cycle.** Seats are included (a seat price is the per-seat price times the seats), and the
+  interval count divides ("3 months"). A metered price adds 0 to the amount, so, as in Stripe's MRR, usage is not
+  counted and a usage-only subscription (Net Amount 0) is left out with free plans.
+- **Discounts.** The amount is already after the discount in force (MRR after discounts, as Stripe computes it). With a
+  `Discount` column the preview says how many have one; the export does not say whether it runs once, for some months
+  or forever, so today's amount is used in every month.
+- **Currency.** Polar charges each customer in their local currency when a product has prices in several, and the export
+  has no currency filter: several currencies are refused, with the advice to split the file by its `Currency` column or
+  convert. Currencies without hundredths (JPY, KRW and the other ISO 4217 zero-decimal ones Polar lists) are refused: the
+  exporter divides every stored amount by 100 and the docs do not say whether those are stored in whole units.
+- **Trials.** Without `Trial End` a subscription that began with a trial counts from `Started At`; the preview says so.
+- **Limits.** The export is today's state: a plan, seat or discount change on the same subscription is carried back in
+  time, a pause that was resumed does not show, and a subscription canceled after payment retries ran out counts until
+  it ended (Polar retries for about three weeks after the failed renewal). FounderKit reads a file the founder downloads
+  in their own browser; it never asks for a Polar token. The same layout comes from the private
+  `GET /v1/subscriptions/export` endpoint the dashboard calls, which is not in Polar's public API reference.
+
 ### What is the same, and what differs
 
-| | Stripe | Paddle | Lemon Squeezy |
-|---|---|---|---|
-| Layout | not published: named columns required | published, read as documented | not published for subscriptions: columns named as in the API |
-| Amount | main unit, per unit or total (`amountIs`) | main unit, whole cycle, ex tax, net of discounts | cents, `subtotal` whole cycle or `unit_price` per unit, ex tax |
-| Tax | not in the price | excluded by definition | totals include tax: refused; subtotal read |
-| Discounts | coupon: refused unless `list-price` | already net (warning when one is in force) | `discount_total`: refused unless `list-price` |
-| Counts | active, past_due | active, past_due | active, past_due, and cancelled until `ends_at` |
-| Left out | trialing, incomplete, paused, free, metered | trialing, never billed, free | on_trial, test mode, usage-based, free |
-| Stops | canceled: ended / canceled at; unpaid: period start (stated) | canceled: ends / canceled at; paused: paused at | cancelled, expired: `ends_at`; paused, unpaid: `updated_at` (stated) |
-| Several currencies, workspace currency, unknown status, duplicates, bad dates | refused | refused | refused |
+| | Stripe | Paddle | Lemon Squeezy | Polar |
+|---|---|---|---|---|
+| Layout | not published: named columns required | published, read as documented | not published for subscriptions: columns named as in the API | dashboard export documented; columns from its open-source exporter; no id |
+| Amount | main unit, per unit or total (`amountIs`) | main unit, whole cycle, ex tax, net of discounts | cents, `subtotal` whole cycle or `unit_price` per unit, ex tax | main unit, `Net Amount`, whole cycle (seats included), ex tax, net of discounts |
+| Tax | not in the price | excluded by definition | totals include tax: refused; subtotal read | `Amount` may include tax: refused without `Net Amount` |
+| Discounts | coupon: refused unless `list-price` | already net (warning when one is in force) | `discount_total`: refused unless `list-price` | already net (warning when `Discount` is set) |
+| Counts | active, past_due | active, past_due | active, past_due, and cancelled until `ends_at` | active, past_due |
+| Left out | trialing, incomplete, paused, free, metered | trialing, never billed, free | on_trial, test mode, usage-based, free | trialing, trial_ended, incomplete, free or usage-only |
+| Stops | canceled: ended / canceled at; unpaid: period start (stated) | canceled: ends / canceled at; paused: paused at | cancelled, expired: `ends_at`; paused, unpaid: `updated_at` (stated) | canceled, unpaid: ended / ends / canceled at; paused: current period end |
+| Several currencies, workspace currency, unknown status, duplicates, bad dates | refused | refused | refused | refused (duplicates: identical rows); also zero-decimal currencies |
 
 The months, the movements (new, reactivation, expansion, contraction, churn, per customer), ARPA, logo churn, 12-month
-net revenue retention and the fields saved into the scorecard are the same for all three.
+net revenue retention and the fields saved into the scorecard are the same for all four.
 
 ### Limits
 
-- **Prices changed in place.** The export has each subscription's price today (Paddle: what its last cycle charged; Lemon Squeezy: its invoice subtotal). A plan changed on the same
+- **Prices changed in place.** The export has each subscription's price today (Paddle: what its last cycle charged; Lemon Squeezy: its invoice subtotal; Polar: its Net Amount). A plan changed on the same
   subscription counts at today's price from its start, so that change is not seen as expansion or contraction, and the
   months before it carry today's price. Every preview says so. The latest month is right; earlier months
   are as right as the export allows.
@@ -843,6 +895,12 @@ net revenue retention and the fields saved into the scorecard are the same for a
 by month by hand in the test (intervals and frequencies, a trial, scheduled cancellation, pause, cancelled until
 `ends_at`, unpaid, a second subscription as expansion, a reactivation, test-mode and usage-based rows), the MRR
 roll-forward as a property on 200 random exports per vendor, every refusal, and a round trip into `computeMetrics`.
+`code/test/subscriptions.polar.test.ts`: a Polar export of 18 rows written as Polar's exporter writes it, worked out
+month by month by hand (Jan 500, Feb 590, Mar 675, Apr 640, May 660, Jun 717: a tax-inclusive yearly price read without
+its VAT, seats, "3 months" and "2 weeks", a trial, a scheduled cancellation, a pause at period end, unpaid, a
+reactivation, a discount, trialing / trial_ended / incomplete_expired / usage-only rows), the same file in UTC+08:00 with
+an end that falls in another month locally, every refusal, a round trip into `computeMetrics`, and the roll-forward
+property on 200 random exports (time-zone offsets, microseconds, interval counts, tax-inclusive Amount columns).
 `code/test/stripe.test.ts`: six months of a hand-built export worked out by hand in the test (monthly, yearly, a
 trial, cancellations, an upgrade and a downgrade by replacement, a past_due, a reactivation, a trialing, an
 incomplete and a canceled-in-trial subscription), Stripe's own $12,500 example, interval normalisation, 12-month NRR

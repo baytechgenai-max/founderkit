@@ -39,7 +39,7 @@ describe('Subscriptions import preview', () => {
     expect(t).toContain('[import-subscriptions] [subscriptions-cancel]');
   });
 
-  it('previews a Paddle report and a Lemon Squeezy export with their own names and notes', () => {
+  it('previews a Paddle report, a Lemon Squeezy export and a Polar export with their own names and notes', () => {
     const p = readSubscriptionExport('paddle', csv('subscriptions.csv', 'paddle'), 'paddle.csv', { currentMonth: '2026-07', currency: 'USD' });
     const pt = flat(subscriptionPreviewModel(p, subscriptionPlan(p, { metrics: { mrr: 500 } }), { source: 'paddle.csv', currency: 'USD' }));
     expect(subscriptionPreviewModel(p, subscriptionPlan(p, { metrics: { mrr: 500 } }), { source: 'paddle.csv', currency: 'USD' }).some((b) => b.kind === 'p' && b.strong === 'Paddle subscriptions (paddle.csv)')).toBe(true);
@@ -51,6 +51,13 @@ describe('Subscriptions import preview', () => {
     expect(subscriptionPreviewModel(l, subscriptionPlan(l, { metrics: { mrr: 500 } }), { source: 'ls.csv', currency: 'USD' }).some((b) => b.kind === 'p' && b.strong === 'Lemon Squeezy subscriptions (ls.csv)')).toBe(true);
     expect(lt).toContain('MRR (end of month): $500.00 -> $570.00');
     expect(lt).toContain('updated_at date');
+    const po = readSubscriptionExport('polar', csv('subscriptions.csv', 'polar'), 'polar.csv', { currentMonth: '2026-07', currency: 'USD' });
+    const blocks = subscriptionPreviewModel(po, subscriptionPlan(po, { metrics: { mrr: 500 } }), { source: 'polar.csv', currency: 'USD' });
+    expect(blocks.some((b) => b.kind === 'p' && b.strong === 'Polar subscriptions (polar.csv)')).toBe(true);
+    const pot = flat(blocks);
+    expect(pot).toContain('MRR (end of month): $500.00 -> $717.00');
+    expect(pot).toContain('discount in force today');
+    expect(pot).toContain('[import-subscriptions]');
   });
 
   it('a refused export shows the reasons and no save button', () => {
@@ -72,10 +79,10 @@ describe('Subscriptions import preview', () => {
     expect(html.slice(fin, stripe)).not.toContain('<h2>');
     expect(html).toContain("id='sub-file'");
     expect(html).toContain("id='sub-preview'");
-    // The menu offers the three sources, as option elements.
-    expect(html).toContain("<option value='stripe'>Stripe</option><option value='paddle'>Paddle</option><option value='lemonsqueezy'>Lemon Squeezy</option>");
-    expect(SUBSCRIPTION_SOURCES_MENU.map((o) => o.value)).toEqual(['stripe', 'paddle', 'lemonsqueezy']);
-    expect(Object.keys(SUBSCRIPTION_HELP)).toEqual(['stripe', 'paddle', 'lemonsqueezy']);
+    // The menu offers the four sources, as option elements.
+    expect(html).toContain("<option value='stripe'>Stripe</option><option value='paddle'>Paddle</option><option value='lemonsqueezy'>Lemon Squeezy</option><option value='polar'>Polar</option>");
+    expect(SUBSCRIPTION_SOURCES_MENU.map((o) => o.value)).toEqual(['stripe', 'paddle', 'lemonsqueezy', 'polar']);
+    expect(Object.keys(SUBSCRIPTION_HELP)).toEqual(['stripe', 'paddle', 'lemonsqueezy', 'polar']);
     expect(viewRegistry.get('metrics')!.render({ ...state, view: 'metrics' }, ctx)).toContain('Import from your billing system');
   });
 

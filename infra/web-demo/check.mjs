@@ -1045,7 +1045,7 @@ try {
   // code/test/stripe.test.ts). Several currencies are refused with no save button; the subscriptions export is
   // previewed (MRR 610.00, 7 customers from June on), then saved into the metrics.
   const stripeDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'code', 'test', 'fixtures', 'stripe');
-  const stripeStep = await op.locator('#own li', { hasText: /Bill through Stripe, Paddle or Lemon Squeezy/ }).innerText().catch(() => '');
+  const stripeStep = await op.locator('#own li', { hasText: /Bill through Stripe, Paddle, Lemon Squeezy or Polar/ }).innerText().catch(() => '');
   await ownIdle();
   await op.locator('#own [data-import="stripe"]').click();
   await ov().locator('#sub-file').waitFor({ state: 'attached', timeout: 20000 });
@@ -1072,16 +1072,18 @@ try {
     .then(() => true, () => false);
   check(
     'own company: a Stripe subscriptions export is previewed (MRR roll-forward, before and after, what is left out), then saved into the metrics; several currencies are refused',
-    /Stripe, Paddle or Lemon Squeezy/.test(stripeStep) && /USD \(2\), EUR \(1\)/.test(stripeRefused) && stripeRefusedSave === 0 && /MRR \$610\.00/.test(stripePreviewText) &&
+    /Stripe, Paddle, Lemon Squeezy or Polar/.test(stripeStep) && /USD \(2\), EUR \(1\)/.test(stripeRefused) && stripeRefusedSave === 0 && /MRR \$610\.00/.test(stripePreviewText) &&
       /Customers[\s\S]*7/.test(stripePreviewText) && /trialing/.test(stripePreviewText) && !stripePanelWait && !stripeWait && stripeSaved,
     { stripeStep: stripeStep.slice(0, 200), stripePanelWait, stripeRefused: stripeRefused.slice(0, 300), stripeRefusedSave, stripePreviewText: stripePreviewText.slice(0, 900), stripeWait, stripeSaved },
   );
 
-  // Round 19: the same panel for Paddle and Lemon Squeezy: each button opens it with that source chosen; the
-  // synthetic reports (worked by hand in code/test/subscriptions.vendors.test.ts) are previewed and saved.
+  // Round 19: the same panel for Paddle, Lemon Squeezy and Polar: each button opens it with that source chosen; the
+  // synthetic reports (worked by hand in code/test/subscriptions.vendors.test.ts and subscriptions.polar.test.ts) are
+  // previewed and saved. Polar comes after Lemon Squeezy so its save (717, 9) differs from the one before it.
   for (const [which, fixtureDir, shown, mrr, customers, note] of [
     ['paddle', 'paddle', /Paddle subscriptions/, 717, 9, /recurring discount/],
     ['lemonsqueezy', 'lemonsqueezy', /Lemon Squeezy subscriptions/, 570, 6, /updated_at/],
+    ['polar', 'polar', /Polar subscriptions/, 717, 9, /discount in force today/],
   ]) {
     const dir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'code', 'test', 'fixtures', fixtureDir);
     await ownIdle();

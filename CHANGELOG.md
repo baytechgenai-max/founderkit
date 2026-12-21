@@ -8,6 +8,11 @@ First published release. Not tagged or dated yet: it is published once the GitHu
 are settled (launch checklist in `docs/LAUNCH.md`). Everything that was listed as Unreleased on 2026-12-11 is part
 of it.
 
+- **SaaS metrics from Polar** (`import_subscriptions` with `source: "polar"`, the Runway view's billing import menu, and
+  the web demo's own-company mode): Polar's dashboard subscriptions export (Sales, Subscriptions, Export CSV; layout from
+  Polar's open-source exporter) is read at its Net Amount, without tax and after the discount in force; Amount alone
+  (tax included for tax-inclusive prices) and currencies without hundredths are refused, rows have no id and are named
+  by line, a paused subscription stops at its current period end.
 - **SaaS metrics from Paddle and Lemon Squeezy** (`import_subscriptions` with `source`, the Runway view's "Import from
   your billing system" menu, and the web demo's own-company mode): Paddle's Subscriptions report (amounts without tax,
   after discounts) and a Lemon Squeezy subscriptions CSV (cents, before tax; totals that include tax are refused) go

@@ -1706,7 +1706,7 @@ describe('import_stripe over stdio (round 17)', () => {
   });
 });
 
-describe('import_subscriptions over stdio (round 19: Paddle and Lemon Squeezy)', () => {
+describe('import_subscriptions over stdio (round 19: Paddle, Lemon Squeezy and Polar)', () => {
   const csv = (vendor: string) => readFileSync(path.join(repoRoot, 'code', 'test', 'fixtures', vendor, 'subscriptions.csv'), 'utf8');
 
   it('previews and saves a Paddle subscriptions report (worked by hand in code/test/subscriptions.vendors.test.ts)', async () => {
@@ -1771,6 +1771,32 @@ describe('import_subscriptions over stdio (round 19: Paddle and Lemon Squeezy)',
     expect(a.structuredContent.stripe.month).toBe('2026-05');
     expect(b.structuredContent.subscriptions.source).toBe('stripe');
     expect(JSON.stringify(onDisk())).toBe(before);
+  });
+
+  it('previews and saves a Polar dashboard export (worked by hand in code/test/subscriptions.polar.test.ts); Amount without Net Amount is refused and changes nothing', async () => {
+    await tool('reset_workspace', { mode: 'empty' });
+    await tool('saas_metrics_scorecard', { mrr: 300 });
+    const before = JSON.stringify(onDisk());
+    const amountOnly = await tool('import_subscriptions', { source: 'polar', csv: 'Email,Started At,Product,Amount,Currency,Status,Billing Interval\r\na@example.com,2026-01-10T10:00:00+00:00,Pro,12.0,eur,active,month\r\n', save: true });
+    expect(amountOnly.isError).toBe(true);
+    expect(amountOnly.content[0].text).toContain('the export has "Amount" but not "Net Amount"');
+    expect(JSON.stringify(onDisk())).toBe(before);
+    const res = await tool('import_subscriptions', { source: 'polar', csv: csv('polar'), month: '2026-06' });
+    expect(res.isError).toBeFalsy();
+    const text = res.content[0].text as string;
+    expect(text).toContain('Preview, nothing saved yet. Read 18 subscriptions from the Polar export (14 paying subscriptions)');
+    expect(text).toContain('Jun 2026: MRR $660.00 + new $52.00 + reactivated $40.00 + expansion $0.00 - contraction $0.00 - churned $35.00 = $717.00; 9 customers');
+    expect(text).toContain("Check: 1 subscription has a discount: Polar's amounts are after the discount in force today");
+    expect(text).toMatch(/Not imported: 1 subscription trialing: not in MRR until the trial ends and they pay: line \d+\./);
+    expect(res.structuredContent.subscriptions).toMatchObject({ source: 'polar', month: '2026-06' });
+    expect(JSON.stringify(onDisk())).toBe(before);
+    const saved = await tool('import_subscriptions', { source: 'polar', csv: csv('polar'), month: '2026-06', save: true });
+    expect(saved.isError).toBeFalsy();
+    expect(saved.content[0].text).toContain('Imported from the Polar export.');
+    expect(onDisk().metrics).toMatchObject({ mrr: 717, newMrr: 92, expansionMrr: 0, churnedMrr: 35, contractionMrr: 0, customers: 9, newCustomers: 1 });
+    const open = await tool('import_subscriptions', { source: 'polar' });
+    expect(open.content[0].text).toMatch(/^No export was passed, so nothing changed\. The Runway view is open at "Import from your billing system" with Polar chosen/);
+    expect(open.structuredContent).toMatchObject({ view: 'runway', open: 'subscriptions', source: 'polar' });
   });
 });
 

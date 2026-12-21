@@ -23,6 +23,23 @@
  * subscription-invoices) and the Price's renewal interval (https://docs.lemonsqueezy.com/api/prices). Lemon
  * Squeezy is winding down (no new stores from 16 Nov 2026; transactions stop 31 Mar 2027:
  * https://docs.lemonsqueezy.com/migration), which is why a founder leaving it wants its history in the scorecard.
+ *
+ * Polar: the dashboard export IS documented (https://polar.sh/docs/features/subscriptions/introduction#export-subscriptions:
+ * "Open Sales -> Subscriptions, then choose Export CSV from the actions menu in the toolbar. Pick the columns and
+ * download the file", dashboard only). The docs do not list the columns; Polar is open source, and the export is
+ * `server/polar/subscription/export.py` in github.com/polarsource/polar (read at commit d9e4dc7834db, 2026-12-21):
+ * headings "Email", "Started At", "Product", "Amount", "Currency", "Status", "Billing Interval" by default, and on
+ * request "Net Amount", "Discount", "Seats", "Current Period Start" / "End", "Cancels At Period End", "Canceled At",
+ * "Ends At", "Ended At", "Trial Start" / "End", ... There is no subscription id. Amounts are the stored cents divided
+ * by 100; dates are ISO 8601 with the chosen time zone's offset; the interval is "month", or "3 months" when the
+ * count is above 1; Python's csv writer, comma, CRLF. `Amount` is the recurring amount after the discount in force
+ * (`Subscription.update_amount_and_currency` in `server/polar/models/subscription.py`), and includes tax when the
+ * price is tax inclusive; `Net Amount` is "the recurring amount net of inclusive tax" (same file). Polar's default tax
+ * behaviour, "Location based", is inclusive outside the United States, Canada and India
+ * (https://polar.sh/docs/features/tax-inclusive-pricing), so FounderKit reads Net Amount and refuses Amount alone.
+ * Statuses: https://polar.sh/docs/concepts/orders-and-subscriptions ("Treat the less common incomplete_expired and
+ * unpaid statuses as ended subscriptions"); a pause takes effect at current_period_end
+ * (https://polar.sh/docs/features/subscriptions/manage#pause-and-resume).
  */
 import type { Col, StatusRule, SubscriptionProfile, SubscriptionSource } from './subscriptions';
 import { readSubscriptions, type SubscriptionImport, type SubscriptionOptions } from './subscriptions';
@@ -366,10 +383,130 @@ export const LEMONSQUEEZY: SubscriptionProfile = {
       : ["Lemon Squeezy clears trial_ends_at once a trial is over, so a subscription that began with a free trial is counted from its created_at date (the start of the trial), which brings its first month forward. Add a first_paid_at column (the created_at of its first paid invoice) to count it from its first payment."],
 };
 
-export const PROFILES: Record<SubscriptionSource, SubscriptionProfile> = { stripe: STRIPE, paddle: PADDLE, lemonsqueezy: LEMONSQUEEZY };
+// ---------------------------------------------------------------------------------------------------------------
+// Polar
+
+const POLAR_HEADINGS: Record<string, Col> = {
+  email: 'customerEmail',
+  'started at': 'start',
+  status: 'status',
+  'net amount': 'amount',
+  currency: 'currency',
+  'billing interval': 'interval',
+  'trial end': 'trialEnd',
+  'canceled at': 'canceledAt',
+  'ends at': 'endsAt',
+  'ended at': 'endedAt',
+  'current period start': 'periodStart',
+  'current period end': 'periodEnd',
+  discount: 'netDiscount',
+};
+
+/** "Amount" is what the customer is charged: tax included when the price is tax inclusive. Read only "Net Amount". */
+const POLAR_TAX_MAYBE = new Set(['amount']);
+
+/**
+ * Currencies without hundredths (ISO 4217 minor unit 0, and those Stripe, Polar's processor, treats so). Polar's export
+ * divides every stored amount by 100 and its docs call stored amounts "cents" for every currency, so whether a JPY
+ * amount in the file is yen is not documented: refused rather than read a hundred times off.
+ */
+const NO_CENTS = new Set(['BIF', 'CLP', 'DJF', 'GNF', 'ISK', 'JPY', 'KMF', 'KRW', 'MGA', 'PYG', 'RWF', 'UGX', 'VND', 'VUV', 'XAF', 'XOF', 'XPF']);
+
+export const POLAR_REQUIRED_COLUMNS = ['Email', 'Status', 'Net Amount', 'Currency', 'Billing Interval', 'Started At'];
+
+const polarEnded = (what: string): StatusRule => ({
+  stop: ['endedAt', 'endsAt', 'canceledAt'],
+  noDate: `it is ${what} but has no Ended At, Ends At or Canceled At date, so the month it stopped paying is unknown. Export again adding those columns (Cancellation group).`,
+  ended: true,
+});
+
+export const POLAR: SubscriptionProfile = {
+  source: 'polar',
+  vendor: 'Polar',
+  fileName: 'the Polar export',
+  what: 'a Polar subscriptions export',
+  noId: true,
+  intervalHasCount: true,
+  requireAlso: ['currency'],
+  headings: POLAR_HEADINGS,
+  labels: {
+    customer: 'Email',
+    customerEmail: 'Email',
+    status: 'Status',
+    amount: 'Net Amount',
+    interval: 'Billing Interval',
+    currency: 'Currency',
+    start: 'Started At',
+    created: 'Started At',
+    trialEnd: 'Trial End',
+    canceledAt: 'Canceled At',
+    endsAt: 'Ends At',
+    endedAt: 'Ended At',
+    periodStart: 'Current Period Start',
+    periodEnd: 'Current Period End',
+    netDiscount: 'Discount',
+  },
+  required: POLAR_REQUIRED_COLUMNS,
+  exportHelp:
+    'In the Polar dashboard open Sales, Subscriptions, clear the filters (every status), choose Export CSV from the actions menu, set the date range to start before your first subscription, and tick Email, Started At, Status, Billing Interval, Current Period End, Trial End, Canceled At, Ends At, Ended At, Currency, Discount and Net Amount (https://polar.sh/docs/features/subscriptions/introduction#export-subscriptions).',
+  statuses: {
+    trialing: { skip: 'trialing: not in MRR until the trial ends and they pay' },
+    trial_ended: { skip: 'trial ended without a payment method, so they never paid' },
+    incomplete: { skip: 'incomplete: the first payment was never confirmed, so they never counted' },
+    incomplete_expired: { skip: 'incomplete: the first payment was never confirmed, so they never counted' },
+    active: {},
+    past_due: {},
+    canceled: polarEnded('canceled'),
+    // Polar: "Treat the less common incomplete_expired and unpaid statuses as ended subscriptions."
+    unpaid: polarEnded('unpaid'),
+    // Polar pauses at the end of the current period ("keeps the subscription active ... until current_period_end.
+    // Then it moves to paused"), and a paused subscription's period does not move on, so that is when it stopped.
+    paused: {
+      stop: ['periodEnd'],
+      noDate: 'it is paused but has no Current Period End: Polar pauses a subscription at the end of its current period, and without that date the month its payments stopped is unknown. Export again adding Current Period End.',
+    },
+  },
+  statusList: 'active, past_due, trialing, trial_ended, paused, canceled, unpaid, incomplete, incomplete_expired',
+  amountIsTotal: true,
+  amountNote: "Polar's Net Amount is what the whole billing cycle charges (every seat included), so there is nothing to choose.",
+  endedName: 'canceled',
+  currencyHint:
+    "Polar charges each customer in their local currency when a product has prices in several, and its export has no currency filter: split the file by its Currency column, one file per currency, or convert first",
+  amountRefusal: {
+    headings: POLAR_TAX_MAYBE,
+    message: () =>
+      'the export has "Amount" but not "Net Amount". Polar\'s Amount is what the customer is charged: it includes tax when the price is tax inclusive, which is Polar\'s default ("Location based") for customers outside the United States, Canada and India, and the file does not say which rows those are. MRR is without tax: export again ticking Net Amount (Product & Amounts), which is the same amount with included tax taken out.',
+  },
+  row: (cell) => {
+    const currency = cell('currency').toUpperCase();
+    if (NO_CENTS.has(currency)) {
+      return {
+        fail: `its currency is ${currency}, which has no hundredths. Polar's export divides every stored amount by 100 and its documentation does not say whether a ${currency} amount is stored in whole units, so the amount could be read a hundred times off. Convert these subscriptions to another currency first.`,
+      };
+    }
+    return null;
+  },
+  netDiscount: {
+    of: (raw) => raw.trim() !== '',
+    warning: (n) =>
+      `${plural(n, 'subscription')} ${n === 1 ? 'has' : 'have'} a discount: Polar's amounts are after the discount in force today (MRR after discounts, as Stripe computes it). The export does not say whether a discount runs once, for some months or forever, so a discount that has ended or will end shows as it is today in every month.`,
+  },
+  freeWhy: 'free or usage-only (Net Amount 0): left out of MRR, as Stripe leaves free plans and metered prices out',
+  priceNote:
+    "Each subscription is counted at its Net Amount today (Polar: after the discount in force, without tax, every seat included) in every month it counts, so a plan, seat count or discount changed since is carried back in time, and a subscription that was paused and resumed shows no pause. Usage (metered) charges are not in a subscription's amount (a metered price adds 0 to it), so, as in Stripe's MRR, only the fixed part counts. A subscription scheduled to cancel is still active and counts until it ends; one canceled after its payment retries ran out counts until it ended (Polar retries for about three weeks).",
+  filterHint: 'If it was filtered by status or by start date, past months miss their churn or customers: clear the filters and set the date range to start before your first subscription.',
+  notes: (has) => {
+    const out: string[] = [];
+    if (!has('trialEnd')) out.push('The export has no Trial End column: a subscription that began with a free trial is counted from Started At (the start of the trial), which brings its first month forward. Tick Trial End to count it from the end of the trial.');
+    if (!has('netDiscount')) out.push("The export has no Discount column: Polar's amounts are after the discount in force today, so MRR is after discounts (as Stripe computes it) whether or not the column is there.");
+    return out;
+  },
+};
+
+export const PROFILES: Record<SubscriptionSource, SubscriptionProfile> = { stripe: STRIPE, paddle: PADDLE, lemonsqueezy: LEMONSQUEEZY, polar: POLAR };
 
 /** The sources' names for messages and the view. */
-export const SOURCE_NAMES: Record<SubscriptionSource, string> = { stripe: 'Stripe', paddle: 'Paddle', lemonsqueezy: 'Lemon Squeezy' };
+export const SOURCE_NAMES: Record<SubscriptionSource, string> = { stripe: 'Stripe', paddle: 'Paddle', lemonsqueezy: 'Lemon Squeezy', polar: 'Polar' };
 
 /** Reads a subscriptions export from the named source. */
 export function readSubscriptionExport(source: SubscriptionSource, text: string, name?: string, opts: SubscriptionOptions = {}): SubscriptionImport {

@@ -7,7 +7,7 @@
  * This file is the engine, shared by every source: the months, the movements, net revenue retention, the scorecard
  * plan and the plain-language description. What differs between billing systems (column headings, statuses, whether
  * the amount is per unit or for the cycle, whether it is in cents, tax and discounts) is a `SubscriptionProfile`
- * (`subscription-profiles.ts`: Stripe, Paddle, Lemon Squeezy), each citing its vendor's public documentation.
+ * (`subscription-profiles.ts`: Stripe, Paddle, Lemon Squeezy, Polar), each citing its vendor's public documentation.
  * `stripe.ts` keeps the original Stripe entry points.
  *
  * The MRR rules are Stripe's (https://docs.stripe.com/billing/subscriptions/analytics.md, "Monthly Recurring
@@ -24,8 +24,8 @@ import { monthName } from './financials';
 import { currencySymbol } from './format';
 import type { MetricsInput } from './metrics';
 
-export type SubscriptionSource = 'stripe' | 'paddle' | 'lemonsqueezy';
-export const SUBSCRIPTION_SOURCES: readonly SubscriptionSource[] = ['stripe', 'paddle', 'lemonsqueezy'];
+export type SubscriptionSource = 'stripe' | 'paddle' | 'lemonsqueezy' | 'polar';
+export const SUBSCRIPTION_SOURCES: readonly SubscriptionSource[] = ['stripe', 'paddle', 'lemonsqueezy', 'polar'];
 
 export type SubscriptionAmountIs = 'per-unit' | 'total';
 
@@ -98,7 +98,7 @@ export interface SubscriptionImport {
   ok: boolean;
   /** Where the export is from. */
   source: SubscriptionSource;
-  /** "Stripe", "Paddle", "Lemon Squeezy". */
+  /** "Stripe", "Paddle", "Lemon Squeezy", "Polar". */
   vendor: string;
   name: string;
   currency: string | null;
@@ -134,9 +134,11 @@ export type Col =
   | 'firstPaid'
   | 'canceledAt'
   | 'endedAt'
+  | 'endsAt'
   | 'pausedAt'
   | 'updatedAt'
   | 'periodStart'
+  | 'periodEnd'
   | 'coupon'
   | 'netDiscount'
   | 'usageType'
@@ -160,8 +162,17 @@ export interface StatusRule {
 /** One billing system's export: its columns, statuses and the rules that differ from the other sources. */
 export interface SubscriptionProfile {
   source: SubscriptionSource;
-  /** "Stripe", "Paddle", "Lemon Squeezy". */
+  /** "Stripe", "Paddle", "Lemon Squeezy", "Polar". */
   vendor: string;
+  /**
+   * The export has no subscription id (Polar): a row is named by its line ("line 7"), and a row identical in every
+   * cell to an earlier one is refused as the same subscription twice.
+   */
+  noId?: boolean;
+  /** The interval names its own count ("3 months"), so a missing interval-count column is not a warning. */
+  intervalHasCount?: boolean;
+  /** What to do with several currencies (default: filter by currency in the dashboard). */
+  currencyHint?: string;
   /** What messages call the file when it has no name. */
   fileName: string;
   /** "a Stripe subscriptions export": what the "no header" refusal says it was looking for. */
@@ -249,7 +260,8 @@ function findHeader(rows: CsvLine[], profile: SubscriptionProfile): Header | nul
       else if (profile.amountRefusal?.headings.has(h)) refused.push(c.trim());
       else if (c.trim()) unused.push(c.trim());
     });
-    if (cols.has('id') && cols.has('status') && (cols.has('amount') || cols.has('unitPrice') || refused.length > 0)) return { index: i, cols, unused, refused };
+    const named = cols.has('id') || (profile.noId === true && (cols.has('customer') || cols.has('customerEmail')));
+    if (named && cols.has('status') && (cols.has('amount') || cols.has('unitPrice') || refused.length > 0)) return { index: i, cols, unused, refused };
   }
   return null;
 }
@@ -365,7 +377,7 @@ export function readSubscriptions(profile: SubscriptionProfile, text: string, na
   }
 
   const fail = (r: CsvLine, why: string): void => {
-    if (out.errors.length < 20) out.errors.push(`${name}, line ${r.line}${cell(r, 'id') ? ` (${cell(r, 'id')})` : ''}: ${why}`);
+    if (out.errors.length < 20) out.errors.push(`${name}, line ${r.line}${!profile.noId && cell(r, 'id') ? ` (${cell(r, 'id')})` : ''}: ${why}`);
   };
   const date = (r: CsvLine, c: Col): number | null | 'bad' => {
     const v = readSubscriptionDate(cell(r, c));
@@ -390,11 +402,21 @@ export function readSubscriptions(profile: SubscriptionProfile, text: string, na
   let netDiscounts = 0;
   let endedRows = 0;
   let latest = -Infinity;
-  const DATE_COLS: Col[] = ['start', 'created', 'trialEnd', 'firstPaid', 'canceledAt', 'endedAt', 'pausedAt', 'updatedAt', 'periodStart'];
+  const DATE_COLS: Col[] = ['start', 'created', 'trialEnd', 'firstPaid', 'canceledAt', 'endedAt', 'endsAt', 'pausedAt', 'updatedAt', 'periodStart', 'periodEnd'];
+  // Without ids (Polar), the whole row: the export writes one row per subscription with its start to the microsecond.
+  const sameRows = new Map<string, number>();
 
   for (const r of body) {
     out.rows += 1;
-    const id = cell(r, 'id');
+    const id = profile.noId ? `line ${r.line}` : cell(r, 'id');
+    if (profile.noId) {
+      const whole = JSON.stringify(r.cells.map((c) => c.trim()));
+      if (sameRows.has(whole)) {
+        fail(r, `it is identical, cell for cell, to line ${sameRows.get(whole)}. ${vendor} writes one row per subscription (its start to the microsecond), so this is the same subscription twice: export again (one file, not two pasted together).`);
+        continue;
+      }
+      sameRows.set(whole, r.line);
+    }
     if (!id) {
       fail(r, 'no subscription id.');
       continue;
@@ -546,7 +568,7 @@ export function readSubscriptions(profile: SubscriptionProfile, text: string, na
   }
   if (currencies.size > 1) {
     out.errors.push(
-      `${name} has subscriptions in ${[...currencies.entries()].map(([c, n]) => `${c} (${n})`).join(', ')}. MRR in several currencies needs exchange rates, which FounderKit does not have: export one currency at a time (filter by currency in the ${vendor} dashboard), or convert first. Nothing was imported.`,
+      `${name} has subscriptions in ${[...currencies.entries()].map(([c, n]) => `${c} (${n})`).join(', ')}. MRR in several currencies needs exchange rates, which FounderKit does not have: ${profile.currencyHint ?? `export one currency at a time (filter by currency in the ${vendor} dashboard), or convert first`}. Nothing was imported.`,
     );
   }
   out.currency = [...currencies.keys()][0] ?? null;
@@ -565,7 +587,7 @@ export function readSubscriptions(profile: SubscriptionProfile, text: string, na
   if (netDiscounts) out.warnings.push(profile.netDiscount!.warning(netDiscounts));
   for (const [key, n] of approx) out.warnings.push(profile.statuses[key]!.approx!(n));
   if (endedRows === 0) out.warnings.push(`The export has no ${profile.endedName} subscriptions. ${profile.filterHint}`);
-  if (!cols.has('intervalCount')) out.warnings.push(`The export has no ${label('intervalCount')} column: every price is read as billed once per interval (a price billed every 3 months would read as monthly).`);
+  if (!cols.has('intervalCount') && !profile.intervalHasCount) out.warnings.push(`The export has no ${label('intervalCount')} column: every price is read as billed once per interval (a price billed every 3 months would read as monthly).`);
   if (profile.notes) out.warnings.push(...profile.notes((c) => cols.has(c)));
   out.warnings.push(profile.priceNote);
 

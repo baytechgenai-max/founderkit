@@ -1,0 +1,19 @@
+Started At,Status,Billing Interval,Current Period Start,Current Period End,Seats,Trial Start,Trial End,Cancels At Period End,Canceled At,Ends At,Ended At,Cancellation Reason,Email,Customer Name,Billing Name,Billing Country,Product,Amount,Currency,Discount,Net Amount
+2026-06-25T10:00:00+00:00,trialing,month,2026-06-25T10:00:00+00:00,2026-07-09T10:00:00+00:00,,2026-06-25T10:00:00+00:00,2026-07-09T10:00:00+00:00,false,,,,,gus@example.com,Gus,Gus,US,Pro,50.0,usd,,50.0
+2026-06-10T10:00:00+00:00,active,2 weeks,2026-06-24T10:00:00+00:00,2026-07-08T10:00:00+00:00,,,,false,,,,,max@example.com,Max,Max,US,Pro biweekly,24.0,usd,,24.0
+2026-06-03T10:00:00+00:00,active,month,2026-06-03T10:00:00+00:00,2026-07-03T10:00:00+00:00,,,,false,,,,,kim@example.com,Kim,Kim,US,Pro,40.0,usd,,40.0
+2026-05-12T10:00:00+00:00,active,month,2026-06-12T10:00:00+00:00,2026-07-12T10:00:00+00:00,,,,false,,,,,fay@example.com,Fay,Fay,US,Add-on,30.0,usd,,30.0
+2026-05-01T10:00:00+00:00,past_due,year,2026-05-01T10:00:00+00:00,2027-05-01T10:00:00+00:00,,,,false,,,,,jo@example.com,Jo,Jo,US,Pro yearly,600.0,usd,,600.0
+2026-04-02T10:00:00+00:00,active,month,2026-06-02T10:00:00+00:00,2026-07-02T10:00:00+00:00,,,,false,,,,,lu@example.com,Lu,Lu,US,Pro,45.0,usd,LAUNCH10,45.0
+2026-03-20T10:00:00+00:00,incomplete_expired,month,2026-03-20T10:00:00+00:00,2026-04-20T10:00:00+00:00,,,,false,,,,,ivy@example.com,Ivy,Ivy,US,Pro,50.0,usd,,50.0
+2026-03-03T10:00:00+00:00,active,3 months,2026-06-03T10:00:00+00:00,2026-09-03T10:00:00+00:00,,,,false,,,,,ed@example.com,Ed,Ed,US,Pro quarterly,150.0,usd,,150.0
+2026-03-01T10:00:00+00:00,trial_ended,month,2026-03-01T10:00:00+00:00,2026-03-15T10:00:00+00:00,,2026-03-01T10:00:00+00:00,2026-03-15T10:00:00+00:00,false,,2026-03-22T10:00:00+00:00,,,ned@example.com,Ned,Ned,US,Pro,50.0,usd,,50.0
+2026-03-01T10:00:00+00:00,unpaid,month,2026-05-01T10:00:00+00:00,2026-06-01T10:00:00+00:00,,,,false,,,2026-06-08T10:00:00+00:00,,pia@example.com,Pia,Pia,US,Pro,35.0,usd,,35.0
+2026-02-10T10:00:00+00:00,active,month,2026-06-10T10:00:00+00:00,2026-07-10T10:00:00+00:00,,,,false,,,,,ola@example.com,Ola,Ola,US,Usage,0.0,usd,,0.0
+2026-02-05T10:00:00+00:00,canceled,month,2026-04-05T10:00:00+00:00,2026-05-05T10:00:00+00:00,,,,false,2026-04-30T20:00:00+00:00,2026-04-30T20:00:00+00:00,2026-04-30T20:00:00+00:00,,di@example.com,Di,Di,US,Pro,80.0,usd,,80.0
+2026-02-01T10:00:00+00:00,active,month,2026-06-15T10:00:00+00:00,2026-07-15T10:00:00+00:00,,2026-02-01T10:00:00+00:00,2026-02-15T10:00:00+00:00,false,,,,,cy@example.com,"Doe, Cy","Doe, Cy",US,Pro,50.0,usd,,50.0
+2026-01-20T10:00:00+00:00,active,year,2026-01-20T10:00:00+00:00,2027-01-20T10:00:00+00:00,,,,false,,,,,bo@example.de,Bo Schmidt,Bo Schmidt,DE,Pro yearly,1440.0,usd,,1200.0
+2026-01-15T10:00:00+00:00,paused,month,2026-04-15T10:00:00+00:00,2026-05-15T10:00:00+00:00,,,,false,,,,,hal@example.com,Hal,Hal,US,Pro,60.0,usd,,60.0
+2026-01-15T10:00:00+00:00,canceled,month,2026-02-15T10:00:00+00:00,2026-03-15T10:00:00+00:00,,,,false,2026-02-20T10:00:00+00:00,2026-02-20T10:00:00+00:00,2026-02-20T10:00:00+00:00,unused,kim@example.com,Kim,Kim,US,Pro,40.0,usd,,40.0
+2026-01-10T10:00:00.123456+00:00,active,month,2026-06-10T10:00:00+00:00,2026-07-10T10:00:00+00:00,,,,true,2026-06-20T10:00:00+00:00,2026-07-10T10:00:00+00:00,,too_expensive,ann@example.com,Ann Lee,Ann Lee,US,Pro,100.0,usd,,100.0
+2026-01-05T10:00:00+00:00,active,month,2026-06-05T10:00:00+00:00,2026-07-05T10:00:00+00:00,4,,,false,,,,,fay@example.com,Fay,Fay,US,Team,200.0,usd,,200.0

@@ -106,7 +106,7 @@ let ocfCountry = '';
 let ocfPreview: { files: Array<{ name: string; text: string }>; result: OcfImport; source: string } | null = null;
 /** Accounting exports read and previewed, waiting for "Save these numbers" (or Cancel). */
 let finPreview: { files: Array<{ name: string; text: string }>; result: FinancialsImport; source: string; decimal?: '.' | ',' } | null = null;
-/** A subscriptions export (Stripe, Paddle or Lemon Squeezy) read and previewed, waiting for "Save these numbers" (or Cancel). */
+/** A subscriptions export (Stripe, Paddle, Lemon Squeezy or Polar) read and previewed, waiting for "Save these numbers" (or Cancel). */
 let subPreview: { text: string; source: string; kind: SubscriptionSource; result: SubscriptionImport } | null = null;
 /** The billing system the import panel is set to, and its choices: whether Stripe's Amount is per unit, and how coupons count ("" = refuse). */
 let subSource: SubscriptionSource = 'stripe';
@@ -757,8 +757,8 @@ function render(): void {
   if (subSourceSelect) subSourceSelect.value = subSource;
   const subHelp = root.querySelector<HTMLElement>('#sub-help');
   if (subHelp) subHelp.textContent = SUBSCRIPTION_HELP[subSource];
-  // The options that mean something for the chosen source only: Amount per unit is a Stripe question; Paddle's
-  // amounts are already net of discounts, so it has no coupon choice.
+  // The options that mean something for the chosen source only: Amount per unit is a Stripe question; Paddle's and
+  // Polar's amounts are already net of discounts, so they have no coupon choice.
   const subAmountSelect = root.querySelector<HTMLSelectElement>('#sub-amount');
   if (subAmountSelect) {
     subAmountSelect.value = subAmount;
@@ -767,7 +767,7 @@ function render(): void {
   const subCouponSelect = root.querySelector<HTMLSelectElement>('#sub-coupons');
   if (subCouponSelect) {
     subCouponSelect.value = subCoupons;
-    (subCouponSelect.closest('label') as HTMLElement | null)?.toggleAttribute('hidden', subSource === 'paddle');
+    (subCouponSelect.closest('label') as HTMLElement | null)?.toggleAttribute('hidden', NET_OF_DISCOUNTS.includes(subSource));
   }
   const finSelect = root.querySelector<HTMLSelectElement>('#fin-decimal');
   if (finSelect) finSelect.value = finDecimal;
@@ -1127,11 +1127,14 @@ async function readSubscriptionFile(file: File): Promise<void> {
   previewSubscriptions(await file.text(), file.name);
 }
 
-/** The options the chosen source takes (amountIs is Stripe's; Paddle's amounts are already net of discounts). */
+/** Sources whose amounts are already after discounts: no coupon choice. */
+const NET_OF_DISCOUNTS: readonly SubscriptionSource[] = ['paddle', 'polar'];
+
+/** The options the chosen source takes (amountIs is Stripe's; Paddle's and Polar's amounts are already net of discounts). */
 function subOptions(kind: SubscriptionSource = subSource): { amountIs?: 'per-unit' | 'total'; coupons?: 'list-price' } {
   return {
     ...(kind === 'stripe' && subAmount ? { amountIs: subAmount } : {}),
-    ...(kind !== 'paddle' && subCoupons ? { coupons: subCoupons } : {}),
+    ...(!NET_OF_DISCOUNTS.includes(kind) && subCoupons ? { coupons: subCoupons } : {}),
   };
 }
 

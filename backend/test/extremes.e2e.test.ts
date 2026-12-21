@@ -180,6 +180,7 @@ describe('text fallback on extreme workspaces (stdio)', () => {
         ['import_subscriptions', pick<Record<string, unknown>>([
           { source: 'paddle', csv: `subscription_id,customer_id,subscription_status,subscription_created_at,subscription_billing_interval,subscription_billing_frequency,subscription_last_billed_cycle_amount\nsub_1,ctm_1,${pick(['active', 'canceled', 'paused', 'frozen'])},${pick(['2026-01-01T00:00:00Z', '1970-01-01', 'soon'])},${pick(['month', 'week', ''])},${pick(['1', '0', '99999'])},${pick(['0.004', '999999999999.99', '-1', '0', who])}\n`, save: rng() < 0.5 },
           { source: 'lemonsqueezy', csv: `id,customer_id,status,created_at,renewal_interval_unit,subtotal\nls_1,cus_1,${pick(['active', 'cancelled', 'unpaid', 'on_trial'])},${pick(['2026-01-01', '1970-01-01 00:00', 'soon'])},${pick(['month', 'day', ''])},${pick(['4900', '49.00', '99999999999999', '0', who])}\n`, save: rng() < 0.5 },
+          { source: 'polar', csv: `Started At,Status,Billing Interval,Ended At,Email,Currency,Net Amount\r\n${pick(['2026-01-01T00:00:00+00:00', '1970-01-01T00:00:00.000001+14:00', 'soon'])},${pick(['active', 'canceled', 'paused', 'unpaid', 'trial_ended', 'frozen'])},${pick(['month', '3 months', '2 weeks', ''])},${pick(['', '2026-06-30T23:59:59-12:00'])},${pick(['a@example.com', ''])},${pick(['usd', 'jpy', 'eur'])},${pick(['49.0', '0.0', '-1.0', '1e+16', who])}\r\n`, save: rng() < 0.5 },
           { source: 'stripe', csv: 'id,Status,Amount\nsub_1,active,1\n' },
           { source: 'paddle', csv: '' },
         ])],

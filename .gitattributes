@@ -6,6 +6,9 @@
 # A fixture that is CRLF on purpose (a spreadsheet export): keep its bytes exactly.
 code/test/fixtures/financials/monthly-decimal-comma.csv -text
 
+# Polar subscriptions exports as Polar's server writes them (Python's csv module, CRLF): keep their bytes exactly.
+code/test/fixtures/polar/*.csv -text
+
 # Windows-only scripts need CRLF to run under cmd.exe.
 *.bat text eol=crlf
 *.cmd text eol=crlf
