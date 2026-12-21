@@ -67,3 +67,6 @@ button (import_stripe with no csv) next to the accounting import; demo check imp
 - `npm run verify`: typecheck, 922 passing and 1 skipped in 64 files (baseline 896), build, demo build.
 - `npm run check:app` (strict, --render): 70 passed, 0 warnings, 0 failed; 14 of 18 tools called (4 app-only),
   including import_stripe with an inline export (preview), and the view drew its result.
+- `node infra/web-demo/check.mjs` (18:43, load 37, no other headless Chrome): 67 of 67 checks pass, including the new
+  own-company Stripe import (refused multi-currency file with no save button; preview with MRR $610.00 and 7
+  customers; saved into the workspace's metrics).
