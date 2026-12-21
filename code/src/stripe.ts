@@ -439,7 +439,6 @@ export function readStripeSubscriptions(text: string, name = 'the Stripe export'
         continue;
       }
       quantity = Number(q);
-      if (quantity > 1 && !quantityAbove1) quantityAbove1 = `${id} (quantity ${quantity})`;
     }
     const interval = readInterval(cell(r, 'interval'));
     if (!interval) {
@@ -496,6 +495,8 @@ export function readStripeSubscriptions(text: string, name = 'the Stripe export'
       coupons += 1;
     }
     if (currency) currencies.set(currency, (currencies.get(currency) ?? 0) + 1);
+    // Only a subscription that counts makes the unit price matter.
+    if (quantity > 1 && !quantityAbove1) quantityAbove1 = `${id} (quantity ${quantity})`;
     // Amount x quantity, normalised to a month, in cents, rounded once per subscription.
     const perUnit = opts.amountIs !== 'total';
     const mrrCents = Math.round((amount.value * 100 * (perUnit ? quantity : 1) * PER_MONTH[interval.unit]) / interval.count);

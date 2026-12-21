@@ -176,6 +176,13 @@ describe('refusals: nothing is guessed', () => {
     expect(read('seats-and-coupon.csv', { amountIs: 'total', coupons: 'list-price' }).picked!.mrr).toBe(60);
   });
 
+  it('a quantity above 1 on a subscription that never counted (trialing, free) needs no answer', () => {
+    const csv = [HEAD, 'sub_1,cus_1,active,1,usd,month,10.00,2026-01-10,,,,', 'sub_2,cus_2,trialing,5,usd,month,10.00,2026-01-10,2026-03-10,,,', 'sub_3,cus_3,active,4,usd,month,0.00,2026-01-10,,,,'].join('\n');
+    const imp = readStripeSubscriptions(csv, 'x', { currentMonth: '2026-03' });
+    expect(imp.errors).toEqual([]);
+    expect(imp.picked!.mrr).toBe(10);
+  });
+
   it('missing columns, cents columns, and an export that is not a subscriptions export', () => {
     expect(readStripeSubscriptions('id,Status,Amount\nsub_1,active,10', 'x').errors[0]).toContain('has no Customer ID, Interval, Created (UTC) or Start (UTC) columns');
     expect(readStripeSubscriptions('id,Customer ID,Status,unit_amount,Interval,Created\nsub_1,cus_1,active,1000,month,2026-01-01', 'x').errors[0]).toContain("is the API's amount in cents");
