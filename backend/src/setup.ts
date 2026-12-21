@@ -24,7 +24,7 @@ export const SERVER_NAME = 'founderkit';
 export const DEFAULT_SOURCE = 'github:baytechgenai-max/founderkit';
 export const SHORT_COMMIT = 7;
 
-export const HOSTS = ['claude-desktop', 'vscode', 'claude-code', 'codex', 'cursor', 'gemini', 'opencode', 'copilot', 'cline', 'roo', 'kilo'] as const;
+export const HOSTS = ['claude-desktop', 'vscode', 'claude-code', 'codex', 'cursor', 'gemini', 'opencode', 'copilot', 'cline', 'roo', 'kilo', 'zed'] as const;
 export type Host = (typeof HOSTS)[number];
 export const HOST_NAMES: Record<Host, string> = {
   'claude-desktop': 'Claude Desktop',
@@ -38,11 +38,12 @@ export const HOST_NAMES: Record<Host, string> = {
   cline: 'Cline',
   roo: 'Roo Code',
   kilo: 'Kilo Code',
+  zed: 'Zed',
 };
 /** Hosts that render MCP Apps views: the dashboard views draw there. Elsewhere the tools answer in text. */
 export const APPS_HOSTS: readonly Host[] = ['claude-desktop', 'vscode'];
 /** Desktop apps that may start a server without the shell's PATH: they get absolute paths. */
-const GUI_HOSTS: readonly Host[] = ['claude-desktop', 'vscode', 'cursor', 'cline', 'roo', 'kilo'];
+const GUI_HOSTS: readonly Host[] = ['claude-desktop', 'vscode', 'cursor', 'cline', 'roo', 'kilo', 'zed'];
 
 export interface NpxLaunch {
   /** What npx installs: `github:<owner>/<repo>#<short commit>`, or `...#main` when the commit is unknown. */
@@ -181,8 +182,8 @@ export function entryFor(host: Host, input: SetupInput): StdioEntry | OpenCodeEn
   const entry: StdioEntry = { command: command!, args };
   // npx is a `#!/usr/bin/env node` script: Claude Desktop starts servers with a minimal PATH, where
   // `env` finds no Node from nvm, fnm or Volta, and npx needs git. Give it this Node's folder first.
-  // Cline's extension host does the same (it hands a server its default environment plus the entry's `env`), and so do Roo Code's and Kilo Code's.
-  if ((host === 'claude-desktop' || host === 'cline' || host === 'roo') && input.npx && input.platform !== 'win32') {
+  // Cline's extension host does the same (it hands a server its default environment plus the entry's `env`), and so do Roo Code's, Kilo Code's and Zed's.
+  if ((host === 'claude-desktop' || host === 'cline' || host === 'roo' || host === 'zed') && input.npx && input.platform !== 'win32') {
     const dirs = [path.posix.dirname(input.nodeAbsolute), '/usr/local/bin', '/usr/bin', '/bin'];
     entry.env = { PATH: [...new Set(dirs)].join(':') };
   }
@@ -192,7 +193,7 @@ export function entryFor(host: Host, input: SetupInput): StdioEntry | OpenCodeEn
 export interface TargetOptions {
   home: string;
   env: Record<string, string | undefined>;
-  /** Cursor, OpenCode, Roo Code and Kilo Code: the user's file instead of the project's. */
+  /** Cursor, OpenCode, Roo Code, Kilo Code and Zed: the user's file instead of the project's. */
   global?: boolean;
   /** Whether a file exists (OpenCode uses the first of its file names that does). */
   exists?: (file: string) => boolean;
@@ -279,6 +280,19 @@ export function kiloFile(p: typeof path.posix, folder: string, global: boolean, 
   return candidates.find((file) => exists(file)) ?? p.join(folder, 'kilo.json');
 }
 
+/** Zed's config folder (crates/paths `config_dir()`): `~/.config/zed` on macOS, `$XDG_CONFIG_HOME/zed` on Linux (`$FLATPAK_XDG_CONFIG_HOME` first; a relative one is ignored, as the XDG rule says), `%APPDATA%\Zed` on Windows. */
+export function zedConfigDir(p: typeof path.posix, platform: NodeJS.Platform, home: string, env: Record<string, string | undefined>): string {
+  if (platform === 'win32') return p.join(env.APPDATA || p.join(home, 'AppData', 'Roaming'), 'Zed');
+  if (platform === 'darwin') return p.join(home, '.config', 'zed');
+  const absolute = (dir: string | undefined) => (dir && p.isAbsolute(dir) ? dir : undefined);
+  return p.join(absolute(env.FLATPAK_XDG_CONFIG_HOME) ?? absolute(env.XDG_CONFIG_HOME) ?? p.join(home, '.config'), 'zed');
+}
+
+/** Where Zed keeps its user settings (and so its `context_servers`), as printed. */
+export function zedShownFile(platform: NodeJS.Platform): string {
+  return platform === 'win32' ? '%APPDATA%\\Zed\\settings.json' : '~/.config/zed/settings.json';
+}
+
 /** Cline's settings files: the shared one (4.x, its CLI, JetBrains) and each editor's 3.x one. */
 export function clineFiles(p: typeof path.posix, platform: NodeJS.Platform, home: string, env: Record<string, string | undefined>): { shared: string; editors: Record<Exclude<ClineEditor, 'shared'>, string> } {
   const name = 'cline_mcp_settings.json';
@@ -347,6 +361,8 @@ export function configFile(host: Host, input: Pick<SetupInput, 'platform' | 'pro
       return options.global ? rooSettings(p, input.platform, home, env, options.editor === 'shared' ? undefined : options.editor, options.exists).file : p.join(input.project, '.roo', 'mcp.json');
     case 'kilo':
       return kiloFile(p, options.global ? kiloConfigDir(p, home, env) : input.project, options.global === true, options.exists);
+    case 'zed':
+      return options.global ? p.join(zedConfigDir(p, input.platform, home, env), 'settings.json') : p.join(input.project, '.zed', 'settings.json');
   }
 }
 
@@ -429,6 +445,10 @@ export function setupText(input: SetupInput, options: TargetOptions): string {
     `Kilo Code does not draw the dashboard views: the tools answer in text there.`,
     indent(jsonSnippet('mcp', entryFor('kilo', input))),
     ``,
+    `Zed, for this folder: merge this into "context_servers" in ${file('zed')} (every project: ${zedShownFile(input.platform)}, --write zed --global)`,
+    `Zed starts a project's server only in a trusted worktree. Zed does not draw the dashboard views: the tools answer in text there.`,
+    indent(jsonSnippet('context_servers', entryFor('zed', input))),
+    ``,
     `Then ask: "Show my founder dashboard."`,
     ``,
   ].join('\n');
@@ -506,13 +526,17 @@ Hosts: ${HOSTS.join(', ')}.
   kilo (Kilo Code) writes the project's kilo.json (or the .kilo/kilo.jsonc, kilo.jsonc... it has),
   or with --global ~/.config/kilo/kilo.json ($KILO_CONFIG_DIR, $XDG_CONFIG_HOME). Neither draws the
   dashboard views: their tools answer in text.
+  zed writes the project's .zed/settings.json ("context_servers"), or with --global Zed's own
+  settings.json (~/.config/zed on macOS and Linux, $XDG_CONFIG_HOME/zed when set; %APPDATA%\\Zed on
+  Windows). Zed starts a project's server only in a trusted worktree and does not draw the dashboard views.
 
 Flags:
   --yes, -y    write without asking (needed when not run in a terminal)
   --global     cursor: ~/.cursor/mcp.json instead of the project's file;
                opencode, the same way: ~/.config/opencode/opencode.json
                ($OPENCODE_CONFIG_DIR, or $XDG_CONFIG_HOME/opencode, when set);
-               roo, mcp_settings.json in the editor's Roo storage; kilo, ~/.config/kilo/kilo.json
+               roo, mcp_settings.json in the editor's Roo storage; kilo, ~/.config/kilo/kilo.json;
+               zed, Zed's own settings.json
   --vscode-file root
                vscode: the project's .mcp.json instead of .vscode/mcp.json (VS Code's docs mark
                that one deprecated, removed February 2027); off by default
@@ -563,7 +587,7 @@ export function parseSetupArgs(args: string[]): SetupArgs {
     else if (out.folder === undefined) out.folder = a;
     else throw new Error(`one folder only (got "${out.folder}" and "${a}").`);
   }
-  if (out.global && out.host !== 'cursor' && out.host !== 'opencode' && out.host !== 'roo' && out.host !== 'kilo') throw new Error('--global is for cursor, opencode, roo and kilo only.');
+  if (out.global && out.host !== 'cursor' && out.host !== 'opencode' && out.host !== 'roo' && out.host !== 'kilo' && out.host !== 'zed') throw new Error('--global is for cursor, opencode, roo, kilo and zed only.');
   if (out.vscodeFile && out.host !== 'vscode') throw new Error('--vscode-file is for --write / --remove vscode only.');
   if (out.editor && out.host !== 'cline' && out.host !== 'roo') throw new Error('--editor is for --write / --remove cline or roo only.');
   if (out.editor && out.host === 'roo') {

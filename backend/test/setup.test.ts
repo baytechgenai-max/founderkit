@@ -115,7 +115,7 @@ function servers(host: Host, text: string): Record<string, unknown> {
     return out;
   }
   const parsed = JSON.parse(blankTrailingCommas(blankJsonComments(text))) as Record<string, Record<string, unknown>>;
-  return parsed[host === 'vscode' ? 'servers' : host === 'opencode' || host === 'kilo' ? 'mcp' : 'mcpServers'] ?? {};
+  return parsed[host === 'vscode' ? 'servers' : host === 'opencode' || host === 'kilo' ? 'mcp' : host === 'zed' ? 'context_servers' : 'mcpServers'] ?? {};
 }
 
 /** A file with another server, comments where the host allows them, odd indentation, and optionally a stale founderkit entry. */
@@ -126,6 +126,12 @@ function fixture(host: Host, stale: boolean): { text: string; keep: string[] } {
       return {
         text: `model = "gpt-5"\n\n# my servers\n[mcp_servers.other]\ncommand = "other-server"\nargs = ["--flag"]\n${stale ? `\n[mcp_servers.founderkit]\ncommand = "node"\nargs = [${old}]\n` : ''}`,
         keep: ['model = "gpt-5"', '# my servers', '[mcp_servers.other]\ncommand = "other-server"\nargs = ["--flag"]'],
+      };
+    case 'zed':
+      // Zed's settings are JSONC: comments and trailing commas, the flat { command, args } entry.
+      return {
+        text: `// Zed settings\n{\n  "theme": "One Dark",\n  "context_servers": {\n    "other": {\n      "command": "other-server",\n      "args": ["--flag"],\n    }, // kept: after the other server\n${stale ? `    "founderkit": { "command": "node", "args": [${old}] },\n` : ''}  },\n  "agent": { "default_model": { "provider": "anthropic", "model": "claude-sonnet-4" } },\n}\n`,
+        keep: ['// Zed settings', '  "theme": "One Dark",', '      "args": ["--flag"],\n    }, // kept: after the other server\n', '  "agent": { "default_model": { "provider": "anthropic", "model": "claude-sonnet-4" } },\n}\n'],
       };
     case 'vscode':
     case 'cursor':
@@ -531,13 +537,16 @@ test('the printed setup names every host, says where the dashboard draws, and wr
   try {
     const text = setupText(s.input, { home: s.home, env: s.env });
     assert.match(text, /Claude Desktop and VS Code are MCP Apps hosts: the dashboard\nviews draw there/);
-    for (const name of ['Claude Desktop', 'VS Code', 'Claude Code', 'Codex', 'Cursor', 'Gemini CLI', 'OpenCode', 'GitHub Copilot CLI', 'Cline', 'Roo Code', 'Kilo Code']) assert.ok(text.includes(name), name);
+    for (const name of ['Claude Desktop', 'VS Code', 'Claude Code', 'Codex', 'Cursor', 'Gemini CLI', 'OpenCode', 'GitHub Copilot CLI', 'Cline', 'Roo Code', 'Kilo Code', 'Zed']) assert.ok(text.includes(name), name);
     assert.ok(text.includes(`Roo Code, for this folder: merge this into "mcpServers" in ${join(s.project, '.roo', 'mcp.json')} (every project:`), 'the Roo Code file');
     assert.match(text, /Roo Code's chat does not draw the dashboard views: the tools answer in text there/);
     assert.ok(text.includes(`"mcpServers": {\n        "founderkit": { "type": "stdio", "command": ${JSON.stringify(s.input.nodeAbsolute)}, "args": [${JSON.stringify(s.input.script)}] }`), 'Roo Code: absolute Node, type stdio');
     assert.ok(text.includes(`Kilo Code, for this folder: merge this into "mcp" in ${join(s.project, 'kilo.json')} (or .kilo/kilo.jsonc; every project: ${join(s.env.XDG_CONFIG_HOME, 'kilo', 'kilo.json')}, --write kilo --global)`), 'the Kilo Code file');
     assert.match(text, /Kilo Code does not draw the dashboard views: the tools answer in text there/);
     assert.ok(text.includes(`"mcp": {\n        "founderkit": { "type": "local", "command": [${JSON.stringify(s.input.nodeAbsolute)}, ${JSON.stringify(s.input.script)}], "enabled": true }`), 'Kilo Code: one command array, switched on');
+    assert.ok(text.includes(`Zed, for this folder: merge this into "context_servers" in ${join(s.project, '.zed', 'settings.json')} (every project: ${s.input.platform === 'win32' ? '%APPDATA%\\Zed\\settings.json' : '~/.config/zed/settings.json'}, --write zed --global)`), 'the Zed file');
+    assert.match(text, /Zed starts a project's server only in a trusted worktree\. Zed does not draw the dashboard views: the tools answer in text there/);
+    assert.ok(text.includes(`"context_servers": {\n        "founderkit": { "command": ${JSON.stringify(s.input.nodeAbsolute)}, "args": [${JSON.stringify(s.input.script)}] }`), 'Zed: absolute Node, no type');
     assert.ok(text.includes(`merge this into "mcpServers" in ${clineFile(s, 'shared')} (the file Cline 4.x reads;`), 'the Cline file');
     assert.match(text, /Cline's chat does not draw the dashboard views: the tools answer in text there/);
     assert.ok(text.includes(`"mcpServers": {\n        "founderkit": { "type": "stdio", "command": ${JSON.stringify(s.input.nodeAbsolute)}, "args": [${JSON.stringify(s.input.script)}] }`), 'Cline: absolute Node, type stdio');
@@ -581,7 +590,10 @@ test('setup arguments: hosts, flags and mistakes', () => {
   assert.deepEqual(parseSetupArgs(['--write', 'vscode', 'proj', '--yes']), { action: 'write', host: 'vscode', folder: 'proj', yes: true, global: false });
   assert.deepEqual(parseSetupArgs(['--remove', 'cursor', '--global', '-y']), { action: 'remove', host: 'cursor', yes: true, global: true });
   assert.deepEqual(parseSetupArgs(['--write', 'opencode', '--global']), { action: 'write', host: 'opencode', yes: false, global: true });
-  assert.throws(() => parseSetupArgs(['--write', 'codex', '--global']), /--global is for cursor, opencode, roo and kilo only/);
+  assert.throws(() => parseSetupArgs(['--write', 'codex', '--global']), /--global is for cursor, opencode, roo, kilo and zed only/);
+  assert.deepEqual(parseSetupArgs(['--write', 'zed', '--global', '--yes']), { action: 'write', host: 'zed', yes: true, global: true });
+  assert.deepEqual(parseSetupArgs(['--remove', 'zed']), { action: 'remove', host: 'zed', yes: false, global: false });
+  assert.throws(() => parseSetupArgs(['--write', 'zed', '--editor', 'code']), /--editor is for --write \/ --remove cline or roo only/);
   assert.deepEqual(parseSetupArgs(['--write', 'roo', '-y']), { action: 'write', host: 'roo', yes: true, global: false });
   assert.deepEqual(parseSetupArgs(['--remove', 'kilo', '--global']), { action: 'remove', host: 'kilo', yes: false, global: true });
   assert.deepEqual(parseSetupArgs(['--write', 'roo', '--global', '--editor', 'cursor']), { action: 'write', host: 'roo', yes: false, global: true, editor: 'cursor' });
@@ -1379,6 +1391,122 @@ test('roo and kilo: setupMain end to end; --editor goes with roo --global', asyn
     assert.equal(await setupMain(['--remove', 'kilo', '--yes'], s.input.script, io), 0);
     assert.equal(await setupMain(['--remove', 'kilo', '--yes'], s.input.script, io), 0);
     assert.match(out, /nothing to remove/);
+  } finally {
+    rmSync(s.root, { recursive: true, force: true });
+  }
+});
+
+test('zed: the project\'s .zed/settings.json, or the user file: ~/.config/zed on macOS and Linux, $XDG_CONFIG_HOME/zed on Linux, %APPDATA%\\Zed on Windows', () => {
+  const posix = { platform: 'linux' as const, project: '/p' };
+  const win = { platform: 'win32' as const, project: 'C:\\p' };
+  const options = { home: '/home/ana', env: {} };
+  assert.equal(configFile('zed', posix, options), '/p/.zed/settings.json');
+  assert.equal(configFile('zed', posix, { ...options, global: true }), '/home/ana/.config/zed/settings.json');
+  assert.equal(configFile('zed', { ...posix, platform: 'darwin' }, { home: '/Users/ana', env: { XDG_CONFIG_HOME: '/srv/xdg' }, global: true }), '/Users/ana/.config/zed/settings.json', 'macOS ignores XDG_CONFIG_HOME');
+  assert.equal(configFile('zed', posix, { home: '/home/ana', env: { XDG_CONFIG_HOME: '/srv/xdg' }, global: true }), '/srv/xdg/zed/settings.json');
+  assert.equal(configFile('zed', posix, { home: '/home/ana', env: { XDG_CONFIG_HOME: 'rel', FLATPAK_XDG_CONFIG_HOME: '' }, global: true }), '/home/ana/.config/zed/settings.json', 'a relative XDG_CONFIG_HOME is ignored');
+  assert.equal(configFile('zed', posix, { home: '/home/ana', env: { XDG_CONFIG_HOME: '/srv/xdg', FLATPAK_XDG_CONFIG_HOME: '/flat/config' }, global: true }), '/flat/config/zed/settings.json');
+  assert.equal(configFile('zed', win, { home: 'C:\\Users\\Ana Li', env: { APPDATA: 'D:\\Roaming' }, global: true }), 'D:\\Roaming\\Zed\\settings.json');
+  assert.equal(configFile('zed', win, { home: 'C:\\Users\\Ana Li', env: {}, global: true }), 'C:\\Users\\Ana Li\\AppData\\Roaming\\Zed\\settings.json');
+  assert.equal(configFile('zed', win, { home: 'C:\\Users\\Ana Li', env: {} }), 'C:\\p\\.zed\\settings.json');
+});
+
+test('zed: the entry is the flat { command, args, env }, no type; absolute Node, the PATH through npx; no --root, the server is not tied to a folder', () => {
+  const s = sandbox();
+  try {
+    assert.deepEqual(entryFor('zed', s.input), { command: s.input.nodeAbsolute, args: [s.input.script] });
+    const viaNpx: SetupInput = { ...s.input, platform: 'linux', npx: { spec: 'github:baytechgenai-max/founderkit#abc1234', commit: 'abc1234', npx: 'npx', npxAbsolute: '/opt/node/bin/npx' } };
+    const zed = entryFor('zed', viaNpx);
+    assert.equal(zed.command, '/opt/node/bin/npx');
+    assert.deepEqual(zed.args, ['-y', 'github:baytechgenai-max/founderkit#abc1234', 'serve']);
+    assert.deepEqual(zed.env, entryFor('roo', viaNpx).env);
+    assert.ok(zed.env?.PATH, "a PATH with Node's folder first");
+    assert.deepEqual(entryFor('zed', { ...viaNpx, platform: 'win32' }), { command: 'cmd', args: ['/c', 'npx', '-y', 'github:baytechgenai-max/founderkit#abc1234', 'serve'] });
+  } finally {
+    rmSync(s.root, { recursive: true, force: true });
+  }
+});
+
+test('zed: the project\'s .zed/settings.json; the reply says to trust the worktree, that the dashboard views do not draw, and how to check', async () => {
+  const s = sandbox();
+  try {
+    const r = await run(s, 'zed', 'write');
+    assert.equal(r.code, 0, r.out);
+    const file = fileOf(s, 'zed');
+    assert.equal(file, join(s.project, '.zed', 'settings.json'));
+    assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), { context_servers: { founderkit: { command: s.input.nodeAbsolute, args: [s.input.script] } } });
+    assert.match(r.out, /trusted/);
+    assert.match(r.out, /MCP Servers/);
+    assert.match(r.out, /does not draw MCP Apps views/);
+    assert.match(r.out, /the tools still answer in text/);
+    // Nothing else was written: no user settings, no other project file.
+    assert.deepEqual(readdirSync(join(s.project, '.zed')), ['settings.json']);
+    assert.ok(!existsSync(join(s.home, '.config', 'zed')));
+  } finally {
+    rmSync(s.root, { recursive: true, force: true });
+  }
+});
+
+test('zed --global: Zed\'s own settings.json, the same entry; the project file is not made', async () => {
+  const s = sandbox();
+  try {
+    const user = fileOf(s, 'zed', true);
+    const folder = process.platform === 'win32' ? join(s.env.APPDATA!, 'Zed') : process.platform === 'darwin' ? join(s.home, '.config', 'zed') : join(s.env.XDG_CONFIG_HOME!, 'zed');
+    assert.equal(user, join(folder, 'settings.json'));
+    const r = await run(s, 'zed', 'write', { global: true });
+    assert.equal(r.code, 0, r.out);
+    assert.deepEqual(JSON.parse(readFileSync(user, 'utf8')), { context_servers: { founderkit: entryFor('zed', s.input) } });
+    assert.ok(!existsSync(fileOf(s, 'zed')), 'the project file was not made');
+    assert.match(r.out, /applies to every project/);
+    assert.equal((await run(s, 'zed', 'remove', { global: true })).code, 0);
+    assert.deepEqual(JSON.parse(readFileSync(user, 'utf8')), { context_servers: {} });
+  } finally {
+    rmSync(s.root, { recursive: true, force: true });
+  }
+});
+
+test('zed: an entry in the older nested shape is replaced; the user\'s enabled, remote and timeout stay; the same entry is "nothing to change"', async () => {
+  const s = sandbox();
+  try {
+    const file = fileOf(s, 'zed');
+    const flat = entryFor('zed', s.input);
+    // Nested command with `source`, as Zed wrote it before its own migration.
+    put(file, '{\n  // mine\n  "context_servers": {\n    "founderkit": { "source": "custom", "command": { "path": "node", "args": ["/old/index.js"] } }\n  }\n}\n');
+    let r = await run(s, 'zed', 'write');
+    assert.equal(r.code, 0, r.out);
+    assert.ok(readFileSync(file, 'utf8').includes('// mine'));
+    assert.deepEqual(servers('zed', readFileSync(file, 'utf8')).founderkit, flat);
+    // Switched off in Zed's MCP Servers screen, with a timeout: kept, and the same entry is nothing to change.
+    put(file, JSON.stringify({ context_servers: { founderkit: { ...flat, enabled: false, timeout: 120 } } }));
+    r = await run(s, 'zed', 'write');
+    assert.equal(r.code, 0, r.out);
+    assert.match(r.out, /nothing to change/);
+    put(file, JSON.stringify({ context_servers: { founderkit: { enabled: false, remote: true, timeout: 120, command: 'node', args: ['/old/index.js'] } } }));
+    r = await run(s, 'zed', 'write');
+    assert.equal(r.code, 0, r.out);
+    assert.deepEqual(servers('zed', readFileSync(file, 'utf8')).founderkit, { ...flat, enabled: false, remote: true, timeout: 120 });
+  } finally {
+    rmSync(s.root, { recursive: true, force: true });
+  }
+});
+
+test('zed: a file with no context_servers gets one, the rest untouched; the keys of other tools are not Zed\'s; setupMain end to end', async () => {
+  const s = sandbox();
+  try {
+    const file = fileOf(s, 'zed');
+    put(file, '{\n  // theme\n  "theme": "One Light",\n  "mcpServers": { "not": "zed\'s" }\n}\n');
+    assert.equal((await run(s, 'zed', 'write')).code, 0);
+    const after = readFileSync(file, 'utf8');
+    assert.ok(after.includes('// theme'));
+    assert.deepEqual(JSON.parse(blankJsonComments(after)), { theme: 'One Light', mcpServers: { not: "zed's" }, context_servers: { founderkit: entryFor('zed', s.input) } });
+    let out = '';
+    let err = '';
+    const io = { env: s.env, cwd: s.project, out: (t: string) => void (out += t), err: (t: string) => void (err += t), confirm: null, claude: noClaude, input: s.input };
+    assert.equal(await setupMain(['--remove', 'zed', '--yes'], s.input.script, io), 0, out + err);
+    assert.deepEqual(servers('zed', readFileSync(file, 'utf8')), {});
+    assert.equal(await setupMain(['--remove', 'zed', '--yes'], s.input.script, io), 0);
+    assert.match(out, /nothing to remove/);
+    assert.equal(await setupMain(['--write', 'zed', '--editor', 'code', '--yes'], s.input.script, io), 2);
   } finally {
     rmSync(s.root, { recursive: true, force: true });
   }

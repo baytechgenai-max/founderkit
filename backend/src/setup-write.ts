@@ -142,6 +142,32 @@
  *   `{env:NAME}` and `{file:path}` are substituted in the config text: a path with either is
  *   refused. MCP Apps: neither the extension nor the engine reads `ui://` resources into the chat, so
  *   the dashboard views do not draw there; the tools answer in text.
+ * - Zed (the editor's built-in agent panel), read in github.com/zed-industries/zed at tag v1.33.0
+ *   (commit 3b41dc2, the newest release) with the docs at that tag; Zed was not run here. MCP servers are
+ *   `context_servers` in `settings.json` (docs/src/ai/mcp.md, "Settings -> AI -> MCP Servers"), a map of
+ *   name to entry (`ContextServerSettingsContent`, crates/settings_content/src/project.rs: untagged,
+ *   `Stdio { enabled (default true), remote, command, args, env, timeout }`, `Http { url, headers, ... }`,
+ *   `Extension { settings }`). The stdio entry is the flat form, `{ "command": "<path>", "args": [...],
+ *   "env": {...} }`. Older Zed wrote `{ "source": "custom", "command": { "path", "args", "env" } }`
+ *   (the nested form, migrated to this one when Zed starts: crates/migrator, m_2025_11_25 and the
+ *   flatten migration), so an old-shaped entry is replaced here, not kept. The user file is
+ *   `settings.json` in Zed's config folder (crates/paths/src/paths.rs `config_dir()`): `~/.config/zed`
+ *   on macOS (not `$XDG_CONFIG_HOME`), `$XDG_CONFIG_HOME/zed` on Linux and FreeBSD (`$FLATPAK_XDG_CONFIG_HOME`
+ *   first under Flatpak), `%APPDATA%\Zed` on Windows. A project's is `.zed/settings.json` in a worktree root
+ *   (`local_settings_file_relative_path`); the context server store reads each visible worktree's merged
+ *   settings (crates/project/src/context_server_store.rs `resolve_all_context_server_settings`), but
+ *   Zed starts no server from a project's file until the worktree is trusted (docs/src/worktree-trust.md:
+ *   Restricted Mode stops "MCP servers from being installed and spawned"; global ones start regardless).
+ *   Settings are JSONC (`parse_json_with_comments`, crates/settings_json, serde_json_lenient): comments
+ *   and trailing commas are allowed, and kept. Zed starts a stdio server through the system shell with
+ *   its own environment plus `env` (`ContextServer::stdio`, crates/context_server/src/transport/
+ *   stdio_transport.rs), program and arguments quoted for that shell: so, as for Cursor, the entry is
+ *   absolute Node (Zed started from the Dock has no shell PATH), through npx with `env.PATH`. As with
+ *   Cursor, the project file is the default and `--global` writes the user file; the entry is the same in
+ *   both (FounderKit is not tied to a project). The user's `enabled`, `remote` and `timeout` on the
+ *   entry are kept. MCP Apps: Zed's MCP client (crates/context_server) declares only sampling, roots and
+ *   experimental capabilities and has no `ui://` handling, so the dashboard views do not draw there; the
+ *   tools answer in text.
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -153,6 +179,8 @@ export const CLINE_KEEP = ["disabled", "autoApprove", "timeout", "metadata"] as 
 export const ROO_KEEP = ["disabled", "alwaysAllow", "timeout", "watchPaths", "disabledTools"] as const;
 /** Kilo's `timeout` on the entry is the user's. */
 export const KILO_KEEP = ["timeout"] as const;
+/** Zed's `enabled` (switched off in its MCP Servers screen), `remote` and `timeout` on the entry are the user's. */
+export const ZED_KEEP = ["enabled", "remote", "timeout"] as const;
 
 /** A config file that does not parse, or holds the entry in a form this does not edit. */
 export class ConfigError extends Error {}
@@ -163,9 +191,9 @@ export interface Target {
   format: "json" | "toml";
   /** The object that holds the servers: `servers` for VS Code's own file, `mcp` for OpenCode, `mcpServers` for the other JSON files (the project's `.mcp.json` too). */
   key: string;
-  /** JSON with `//` and `/* *\/` comments allowed (VS Code's own file, Cursor, Gemini CLI, OpenCode, Copilot CLI read them). */
+  /** JSON with `//` and `/* *\/` comments allowed (VS Code's own file, Cursor, Gemini CLI, OpenCode, Copilot CLI, Kilo Code, Zed read them). */
   comments: boolean;
-  /** Trailing commas allowed too (OpenCode's JSONC). */
+  /** Trailing commas allowed too (the JSONC of OpenCode, Kilo Code and Zed). */
   trailingCommas: boolean;
   entry: StdioEntry | OpenCodeEntry;
   /** Keys of an existing entry that belong to the user (Cline's `disabled`, `autoApprove`...): ignored when comparing, kept on update. */
@@ -178,12 +206,12 @@ export function target(host: Host, input: SetupInput, options: TargetOptions): T
     host,
     file: configFile(host, input, options),
     format: host === "codex" ? "toml" : "json",
-    key: ownVscodeFile ? "servers" : host === "opencode" || host === "kilo" ? "mcp" : "mcpServers",
+    key: ownVscodeFile ? "servers" : host === "opencode" || host === "kilo" ? "mcp" : host === "zed" ? "context_servers" : "mcpServers",
     // The project's .mcp.json is shared with Claude Code, which reads plain JSON: no comments there.
-    comments: ownVscodeFile || host === "cursor" || host === "gemini" || host === "opencode" || host === "kilo" || host === "copilot",
-    trailingCommas: host === "opencode" || host === "kilo",
+    comments: ownVscodeFile || host === "cursor" || host === "gemini" || host === "opencode" || host === "kilo" || host === "copilot" || host === "zed",
+    trailingCommas: host === "opencode" || host === "kilo" || host === "zed",
     entry: entryFor(host, input),
-    ...(host === "cline" ? { keep: CLINE_KEEP } : host === "roo" ? { keep: ROO_KEEP } : host === "kilo" ? { keep: KILO_KEEP } : {}),
+    ...(host === "cline" ? { keep: CLINE_KEEP } : host === "roo" ? { keep: ROO_KEEP } : host === "kilo" ? { keep: KILO_KEEP } : host === "zed" ? { keep: ZED_KEEP } : {}),
   };
 }
 
@@ -1014,7 +1042,7 @@ export interface SetupWriteRun {
   host: Host;
   /** Write without asking. */
   yes: boolean;
-  /** Cursor, OpenCode, Roo Code and Kilo Code: the user's file instead of the project's. */
+  /** Cursor, OpenCode, Roo Code, Kilo Code and Zed: the user's file instead of the project's. */
   global: boolean;
   /** VS Code: `root` writes the project's `.mcp.json` instead of `.vscode/mcp.json` (default `vscode`). */
   vscodeFile?: VscodeFile;
@@ -1143,6 +1171,16 @@ function nextStep(host: Host, input: SetupInput, global: boolean, rootFile = fal
       return [
         `${global ? "Start Kilo Code in any folder" : `Start Kilo Code (the extension or kilo) in ${input.project}`} (kilo mcp list shows the server).`,
         "Kilo Code does not draw MCP Apps views (v7.10.0 never reads ui:// resources into its chat), so the dashboard views do not draw there:",
+        "the tools still answer in text.",
+      ].join("\n");
+    case "zed":
+      return [
+        ...(global
+          ? ["That is Zed's user settings file: it applies to every project (FounderKit is not tied to one)."]
+          : [`That is the project's .zed/settings.json. Zed starts no server from it until the worktree is trusted: open ${input.project} in Zed and trust it`, "(the shield icon in the title bar, or the workspace::ToggleWorktreeSecurity action)."]),
+        `Zed watches its settings and picks the change up: open the Agent panel's settings (agent: open settings, "MCP Servers") to see founderkit, then ask the agent to "show my founder dashboard".`,
+        "If you use a custom agent profile, turn its tools on there (docs: a profile lists the tools of each MCP server).",
+        "Zed does not draw MCP Apps views (its MCP client, v1.33.0, never reads ui:// resources), so the dashboard views do not draw there:",
         "the tools still answer in text.",
       ].join("\n");
     case "copilot":
