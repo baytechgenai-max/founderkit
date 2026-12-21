@@ -48,7 +48,7 @@ function sandbox(): Sandbox {
   const project = join(root, 'project');
   mkdirSync(home);
   mkdirSync(project);
-  // Built from scratch: no CLAUDE_CONFIG_DIR, CODEX_HOME or GEMINI_CLI_HOME from the real environment.
+  // Built from scratch: no CLAUDE_CONFIG_DIR, CODEX_HOME, GEMINI_CLI_HOME or QWEN_HOME from the real environment.
   const env = { HOME: home, USERPROFILE: home, APPDATA: join(home, 'AppData', 'Roaming'), XDG_CONFIG_HOME: join(home, '.config'), PATH: '' };
   const input: SetupInput = {
     script: join(root, 'clone', 'backend', 'dist', 'index.js'),
@@ -140,6 +140,7 @@ function fixture(host: Host, stale: boolean): { text: string; keep: string[] } {
     case 'vscode':
     case 'cursor':
     case 'gemini':
+    case 'qwen':
     case 'copilot': {
       const key = host === 'vscode' ? 'servers' : 'mcpServers';
       return {
@@ -542,7 +543,7 @@ test('the printed setup names every host, says where the dashboard draws, and wr
   try {
     const text = setupText(s.input, { home: s.home, env: s.env });
     assert.match(text, /Claude Desktop and VS Code are MCP Apps hosts: the dashboard\nviews draw there/);
-    for (const name of ['Claude Desktop', 'VS Code', 'Claude Code', 'Codex', 'Cursor', 'Gemini CLI', 'OpenCode', 'GitHub Copilot CLI', 'Cline', 'Roo Code', 'Kilo Code', 'Zed', 'Continue', 'Goose']) assert.ok(text.includes(name), name);
+    for (const name of ['Claude Desktop', 'VS Code', 'Claude Code', 'Codex', 'Cursor', 'Gemini CLI', 'OpenCode', 'GitHub Copilot CLI', 'Cline', 'Roo Code', 'Kilo Code', 'Zed', 'Continue', 'Goose', 'Qwen Code']) assert.ok(text.includes(name), name);
     assert.ok(text.includes(`Roo Code, for this folder: merge this into "mcpServers" in ${join(s.project, '.roo', 'mcp.json')} (every project:`), 'the Roo Code file');
     assert.match(text, /Roo Code's chat does not draw the dashboard views: the tools answer in text there/);
     assert.ok(text.includes(`"mcpServers": {\n        "founderkit": { "type": "stdio", "command": ${JSON.stringify(s.input.nodeAbsolute)}, "args": [${JSON.stringify(s.input.script)}] }`), 'Roo Code: absolute Node, type stdio');
@@ -608,7 +609,11 @@ test('setup arguments: hosts, flags and mistakes', () => {
   assert.deepEqual(parseSetupArgs(['--remove', 'continue']), { action: 'remove', host: 'continue', yes: false, global: false });
   assert.deepEqual(parseSetupArgs(['--write', 'goose', '--yes']), { action: 'write', host: 'goose', yes: true, global: false });
   assert.deepEqual(parseSetupArgs(['--remove', 'goose']), { action: 'remove', host: 'goose', yes: false, global: false });
-  assert.throws(() => parseSetupArgs(['--write', 'goose', '--global']), /goose has one config for every project/);
+  assert.throws(() => parseSetupArgs(['--write', 'goose', '--global']), /goose and qwen have one config for every project/);
+  assert.deepEqual(parseSetupArgs(['--write', 'qwen', '--yes']), { action: 'write', host: 'qwen', yes: true, global: false });
+  assert.deepEqual(parseSetupArgs(['--remove', 'qwen']), { action: 'remove', host: 'qwen', yes: false, global: false });
+  assert.throws(() => parseSetupArgs(['--write', 'qwen', '--global']), /--global is for cursor, opencode, roo, kilo, zed and continue only \(goose and qwen have one config/);
+  assert.throws(() => parseSetupArgs(['--write', 'qwen', '--editor', 'code']), /--editor is for --write \/ --remove cline or roo only/);
   for (const host of ['continue', 'goose']) assert.throws(() => parseSetupArgs(['--write', host, '--editor', 'code']), /--editor is for --write \/ --remove cline or roo only/);
   assert.deepEqual(parseSetupArgs(['--write', 'zed', '--global', '--yes']), { action: 'write', host: 'zed', yes: true, global: true });
   assert.deepEqual(parseSetupArgs(['--remove', 'zed']), { action: 'remove', host: 'zed', yes: false, global: false });
@@ -1869,4 +1874,96 @@ test('edits are one splice: add then remove gives every file back byte for byte,
   }
   assert.throws(() => planJson('{"servers": []}', entry, { key: 'servers' }), /"servers" is not an object/);
   assert.throws(() => planJson('{"mcpServers": {"founderkit": {}, "founderkit": {}}}', entry), /names "founderkit" 2 times/);
+});
+
+// Qwen Code (QwenLM/qwen-code v0.30.9, a Gemini CLI fork): `mcpServers` in ~/.qwen/settings.json or
+// $QWEN_HOME/settings.json, Gemini CLI's { command, args } entry, comments kept. The new-file, kept-file and
+// stale-entry cases run in the loop over HOSTS above; these cover the paths, the printed lines and its own settings.
+test('qwen: ~/.qwen/settings.json, $QWEN_HOME replaces ~/.qwen (~ is home, a relative one is from the project)', () => {
+  const p = { platform: 'linux' as const, project: '/home/ana/work/shop' };
+  const mac = { ...p, platform: 'darwin' as const };
+  const w = { platform: 'win32' as const, project: 'C:\\work\\shop' };
+  const home = '/home/ana';
+  assert.equal(configFile('qwen', p, { home, env: {} }), posix.join(home, '.qwen', 'settings.json'));
+  assert.equal(configFile('qwen', mac, { home, env: {} }), posix.join(home, '.qwen', 'settings.json'));
+  assert.equal(configFile('qwen', p, { home, env: { QWEN_HOME: '/srv/qwen' } }), posix.join('/srv/qwen', 'settings.json'));
+  assert.equal(configFile('qwen', p, { home, env: { QWEN_HOME: '~/qwen-config' } }), posix.join(home, 'qwen-config', 'settings.json'));
+  assert.equal(configFile('qwen', p, { home, env: { QWEN_HOME: '~' } }), posix.join(home, 'settings.json'));
+  assert.equal(configFile('qwen', p, { home, env: { QWEN_HOME: 'cfg/qwen' } }), posix.join(p.project, 'cfg', 'qwen', 'settings.json'));
+  assert.equal(configFile('qwen', p, { home, env: { GEMINI_CLI_HOME: '/g', XDG_CONFIG_HOME: '/x' } }), posix.join(home, '.qwen', 'settings.json'), 'not Gemini CLI or XDG folders');
+  assert.equal(configFile('qwen', p, { home, env: {}, global: true }), posix.join(home, '.qwen', 'settings.json'), 'one file for every project');
+  const winHome = 'C:\\Users\\Ana Li';
+  assert.equal(configFile('qwen', w, { home: winHome, env: {} }), win32.join(winHome, '.qwen', 'settings.json'));
+  assert.equal(configFile('qwen', w, { home: winHome, env: { QWEN_HOME: 'D:\\qwen' } }), win32.join('D:\\qwen', 'settings.json'));
+  assert.equal(configFile('qwen', w, { home: winHome, env: { QWEN_HOME: '~\\qwen-config' } }), win32.join(winHome, 'qwen-config', 'settings.json'));
+  assert.equal(configFile('qwen', w, { home: winHome, env: { QWEN_HOME: 'cfg' } }), win32.join(w.project, 'cfg', 'settings.json'));
+});
+
+test('qwen: the entry is Gemini CLI\'s, JSON with comments; setup prints qwen mcp add and where the dashboard draws', () => {
+  const s = sandbox();
+  try {
+    assert.deepEqual(entryFor('qwen', s.input), entryFor('gemini', s.input));
+    assert.deepEqual(entryFor('qwen', s.input), { command: s.input.node, args: [s.input.script] });
+    const t = target('qwen', s.input, { home: s.home, env: s.env });
+    assert.equal(t.format, 'json');
+    assert.equal(t.key, 'mcpServers');
+    assert.equal(t.comments, true);
+    assert.equal(t.trailingCommas, false);
+    const text = setupText(s.input, { home: s.home, env: s.env });
+    const q = (a: string) => shellQuote(a, s.input.platform);
+    const [command, ...args] = serverWords(s.input);
+    const lines = text.split('\n');
+    const qwenLine = lines.find((l) => l.trim().startsWith('qwen mcp add'))!.trim();
+    assert.equal(qwenLine, `qwen mcp add --scope user founderkit ${[command!, '--', ...args].map(q).join(' ')}`);
+    assert.equal(qwenLine.replace(/^qwen/, 'gemini'), lines.find((l) => l.trim().startsWith('gemini mcp add'))!.trim(), 'the same form as Gemini CLI');
+    assert.ok(text.includes(`Qwen Code, for every project (written to ${fileOf(s, 'qwen')}; $QWEN_HOME/settings.json when set):`), 'the Qwen Code file');
+    assert.match(text, /Its Web Shell \(qwen serve, also the Qwen Code desktop app\) renders MCP Apps views/);
+    assert.match(text, /the qwen terminal answers in text\. Qwen Code connects no MCP server in an untrusted folder/);
+    assert.match(text, /Hosts: .*goose, qwen\.$/m);
+  } finally {
+    rmSync(s.root, { recursive: true, force: true });
+  }
+});
+
+const QWEN_SETTINGS = `{
+  // Qwen Code user settings
+  "$version": 3,
+  "general": { "vimMode": false },
+  "mcpServers": {
+    "github": { "command": "gh-mcp", "trust": false }
+  }
+}
+`;
+
+test('qwen: its own settings kept (comments, $version, other servers and their trust); $QWEN_HOME moves the file; --remove gives it back', async () => {
+  const s = sandbox();
+  try {
+    const qwenHome = join(s.root, 'qwen-home');
+    const env = { ...s.env, QWEN_HOME: qwenHome };
+    const file = join(qwenHome, 'settings.json');
+    put(file, QWEN_SETTINGS);
+    let r = await run(s, 'qwen', 'write', { env });
+    assert.equal(r.code, 0, r.out);
+    const after = readFileSync(file, 'utf8');
+    assert.ok(after.includes('// Qwen Code user settings'), 'the comment is kept');
+    const parsed = JSON.parse(blankJsonComments(after)) as { $version: number; general: unknown; mcpServers: Record<string, unknown> };
+    assert.equal(parsed.$version, 3);
+    assert.deepEqual(parsed.general, { vimMode: false });
+    assert.deepEqual(parsed.mcpServers.github, { command: 'gh-mcp', trust: false });
+    assert.deepEqual(parsed.mcpServers.founderkit, entryFor('qwen', s.input));
+    assert.equal(backups(file).length, 1);
+    assert.match(r.out, /Qwen Code's user settings: it applies to every project/);
+    assert.match(r.out, /Start qwen in a trusted folder/);
+    assert.match(r.out, /qwen mcp list shows founderkit/);
+    assert.match(r.out, /Qwen Code's Web Shell \(the browser UI of qwen serve, also in the Qwen Code desktop app\) renders MCP Apps views/);
+    assert.match(r.out, /the qwen terminal does not: its tools answer in text/);
+    assert.ok(!existsSync(join(s.home, '.qwen')), 'the default ~/.qwen was not touched');
+    assert.match((await run(s, 'qwen', 'write', { env })).out, /nothing to change/);
+    r = await run(s, 'qwen', 'remove', { env });
+    assert.equal(r.code, 0, r.out);
+    assert.equal(readFileSync(file, 'utf8'), QWEN_SETTINGS, 'byte for byte');
+    assert.ok(!existsSync(join(s.home, '.qwen')));
+  } finally {
+    rmSync(s.root, { recursive: true, force: true });
+  }
 });

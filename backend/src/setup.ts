@@ -24,7 +24,7 @@ export const SERVER_NAME = 'founderkit';
 export const DEFAULT_SOURCE = 'github:baytechgenai-max/founderkit';
 export const SHORT_COMMIT = 7;
 
-export const HOSTS = ['claude-desktop', 'vscode', 'claude-code', 'codex', 'cursor', 'gemini', 'opencode', 'copilot', 'cline', 'roo', 'kilo', 'zed', 'continue', 'goose'] as const;
+export const HOSTS = ['claude-desktop', 'vscode', 'claude-code', 'codex', 'cursor', 'gemini', 'opencode', 'copilot', 'cline', 'roo', 'kilo', 'zed', 'continue', 'goose', 'qwen'] as const;
 export type Host = (typeof HOSTS)[number];
 export const HOST_NAMES: Record<Host, string> = {
   'claude-desktop': 'Claude Desktop',
@@ -41,6 +41,7 @@ export const HOST_NAMES: Record<Host, string> = {
   zed: 'Zed',
   continue: 'Continue',
   goose: 'Goose',
+  qwen: 'Qwen Code',
 };
 /** Hosts that render MCP Apps views: the dashboard views draw there. Elsewhere the tools answer in text. */
 export const APPS_HOSTS: readonly Host[] = ['claude-desktop', 'vscode'];
@@ -352,6 +353,18 @@ export function gooseConfigDir(p: typeof path.posix, platform: NodeJS.Platform, 
   return p.join(env.XDG_CONFIG_HOME && p.isAbsolute(env.XDG_CONFIG_HOME) ? env.XDG_CONFIG_HOME : p.join(home, '.config'), 'goose');
 }
 
+/**
+ * Qwen Code's global folder (`Storage.getGlobalQwenDir`, packages/core/src/config/storage.ts in QwenLM/qwen-code
+ * v0.30.9): `$QWEN_HOME` when set (it replaces `~/.qwen` itself; a leading `~` is the home folder, a relative path is
+ * taken from the folder Qwen Code runs in, here the project), else `~/.qwen`.
+ */
+export function qwenGlobalDir(p: typeof path.posix, home: string, env: Record<string, string | undefined>, cwd: string): string {
+  const value = env.QWEN_HOME;
+  if (!value) return p.join(home, '.qwen');
+  const expanded = value === '~' || value.startsWith('~/') || value.startsWith('~\\') ? p.join(home, ...value.slice(2).split(/[/\\]+/).filter(Boolean)) : value;
+  return p.isAbsolute(expanded) ? expanded : p.resolve(cwd, expanded);
+}
+
 /** Where Goose keeps its config (and so its `extensions:`), as printed. */
 export function gooseShownFile(platform: NodeJS.Platform): string {
   return platform === 'win32' ? '%APPDATA%\\Block\\goose\\config\\config.yaml' : '~/.config/goose/config.yaml';
@@ -438,6 +451,8 @@ export function configFile(host: Host, input: Pick<SetupInput, 'platform' | 'pro
       return options.global ? p.join(home, '.cursor', 'mcp.json') : p.join(input.project, '.cursor', 'mcp.json');
     case 'gemini':
       return p.join(env.GEMINI_CLI_HOME || home, '.gemini', 'settings.json');
+    case 'qwen':
+      return p.join(qwenGlobalDir(p, home, env, input.project), 'settings.json');
     case 'opencode':
       return openCodeFile(p, options.global ? openCodeConfigDir(p, home, env) : input.project, options.exists);
     case 'copilot':
@@ -515,6 +530,13 @@ export function setupText(input: SetupInput, options: TargetOptions): string {
     ``,
     `Gemini CLI, for every project (written to ${file('gemini')}):`,
     `    gemini mcp add --scope user ${SERVER_NAME} ${[geminiCommand!, '--', ...geminiArgs].map(q).join(' ')}`,
+    ``,
+    // `qwen mcp add` takes Gemini CLI's form: its handler appends what follows `--` to the args (packages/cli/src/commands/mcp/add.ts, v0.30.9).
+    `Qwen Code, for every project (written to ${file('qwen')}; $QWEN_HOME/settings.json when set):`,
+    `    qwen mcp add --scope user ${SERVER_NAME} ${[geminiCommand!, '--', ...geminiArgs].map(q).join(' ')}`,
+    `Or merge this into "mcpServers" there. Its Web Shell (qwen serve, also the Qwen Code desktop app) renders MCP Apps views, so the`,
+    `dashboard views should draw there (not run yet); the qwen terminal answers in text. Qwen Code connects no MCP server in an untrusted folder.`,
+    indent(jsonSnippet('mcpServers', entryFor('qwen', input))),
     ``,
     `OpenCode, for this folder: put this in ${file('opencode')} (or ~/.config/opencode/opencode.json for`,
     `every project). OpenCode's terminal does not draw the dashboard views: the tools answer in text.`,
@@ -636,6 +658,9 @@ Hosts: ${HOSTS.join(', ')}.
   goose adds the founderkit extension to Goose's config.yaml (~/.config/goose, $XDG_CONFIG_HOME/goose,
   %APPDATA%\\Block\\goose\\config on Windows, $GOOSE_PATH_ROOT/config), which must exist: run goose
   configure once first. Goose Desktop renders MCP Apps views; the Goose CLI answers in text.
+  qwen (Qwen Code) writes "mcpServers" in ~/.qwen/settings.json ($QWEN_HOME/settings.json when set),
+  one file for every project; comments are kept. Its Web Shell (qwen serve, the desktop app) renders
+  MCP Apps views; the qwen terminal answers in text. It connects no MCP server in an untrusted folder.
 
 Flags:
   --yes, -y    write without asking (needed when not run in a terminal)
@@ -694,7 +719,7 @@ export function parseSetupArgs(args: string[]): SetupArgs {
     else if (out.folder === undefined) out.folder = a;
     else throw new Error(`one folder only (got "${out.folder}" and "${a}").`);
   }
-  if (out.global && out.host !== 'cursor' && out.host !== 'opencode' && out.host !== 'roo' && out.host !== 'kilo' && out.host !== 'zed' && out.host !== 'continue') throw new Error('--global is for cursor, opencode, roo, kilo, zed and continue only (goose has one config for every project).');
+  if (out.global && out.host !== 'cursor' && out.host !== 'opencode' && out.host !== 'roo' && out.host !== 'kilo' && out.host !== 'zed' && out.host !== 'continue') throw new Error('--global is for cursor, opencode, roo, kilo, zed and continue only (goose and qwen have one config for every project).');
   if (out.vscodeFile && out.host !== 'vscode') throw new Error('--vscode-file is for --write / --remove vscode only.');
   if (out.editor && out.host !== 'cline' && out.host !== 'roo') throw new Error('--editor is for --write / --remove cline or roo only.');
   if (out.editor && out.host === 'roo') {

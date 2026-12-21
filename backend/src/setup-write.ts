@@ -200,6 +200,17 @@
  *   `bundled` on the entry are kept. MCP Apps: Goose Desktop is a host since 1.19 (it attaches a tool's
  *   `_meta.ui.resourceUri` resource to the result and renders it in a sandboxed iframe, read in its source), so
  *   the dashboard views should draw there; not run with FounderKit. The CLI is a terminal: the tools answer in text.
+ * - Qwen Code (github.com/QwenLM/qwen-code, an open-source fork of Gemini CLI), read at tag v0.30.9 (commit 07cb75e;
+ *   ported from Vibe Atlas c1e08ba); Qwen Code was not run here. MCP servers are `mcpServers` in `settings.json`, Gemini
+ *   CLI's `{ command, args, env?, cwd?, timeout?, trust? }` shape (packages/settings/src/config/settingsSchema.ts; `qwen
+ *   mcp add`, packages/cli/src/commands/mcp/add.ts; docs/users/features/mcp.md: user scope `~/.qwen/settings.json`,
+ *   project scope `.qwen/settings.json`). The user file is in Qwen Code's global folder, `$QWEN_HOME` when set (it
+ *   replaces `~/.qwen` itself, unlike `GEMINI_CLI_HOME`; `~` is the home folder, a relative path is from the current
+ *   folder: `Storage.getGlobalQwenDir`, packages/core/src/config/storage.ts). Qwen Code strips comments when it reads
+ *   the file (`stripJsonComments`, packages/settings/src/config/settings.ts), so comments are kept. In an untrusted
+ *   folder it connects no MCP server, user scope included. MCP Apps: Qwen Code's Web Shell (the browser UI `qwen serve`
+ *   serves, which the desktop app also shows) is a host (packages/web-shell/client/components/messages/McpApp.tsx, the
+ *   ext-apps AppBridge); the `qwen` terminal is not, so the dashboard views draw in the Web Shell only.
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -227,7 +238,7 @@ export interface Target {
   format: "json" | "toml" | "yaml" | "goose-yaml";
   /** The object that holds the servers: `servers` for VS Code's own file, `mcp` for OpenCode, `extensions` for Goose, `mcpServers` for the other files (the project's `.mcp.json` too). */
   key: string;
-  /** JSON with `//` and `/* *\/` comments allowed (VS Code's own file, Cursor, Gemini CLI, OpenCode, Copilot CLI, Kilo Code, Zed read them). */
+  /** JSON with `//` and `/* *\/` comments allowed (VS Code's own file, Cursor, Gemini CLI, Qwen Code, OpenCode, Copilot CLI, Kilo Code, Zed read them). */
   comments: boolean;
   /** Trailing commas allowed too (the JSONC of OpenCode, Kilo Code and Zed). */
   trailingCommas: boolean;
@@ -244,7 +255,7 @@ export function target(host: Host, input: SetupInput, options: TargetOptions): T
     format: host === "codex" ? "toml" : host === "continue" ? "yaml" : host === "goose" ? "goose-yaml" : "json",
     key: ownVscodeFile ? "servers" : host === "opencode" || host === "kilo" ? "mcp" : host === "zed" ? "context_servers" : host === "goose" ? "extensions" : "mcpServers",
     // The project's .mcp.json is shared with Claude Code, which reads plain JSON: no comments there.
-    comments: ownVscodeFile || host === "cursor" || host === "gemini" || host === "opencode" || host === "kilo" || host === "copilot" || host === "zed",
+    comments: ownVscodeFile || host === "cursor" || host === "gemini" || host === "qwen" || host === "opencode" || host === "kilo" || host === "copilot" || host === "zed",
     trailingCommas: host === "opencode" || host === "kilo" || host === "zed",
     entry: entryFor(host, input),
     ...(host === "cline" ? { keep: CLINE_KEEP } : host === "roo" ? { keep: ROO_KEEP } : host === "kilo" ? { keep: KILO_KEEP } : host === "zed" ? { keep: ZED_KEEP } : host === "goose" ? { keep: GOOSE_KEEP_KEYS } : {}),
@@ -1261,6 +1272,13 @@ function nextStep(host: Host, input: SetupInput, global: boolean, rootFile = fal
         `Then ask it to "show my founder dashboard". Goose Desktop renders MCP Apps views (since 1.19, from its source; not run with FounderKit), so the dashboard views should draw there;`,
         "the Goose CLI is a terminal and does not: its tools answer in text.",
         "Goose rewrites config.yaml (without comments) whenever you change an extension in its own screens; the entry survives that.",
+      ].join("\n");
+    case "qwen":
+      return [
+        "That is Qwen Code's user settings: it applies to every project (FounderKit is not tied to one).",
+        `Start qwen in a trusted folder (Qwen Code connects no MCP server in an untrusted one); /mcp or qwen mcp list shows ${SERVER_NAME}. Then ask it to "show my founder dashboard".`,
+        "Qwen Code's Web Shell (the browser UI of qwen serve, also in the Qwen Code desktop app) renders MCP Apps views (read in its source, v0.30.9; not run with FounderKit), so the dashboard views should draw in its chat there;",
+        "the qwen terminal does not: its tools answer in text.",
       ].join("\n");
     case "copilot":
       return [
