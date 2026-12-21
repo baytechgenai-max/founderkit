@@ -24,7 +24,7 @@ export const SERVER_NAME = 'founderkit';
 export const DEFAULT_SOURCE = 'github:baytechgenai-max/founderkit';
 export const SHORT_COMMIT = 7;
 
-export const HOSTS = ['claude-desktop', 'vscode', 'claude-code', 'codex', 'cursor', 'gemini', 'opencode', 'copilot', 'cline', 'roo', 'kilo', 'zed', 'continue', 'goose', 'qwen'] as const;
+export const HOSTS = ['claude-desktop', 'vscode', 'claude-code', 'codex', 'cursor', 'gemini', 'opencode', 'copilot', 'cline', 'roo', 'kilo', 'zed', 'continue', 'goose', 'qwen', 'kimi'] as const;
 export type Host = (typeof HOSTS)[number];
 export const HOST_NAMES: Record<Host, string> = {
   'claude-desktop': 'Claude Desktop',
@@ -42,6 +42,7 @@ export const HOST_NAMES: Record<Host, string> = {
   continue: 'Continue',
   goose: 'Goose',
   qwen: 'Qwen Code',
+  kimi: 'Kimi CLI',
 };
 /** Hosts that render MCP Apps views: the dashboard views draw there. Elsewhere the tools answer in text. */
 export const APPS_HOSTS: readonly Host[] = ['claude-desktop', 'vscode'];
@@ -365,6 +366,16 @@ export function qwenGlobalDir(p: typeof path.posix, home: string, env: Record<st
   return p.isAbsolute(expanded) ? expanded : p.resolve(cwd, expanded);
 }
 
+/**
+ * Kimi CLI's share folder (`get_share_dir`, src/kimi_cli/share.py in MoonshotAI/kimi-cli tag 1.52.0): `$KIMI_SHARE_DIR`
+ * taken as given (no `~`; a relative path is from the folder Kimi CLI runs in, here the project), else `~/.kimi`.
+ */
+export function kimiShareDir(p: typeof path.posix, home: string, env: Record<string, string | undefined>, cwd: string): string {
+  const value = env.KIMI_SHARE_DIR;
+  if (!value) return p.join(home, '.kimi');
+  return p.isAbsolute(value) ? value : p.resolve(cwd, value);
+}
+
 /** Where Goose keeps its config (and so its `extensions:`), as printed. */
 export function gooseShownFile(platform: NodeJS.Platform): string {
   return platform === 'win32' ? '%APPDATA%\\Block\\goose\\config\\config.yaml' : '~/.config/goose/config.yaml';
@@ -453,6 +464,8 @@ export function configFile(host: Host, input: Pick<SetupInput, 'platform' | 'pro
       return p.join(env.GEMINI_CLI_HOME || home, '.gemini', 'settings.json');
     case 'qwen':
       return p.join(qwenGlobalDir(p, home, env, input.project), 'settings.json');
+    case 'kimi':
+      return p.join(kimiShareDir(p, home, env, input.project), 'mcp.json');
     case 'opencode':
       return openCodeFile(p, options.global ? openCodeConfigDir(p, home, env) : input.project, options.exists);
     case 'copilot':
@@ -537,6 +550,13 @@ export function setupText(input: SetupInput, options: TargetOptions): string {
     `Or merge this into "mcpServers" there. Its Web Shell (qwen serve, also the Qwen Code desktop app) renders MCP Apps views, so the`,
     `dashboard views should draw there (not run yet); the qwen terminal answers in text. Qwen Code connects no MCP server in an untrusted folder.`,
     indent(jsonSnippet('mcpServers', entryFor('qwen', input))),
+    ``,
+    // `kimi mcp add --transport stdio <name> -- <command> [args...]` (src/kimi_cli/cli/mcp.py, MoonshotAI/kimi-cli tag 1.52.0): the name first, the command after `--`.
+    `Kimi CLI, for every project (written to ${file('kimi')}; $KIMI_SHARE_DIR/mcp.json when set):`,
+    `    kimi mcp add --transport stdio ${[SERVER_NAME, '--', geminiCommand!, ...geminiArgs].map(q).join(' ')}`,
+    `Or merge this into "mcpServers" there (plain JSON: Kimi CLI reads no comments). No Kimi CLI front end (the terminal, kimi web,`,
+    `an editor over ACP) draws MCP Apps views, so the dashboard views do not draw there: the tools answer in text.`,
+    indent(jsonSnippet('mcpServers', entryFor('kimi', input))),
     ``,
     `OpenCode, for this folder: put this in ${file('opencode')} (or ~/.config/opencode/opencode.json for`,
     `every project). OpenCode's terminal does not draw the dashboard views: the tools answer in text.`,
@@ -661,6 +681,9 @@ Hosts: ${HOSTS.join(', ')}.
   qwen (Qwen Code) writes "mcpServers" in ~/.qwen/settings.json ($QWEN_HOME/settings.json when set),
   one file for every project; comments are kept. Its Web Shell (qwen serve, the desktop app) renders
   MCP Apps views; the qwen terminal answers in text. It connects no MCP server in an untrusted folder.
+  kimi (Kimi CLI) writes "mcpServers" in ~/.kimi/mcp.json ($KIMI_SHARE_DIR/mcp.json when set), one
+  file for every project; plain JSON, no comments. No Kimi CLI front end draws MCP Apps views: its
+  tools answer in text.
 
 Flags:
   --yes, -y    write without asking (needed when not run in a terminal)
@@ -719,7 +742,7 @@ export function parseSetupArgs(args: string[]): SetupArgs {
     else if (out.folder === undefined) out.folder = a;
     else throw new Error(`one folder only (got "${out.folder}" and "${a}").`);
   }
-  if (out.global && out.host !== 'cursor' && out.host !== 'opencode' && out.host !== 'roo' && out.host !== 'kilo' && out.host !== 'zed' && out.host !== 'continue') throw new Error('--global is for cursor, opencode, roo, kilo, zed and continue only (goose and qwen have one config for every project).');
+  if (out.global && out.host !== 'cursor' && out.host !== 'opencode' && out.host !== 'roo' && out.host !== 'kilo' && out.host !== 'zed' && out.host !== 'continue') throw new Error('--global is for cursor, opencode, roo, kilo, zed and continue only (goose, qwen and kimi have one config for every project).');
   if (out.vscodeFile && out.host !== 'vscode') throw new Error('--vscode-file is for --write / --remove vscode only.');
   if (out.editor && out.host !== 'cline' && out.host !== 'roo') throw new Error('--editor is for --write / --remove cline or roo only.');
   if (out.editor && out.host === 'roo') {

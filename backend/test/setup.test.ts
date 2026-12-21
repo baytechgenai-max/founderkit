@@ -24,6 +24,7 @@ import {
   rooFiles,
   serverWords,
   setupText,
+  SETUP_USAGE,
   shellQuote,
   type ClineEditor,
   type Host,
@@ -609,10 +610,10 @@ test('setup arguments: hosts, flags and mistakes', () => {
   assert.deepEqual(parseSetupArgs(['--remove', 'continue']), { action: 'remove', host: 'continue', yes: false, global: false });
   assert.deepEqual(parseSetupArgs(['--write', 'goose', '--yes']), { action: 'write', host: 'goose', yes: true, global: false });
   assert.deepEqual(parseSetupArgs(['--remove', 'goose']), { action: 'remove', host: 'goose', yes: false, global: false });
-  assert.throws(() => parseSetupArgs(['--write', 'goose', '--global']), /goose and qwen have one config for every project/);
+  assert.throws(() => parseSetupArgs(['--write', 'goose', '--global']), /goose, qwen and kimi have one config for every project/);
   assert.deepEqual(parseSetupArgs(['--write', 'qwen', '--yes']), { action: 'write', host: 'qwen', yes: true, global: false });
   assert.deepEqual(parseSetupArgs(['--remove', 'qwen']), { action: 'remove', host: 'qwen', yes: false, global: false });
-  assert.throws(() => parseSetupArgs(['--write', 'qwen', '--global']), /--global is for cursor, opencode, roo, kilo, zed and continue only \(goose and qwen have one config/);
+  assert.throws(() => parseSetupArgs(['--write', 'qwen', '--global']), /--global is for cursor, opencode, roo, kilo, zed and continue only \(goose, qwen and kimi have one config/);
   assert.throws(() => parseSetupArgs(['--write', 'qwen', '--editor', 'code']), /--editor is for --write \/ --remove cline or roo only/);
   for (const host of ['continue', 'goose']) assert.throws(() => parseSetupArgs(['--write', host, '--editor', 'code']), /--editor is for --write \/ --remove cline or roo only/);
   assert.deepEqual(parseSetupArgs(['--write', 'zed', '--global', '--yes']), { action: 'write', host: 'zed', yes: true, global: true });
@@ -1919,7 +1920,7 @@ test('qwen: the entry is Gemini CLI\'s, JSON with comments; setup prints qwen mc
     assert.ok(text.includes(`Qwen Code, for every project (written to ${fileOf(s, 'qwen')}; $QWEN_HOME/settings.json when set):`), 'the Qwen Code file');
     assert.match(text, /Its Web Shell \(qwen serve, also the Qwen Code desktop app\) renders MCP Apps views/);
     assert.match(text, /the qwen terminal answers in text\. Qwen Code connects no MCP server in an untrusted folder/);
-    assert.match(text, /Hosts: .*goose, qwen\.$/m);
+    assert.match(text, /Hosts: .*goose, qwen, kimi\.$/m);
   } finally {
     rmSync(s.root, { recursive: true, force: true });
   }
@@ -1963,6 +1964,134 @@ test('qwen: its own settings kept (comments, $version, other servers and their t
     assert.equal(r.code, 0, r.out);
     assert.equal(readFileSync(file, 'utf8'), QWEN_SETTINGS, 'byte for byte');
     assert.ok(!existsSync(join(s.home, '.qwen')));
+  } finally {
+    rmSync(s.root, { recursive: true, force: true });
+  }
+});
+
+// Kimi CLI (MoonshotAI/kimi-cli tag 1.52.0, read in its source, never run): `mcpServers` in ~/.kimi/mcp.json or
+// $KIMI_SHARE_DIR/mcp.json, the { command, args } entry `kimi mcp add` writes, plain JSON (json.loads). The new-file
+// and stale-entry cases run in the loop over HOSTS above; these cover the paths, the printed lines and its own file.
+test('kimi: ~/.kimi/mcp.json, $KIMI_SHARE_DIR replaces ~/.kimi (taken as given, a relative one from the project); --global refused', () => {
+  const p = { platform: 'linux' as const, project: '/home/ana/work/shop' };
+  const mac = { ...p, platform: 'darwin' as const };
+  const w = { platform: 'win32' as const, project: 'C:\\work\\shop' };
+  const home = '/home/ana';
+  assert.equal(configFile('kimi', p, { home, env: {} }), posix.join(home, '.kimi', 'mcp.json'));
+  assert.equal(configFile('kimi', mac, { home, env: {} }), posix.join(home, '.kimi', 'mcp.json'));
+  assert.equal(configFile('kimi', p, { home, env: { KIMI_SHARE_DIR: '/srv/kimi' } }), posix.join('/srv/kimi', 'mcp.json'));
+  assert.equal(configFile('kimi', p, { home, env: { KIMI_SHARE_DIR: 'cfg/kimi' } }), posix.join(p.project, 'cfg', 'kimi', 'mcp.json'));
+  assert.equal(configFile('kimi', p, { home, env: { KIMI_SHARE_DIR: '' } }), posix.join(home, '.kimi', 'mcp.json'), 'an empty one is not set');
+  assert.equal(configFile('kimi', p, { home, env: { XDG_CONFIG_HOME: '/x', QWEN_HOME: '/q' } }), posix.join(home, '.kimi', 'mcp.json'), 'not XDG or Qwen Code folders');
+  assert.equal(configFile('kimi', p, { home, env: {}, global: true }), posix.join(home, '.kimi', 'mcp.json'), 'one file for every project');
+  const winHome = 'C:\\Users\\Ana Li';
+  assert.equal(configFile('kimi', w, { home: winHome, env: {} }), win32.join(winHome, '.kimi', 'mcp.json'));
+  assert.equal(configFile('kimi', w, { home: winHome, env: { KIMI_SHARE_DIR: 'D:\\kimi' } }), win32.join('D:\\kimi', 'mcp.json'));
+  assert.equal(configFile('kimi', w, { home: winHome, env: { KIMI_SHARE_DIR: 'cfg' } }), win32.join(w.project, 'cfg', 'mcp.json'));
+  assert.deepEqual(parseSetupArgs(['--write', 'kimi', '--yes']), { action: 'write', host: 'kimi', yes: true, global: false });
+  assert.deepEqual(parseSetupArgs(['--remove', 'kimi']), { action: 'remove', host: 'kimi', yes: false, global: false });
+  assert.throws(() => parseSetupArgs(['--write', 'kimi', '--global']), /--global is for cursor, opencode, roo, kilo, zed and continue only \(goose, qwen and kimi have one config/);
+  assert.throws(() => parseSetupArgs(['--write', 'kimi', '--editor', 'code']), /--editor is for --write \/ --remove cline or roo only/);
+});
+
+test('kimi: the entry is { command, args }, plain JSON; setup prints kimi mcp add and that the dashboard does not draw there', () => {
+  const s = sandbox();
+  try {
+    assert.deepEqual(entryFor('kimi', s.input), { command: s.input.node, args: [s.input.script] });
+    const t = target('kimi', s.input, { home: s.home, env: s.env });
+    assert.equal(t.format, 'json');
+    assert.equal(t.key, 'mcpServers');
+    assert.equal(t.comments, false, 'Kimi CLI reads the file with json.loads');
+    assert.equal(t.trailingCommas, false);
+    const text = setupText(s.input, { home: s.home, env: s.env });
+    const q = (a: string) => shellQuote(a, s.input.platform);
+    const [command, ...args] = serverWords(s.input);
+    const lines = text.split('\n');
+    const kimiLine = lines.find((l) => l.trim().startsWith('kimi mcp add'))!.trim();
+    assert.equal(kimiLine, `kimi mcp add --transport stdio founderkit -- ${[command!, ...args].map(q).join(' ')}`);
+    assert.ok(text.includes(`Kimi CLI, for every project (written to ${fileOf(s, 'kimi')}; $KIMI_SHARE_DIR/mcp.json when set):`), 'the Kimi CLI file');
+    const block = text.slice(text.indexOf('Kimi CLI, for every project'));
+    assert.ok(block.includes(`"mcpServers": {\n        "founderkit": { "command": ${JSON.stringify(s.input.node)}, "args": [${JSON.stringify(s.input.script)}] }`), 'the Kimi CLI snippet');
+    assert.match(text, /Or merge this into "mcpServers" there \(plain JSON: Kimi CLI reads no comments\)/);
+    assert.match(text, /No Kimi CLI front end \(the terminal, kimi web,\nan editor over ACP\) draws MCP Apps views, so the dashboard views do not draw there: the tools answer in text/);
+    assert.match(SETUP_USAGE, /kimi \(Kimi CLI\) writes "mcpServers" in ~\/\.kimi\/mcp\.json/);
+    const winText = setupText({ ...s.input, platform: 'win32', npx: { spec: 'github:baytechgenai-max/founderkit#5acad2e', commit: '5acad2e', npx: 'npx', npxAbsolute: 'C:\\n\\npx.cmd' } }, { home: 'C:\\Users\\Ana Li', env: { KIMI_SHARE_DIR: 'D:\\kimi' } });
+    assert.ok(winText.includes(`written to ${win32.join('D:\\kimi', 'mcp.json')};`));
+    assert.match(winText, /kimi mcp add --transport stdio founderkit -- cmd \/c npx /);
+  } finally {
+    rmSync(s.root, { recursive: true, force: true });
+  }
+});
+
+const KIMI_MCP = '{\n  "mcpServers": {\n    "context7": {\n      "url": "https://mcp.context7.com/mcp",\n      "transport": "http",\n      "headers": {\n        "CONTEXT7_API_KEY": "ctx7sk-test"\n      }\n    },\n    "chrome-devtools": {\n      "command": "npx",\n      "args": [\n        "chrome-devtools-mcp@latest"\n      ],\n      "env": {}\n    }\n  }\n}';
+
+test('kimi: its own mcp.json kept (an HTTP server, a stdio one with env), still plain JSON; $KIMI_SHARE_DIR moves the file; --remove gives it back', async () => {
+  const s = sandbox();
+  try {
+    const share = join(s.root, 'kimi-share');
+    const env = { ...s.env, KIMI_SHARE_DIR: share };
+    const file = join(share, 'mcp.json');
+    put(file, KIMI_MCP);
+    let r = await run(s, 'kimi', 'write', { env });
+    assert.equal(r.code, 0, r.out);
+    const after = readFileSync(file, 'utf8');
+    const parsed = JSON.parse(after) as { mcpServers: Record<string, unknown> };
+    assert.deepEqual(Object.keys(parsed.mcpServers), ['context7', 'chrome-devtools', 'founderkit']);
+    assert.deepEqual(parsed.mcpServers.context7, { url: 'https://mcp.context7.com/mcp', transport: 'http', headers: { CONTEXT7_API_KEY: 'ctx7sk-test' } });
+    assert.deepEqual(parsed.mcpServers['chrome-devtools'], { command: 'npx', args: ['chrome-devtools-mcp@latest'], env: {} });
+    assert.deepEqual(parsed.mcpServers.founderkit, entryFor('kimi', s.input));
+    assert.ok(!/\/\/|\/\*/.test(after.replace(/"[^"]*"/g, '""')), 'no comment written');
+    assert.equal(backups(file).length, 1);
+    assert.match(r.out, /Kimi CLI's MCP file: it applies to every project/);
+    assert.match(r.out, /kimi mcp list shows founderkit \(kimi mcp test founderkit tries it\)/);
+    assert.match(r.out, /No Kimi CLI front end \(the terminal, kimi web, an editor over ACP\) draws MCP Apps views, so the dashboard views do not draw there:\nits tools answer in text/);
+    assert.ok(!existsSync(join(s.home, '.kimi')), 'the default ~/.kimi was not touched');
+    assert.match((await run(s, 'kimi', 'write', { env })).out, /nothing to change/);
+    r = await run(s, 'kimi', 'remove', { env });
+    assert.equal(r.code, 0, r.out);
+    assert.match(r.out, /Removed FounderKit from Kimi CLI/);
+    assert.equal(readFileSync(file, 'utf8'), KIMI_MCP, 'byte for byte');
+    assert.ok(!existsSync(join(s.home, '.kimi')));
+  } finally {
+    rmSync(s.root, { recursive: true, force: true });
+  }
+});
+
+test('kimi: a file with comments or a trailing comma is refused (Kimi CLI reads plain JSON) and left as it was', async () => {
+  const s = sandbox();
+  try {
+    const file = fileOf(s, 'kimi');
+    for (const broken of ['{\n  // my servers\n  "mcpServers": {}\n}\n', '{\n  "mcpServers": {\n    "other": { "command": "x", "args": [] },\n  }\n}\n']) {
+      put(file, broken);
+      for (const action of ['write', 'remove'] as const) {
+        const { code, out } = await run(s, 'kimi', action);
+        assert.equal(code, 1, out);
+        assert.match(out, /Nothing changed/);
+      }
+      assert.equal(readFileSync(file, 'utf8'), broken);
+      assert.deepEqual(backups(file), []);
+    }
+  } finally {
+    rmSync(s.root, { recursive: true, force: true });
+  }
+});
+
+test('kimi through setupMain: write with --yes into the sandbox ~/.kimi, write again, remove; --global kimi exits 2', async () => {
+  const s = sandbox();
+  try {
+    let out = '';
+    let err = '';
+    const io = { env: s.env, cwd: s.project, out: (t: string) => void (out += t), err: (t: string) => void (err += t), confirm: null, claude: noClaude, input: s.input };
+    const file = fileOf(s, 'kimi');
+    assert.equal(file, join(s.home, '.kimi', 'mcp.json'));
+    assert.equal(await setupMain(['--write', 'kimi', '--yes'], s.input.script, io), 0, out + err);
+    assert.deepEqual(servers('kimi', readFileSync(file, 'utf8')).founderkit, entryFor('kimi', s.input));
+    assert.equal(await setupMain(['--write', 'kimi', '--yes'], s.input.script, io), 0);
+    assert.match(out, /nothing to change/);
+    assert.equal(await setupMain(['--remove', 'kimi', '--yes'], s.input.script, io), 0);
+    assert.equal(servers('kimi', readFileSync(file, 'utf8')).founderkit, undefined);
+    assert.equal(await setupMain(['--write', 'kimi', '--global'], s.input.script, io), 2);
+    assert.match(err, /--global is for/);
   } finally {
     rmSync(s.root, { recursive: true, force: true });
   }

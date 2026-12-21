@@ -211,6 +211,16 @@
  *   folder it connects no MCP server, user scope included. MCP Apps: Qwen Code's Web Shell (the browser UI `qwen serve`
  *   serves, which the desktop app also shows) is a host (packages/web-shell/client/components/messages/McpApp.tsx, the
  *   ext-apps AppBridge); the `qwen` terminal is not, so the dashboard views draw in the Web Shell only.
+ * - Kimi CLI (github.com/MoonshotAI/kimi-cli), read at tag 1.52.0 (commit 9ab1286; ported from Vibe Atlas 41b94da,
+ *   where the source was read); Kimi CLI was not run here. MCP servers are `mcpServers` in one user file,
+ *   `<share>/mcp.json` (src/kimi_cli/cli/mcp.py `get_global_mcp_config_file`), `<share>` being `$KIMI_SHARE_DIR` taken
+ *   as given (no `~`; a relative path from the current folder) or `~/.kimi` (src/kimi_cli/share.py). There is no
+ *   project file (`--mcp-config-file` replaces the file for one run), so `--global` is refused. `kimi mcp add
+ *   --transport stdio <name> -- <command> [args...]` writes `{ "command", "args", "env"? }`. Kimi CLI reads the file
+ *   with `json.loads` and writes it back with `json.dumps(indent=2)`: plain JSON, so a file with comments or trailing
+ *   commas is refused, not rewritten. A stdio server starts in Kimi CLI's work folder (FounderKit does not use it).
+ *   MCP Apps: nothing in Kimi CLI renders a `ui://` resource (its terminal, `kimi web`, the ACP server for editors),
+ *   so the dashboard views do not draw there and the tools answer in text.
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -1279,6 +1289,13 @@ function nextStep(host: Host, input: SetupInput, global: boolean, rootFile = fal
         `Start qwen in a trusted folder (Qwen Code connects no MCP server in an untrusted one); /mcp or qwen mcp list shows ${SERVER_NAME}. Then ask it to "show my founder dashboard".`,
         "Qwen Code's Web Shell (the browser UI of qwen serve, also in the Qwen Code desktop app) renders MCP Apps views (read in its source, v0.30.9; not run with FounderKit), so the dashboard views should draw in its chat there;",
         "the qwen terminal does not: its tools answer in text.",
+      ].join("\n");
+    case "kimi":
+      return [
+        "That is Kimi CLI's MCP file: it applies to every project (FounderKit is not tied to one).",
+        `Start kimi in any folder; kimi mcp list shows ${SERVER_NAME} (kimi mcp test ${SERVER_NAME} tries it). Then ask it to "show my founder dashboard".`,
+        "No Kimi CLI front end (the terminal, kimi web, an editor over ACP) draws MCP Apps views, so the dashboard views do not draw there:",
+        "its tools answer in text.",
       ].join("\n");
     case "copilot":
       return [
