@@ -16,9 +16,10 @@ import {
   exportOcfZip,
   bytesToBase64,
   readFinancials,
-  readStripeSubscriptions,
-  stripePlan,
-  type StripeImport,
+  readSubscriptionExport,
+  subscriptionPlan,
+  type SubscriptionImport,
+  type SubscriptionSource,
   type FinancialsImport,
   looksLikeZip,
   MAX_OFFERS,
@@ -66,7 +67,7 @@ import {
 } from './ui/sync';
 import { ocfBlocker, ocfExportHtml, ocfPreviewHtml } from './ui/ocf';
 import { financialsPreviewHtml } from './ui/financials';
-import { renderStripePreview, stripePreviewModel } from './ui/stripe';
+import { renderSubscriptionPreview, subscriptionPreviewModel, SUBSCRIPTION_HELP, SUBSCRIPTION_SOURCES_MENU } from './ui/subscriptions';
 import { callFailureText, isRefusedCall, readToolResult } from './ui/tool-result';
 import { nextLaterRound } from './ui/views/captable';
 import { nextOffer } from './ui/views/offers';
@@ -105,11 +106,12 @@ let ocfCountry = '';
 let ocfPreview: { files: Array<{ name: string; text: string }>; result: OcfImport; source: string } | null = null;
 /** Accounting exports read and previewed, waiting for "Save these numbers" (or Cancel). */
 let finPreview: { files: Array<{ name: string; text: string }>; result: FinancialsImport; source: string; decimal?: '.' | ',' } | null = null;
-/** A Stripe subscriptions export read and previewed, waiting for "Save these numbers" (or Cancel). */
-let stripePreview: { text: string; source: string; result: StripeImport } | null = null;
-/** The Stripe import's choices: whether Amount is per unit, and how coupons count ("" = refuse). */
-let stripeAmount: '' | 'per-unit' | 'total' = '';
-let stripeCoupons: '' | 'list-price' = '';
+/** A subscriptions export (Stripe, Paddle or Lemon Squeezy) read and previewed, waiting for "Save these numbers" (or Cancel). */
+let subPreview: { text: string; source: string; kind: SubscriptionSource; result: SubscriptionImport } | null = null;
+/** The billing system the import panel is set to, and its choices: whether Stripe's Amount is per unit, and how coupons count ("" = refuse). */
+let subSource: SubscriptionSource = 'stripe';
+let subAmount: '' | 'per-unit' | 'total' = '';
+let subCoupons: '' | 'list-price' = '';
 /** The decimal mark chosen for the accounting exports ("" = read it from the file). */
 let finDecimal: '' | '.' | ',' = '';
 /** "Start empty" wipes the workspace, so it takes a second click. */
@@ -251,10 +253,12 @@ type Reply = Partial<State> & {
   adopted?: boolean;
   /** A panel to open, scroll into sight and focus (import_financials with no files: 'financials'). */
   open?: string;
+  /** With open 'subscriptions': the billing system to choose (import_subscriptions with no csv). */
+  source?: string;
 };
 
 /** Panels a tool result can open (`open`): the `details[data-keep]` id and the control to focus in it. */
-const OPENABLE: Record<string, string> = { financials: '#fin-file', stripe: '#stripe-file' };
+const OPENABLE: Record<string, string> = { financials: '#fin-file', subscriptions: '#sub-file' };
 /** Set by a result that opens a panel; the next render opens it, scrolls it into sight and focuses its control. */
 let reveal: string | null = null;
 
@@ -296,6 +300,10 @@ function accept(payload: unknown, fromView = false): string | null {
   if (!fromView && typeof p.open === 'string' && Object.hasOwn(OPENABLE, p.open)) {
     panels.set(p.open, true);
     reveal = p.open;
+    if (p.open === 'subscriptions' && SUBSCRIPTION_SOURCES_MENU.some((s) => s.value === p.source)) {
+      subSource = p.source as SubscriptionSource;
+      subPreview = null;
+    }
   }
   state = {
     view: fromView && state ? state.view : (requested ?? state?.view ?? 'overview'),
@@ -736,19 +744,31 @@ function render(): void {
       replacesSample: state.workspace.isSample === true,
     });
   }
-  const stripeBox = root.querySelector<HTMLElement>('#stripe-preview');
-  if (stripeBox && stripePreview && state) {
-    const model = stripePreviewModel(stripePreview.result, stripePlan(stripePreview.result, finBase()), {
-      source: stripePreview.source,
+  const subBox = root.querySelector<HTMLElement>('#sub-preview');
+  if (subBox && subPreview && state) {
+    const model = subscriptionPreviewModel(subPreview.result, subscriptionPlan(subPreview.result, finBase()), {
+      source: subPreview.source,
       currency: state.workspace.company.currency,
       replacesSample: state.workspace.isSample === true,
     });
-    stripeBox.replaceChildren(renderStripePreview(document, model));
+    subBox.replaceChildren(renderSubscriptionPreview(document, model));
   }
-  const stripeAmountSelect = root.querySelector<HTMLSelectElement>('#stripe-amount');
-  if (stripeAmountSelect) stripeAmountSelect.value = stripeAmount;
-  const stripeCouponSelect = root.querySelector<HTMLSelectElement>('#stripe-coupons');
-  if (stripeCouponSelect) stripeCouponSelect.value = stripeCoupons;
+  const subSourceSelect = root.querySelector<HTMLSelectElement>('#sub-source');
+  if (subSourceSelect) subSourceSelect.value = subSource;
+  const subHelp = root.querySelector<HTMLElement>('#sub-help');
+  if (subHelp) subHelp.textContent = SUBSCRIPTION_HELP[subSource];
+  // The options that mean something for the chosen source only: Amount per unit is a Stripe question; Paddle's
+  // amounts are already net of discounts, so it has no coupon choice.
+  const subAmountSelect = root.querySelector<HTMLSelectElement>('#sub-amount');
+  if (subAmountSelect) {
+    subAmountSelect.value = subAmount;
+    (subAmountSelect.closest('label') as HTMLElement | null)?.toggleAttribute('hidden', subSource !== 'stripe');
+  }
+  const subCouponSelect = root.querySelector<HTMLSelectElement>('#sub-coupons');
+  if (subCouponSelect) {
+    subCouponSelect.value = subCoupons;
+    (subCouponSelect.closest('label') as HTMLElement | null)?.toggleAttribute('hidden', subSource === 'paddle');
+  }
   const finSelect = root.querySelector<HTMLSelectElement>('#fin-decimal');
   if (finSelect) finSelect.value = finDecimal;
   for (const [id, value] of [
@@ -1095,53 +1115,58 @@ function applyFinancials(): void {
   void call('import_financials', { files, month: result.month, ...(decimal ? { decimal } : {}), save: true }, { ok: summary, field: '#fin-file', onSuccess: () => (finPreview = null) });
 }
 
-/** Reads a Stripe subscriptions export (CSV), previews what it changes in the scorecard, and waits for a click. */
-async function readStripeFile(file: File): Promise<void> {
+/** Reads a subscriptions export (CSV) from the chosen billing system, previews what it changes in the scorecard, and waits for a click. */
+async function readSubscriptionFile(file: File): Promise<void> {
+  const name = SUBSCRIPTION_SOURCES_MENU.find((s) => s.value === subSource)!.label;
   if (file.size > 4 * 1024 * 1024) {
-    setFieldMessage('#stripe-file', { text: 'Choose a CSV file under 4 MB.', kind: 'error' });
-    setStatus('The Stripe export is too large to import here.', 'error');
+    setFieldMessage('#sub-file', { text: 'Choose a CSV file under 4 MB.', kind: 'error' });
+    setStatus(`The ${name} export is too large to import here.`, 'error');
     return;
   }
-  setFieldMessage('#stripe-file', null);
-  previewStripe(await file.text(), file.name);
+  setFieldMessage('#sub-file', null);
+  previewSubscriptions(await file.text(), file.name);
 }
 
-function stripeOptions(): { amountIs?: 'per-unit' | 'total'; coupons?: 'list-price' } {
-  return { ...(stripeAmount ? { amountIs: stripeAmount } : {}), ...(stripeCoupons ? { coupons: stripeCoupons } : {}) };
+/** The options the chosen source takes (amountIs is Stripe's; Paddle's amounts are already net of discounts). */
+function subOptions(kind: SubscriptionSource = subSource): { amountIs?: 'per-unit' | 'total'; coupons?: 'list-price' } {
+  return {
+    ...(kind === 'stripe' && subAmount ? { amountIs: subAmount } : {}),
+    ...(kind !== 'paddle' && subCoupons ? { coupons: subCoupons } : {}),
+  };
 }
 
-function previewStripe(text: string, source: string): void {
+function previewSubscriptions(text: string, source: string, kind: SubscriptionSource = subSource): void {
   if (!state) return;
-  const result = readStripeSubscriptions(text, source, { currentMonth: state.month, currency: state.workspace.company.currency, ...stripeOptions() });
-  stripePreview = { text, source, result };
+  const result = readSubscriptionExport(kind, text, source, { currentMonth: state.month, currency: state.workspace.company.currency, ...subOptions(kind) });
+  subPreview = { text, source, kind, result };
   render();
   if (!result.ok) {
     setStatus(`Nothing can be imported from ${source}: ${result.errors[0]}`, 'error');
     return;
   }
-  const n = stripePlan(result, finBase()).changes.length;
+  const n = subscriptionPlan(result, finBase()).changes.length;
   setStatus(n ? `Read ${source}: ${n} metric${n === 1 ? '' : 's'} would change. Check them, then Save these numbers.` : `Read ${source}: these numbers are already saved.`, 'warn');
 }
 
-/** Saves the previewed Stripe import through import_stripe (the same reading, on the server). */
-function applyStripe(): void {
-  if (!state || !stripePreview || !stripePreview.result.ok) return;
+/** Saves the previewed subscriptions import through import_subscriptions (the same reading, on the server). */
+function applySubscriptions(): void {
+  if (!state || !subPreview || !subPreview.result.ok) return;
   if (state.draft) {
     setStatus('What-if scenario: changes are not saved. Keep or discard the scenario first.', 'warn');
     return;
   }
-  const { result, text, source } = stripePreview;
-  const plan = stripePlan(result, finBase());
+  const { result, text, source, kind } = subPreview;
+  const plan = subscriptionPlan(result, finBase());
   undo = null;
   const summary = `Imported ${plan.changes.length} metric${plan.changes.length === 1 ? '' : 's'} for ${result.month} from ${source}`;
   if (demo) {
     state.workspace.metrics = { ...state.workspace.metrics, ...plan.metrics };
-    stripePreview = null;
+    subPreview = null;
     render();
     setStatus(`${summary} (demo, not saved).`, 'ok');
     return;
   }
-  void call('import_stripe', { csv: text, month: result.month, ...stripeOptions(), save: true }, { ok: summary, field: '#stripe-file', onSuccess: () => (stripePreview = null) });
+  void call('import_subscriptions', { source: kind, csv: text, month: result.month, ...subOptions(kind), save: true }, { ok: summary, field: '#sub-file', onSuccess: () => (subPreview = null) });
 }
 
 /**
@@ -1323,12 +1348,12 @@ root.addEventListener('click', (ev) => {
   if (act === 'import-ocf') return applyOcf();
   if (act === 'export-ocf') return void downloadOcf();
   if (act === 'import-financials') return applyFinancials();
-  if (act === 'import-stripe') return applyStripe();
-  if (act === 'stripe-cancel') {
-    stripePreview = null;
-    forceFocus = { selector: '#stripe-file' };
+  if (act === 'import-subscriptions') return applySubscriptions();
+  if (act === 'subscriptions-cancel') {
+    subPreview = null;
+    forceFocus = { selector: '#sub-file' };
     render();
-    setStatus('Stripe import cancelled. Nothing was changed.');
+    setStatus('Subscriptions import cancelled. Nothing was changed.');
     return;
   }
   if (act === 'financials-cancel') {
@@ -1482,14 +1507,21 @@ root.addEventListener('change', (ev) => {
     void readFinancialsFiles([...el.files]);
     return;
   }
-  if (el.id === 'stripe-file' && el instanceof HTMLInputElement && el.files?.[0]) {
-    void readStripeFile(el.files[0]);
+  if (el.id === 'sub-file' && el instanceof HTMLInputElement && el.files?.[0]) {
+    void readSubscriptionFile(el.files[0]);
     return;
   }
-  if ((el.id === 'stripe-amount' || el.id === 'stripe-coupons') && el instanceof HTMLSelectElement) {
-    if (el.id === 'stripe-amount') stripeAmount = el.value === 'per-unit' || el.value === 'total' ? el.value : '';
-    else stripeCoupons = el.value === 'list-price' ? 'list-price' : '';
-    if (stripePreview) previewStripe(stripePreview.text, stripePreview.source);
+  if (el.id === 'sub-source' && el instanceof HTMLSelectElement) {
+    // A file read as another system's export means nothing: the choice clears the preview, and the founder chooses the file again.
+    if (SUBSCRIPTION_SOURCES_MENU.some((s) => s.value === el.value)) subSource = el.value as SubscriptionSource;
+    subPreview = null;
+    render();
+    return;
+  }
+  if ((el.id === 'sub-amount' || el.id === 'sub-coupons') && el instanceof HTMLSelectElement) {
+    if (el.id === 'sub-amount') subAmount = el.value === 'per-unit' || el.value === 'total' ? el.value : '';
+    else subCoupons = el.value === 'list-price' ? 'list-price' : '';
+    if (subPreview) previewSubscriptions(subPreview.text, subPreview.source, subPreview.kind);
     return;
   }
   if (el.id === 'fin-decimal' && el instanceof HTMLSelectElement) {

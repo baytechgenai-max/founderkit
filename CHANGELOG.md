@@ -8,6 +8,10 @@ First published release. Not tagged or dated yet: it is published once the GitHu
 are settled (launch checklist in `docs/LAUNCH.md`). Everything that was listed as Unreleased on 2026-12-11 is part
 of it.
 
+- **SaaS metrics from Paddle and Lemon Squeezy** (`import_subscriptions` with `source`, the Runway view's "Import from
+  your billing system" menu, and the web demo's own-company mode): Paddle's Subscriptions report (amounts without tax,
+  after discounts) and a Lemon Squeezy subscriptions CSV (cents, before tax; totals that include tax are refused) go
+  through the same MRR engine as Stripe; `import_stripe` stays as an alias.
 - **SaaS metrics from Stripe** (`import_stripe`, the Runway view's "Import from Stripe", and the web demo's
   own-company mode): a Stripe Dashboard Subscriptions CSV export fills the scorecard's MRR, new, expansion,
   contraction and churned MRR, customers and new customers, computed month by month (UTC) as Stripe defines MRR

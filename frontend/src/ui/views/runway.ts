@@ -1,4 +1,5 @@
 import { fmtMoney, requiredRaise, runwayScenarios, simulateRunway } from '@founderkit/core';
+import { SUBSCRIPTION_SOURCES_MENU } from '../subscriptions';
 import { registerAction } from '../actions';
 import { esc, field, list, tile } from '../components';
 import { LIST_KEYS, type EventList } from '../event-lists';
@@ -210,15 +211,17 @@ const runway: ViewDefinition = {
       </div>
       <div id='fin-preview'></div>
     </details>
-    <details class='detail csv' data-keep='stripe'>
-      <summary>Import from Stripe (MRR, churn and customers for the SaaS metrics)</summary>
-      <p class='muted'>Instead of typing MRR and its movements: in the Stripe Dashboard open Subscriptions, choose All, Export to CSV, and choose the file. MRR is computed month by month as Stripe defines it (trials, free and canceled subscriptions excluded); the latest complete month goes into the Metrics tab. You see what changes, and what is left out and why, before anything is saved. The file stays in this window.</p>
+    <details class='detail csv' data-keep='subscriptions'>
+      <summary>Import from your billing system (Stripe, Paddle or Lemon Squeezy: MRR, churn and customers for the SaaS metrics)</summary>
+      <p class='muted'>Instead of typing MRR and its movements: choose where you bill, then choose the subscriptions export. MRR is computed month by month (trials, free and ended subscriptions excluded); the latest complete month goes into the Metrics tab. You see what changes, and what is left out and why, before anything is saved. The file stays in this window.</p>
+      <p class='muted' id='sub-help'></p>
       <div class='csv-bar'>
-        <input type='file' id='stripe-file' accept='.csv,text/csv,text/plain' aria-label='Choose the Stripe subscriptions export (CSV)'>
-        <label class='f'><span>Quantity above 1</span><select id='stripe-amount' aria-label='Whether Amount is per unit when the quantity is above 1'><option value=''>Ask me (refuse)</option><option value='per-unit'>Amount is per unit</option><option value='total'>Amount is the total</option></select></label>
-        <label class='f'><span>Coupons</span><select id='stripe-coupons' aria-label='How subscriptions with a coupon count'><option value=''>Refuse (discount unknown)</option><option value='list-price'>Count at the price before the discount</option></select></label>
+        <label class='f'><span>Billing system</span><select id='sub-source' aria-label='Which billing system the export is from'>${SUBSCRIPTION_SOURCES_MENU.map((o) => `<option value='${o.value}'>${o.label}</option>`).join('')}</select></label>
+        <input type='file' id='sub-file' accept='.csv,text/csv,text/plain' aria-label='Choose the subscriptions export (CSV)'>
+        <label class='f'><span>Quantity above 1</span><select id='sub-amount' aria-label='Whether Amount is per unit when the quantity is above 1'><option value=''>Ask me (refuse)</option><option value='per-unit'>Amount is per unit</option><option value='total'>Amount is the total</option></select></label>
+        <label class='f'><span>Coupons and discounts</span><select id='sub-coupons' aria-label='How subscriptions with a coupon or discount count'><option value=''>Refuse (discount unknown)</option><option value='list-price'>Count at the price before the discount</option></select></label>
       </div>
-      <div id='stripe-preview'></div>
+      <div id='sub-preview'></div>
     </details>
     <h2>Plans</h2>
     <p class='muted'>Applied month by month. Month 1 is the first projected month.</p>

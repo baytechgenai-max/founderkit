@@ -82,6 +82,7 @@ async function readEverything(home: string): Promise<string[]> {
     for (const name of ['runway_simulator', 'cap_table_modeler', 'saas_metrics_scorecard', 'fundraising_pipeline', 'set_company_profile', 'import_financials', 'import_stripe', 'investor_update', 'compare_term_sheets']) {
       if (tools.some((t) => t.name === name)) await call(name, {});
     }
+    await call('import_subscriptions', { source: 'paddle' });
     await call('runway_simulator', { cash: 123_456, monthlyPayroll: 40_000, save: false });
     await call('saas_metrics_scorecard', { mrr: 9_000, customers: 30, save: false });
     await call('cap_table_modeler', { holders: [{ name: 'Ada', kind: 'founder', shares: 1_000_000 }], save: false });

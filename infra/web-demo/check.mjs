@@ -1041,27 +1041,27 @@ try {
     { marginPreview: marginPreview.slice(0, 600), marginWait, marginField, marginShown, marginStored },
   );
 
-  // Round 17: the SaaS metrics from a Stripe subscriptions export (synthetic fixture, worked by hand in
+  // Round 17 (menu in round 19): the SaaS metrics from a Stripe subscriptions export (synthetic fixture, worked by hand in
   // code/test/stripe.test.ts). Several currencies are refused with no save button; the subscriptions export is
   // previewed (MRR 610.00, 7 customers from June on), then saved into the metrics.
   const stripeDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'code', 'test', 'fixtures', 'stripe');
-  const stripeStep = await op.locator('#own li', { hasText: /Bill through Stripe/ }).innerText().catch(() => '');
+  const stripeStep = await op.locator('#own li', { hasText: /Bill through Stripe, Paddle or Lemon Squeezy/ }).innerText().catch(() => '');
   await ownIdle();
   await op.locator('#own [data-import="stripe"]').click();
-  await ov().locator('#stripe-file').waitFor({ state: 'attached', timeout: 20000 });
+  await ov().locator('#sub-file').waitFor({ state: 'attached', timeout: 20000 });
   await ownIdle();
-  const stripePanel = ov().locator("details[data-keep='stripe']");
-  if ((await stripePanel.getAttribute('open')) === null) await ov().locator('summary', { hasText: /Import from Stripe/ }).click();
-  const stripePanelWait = await soft('waiting for the Stripe panel to open', ov().locator("details[data-keep='stripe'][open]").waitFor({ state: 'attached', timeout: 20000 }));
-  await ov().locator('#stripe-file').setInputFiles(path.join(stripeDir, 'multi-currency.csv'));
-  const stripeRefused = await ov().locator('#stripe-preview .fin-preview').innerText({ timeout: 20000 }).catch(() => '');
-  const stripeRefusedSave = await ov().locator("[data-act='import-stripe']").count();
-  await ov().locator('#stripe-file').setInputFiles(path.join(stripeDir, 'subscriptions.csv'));
-  await ov().locator('#stripe-preview .fin-preview', { hasText: /MRR \$610\.00/ }).waitFor({ timeout: 20000 }).catch(() => {});
-  const stripePreviewText = await ov().locator('#stripe-preview .fin-preview').innerText().catch(() => '');
+  const stripePanel = ov().locator("details[data-keep='subscriptions']");
+  if ((await stripePanel.getAttribute('open')) === null) await ov().locator('summary', { hasText: /Import from your billing system/ }).click();
+  const stripePanelWait = await soft('waiting for the Stripe panel to open', ov().locator("details[data-keep='subscriptions'][open]").waitFor({ state: 'attached', timeout: 20000 }));
+  await ov().locator('#sub-file').setInputFiles(path.join(stripeDir, 'multi-currency.csv'));
+  const stripeRefused = await ov().locator('#sub-preview .fin-preview').innerText({ timeout: 20000 }).catch(() => '');
+  const stripeRefusedSave = await ov().locator("[data-act='import-subscriptions']").count();
+  await ov().locator('#sub-file').setInputFiles(path.join(stripeDir, 'subscriptions.csv'));
+  await ov().locator('#sub-preview .fin-preview', { hasText: /MRR \$610\.00/ }).waitFor({ timeout: 20000 }).catch(() => {});
+  const stripePreviewText = await ov().locator('#sub-preview .fin-preview').innerText().catch(() => '');
   await ownIdle();
-  if ((await stripePanel.getAttribute('open')) === null) await ov().locator('summary', { hasText: /Import from Stripe/ }).click();
-  await tap(op, ov().locator("[data-act='import-stripe']"));
+  if ((await stripePanel.getAttribute('open')) === null) await ov().locator('summary', { hasText: /Import from your billing system/ }).click();
+  await tap(op, ov().locator("[data-act='import-subscriptions']"));
   const stripeWait = await soft('waiting for the Stripe import', ov().locator('[data-status]').filter({ hasText: /Imported \d+ metrics? for \d{4}-\d{2}/ }).waitFor({ timeout: 20000 }));
   await ownIdle();
   const stripeSaved = await op
@@ -1072,10 +1072,46 @@ try {
     .then(() => true, () => false);
   check(
     'own company: a Stripe subscriptions export is previewed (MRR roll-forward, before and after, what is left out), then saved into the metrics; several currencies are refused',
-    /Stripe/.test(stripeStep) && /USD \(2\), EUR \(1\)/.test(stripeRefused) && stripeRefusedSave === 0 && /MRR \$610\.00/.test(stripePreviewText) &&
+    /Stripe, Paddle or Lemon Squeezy/.test(stripeStep) && /USD \(2\), EUR \(1\)/.test(stripeRefused) && stripeRefusedSave === 0 && /MRR \$610\.00/.test(stripePreviewText) &&
       /Customers[\s\S]*7/.test(stripePreviewText) && /trialing/.test(stripePreviewText) && !stripePanelWait && !stripeWait && stripeSaved,
     { stripeStep: stripeStep.slice(0, 200), stripePanelWait, stripeRefused: stripeRefused.slice(0, 300), stripeRefusedSave, stripePreviewText: stripePreviewText.slice(0, 900), stripeWait, stripeSaved },
   );
+
+  // Round 19: the same panel for Paddle and Lemon Squeezy: each button opens it with that source chosen; the
+  // synthetic reports (worked by hand in code/test/subscriptions.vendors.test.ts) are previewed and saved.
+  for (const [which, fixtureDir, shown, mrr, customers, note] of [
+    ['paddle', 'paddle', /Paddle subscriptions/, 717, 9, /recurring discount/],
+    ['lemonsqueezy', 'lemonsqueezy', /Lemon Squeezy subscriptions/, 570, 6, /updated_at/],
+  ]) {
+    const dir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'code', 'test', 'fixtures', fixtureDir);
+    await ownIdle();
+    await op.locator(`#own [data-import="${which}"]`).click();
+    await ov().locator('#sub-file').waitFor({ state: 'attached', timeout: 20000 });
+    await ownIdle();
+    const chosen = await ov().locator('#sub-source').inputValue().catch(() => '');
+    const subPanel = ov().locator("details[data-keep='subscriptions']");
+    if ((await subPanel.getAttribute('open')) === null) await ov().locator('summary', { hasText: /Import from your billing system/ }).click();
+    await ov().locator('#sub-file').setInputFiles(path.join(dir, 'subscriptions.csv'));
+    await ov().locator('#sub-preview .fin-preview', { hasText: new RegExp(`MRR \\$${mrr}\\.00`) }).waitFor({ timeout: 20000 }).catch(() => {});
+    const text = await ov().locator('#sub-preview .fin-preview').innerText().catch(() => '');
+    const amountHidden = await ov().locator('#sub-amount').isHidden().catch(() => false);
+    await ownIdle();
+    if ((await subPanel.getAttribute('open')) === null) await ov().locator('summary', { hasText: /Import from your billing system/ }).click();
+    await tap(op, ov().locator("[data-act='import-subscriptions']"));
+    const waited = await soft(`waiting for the ${which} import`, ov().locator('[data-status]').filter({ hasText: /Imported \d+ metrics? for \d{4}-\d{2}/ }).waitFor({ timeout: 20000 }));
+    await ownIdle();
+    const saved = await op
+      .waitForFunction(([m0, c0]) => {
+        const m = JSON.parse(localStorage.getItem('founderkit-demo:my-company/workspace.json') ?? '{}').metrics ?? {};
+        return m.mrr === m0 && m.customers === c0;
+      }, [mrr, customers], { timeout: 20000 })
+      .then(() => true, () => false);
+    check(
+      `own company: the ${which} button opens the import panel with that source chosen; its report is previewed (MRR, before and after, what is left out, the source's notes), then saved into the metrics`,
+      chosen === which && shown.test(text) && new RegExp(`MRR \\$${mrr}\\.00`).test(text) && note.test(text) && /Not imported/.test(text) && amountHidden && !waited && saved,
+      { which, chosen, text: text.slice(0, 900), amountHidden, waited, saved },
+    );
+  }
 
   // The own-company page at 390 and 1280 px, light and dark: no sideways scroll, the storage note readable.
   const ownLayouts = {};

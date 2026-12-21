@@ -121,7 +121,7 @@ describe('founderkit server over stdio', () => {
 
   it('annotates every tool accurately: local-only, read-only only where nothing is written, destructive only where data is removed', async () => {
     const { tools } = await rpc('tools/list');
-    expect(tools).toHaveLength(18);
+    expect(tools).toHaveLength(19);
     // [readOnly, destructive, idempotent] per tool. Strict reading (2026-12-11): every tool that can write is
     // destructive; the two read-only tools are not. A proposal to relax this waits for the owner (2026-12-20 record).
     const expected: Record<string, [boolean, boolean, boolean]> = {
@@ -142,6 +142,7 @@ describe('founderkit server over stdio', () => {
       fk_import_holders: [false, true, false],
       import_financials: [false, true, true],
       import_stripe: [false, true, true],
+      import_subscriptions: [false, true, true],
       export_ocf: [true, false, true],
     };
     const got = Object.fromEntries(
@@ -1691,8 +1692,8 @@ describe('import_stripe over stdio (round 17)', () => {
     expect(JSON.stringify(onDisk())).toBe(before);
     const open = await tool('import_stripe', {});
     expect(open.isError).toBeFalsy();
-    expect(open.content[0].text).toMatch(/^No export was passed, so nothing changed\. The Runway view is open at "Import from Stripe"/);
-    expect(open.structuredContent).toMatchObject({ view: 'runway', open: 'stripe' });
+    expect(open.content[0].text).toMatch(/^No export was passed, so nothing changed\. The Runway view is open at "Import from your billing system" with Stripe chosen/);
+    expect(open.structuredContent).toMatchObject({ view: 'runway', open: 'subscriptions', source: 'stripe' });
     expect(JSON.stringify(onDisk())).toBe(before);
   });
 
@@ -1702,6 +1703,74 @@ describe('import_stripe over stdio (round 17)', () => {
     expect(res.isError).toBe(true);
     expect(res.content[0].text).toContain('is in USD and this workspace is in EUR');
     await tool('set_company_profile', { currency: 'USD' });
+  });
+});
+
+describe('import_subscriptions over stdio (round 19: Paddle and Lemon Squeezy)', () => {
+  const csv = (vendor: string) => readFileSync(path.join(repoRoot, 'code', 'test', 'fixtures', vendor, 'subscriptions.csv'), 'utf8');
+
+  it('previews and saves a Paddle subscriptions report (worked by hand in code/test/subscriptions.vendors.test.ts)', async () => {
+    await tool('reset_workspace', { mode: 'empty' });
+    await tool('saas_metrics_scorecard', { mrr: 300, salesMarketingSpend: 900 });
+    const before = JSON.stringify(onDisk().metrics);
+    const res = await tool('import_subscriptions', { source: 'paddle', csv: csv('paddle'), month: '2026-05' });
+    expect(res.isError).toBeFalsy();
+    const text = res.content[0].text as string;
+    expect(text).toContain('Preview, nothing saved yet. Read 15 subscriptions from the Paddle export (13 paying subscriptions)');
+    expect(text).toContain('May 2026: MRR $605.00 + new $50.00 + expansion $30.00 - contraction $0.00 - churned $60.00 = $625.00; 7 customers, ARPA $89.29');
+    expect(text).toContain('call import_subscriptions again with the same csv and options (and source) and save=true');
+    expect(res.structuredContent.subscriptions).toMatchObject({ source: 'paddle', month: '2026-05' });
+    expect(JSON.stringify(onDisk().metrics)).toBe(before);
+    const saved = await tool('import_subscriptions', { source: 'paddle', csv: csv('paddle'), month: '2026-05', save: true });
+    expect(saved.isError).toBeFalsy();
+    expect(saved.content[0].text).toContain('Imported from the Paddle export.');
+    expect(onDisk().metrics).toMatchObject({ mrr: 625, newMrr: 50, expansionMrr: 30, churnedMrr: 60, contractionMrr: 0, customers: 7, newCustomers: 1, salesMarketingSpend: 900 });
+  });
+
+  it('previews and saves a Lemon Squeezy export; the scorecard reads the churn back', async () => {
+    const res = await tool('import_subscriptions', { source: 'lemonsqueezy', csv: csv('lemonsqueezy'), month: '2026-06' });
+    expect(res.isError).toBeFalsy();
+    const text = res.content[0].text as string;
+    expect(text).toContain('Jun 2026: MRR $595.00 + new $0.00 + reactivated $40.00 + expansion $0.00 - contraction $0.00 - churned $65.00 = $570.00; 6 customers, ARPA $95.00, logo churn 28.6% (2 of 7)');
+    expect(text).toContain('Check: 1 paused subscription stops counting at its updated_at date');
+    await tool('import_subscriptions', { source: 'lemonsqueezy', csv: csv('lemonsqueezy'), month: '2026-06', save: true });
+    expect(onDisk().metrics).toMatchObject({ mrr: 570, newMrr: 40, churnedMrr: 65, customers: 6, newCustomers: 0 });
+    const card = await tool('saas_metrics_scorecard', {});
+    // Start 595, net new -25.
+    expect(card.content[0].text).toMatch(/-4\.2%/);
+  });
+
+  it('refusals change nothing: Stripe file read as Paddle, tax-inclusive totals, amountIs for a vendor that does not ask, several currencies', async () => {
+    const before = JSON.stringify(onDisk());
+    const wrong = await tool('import_subscriptions', { source: 'paddle', csv: readFileSync(path.join(repoRoot, 'code', 'test', 'fixtures', 'stripe', 'subscriptions.csv'), 'utf8'), save: true });
+    expect(wrong.isError).toBe(true);
+    expect(wrong.content[0].text).toMatch(/Nothing was imported or changed[\s\S]*no header row with the columns FounderKit needs from a Paddle subscriptions report/);
+    const total = await tool('import_subscriptions', { source: 'lemonsqueezy', csv: 'id,customer_id,status,created_at,renewal_interval_unit,total\nls_1,cus_1,active,2026-01-10T10:00:00Z,month,1190\n', save: true });
+    expect(total.isError).toBe(true);
+    expect(total.content[0].text).toContain('includes tax');
+    const amountIs = await tool('import_subscriptions', { source: 'paddle', csv: csv('paddle'), amountIs: 'total', save: true });
+    expect(amountIs.isError).toBe(true);
+    expect(amountIs.content[0].text).toContain('amountIs applies to Stripe exports only');
+    const multi = await tool('import_subscriptions', { source: 'paddle', csv: 'subscription_id,customer_id,subscription_status,subscription_created_at,subscription_billing_interval,subscription_billing_frequency,subscription_last_billed_cycle_amount,subscription_last_billed_currency_code\nsub_1,c1,active,2026-01-10T10:00:00Z,month,1,10.00,USD\nsub_2,c2,active,2026-01-10T10:00:00Z,month,1,10.00,EUR\n', save: true });
+    expect(multi.isError).toBe(true);
+    expect(multi.content[0].text).toContain('USD (1), EUR (1)');
+    expect(JSON.stringify(onDisk())).toBe(before);
+  });
+
+  it('with no csv, opens the Runway view at the billing import panel with the source chosen; import_stripe is the same tool for Stripe', async () => {
+    const before = JSON.stringify(onDisk());
+    const open = await tool('import_subscriptions', { source: 'lemonsqueezy' });
+    expect(open.isError).toBeFalsy();
+    expect(open.content[0].text).toMatch(/^No export was passed, so nothing changed\. The Runway view is open at "Import from your billing system" with Lemon Squeezy chosen/);
+    expect(open.structuredContent).toMatchObject({ view: 'runway', open: 'subscriptions', source: 'lemonsqueezy' });
+    const stripeCsv = readFileSync(path.join(repoRoot, 'code', 'test', 'fixtures', 'stripe', 'subscriptions.csv'), 'utf8');
+    const a = await tool('import_stripe', { csv: stripeCsv, month: '2026-05' });
+    const b = await tool('import_subscriptions', { source: 'stripe', csv: stripeCsv, month: '2026-05' });
+    const strip = (t: string) => t.replace('import_stripe again with the same csv and options', 'X').replace('import_subscriptions again with the same csv and options (and source)', 'X');
+    expect(strip(b.content[0].text)).toBe(strip(a.content[0].text));
+    expect(a.structuredContent.stripe.month).toBe('2026-05');
+    expect(b.structuredContent.subscriptions.source).toBe('stripe');
+    expect(JSON.stringify(onDisk())).toBe(before);
   });
 });
 

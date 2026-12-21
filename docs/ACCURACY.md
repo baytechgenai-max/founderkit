@@ -26,6 +26,10 @@ Last reviewed: 2026-12-21 (a participation cap at or below the preference pays a
 | David Sacks, "The Burn Multiple", April 23, 2020 | Burn multiple = net burn / net new ARR | Read 2026-12-15 (the formula is in the text; the grading table is an image and was not read) |
 | Stripe, "Analytics" (Billing analytics), docs.stripe.com/billing/subscriptions/analytics | MRR (active and past_due, normalised to a month; trials, free plans, metered prices and tax excluded; canceled and unpaid are churn), MRR growth, active subscribers, churned revenue, revenue retention cohorts, discounts settings | Read 2026-12-21 (the page's Markdown form); its MRR example is a test |
 | Stripe, "How subscriptions work", docs.stripe.com/billing/subscriptions/overview | The subscription statuses (trialing, active, past_due, canceled, unpaid, incomplete, incomplete_expired, paused) | Read 2026-12-21 |
+| Paddle, "Subscriptions reports", developer.paddle.com/build/reports/subscriptions.md and "Reports", /build/reports.md | The subscriptions report's columns (documented one by one, snake_case, mirroring the API), its statuses (active, canceled, past_due, paused, trialing), `subscription_last_billed_cycle_amount` ("excluding tax and net of discounts", a decimal in the major unit), billing interval and frequency, the dates; the CSV is UTF-8 with a comma; the report shows the current state only | Read 2026-12-22 (the pages' Markdown form) |
+| Lemon Squeezy, "Exporting Orders", docs.lemonsqueezy.com/help/orders/exporting-orders | The only CSV export the docs describe is of orders (amounts in USD cents, `total` includes tax); no subscriptions export layout is published | Read 2026-12-22 |
+| Lemon Squeezy, API reference: Subscriptions, Subscription invoices, Subscription items, Prices (docs.lemonsqueezy.com/api/...) | Subscription statuses (on_trial, active, paused, past_due, unpaid, cancelled, expired), `ends_at`, `updated_at`, `trial_ends_at` (null unless on trial); the invoice's `subtotal`, `discount_total`, `tax`, `tax_inclusive`, `currency` in cents; the price's `renewal_interval_unit` and `renewal_interval_quantity`, `unit_price`; the quantity on the subscription item | Read 2026-12-22 |
+| Lemon Squeezy, "Subscriptions" (help) and "Migration" (docs.lemonsqueezy.com/help/products/subscriptions, /migration) | What each status means ("cancelled": valid until the end of the period; "paused": collection paused; "unpaid": all retries failed); an existing subscription keeps its price until its plan is changed; Lemon Squeezy stops processing on 31 March 2027 and told merchants to export "customers, orders, and subscriptions" without a layout | Read 2026-12-22 |
 
 Not checked (pages refused automated access or moved): David Skok's SaaS metrics articles (LTV : CAC, CAC payback),
 the Social Capital quick ratio article, Scale Venture Partners' magic number page, and the NVCA model certificate of
@@ -674,7 +678,15 @@ runway that follows (QuickBooks: burn 30,600.50, 662,340.75 / 30,600.50 = 21.64 
 months). `backend/test/server.e2e.test.ts`: preview then save over stdio. `infra/web-demo/check.mjs`: the import in
 the own-company demo, in a browser.
 
-## SaaS metrics from a Stripe subscriptions export (`code/src/stripe.ts`, 2026-12-21)
+## SaaS metrics from a subscriptions export
+
+Stripe (round 17, 2026-12-21), then Paddle and Lemon Squeezy (round 19, 2026-12-22). One engine
+(`code/src/subscriptions.ts`: the months, the movements, net revenue retention, the scorecard plan) and one profile
+per source (`code/src/subscription-profiles.ts`: headings, statuses, amounts), so the MRR rules are the same code for
+all three where the sources' statuses mean the same thing. This section describes Stripe, then Paddle and Lemon
+Squeezy, then what is common.
+
+### Stripe
 
 What it reads. Stripe's documentation names the Dashboard's subscription export but does not publish its column
 layout, so the importer assumes none: it matches clearly named columns by heading, in any order, with or without a
@@ -728,9 +740,95 @@ time), a currency other than the workspace's, quantities above 1 unless it is sa
 total (`amountIs`), a coupon (above), an unknown status, one subscription on two rows, an unreadable date, amount,
 interval or quantity, a missing Customer ID, a month in the future or before the first paying subscription.
 
+### Paddle Billing (the Subscriptions report)
+
+What it reads. Unlike Stripe's export, Paddle documents this report: https://developer.paddle.com/build/reports/subscriptions.md
+lists every column (snake_case, mirroring the API; read 2026-12-22), and https://developer.paddle.com/build/reports.md says
+the CSV is UTF-8 with a comma delimiter. Required: `subscription_id`, `customer_id`, `subscription_status`,
+`subscription_last_billed_cycle_amount`, `subscription_billing_interval`, `subscription_billing_frequency`, and
+`subscription_created_at` or `subscription_started_at` (the docs: use started_at for when a subscription began;
+created_at can be later, and years apart for an imported subscription). Read when present:
+`subscription_last_billed_currency_code`, `subscription_trial_ended_at`, `subscription_canceled_at`,
+`subscription_ends_at`, `subscription_paused_at`, `subscription_has_recurring_discount`. The title-case spelling
+("Subscription ID") is read too. The `_in_balance_currency` columns are not used (they are in the payout currency, not the
+billing currency) and are listed as not used. The fixtures are synthetic files with these headings; no real report was
+available to compare with.
+
+- **Amount.** `subscription_last_billed_cycle_amount` is what the last paid cycle billed, "excluding tax and net of
+  discounts", "a decimal amount in the major unit of the currency", for the whole cycle: the quantity is already in it
+  (no `amountIs` question; giving `amountIs` is refused). Tax is therefore not in it. Discounts are already out of it, so
+  there is no coupon refusal: MRR is after discounts, as Stripe computes it. A subscription with a recurring discount
+  in force (`subscription_has_recurring_discount`) is counted and named in a warning. A discount that applied to the last
+  cycle only cannot be told apart in the report. The amount "excludes proration, one-off charges, and card verification
+  charges", and "may be negative" after a prorated downgrade: a negative amount is refused.
+- **Interval.** `subscription_billing_interval` x `subscription_billing_frequency` (month and 3 is quarterly); both are
+  empty when the cadence is not an exact multiple of a day, week, month or year: that row is refused (its monthly value
+  cannot be worked out).
+- **Statuses.** `active` and `past_due` count (Paddle: past_due "has an overdue payment"). `trialing` is left out (for a
+  trial the last billed cycle is the trial charge). `canceled` stops at `subscription_ends_at` (the cancellation
+  timestamp once it takes effect), else `subscription_canceled_at`; neither is refused. `paused` stops at
+  `subscription_paused_at`, else `subscription_ends_at`; neither is refused (a paused subscription is not billed, so it is
+  not MRR; Stripe's own `paused` is a different thing, a trial that ended without a payment method). A subscription
+  scheduled to cancel or pause is still `active` in the report ("keeps its current status until a scheduled change takes
+  effect") and counts. An empty amount on a canceled or paused row means it never billed and it is left out and listed; on
+  an active or past_due row it is refused.
+- **Start.** `subscription_started_at` (else `created_at`), or the end of the trial, whichever is later.
+- **Limits.** "Subscriptions reports are updated daily and show each subscription's current state": a subscription that was
+  paused and resumed shows no pause, a plan changed since the last billed cycle is carried back in time, and a report that
+  was filtered (by status, or by created date: "if you don't pass this filter, the report includes every subscription
+  ever created") misses churn or customers; the preview warns when no canceled subscription is in it.
+
+### Lemon Squeezy
+
+What it reads. Lemon Squeezy's public documentation describes a CSV export for orders only
+(https://docs.lemonsqueezy.com/help/orders/exporting-orders: amounts in USD cents, `total` includes tax); its migration
+page tells merchants to export "customers, orders, and subscriptions" without a layout (read 2026-12-22). So, as for
+Stripe, the importer needs clearly named columns, taken from the documented API objects: the Subscription object
+(https://docs.lemonsqueezy.com/api/subscriptions), the Subscription invoice's amounts
+(.../api/subscription-invoices) and the Price's renewal interval (.../api/prices). Required: `id`, `customer_id` (or
+`user_email`, case folded), `status`, `created_at`, `renewal_interval_unit`, and the amount: `subtotal` (cents, for the
+cycle, before tax) or `unit_price` (cents, per unit, times `quantity`). Read when present: `renewal_interval_quantity`,
+`currency`, `ends_at`, `updated_at`, `first_paid_at`, `trial_ends_at`, `discount_total`, `quantity`, `tax_inclusive`,
+`is_usage_based`, `test_mode`. Every other column is listed as not used.
+
+- **Amounts are cents, before tax.** Lemon Squeezy is the merchant of record: totals include VAT or sales tax. A file whose
+  only amount column is a total (`total`, `total_usd`, `amount`, `price`) is refused with that reason; `tax_inclusive` true
+  is refused (the subtotal then includes tax); an amount written as 49.00 in a cents column is refused. MRR is without tax.
+- **Statuses** (from the API reference and the help page). `active` and `past_due` count; `on_trial` is left out;
+  `cancelled` is the customer's cancellation with the subscription "still technically active and valid" until `ends_at`,
+  so it counts until `ends_at` (the same as Stripe counting a subscription scheduled to cancel until the period ends);
+  `expired` stops at `ends_at`; either without `ends_at` is refused. `paused` and `unpaid` pay nothing and are not MRR, but
+  the export has no date for when they began: they stop at `updated_at`, and the preview says so (without `updated_at`
+  they are refused). Test-mode subscriptions and usage-based ones (`is_usage_based`) are left out and listed.
+- **Discounts.** `discount_total` above 0 is refused unless list prices are chosen (`coupons: "list-price"`): the export
+  does not say whether the discount recurs; `subtotal` is before discounts.
+- **Trials.** `trial_ends_at` is null unless the subscription is on trial, so a subscription that began with a free trial
+  would count from `created_at`. An optional `first_paid_at` column (the first paid invoice's date) counts it from its
+  first payment; without it the preview says the first month is brought forward.
+- **Currency.** `currency` is the invoice currency; several are refused as for Stripe. Lemon Squeezy processes in USD and
+  displays a store currency; `subtotal_usd` is not read.
+- **Wind-down.** Lemon Squeezy stopped accepting new stores on 16 November 2026 and stops processing on 31 March 2027
+  (its migration page): the import is for a founder who wants the history in the scorecard while moving.
+
+### What is the same, and what differs
+
+| | Stripe | Paddle | Lemon Squeezy |
+|---|---|---|---|
+| Layout | not published: named columns required | published, read as documented | not published for subscriptions: columns named as in the API |
+| Amount | main unit, per unit or total (`amountIs`) | main unit, whole cycle, ex tax, net of discounts | cents, `subtotal` whole cycle or `unit_price` per unit, ex tax |
+| Tax | not in the price | excluded by definition | totals include tax: refused; subtotal read |
+| Discounts | coupon: refused unless `list-price` | already net (warning when one is in force) | `discount_total`: refused unless `list-price` |
+| Counts | active, past_due | active, past_due | active, past_due, and cancelled until `ends_at` |
+| Left out | trialing, incomplete, paused, free, metered | trialing, never billed, free | on_trial, test mode, usage-based, free |
+| Stops | canceled: ended / canceled at; unpaid: period start (stated) | canceled: ends / canceled at; paused: paused at | cancelled, expired: `ends_at`; paused, unpaid: `updated_at` (stated) |
+| Several currencies, workspace currency, unknown status, duplicates, bad dates | refused | refused | refused |
+
+The months, the movements (new, reactivation, expansion, contraction, churn, per customer), ARPA, logo churn, 12-month
+net revenue retention and the fields saved into the scorecard are the same for all three.
+
 ### Limits
 
-- **Prices changed in place.** The export has each subscription's price today. A plan changed on the same
+- **Prices changed in place.** The export has each subscription's price today (Paddle: what its last cycle charged; Lemon Squeezy: its invoice subtotal). A plan changed on the same
   subscription counts at today's price from its start, so that change is not seen as expansion or contraction, and the
   months before it carry today's price. Every preview says so. The latest month is right; earlier months
   are as right as the export allows.
@@ -741,6 +839,10 @@ interval or quantity, a missing Customer ID, a month in the future or before the
 
 ### Independent checks
 
+`code/test/subscriptions.vendors.test.ts`: a Paddle report and a Lemon Squeezy export of 15 rows each, worked out month
+by month by hand in the test (intervals and frequencies, a trial, scheduled cancellation, pause, cancelled until
+`ends_at`, unpaid, a second subscription as expansion, a reactivation, test-mode and usage-based rows), the MRR
+roll-forward as a property on 200 random exports per vendor, every refusal, and a round trip into `computeMetrics`.
 `code/test/stripe.test.ts`: six months of a hand-built export worked out by hand in the test (monthly, yearly, a
 trial, cancellations, an upgrade and a downgrade by replacement, a past_due, a reactivation, a trialing, an
 incomplete and a canceled-in-trial subscription), Stripe's own $12,500 example, interval normalisation, 12-month NRR

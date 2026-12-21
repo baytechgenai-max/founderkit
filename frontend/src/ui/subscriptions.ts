@@ -1,10 +1,25 @@
 /**
- * The Stripe import preview: what a Stripe subscriptions export changes in the SaaS scorecard, the month's MRR
- * roll-forward, what it leaves out and why, shown before anything is saved. Built with DOM nodes and textContent
- * (no HTML strings): `stripePreviewModel` is pure and unit-tested (`frontend/test/stripe.preview.test.ts`),
- * `renderStripePreview` turns it into elements with the same classes as the other import previews.
+ * The subscriptions import preview (Stripe, Paddle, Lemon Squeezy): what a billing export changes in the SaaS
+ * scorecard, the month's MRR roll-forward, what it leaves out and why, shown before anything is saved. Built with DOM
+ * nodes and textContent (no HTML strings): `subscriptionPreviewModel` is pure and unit-tested
+ * (`frontend/test/subscriptions.preview.test.ts`), `renderSubscriptionPreview` turns it into elements with the same
+ * classes as the other import previews. Also the per-source help lines the import panel shows (set as text).
  */
-import { describeStripePlan, fmtCents, monthName, type StripeChange, type StripeImport, type StripePlan } from '@founderkit/core';
+import { describeSubscriptionPlan, fmtCents, monthName, type SubscriptionChange, type SubscriptionImport, type SubscriptionPlan, type SubscriptionSource } from '@founderkit/core';
+
+/** The sources the import menu offers, in order, with the name shown. */
+export const SUBSCRIPTION_SOURCES_MENU: Array<{ value: SubscriptionSource; label: string }> = [
+  { value: 'stripe', label: 'Stripe' },
+  { value: 'paddle', label: 'Paddle' },
+  { value: 'lemonsqueezy', label: 'Lemon Squeezy' },
+];
+
+/** How to get each export, and what to know about it: shown above the file chooser as text. */
+export const SUBSCRIPTION_HELP: Record<SubscriptionSource, string> = {
+  stripe: 'In the Stripe Dashboard open Subscriptions, choose All (not only Active), Export to CSV, and choose the file. MRR is computed month by month as Stripe defines it (trials, free and canceled subscriptions excluded).',
+  paddle: 'In Paddle open Reports and create a Subscriptions report with every status and no created-at filter, then choose its CSV. Amounts are what the last paid cycle charged, without tax and after discounts. The report shows today\'s state only.',
+  lemonsqueezy: 'Lemon Squeezy documents a CSV export for orders only, so choose a subscriptions CSV with the columns named as in its API: id, customer_id, status, created_at, ends_at, updated_at, renewal_interval_unit, and subtotal in cents (before tax). Totals that include tax are refused.',
+};
 
 export type PreviewBlock =
   | { kind: 'alert'; text: string }
@@ -13,26 +28,26 @@ export type PreviewBlock =
   | { kind: 'table'; caption: string; rows: Array<{ label: string; note?: string; now: string; after: string }> }
   | { kind: 'buttons'; buttons: Array<{ act: string; text: string }> };
 
-const count = (c: StripeChange): boolean => c.field === 'customers' || c.field === 'newCustomers';
+const count = (c: SubscriptionChange): boolean => c.field === 'customers' || c.field === 'newCustomers';
 
-function value(c: StripeChange, v: number | null, currency: string): string {
+function value(c: SubscriptionChange, v: number | null, currency: string): string {
   if (v === null) return 'not set';
   return count(c) ? v.toLocaleString('en-US') : fmtCents(v, currency);
 }
 
 /** The preview as plain blocks of text: what the view shows, and what the tests read. */
-export function stripePreviewModel(imp: StripeImport, plan: StripePlan, opts: { source: string; currency: string; replacesSample?: boolean }): PreviewBlock[] {
+export function subscriptionPreviewModel(imp: SubscriptionImport, plan: SubscriptionPlan, opts: { source: string; currency: string; replacesSample?: boolean }): PreviewBlock[] {
   if (!imp.ok || !imp.picked) {
     return [
       { kind: 'alert', text: `Nothing can be imported from ${opts.source} as it is, and nothing was changed:` },
       { kind: 'list', title: '', items: imp.errors },
       ...(imp.notImported.length ? [{ kind: 'list' as const, title: 'Also not imported', items: imp.notImported }] : []),
-      { kind: 'buttons', buttons: [{ act: 'stripe-cancel', text: 'Close' }] },
+      { kind: 'buttons', buttons: [{ act: 'subscriptions-cancel', text: 'Close' }] },
     ];
   }
-  const [read, roll, nrr] = describeStripePlan(imp, plan, opts.currency);
+  const [read, roll, nrr] = describeSubscriptionPlan(imp, plan, opts.currency);
   const blocks: PreviewBlock[] = [
-    { kind: 'p', strong: `Stripe subscriptions (${opts.source})`, text: read! },
+    { kind: 'p', strong: `${imp.vendor} subscriptions (${opts.source})`, text: read! },
     { kind: 'p', text: roll! },
     { kind: 'p', text: nrr!, muted: true },
   ];
@@ -52,16 +67,16 @@ export function stripePreviewModel(imp: StripeImport, plan: StripePlan, opts: { 
     kind: 'buttons',
     buttons: plan.changes.length
       ? [
-          { act: 'import-stripe', text: 'Save these numbers' },
-          { act: 'stripe-cancel', text: 'Cancel' },
+          { act: 'import-subscriptions', text: 'Save these numbers' },
+          { act: 'subscriptions-cancel', text: 'Cancel' },
         ]
-      : [{ act: 'stripe-cancel', text: 'Close' }],
+      : [{ act: 'subscriptions-cancel', text: 'Close' }],
   });
   return blocks;
 }
 
 /** The blocks as elements (textContent only), in a region like the other import previews. */
-export function renderStripePreview(doc: Document, blocks: PreviewBlock[]): HTMLElement {
+export function renderSubscriptionPreview(doc: Document, blocks: PreviewBlock[]): HTMLElement {
   const el = <K extends keyof HTMLElementTagNameMap>(tag: K, text?: string, cls?: string): HTMLElementTagNameMap[K] => {
     const node = doc.createElement(tag);
     if (text !== undefined) node.textContent = text;
@@ -70,7 +85,7 @@ export function renderStripePreview(doc: Document, blocks: PreviewBlock[]): HTML
   };
   const box = el('div', undefined, 'ocf-preview fin-preview');
   box.setAttribute('role', 'region');
-  box.setAttribute('aria-label', 'Stripe import preview');
+  box.setAttribute('aria-label', 'Subscriptions import preview');
   for (const b of blocks) {
     if (b.kind === 'alert') {
       const p = el('p', b.text, 'ocf-alert');
@@ -94,7 +109,7 @@ export function renderStripePreview(doc: Document, blocks: PreviewBlock[]): HTML
       const scroll = el('div', undefined, 'scroll');
       scroll.tabIndex = 0;
       scroll.setAttribute('role', 'region');
-      scroll.setAttribute('aria-label', 'What the Stripe import changes, scrollable');
+      scroll.setAttribute('aria-label', 'What the subscriptions import changes, scrollable');
       const table = el('table');
       table.append(el('caption', b.caption, 'sr-only'));
       const head = el('tr');

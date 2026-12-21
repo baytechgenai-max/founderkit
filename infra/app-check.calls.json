@@ -70,5 +70,10 @@
     "csv": "id,Customer ID,Status,Quantity,Currency,Interval,Amount,Created (UTC),Trial End (UTC),Canceled At (UTC),Ended At (UTC)\nsub_1,cus_1,active,1,usd,month,100.00,2026-01-10 09:00,,,\nsub_2,cus_2,active,1,usd,year,\"1,200.00\",2026-02-20 12:00,,,\nsub_3,cus_3,canceled,1,usd,month,80.00,2026-03-05 10:00,,2026-09-10 16:00,2026-09-10 16:00\nsub_4,cus_4,trialing,1,usd,month,50.00,2026-12-01 08:00,2026-12-15 08:00,,\n",
     "save": false
   },
+  "import_subscriptions": {
+    "source": "paddle",
+    "csv": "subscription_id,customer_id,subscription_status,subscription_created_at,subscription_billing_interval,subscription_billing_frequency,subscription_last_billed_cycle_amount,subscription_last_billed_currency_code,subscription_canceled_at,subscription_ends_at\nsub_1,ctm_1,active,2026-01-10T09:00:00Z,month,1,100.00,USD,,\nsub_2,ctm_2,active,2026-02-20T12:00:00Z,year,1,1200.00,USD,,\nsub_3,ctm_3,canceled,2026-03-05T10:00:00Z,month,1,80.00,USD,2026-09-10T16:00:00Z,2026-09-10T16:00:00Z\nsub_4,ctm_4,trialing,2026-12-01T08:00:00Z,month,1,50.00,USD,,\n",
+    "save": false
+  },
   "export_ocf": { "formationDate": "2024-03-12", "country": "US", "subdivision": "DE", "asOf": "2026-12-01", "format": "zip" }
 }
