@@ -82,4 +82,8 @@ imports a fixture for each.
 
 ## Gates
 
-GATES_PLACEHOLDER
+Run by the lead in a scratch copy, through the heavy-work queue:
+
+- `npm run verify`: typecheck clean; 65 test files, 958 pass, 1 skip; build and demo build clean. A first run had one `setup.test.ts` subprocess test killed by its timeout while the job was paused for machine load; the file alone then passed 103 of 103 in 8.7 s.
+- `npm run check:app`: 74 passed, 0 warnings, 0 failed (--strict); 15 of 19 tools called, 4 are app-only.
+- `npm run demo:check`: 69 of 69 checks pass, no page errors, including the Paddle import panel preview and save.
