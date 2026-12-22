@@ -129,6 +129,18 @@ const noteRow = (strict: boolean) =>
       cap: posMoney.optional().describe('Pre-money valuation cap (cap / cap table before the round plus its pool increase). Omit for an uncapped note.'),
       discountPct: z.number().min(0).max(90).optional().describe('Discount to the round price in percent.'),
       proRataPct: proRataPct.describe('Pro rata right in the round the note converts in, by the same rule as a SAFE (FounderKit\'s choice; YC\'s side letter is for SAFEs).'),
+      antiDilution: z
+        .enum(['none', 'broad-based', 'narrow-based', 'full-ratchet'])
+        .optional()
+        .describe(
+          "Default 'none'. Anti-dilution if a later priced round (laterRounds) prices below the note's conversion price: 'broad-based' or 'narrow-based' weighted average (CP' = CP x (A + B) / (A + C): A is the fully diluted pre-round capitalization including the option pool and all outstanding convertibles, or for narrow-based only the issued shares; B = round investment / CP; C = round investment / round price), or 'full-ratchet' (CP' = the round price). The extra shares dilute existing holders, not the new investor.",
+        ),
+      mfn: z
+        .boolean()
+        .optional()
+        .describe(
+          'Most-favoured-nation clause. Default false. true = the note converts at the lowest price of any later note in the list (issued after it by issueDate; without dates, listed after it): the lowest cap and the highest discount among them. Changes nothing if no later note has better terms.',
+        ),
     },
     strict,
   ).refine(
@@ -181,7 +193,7 @@ const capTableShapeFor = (strict: boolean) => ({
     .array(noteRow(strict))
     .max(100)
     .optional()
-    .describe('Outstanding convertible notes. They convert in the priced round on principal plus simple interest to its closeDate, at the lowest of the pre-money cap price, the discount price and the round price. Pass [] to remove them.'),
+    .describe('Outstanding convertible notes. They convert in the priced round on principal plus simple interest to its closeDate, at the lowest of the pre-money cap price, the discount price and the round price. A note may have an MFN clause (the lowest price of any later note in the list) and anti-dilution (if a later priced round prices below its conversion price: broad-based or narrow-based weighted average, or full ratchet). Pass [] to remove them.'),
   round: obj(
     {
       name: label.optional(),

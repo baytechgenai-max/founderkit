@@ -88,3 +88,45 @@ describe('dates the engine refuses are dropped on load (QA 2026-12-19, B2 and B4
     expect(() => computeCapTable(ws.capTable)).not.toThrow();
   });
 });
+
+describe('anti-dilution and MFN in the store (2026-12-22)', () => {
+  const before = {
+    holders: [{ id: 'h', name: 'F', kind: 'founder', shares: 1_000_000 }],
+    optionsGranted: 0,
+    optionPoolAvailable: 0,
+    safes: [],
+    notes: [{ id: 'n', investor: 'A', principal: 100_000, interestRatePct: 0, cap: 5_000_000, discountPct: 0 }],
+    round: null,
+  };
+
+  it("stores antiDilution only when it is not 'none' and mfn only when true, so older files keep their revisions", () => {
+    const plain = repairWorkspace({ capTable: { ...before, notes: [{ ...before.notes[0], antiDilution: 'none', mfn: false }] } });
+    expect(plain.capTable).toEqual(before);
+    const kept = repairWorkspace({ capTable: { ...before, notes: [{ ...before.notes[0], antiDilution: 'broad-based', mfn: true }] } });
+    expect(kept.capTable.notes![0]).toMatchObject({ antiDilution: 'broad-based', mfn: true });
+    // An unknown type or a non-boolean mfn from a hand edit is dropped (the defaults), not kept.
+    const bad = repairWorkspace({ capTable: { ...before, notes: [{ ...before.notes[0], antiDilution: 'weighted', mfn: 'yes' }] } });
+    expect(bad.capTable.notes![0]).not.toHaveProperty('antiDilution');
+    expect(bad.capTable.notes![0]).not.toHaveProperty('mfn');
+    // Saved form for field-level saves: the defaults are not written.
+    expect(canonicalField('capTable', 'notes', [{ id: 'n', investor: 'A', principal: 1, antiDilution: 'none', mfn: false }])).toBe(
+      JSON.stringify([{ id: 'n', investor: 'A', principal: 1, interestRatePct: 0, cap: 0, discountPct: 0 }]),
+    );
+    expect(canonicalField('capTable', 'notes', [{ id: 'n', investor: 'A', principal: 1, antiDilution: 'full-ratchet', mfn: true }])).toBe(
+      JSON.stringify([{ id: 'n', investor: 'A', principal: 1, interestRatePct: 0, cap: 0, discountPct: 0, antiDilution: 'full-ratchet', mfn: true }]),
+    );
+  });
+
+  it('a repaired note with anti-dilution and MFN computes what the engine was given', () => {
+    const ws = repairWorkspace({
+      capTable: {
+        holders: [{ name: 'F', kind: 'founder', shares: 9_000_000 }],
+        notes: [{ investor: 'A', principal: 500_000, cap: 10_000_000, issueDate: '2025-01-01', antiDilution: 'full-ratchet', mfn: true }],
+        round: { name: 'Seed', preMoney: 12_000_000, investment: 3_000_000 },
+      },
+    });
+    const r = computeCapTable(ws.capTable);
+    expect(r.noteConversions[0]).toMatchObject({ antiDilution: 'full-ratchet', mfn: true, mfnApplied: false });
+    expect(r.warnings.some((w) => w.includes('no later note is in the list, so MFN changes nothing'))).toBe(true);
+  });
+});

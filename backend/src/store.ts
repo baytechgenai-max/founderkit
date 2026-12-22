@@ -26,7 +26,7 @@ import type {
   UpdateFigures,
   UpdateNarrative,
 } from '@founderkit/core';
-import { dayNumber, FOLLOW_UP_STATUSES, sampleSentUpdate, type SampleLastUpdate, isStage, MAX_LATER_ROUNDS, MAX_OFFERS, plausibleDate } from '@founderkit/core';
+import { ANTI_DILUTION_TYPES, dayNumber, FOLLOW_UP_STATUSES, sampleSentUpdate, type AntiDilution, type SampleLastUpdate, isStage, MAX_LATER_ROUNDS, MAX_OFFERS, plausibleDate } from '@founderkit/core';
 import sample from '../../data/sample-workspace.json';
 
 export interface Workspace {
@@ -299,7 +299,8 @@ function repairSafe(input: unknown): Safe | null {
   };
 }
 
-/** A convertible note as stored (2026-12-19): dates only when they are real dates, pro rata only when set. */
+/** A convertible note as stored (2026-12-19): dates only when they are real dates, pro rata only when set.
+ *  Anti-dilution and MFN (2026-12-22) are stored only when set, so older files keep their revisions. */
 export function repairNote(input: unknown): ConvertibleNote | null {
   const n = dict(input);
   if (typeof n.investor !== 'string') return null;
@@ -314,6 +315,9 @@ export function repairNote(input: unknown): ConvertibleNote | null {
     cap: clamp(numOr(n.cap), 0, 1e12),
     discountPct: clamp(numOr(n.discountPct), 0, 90),
     ...proRata(n.proRataPct),
+    // An unknown anti-dilution type is dropped (none, the default), not kept as a value the engine refuses.
+    ...(n.antiDilution !== 'none' && ANTI_DILUTION_TYPES.includes(n.antiDilution as AntiDilution) ? { antiDilution: n.antiDilution as AntiDilution } : {}),
+    ...(n.mfn === true ? { mfn: true } : {}),
   };
 }
 

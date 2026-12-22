@@ -1263,6 +1263,65 @@ describe('convertible notes and pro rata rights through the tool (2026-12-19)', 
   });
 });
 
+describe('anti-dilution and MFN through cap_table_modeler (2026-12-22)', () => {
+  // Base case of code/test/captable.antidilution.test.ts: note 500,000 at a 5,500,000 cap over 11,000,000
+  // shares (0.50, 1,000,000 shares); Seed 12M pre / 3M (1.00, total 15M); Series A 3M pre / 1M (below 0.50).
+  const holders = [{ name: 'Founders', kind: 'founder', shares: 9_000_000 }];
+  const round = { name: 'Seed', investor: 'Seed fund', preMoney: 12_000_000, investment: 3_000_000 };
+  const laterRounds = [{ name: 'Series A', investor: 'A fund', preMoney: 3_000_000, investment: 1_000_000 }];
+
+  it('applies full ratchet in a later down round, says the numbers, and saves the note terms', async () => {
+    const note = { investor: 'Angel note', principal: 500_000, cap: 5_500_000, antiDilution: 'full-ratchet' };
+    const res = await tool('cap_table_modeler', { holders, optionsGranted: 1_000_000, optionPoolAvailable: 1_000_000, safes: [], notes: [note], round, laterRounds });
+    expect(res.isError).toBeFalsy();
+    const text = res.content[0].text as string;
+    // CP 5/28 = 0.1786, 2,800,000 shares (+1,800,000), total 22.4M, founders 40.2% against 45%,
+    // existing holders 62.5% against 70%.
+    expect(text).toContain("Series A is priced below Angel note's conversion price (USD 0.5000 a share): Full ratchet lowers it to USD 0.1786");
+    expect(text).toContain("the note's shares go from 1,000,000 to 2,800,000 (+1,800,000)");
+    expect(text).toContain('Founders 40.2% against 45% without; existing holders 62.5% against 70%.');
+    expect(text).toContain('Anti-dilution is applied to the convertible notes that have it');
+    const disk = onDisk().capTable;
+    expect(disk.notes[0]).toMatchObject({ investor: 'Angel note', principal: 500_000, cap: 5_500_000, antiDilution: 'full-ratchet' });
+    expect(res.structuredContent.workspace.capTable.notes[0].antiDilution).toBe('full-ratchet');
+    const removed = await tool('cap_table_modeler', { notes: [] });
+    expect(removed.isError).toBeFalsy();
+    expect(onDisk().capTable).not.toHaveProperty('notes');
+  });
+
+  it('refuses an unknown anti-dilution type and a non-boolean mfn', async () => {
+    const bad = await tool('cap_table_modeler', { notes: [{ investor: 'N', principal: 100_000, antiDilution: 'ratchet' }], save: false });
+    expect(bad.isError).toBe(true);
+    expect(bad.content[0].text).toContain('antiDilution');
+    const badMfn = await tool('cap_table_modeler', { notes: [{ investor: 'N', principal: 100_000, mfn: 'yes' }], save: false });
+    expect(badMfn.isError).toBe(true);
+    expect(badMfn.content[0].text).toContain('mfn');
+  });
+
+  it('applies MFN from a later note, and says when it changes nothing', async () => {
+    const r = await tool('cap_table_modeler', {
+      holders, optionsGranted: 0, optionPoolAvailable: 0, safes: [], laterRounds: [],
+      notes: [
+        { investor: 'Early angel', principal: 500_000, cap: 10_000_000, issueDate: '2025-01-01', mfn: true },
+        { investor: 'Later angel', principal: 500_000, cap: 4_500_000, issueDate: '2025-06-01' },
+      ],
+      round,
+      save: false,
+    });
+    expect(r.isError).toBeFalsy();
+    const text = r.content[0].text as string;
+    expect(text).toContain("Early angel: MFN applies Later angel's terms (cap $4.5M): its conversion price falls from USD 1.1111 to USD 0.5000 and its shares rise from 450,000 to 1,000,000 (550,000 more).");
+    const nothing = await tool('cap_table_modeler', {
+      holders, optionsGranted: 0, optionPoolAvailable: 0, safes: [], laterRounds: [],
+      notes: [{ investor: 'Solo', principal: 500_000, cap: 4_500_000, mfn: true }],
+      round,
+      save: false,
+    });
+    expect(nothing.isError).toBeFalsy();
+    expect(nothing.content[0].text).toContain('Solo: the note has an MFN clause, but no later note is in the list, so MFN changes nothing.');
+  });
+});
+
 describe('QA 2026-12-19 fixes through cap_table_modeler', () => {
   // QA's exact repro of B1 (portfolio/docs/plan/qa3-2026-12-19.md): a holder and a SAFE both sent with id "1", saved.
   // Hand numbers in code/test/qa3.fixes.test.ts: Angel buys 196,000 and the SAFE 40,000 of the 2M round.
