@@ -127,4 +127,27 @@ describe('cap table view: option grants and exercise', () => {
     expect(pt).toContain('Ignores option strike prices, taxes, debt and deal costs. A planning model, not legal or tax advice.');
     expect(pt).toContain('Options granted options 11.1% 11.1%');
   });
+
+  it('an exercise at a loss (strike above the round price): the table shows the loss, and the exit pays the options nothing', () => {
+    // QA round 26: code/test/captable.option-exercise.test.ts, case 5 (strike $2.00, Seed $8M pre / $2M):
+    // Founders 8M, Bob 1M options at $2.00, 500,000 exercised. Price 8/9 = 0.8889; total 11,250,000;
+    // Bob's 500,000 exercised shares are worth 500,000 x 8/9 = $444,444.44 at the round price: a loss of
+    // $555,555.56 on the $1M paid. Issued 8M -> 8.5M. Exit at $10M: Seed converts (10M / 10.75M = 0.9302 >
+    // 8/9, paying 2.25M x 0.9302 = $2.09M > its $2M preference); the $2.00 strike is above 0.9302, so the
+    // 500,000 unexercised options pay nothing: Founders 7.44M, Bob common 465K, Seed 2.09M; 10M.
+    const ws = wsOf({
+      holders: base.holders,
+      optionGrants: [{ id: 'g2', holder: 'Bob', shares: 1_000_000, strikePrice: 2, exercised: 500_000 }],
+      round: { name: 'Seed', investor: 'Seed fund', preMoney: 8_000_000, investment: 2_000_000 },
+    });
+    const t = text(render(ws, 10_000_000));
+    expect(t).toContain('Bob employee 1,000,000 USD 2.0000 500,000 500,000 $1M 4.4% $444K gain -$556K');
+    expect(t).toContain('Bob 4.4% Common $465K');
+    expect(t).toContain('Bob (options) 4.4% Options $0');
+    expect(t).toContain('Founders 71.1% Common $7.44M');
+    expect(t).toContain('the options are out of the money, so the exercise paid $1M for shares worth $444K at that price.');
+    // No strike cash at this exit: the note says the strike is cash to the company on exercise, with no amount.
+    expect(t).toContain('the strike is cash to the company on exercise. Taxes, other debt and deal costs are ignored.');
+    expect(summarize('captable', ws, '2026-12-23', 'w.json')).toContain('Issued shares go from 8,000,000 to 8,500,000');
+  });
 });

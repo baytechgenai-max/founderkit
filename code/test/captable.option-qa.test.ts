@@ -14,7 +14,7 @@
  * with holders and across rounds. OCF export regressions are in `ocf-option-qa.test.ts`.
  */
 import { describe, expect, it } from 'vitest';
-import { computeCapTable, computeRoundPath, exitPayoutFn, exitWaterfall, type CapTableInput } from '../src/index';
+import { compareOffers, computeCapTable, computeRoundPath, exitPayoutFn, exitWaterfall, type CapTableInput } from '../src/index';
 
 const close = (a: number, b: number, digits = 6) => expect(a).toBeCloseTo(b, digits);
 const payOf = (w: ReturnType<typeof exitWaterfall>, id: string) => w.payouts.find((p) => p.id === id)!;
@@ -74,6 +74,27 @@ describe('option QA: exitPayoutFn (term-sheet curves) agrees with the exit water
     expect(payOf(w2, 'g1').inTheMoney).toBe(true);
     close(w2.strikeCash, 1_000_000, 6);
     close(exitPayoutFn(r)(9_100_000)[1]!, 1_000_000 * (9.1 / 9 - 1), 3);
+  });
+
+  it('the term-sheet comparison uses the same option rule (Founders payouts equal the waterfall)', () => {
+    // Founders 8M, Alice 5M options at $1.00. Offer: $8M pre / $2M: pre-round 13M shares, price 8/13, new shares
+    // 2M / (8/13) = 3.25M, total 16.25M.
+    // At $10M: including the option 10/16.25 = 0.615 < 1 -> out of the money; p = 10M / (8M + 3.25M) = 0.8889;
+    // Founders 8M x 0.8889 = 7,111,111.11; the option pays 0.
+    // At $20M: 20/16.25 = 1.2308 > 1 -> in the money; p = 1.2308; Founders 8M x 1.2308 = 9,846,153.85;
+    // Alice 5M x (20/16.25 - 1) = 5M x 0.23077 = 1,153,846.15; new investors 3.25M x 1.23077 = 4,000,000;
+    // strike cash 5M; 9,846,153.85 + 1,153,846.15 + 4,000,000 + 5,000,000 = $20M.
+    const cap: CapTableInput = { holders: founders, optionGrants: [{ id: 'g1', holder: 'Alice', shares: 5_000_000, strikePrice: 1 }], round: { name: 'Seed', preMoney: 8_000_000, investment: 2_000_000 } };
+    const offers = [{ name: 'Offer', preMoney: 8_000_000, investment: 2_000_000 }];
+    const cmp = compareOffers(cap, offers, { exits: [10_000_000, 20_000_000] });
+    expect(cmp.errors).toEqual([]);
+    close(cmp.exits[0]!.focus[0]!, 7_111_111.11, 2);
+    close(cmp.exits[1]!.focus[0]!, 9_846_153.85, 2);
+    for (const x of [10_000_000, 20_000_000]) {
+      const w = exitWaterfall(computeCapTable(cap), x);
+      close(cmp.exits[x === 10_000_000 ? 0 : 1]!.focus[0]!, payOf(w, 'f').payout, 4);
+      close(cmp.exits[x === 10_000_000 ? 0 : 1]!.newInvestors[0]!, payOf(w, 'new-investors').payout, 4);
+    }
   });
 });
 
@@ -261,6 +282,57 @@ describe('option QA: exercise next to a SAFE, pay-to-play, a secondary sale and 
     close(w.strikeCash, 30_000, 6);
     close(payoutsTotal(w), 20_000_000, 3);
     close(payOf(w, 'exercise:g1').payout, 200_000 * w.commonPricePerShare, 3);
+  });
+
+  it('with a convertible note in the round: the same price, total and note shares as the plain options total', () => {
+    // Founders 8M, options 1M (Alice 1M at $0.10, 400,000 exercised), pool 0; note $500,000 at 8% simple from
+    // 2025-01-01, $5M cap, closing 2026-01-01 (365 days -> interest $40,000, amount $540,000); Seed $10M pre / $2.5M.
+    // sPre = 8M + 1M = 9M; cap price 5M / 9M; note shares 540,000 / (5M/9M) = 972,000; companyCap 9,972,000;
+    // price 10M / 9.972M = 1.002808; new shares 2.5M / price = 2,493,000; total 12,465,000.
+    // The same with optionsGranted 1,000,000: the exercise moves nothing in the round; issued 8M -> 8.4M.
+    const note = { id: 'n', investor: 'Angel', principal: 500_000, interestRatePct: 8, issueDate: '2025-01-01', cap: 5_000_000 };
+    const round = { name: 'Seed', investor: 'Seed fund', preMoney: 10_000_000, investment: 2_500_000, closeDate: '2026-01-01' };
+    const plain = computeCapTable({ holders: founders, optionsGranted: 1_000_000, notes: [note], round });
+    const grants = computeCapTable({ holders: founders, optionGrants: [{ id: 'g1', holder: 'Alice', shares: 1_000_000, strikePrice: 0.1, exercised: 400_000 }], notes: [note], round });
+    close(grants.noteConversions[0]!.interest, 40_000, 6);
+    close(grants.noteConversions[0]!.shares, 972_000, 4);
+    close(grants.pricePerShare!, 1.002807862, 9);
+    close(grants.totalAfter, 12_465_000, 4);
+    close(plain.pricePerShare!, grants.pricePerShare!, 12);
+    close(plain.totalAfter, grants.totalAfter, 6);
+    close(plain.noteConversions[0]!.shares, grants.noteConversions[0]!.shares, 9);
+    expect(grants.issuedSharesBefore).toBe(8_000_000);
+    expect(grants.issuedSharesAfterExercise).toBe(8_400_000);
+    // Exit at $15M after Seed: the note and Seed convert; the 600,000 unexercised options are paid their spread;
+    // strike cash 600,000 x $0.10 = $60,000; payouts plus strike cash are $15M.
+    const w = exitWaterfall(grants, 15_000_000);
+    expect(payOf(w, 'g1').inTheMoney).toBe(true);
+    close(payOf(w, 'g1').payout, 600_000 * (w.commonPricePerShare - 0.1), 3);
+    close(w.strikeCash, 60_000, 6);
+    close(payoutsTotal(w), 15_000_000, 3);
+  });
+
+  it('in a dissolution: the preference first, then common and the option spread, with the strike cash stated', () => {
+    // Founders 8M, Seed fund 2M preferred bought for $2M (1x), Alice 1M options at $0.10, 400,000 exercised.
+    // Fully diluted 11M: Founders 72.7273%, Seed 18.1818%, Alice common 3.6364%, options 5.4545%.
+    // Dissolution with $3M left: Seed takes its $2M preference (converting would pay 3M / 11M x 2M = $545K < $2M).
+    // Left $1M for 8M Founders + 0.4M Alice common + 0.6M options = 9M: p = 1/9 = 0.1111 > 0.10 -> in the money.
+    // Founders 8M x 1/9 = 888,888.89; Alice common 0.4M x 1/9 = 44,444.44; Alice options 0.6M x (1/9 - 0.10) = 6,666.67;
+    // strike cash 0.6M x 0.10 = $60,000. 2,000,000 + 888,888.89 + 44,444.44 + 6,666.67 + 60,000 = $3M.
+    const holders = [
+      { id: 'f', name: 'Founders', kind: 'founder' as const, shares: 8_000_000 },
+      { id: 'seed', name: 'Seed fund', kind: 'investor' as const, shares: 2_000_000, preferred: { invested: 2_000_000, series: 'Seed' } },
+    ];
+    const r = computeCapTable({ holders, optionGrants: [{ id: 'g1', holder: 'Alice', shares: 1_000_000, strikePrice: 0.1, exercised: 400_000 }] });
+    const w = exitWaterfall(r, 3_000_000, { dissolution: true });
+    expect(payOf(w, 'seed')).toMatchObject({ payout: 2_000_000, takes: 'preference' });
+    close(w.commonPricePerShare, 1 / 9, 10);
+    close(payOf(w, 'f').payout, 8_000_000 / 9, 4);
+    close(payOf(w, 'exercise:g1').payout, 400_000 / 9, 4);
+    close(payOf(w, 'g1').payout, 600_000 * (1 / 9 - 0.1), 4);
+    close(w.strikeCash, 60_000, 6);
+    expect(w.unallocated).toBe(0);
+    close(payoutsTotal(w), 3_000_000, 4);
   });
 });
 
