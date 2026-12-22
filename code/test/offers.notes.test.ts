@@ -179,7 +179,7 @@ describe('compareOffers: a note\'s annual compounding', () => {
     optionPoolAvailable: 0,
     safes: [],
     notes: [{ id: 'n', investor: 'Note fund', principal: 1_000_000, interestRatePct: 10, compounding: 'annual', issueDate: '2025-01-01', maturityDate: '2029-01-01' }],
-    round: { closeDate: '2027-01-01' },
+    round: { preMoney: 0, investment: 0, closeDate: '2027-01-01' },
   };
   const offers: TermSheetOffer[] = [
     { name: 'High', preMoney: 20_000_000, investment: 2_000_000 },
