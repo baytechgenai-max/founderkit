@@ -1112,7 +1112,7 @@ try {
     // Recurly's fixture ends in June 2026, and the demo picks the latest complete month at today's date: its MRR
     // and customers move month to month, so they are read from the preview line (below) rather than fixed.
     ['recurly', 'recurly', /Recurly subscriptions/, null, null, /before any coupon discount/],
-    ['revenuecat', 'revenuecat', /RevenueCat export/, null, null, /price_in_purchased_currency/],
+    ['revenuecat', 'revenuecat', /RevenueCat subscriptions/, null, null, /price_in_purchased_currency/],
   ]) {
     const dir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'code', 'test', 'fixtures', fixtureDir);
     await ownIdle();
@@ -1131,7 +1131,7 @@ try {
     let mrr = fixedMrr;
     let customers = fixedCustomers;
     if (mrr === null) {
-      const got = /MRR \$([\d,]+\.\d\d)[^\n]*; (\d+) customers/.exec(text);
+      const got = /MRR \$([\d,]+\.\d\d)[^\n]*; (\d+) customers?/.exec(text);
       if (got) {
         mrr = Number(got[1].replace(/,/g, ''));
         customers = Number(got[2]);
