@@ -213,7 +213,8 @@ function carryForward(prev: CapTableResult, prevInput: CapTableInput, roundNo: n
       const conv = converted.get(row.id);
       const s = sold.get(row.id);
       const buyer = buyers.get(row.id);
-      const preferred = buyer ? buyer.preferred : s ? s.sellerPreferredAfter : conv ? conv.preferredAfter : h?.preferred;
+      // A seller's remaining terms win over a buyer's purchase: a buyer that resold holds only what is left.
+      const preferred = s ? s.sellerPreferredAfter : buyer ? buyer.preferred : conv ? conv.preferredAfter : h?.preferred;
       holders.push({
         id: row.id,
         name: row.name,

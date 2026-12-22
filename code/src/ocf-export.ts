@@ -479,6 +479,8 @@ export function exportOcf(source: OcfExportSource, options: OcfExportOptions = {
   if (round) notCarried.push(`The modelled priced round (${round.name || 'Priced round'}: ${currency} ${num(round.investment).toLocaleString('en-US')} at ${currency} ${num(round.preMoney).toLocaleString('en-US')} pre-money): a plan, not issued stock, so it is not in the package. Importing the package back into FounderKit keeps it.`);
   if ((cap.laterRounds ?? []).length) notCarried.push(`${cap.laterRounds!.length} later round${cap.laterRounds!.length === 1 ? '' : 's'} modelled after it: plans, not in the package.`);
   if ((cap.offers ?? []).length) notCarried.push(`${cap.offers!.length} term sheet${cap.offers!.length === 1 ? '' : 's'} being compared: not in the package.`);
+  const sales = (cap.secondaries ?? []).length;
+  if (sales) notCarried.push(`${sales} secondary sale${sales === 1 ? '' : 's'} modelled: a plan, not in the package (the package holds the holders as entered). Importing the package back into FounderKit keeps ${sales === 1 ? 'it' : 'them'}.`);
   notCarried.push('Valuations: FounderKit records no 409A (or other) valuation, so the package has none. The runway, metrics, pipeline and investor updates are not cap table data and are not in it.');
 
   // ---- Files ---------------------------------------------------------------------------------------------------

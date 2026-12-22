@@ -388,4 +388,33 @@ describe('secondary sales with pro rata, pay-to-play and later rounds', () => {
     close(pay.get('new-investors')!.payout, 3_600_000);
     close(w.payouts.reduce((s, p) => s + p.payout, 0), 15_000_000);
   });
+
+  it('a preferred buyer that resells part keeps only what is left into later rounds', () => {
+    // Seed fund sells 1M Seed preferred to Buyer B (invested 1M, row secondary-1); Buyer B sells 400,000 of them
+    // to Buyer C at $0.40 (row secondary-2, invested 400,000). Seed fund 2M shares invested 2M; series Seed stays
+    // 3M invested / 3M shares. Then Series B 9M pre / 3M (total 18M). Exit at 6M: preferences 8M (Seed 3M, A 2M,
+    // B 3M) exceed 6M, so every series takes 6/8 = 0.75 of its preference: Seed series 2.25M (Seed fund 1.5M,
+    // Buyer B 0.45M, Buyer C 0.3M), A 1.5M, B fund 2.25M.
+    const path = computeRoundPath(
+      roundA({
+        secondaries: [
+          sale({ seller: 'seed', shares: 1_000_000, pricePerShare: 0.5, buyer: { name: 'Buyer B' } }),
+          sale({ seller: 'secondary-1', shares: 400_000, pricePerShare: 0.4, buyer: { name: 'Buyer C' } }),
+        ],
+        laterRounds: [{ name: 'Series B', investor: 'B fund', preMoney: 9_000_000, investment: 3_000_000 }],
+      }),
+    );
+    const final = path.final;
+    close(final.totalAfter, 18_000_000);
+    close(exitWaterfall(final, 6_000_000, { breakpoints: false }).totalPreference, 8_000_000);
+    const w = exitWaterfall(final, 6_000_000, { breakpoints: false });
+    const pay = new Map(w.payouts.map((p) => [p.id, p]));
+    close(pay.get('seed')!.payout, 1_500_000);
+    close(pay.get('secondary-1')!.payout, 450_000);
+    close(pay.get('secondary-2')!.payout, 300_000);
+    close(pay.get('round-1')!.payout, 1_500_000);
+    close(pay.get('new-investors')!.payout, 2_250_000);
+    close(pay.get('f')!.payout, 0);
+    close(w.payouts.reduce((s, p) => s + p.payout, 0), 6_000_000);
+  });
 });
