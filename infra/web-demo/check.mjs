@@ -86,8 +86,12 @@ const check = (name, pass, detail) => results.push({ name, pass: !!pass, ...(pas
 // performance budgets. A wait that does not end with its event is reported in the check's detail
 // (`soft`), so a failure names the step that stalled instead of a later, unrelated symptom.
 
-/** Resolves after `frame` has run two animation frames: the layout and paint it had queued are done. */
-const afterPaint = (frame) => frame.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+/** Resolves after `frame` has run two animation frames: the layout and paint it had queued are done. Gives up after 4 s: headless Chrome sometimes stops running animation frames in the view's iframe (its own process), seen 2026-12-22 at 1280 px. */
+const afterPaint = (frame) =>
+  Promise.race([
+    frame.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))),
+    new Promise((resolve) => setTimeout(resolve, 4000)),
+  ]);
 /** The view's frame in a host page (the web demo puts the built app.html in an iframe). */
 // (Cloudflare Pages serves it as /app, without .html, so --url runs match both.)
 const viewFrame = (p) => p.frames().find((f) => f !== p.mainFrame() && /\/app(\.html)?([?#]|$)/.test(f.url()));
@@ -107,21 +111,36 @@ async function settle(p, target) {
   const frame = viewFrame(p);
   if (frame) {
     // The same measure as the MCP Apps App's size-changed notification, after it has had its frame to send.
-    const height = await frame.evaluate(
-      () =>
-        new Promise((resolve) =>
-          requestAnimationFrame(() =>
-            requestAnimationFrame(() => {
-              const el = document.documentElement;
-              const was = el.style.height;
-              el.style.height = 'max-content';
-              const h = Math.ceil(el.getBoundingClientRect().height);
-              el.style.height = was;
-              resolve(h);
-            }),
+    const measure = () =>
+      frame.evaluate(
+        () =>
+          new Promise((resolve) =>
+            requestAnimationFrame(() =>
+              requestAnimationFrame(() => {
+                const el = document.documentElement;
+                const was = el.style.height;
+                el.style.height = 'max-content';
+                const h = Math.ceil(el.getBoundingClientRect().height);
+                el.style.height = was;
+                resolve(h);
+              }),
+            ),
           ),
+      );
+    // Animation frames in the view's iframe can stop coming for a while (headless Chrome, 2026-12-22, 1280 px):
+    // its script still answers and its layout is done, so measure directly after a few seconds.
+    const height = await Promise.race([
+      measure(),
+      new Promise((resolve) =>
+        setTimeout(
+          () =>
+            frame
+              .evaluate(() => Math.ceil(document.documentElement.getBoundingClientRect().height))
+              .then(resolve, () => resolve(0)),
+          4000,
         ),
-    );
+      ),
+    ]);
     // host.js: iframe height = max(420, the reported height).
     await p.waitForFunction((h) => document.getElementById('view')?.style.height === `${Math.max(420, h)}px`, height, { timeout: 30000 });
   }
