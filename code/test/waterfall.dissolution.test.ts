@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { computeCapTable, exitPayouts, exitWaterfall, type CapTableInput } from '../src/captable';
+import { computeRoundPath } from '../src/rounds';
 
 /**
  * Dissolution Event: the company shuts down and distributes what is left (2026-12-23).
@@ -215,5 +216,104 @@ describe('exitPayouts and exitWaterfall options', () => {
     expect(d.totalPreference).toBeCloseTo(1_000_000, 6);
     expect(d.unallocated).toBe(0);
     expect(exitPayouts(r, 10_000_000, { dissolution: true })).toEqual(d.payouts);
+  });
+});
+
+describe('a dissolution after a priced round, with pay-to-play and a secondary sale (round 22)', () => {
+  // Founders 6,000,000 common. Seed 2,000,000 preferred bought for $2,000,000 (1x non-participating, $1 a
+  // share). Series A: $2M at a $4M pre-money on the 8M shares ($0.50 a share): 4,000,000 shares to A fund.
+  // Pay-to-play: Seed does not participate, so its 2,000,000 shares convert to common (no preference).
+  // Founders sell 500,000 shares to Buyer at the round price. After: Founders 5.5M, Buyer 0.5M, Seed 2M
+  // common, A fund 4M preferred (preference $2M); 12M shares.
+  const input: CapTableInput = {
+    holders: [
+      { id: 'f', name: 'Founders', kind: 'founder', shares: 6_000_000 },
+      { id: 'seed', name: 'Seed', kind: 'investor', shares: 2_000_000, preferred: { invested: 2_000_000, series: 'Seed' } },
+    ],
+    round: { name: 'Series A', investor: 'A fund', preMoney: 4_000_000, investment: 2_000_000, payToPlay: { participating: [], convertTo: 'common' } },
+    secondaries: [{ seller: 'f', shares: 500_000, atRoundPrice: true, buyer: { name: 'Buyer' } }],
+  };
+
+  it('the split equals a sale at every exit, with pay-to-play and the secondary sale applied', () => {
+    // $3M: A fund takes its $2M preference; the $1M left is shared by the 8M common shares: Founders
+    // 5.5/8 = $687,500, Buyer 0.5/8 = $62,500, Seed 2/8 = $250,000. $10M: A converts (4/12 x $10M = $3.33M >
+    // $2M): Founders 5.5/12 = $4,583,333.33, Buyer $416,666.67, Seed $1,666,666.67, A fund $3,333,333.33.
+    expectPayouts(input, 3_000_000, { Founders: 687_500, Buyer: 62_500, Seed: 250_000, 'A fund (Series A)': 2_000_000 });
+    expectPayouts(input, 10_000_000, { Founders: 4_583_333.33, Buyer: 416_666.67, Seed: 1_666_666.67, 'A fund (Series A)': 3_333_333.33 });
+    const r = computeCapTable(input);
+    expect(r.payToPlay).toHaveLength(1);
+    expect(r.secondarySales).toHaveLength(1);
+    for (const exit of [0, 1_000_000, 3_000_000, 10_000_000, 100_000_000]) {
+      expect(exitWaterfall(r, exit, { dissolution: true }).payouts.map((p) => [p.id, p.payout, p.takes])).toEqual(
+        exitWaterfall(r, exit).payouts.map((p) => [p.id, p.payout, p.takes]),
+      );
+    }
+  });
+
+  it('a later round after it changes nothing: the dissolution equals the sale after Series B', () => {
+    // Series B: $10M at $60M pre-money on the 12M shares after Series A ($5 a share): 2,000,000 shares; 14M
+    // shares in all, preferences A $2M (4M shares) and B $10M (2M shares). $5M: the two preferences share 2:10
+    // (A $833,333.33, B $4,166,666.67). $20M: B keeps its $10M preference (2/14 x $20M = $2.86M < $10M), A
+    // converts (4/12 x $10M = $3.33M > $2M) and the $10M left is shared by 12M shares: Founders 5.5/12 =
+    // $4,583,333.33, Seed 2/12 = $1,666,666.67, Buyer 0.5/12 = $416,666.67, A $3,333,333.33. $100M: both
+    // convert: Founders 5.5/14 = $39,285,714.29.
+    const withB: CapTableInput = { ...input, laterRounds: [{ name: 'Series B', investor: 'B fund', preMoney: 60_000_000, investment: 10_000_000 }] };
+    const path = computeRoundPath(withB);
+    const at = (exit: number) => Object.fromEntries(exitWaterfall(path.final, exit, { dissolution: true }).payouts.map((p) => [p.name, p.payout]));
+    const p5 = at(5_000_000);
+    expect(p5['A fund (Series A)']).toBeCloseTo(833_333.33, 2);
+    expect(p5['B fund (Series B)']).toBeCloseTo(4_166_666.67, 2);
+    expect(p5['Founders']).toBeCloseTo(0, 6);
+    const p20 = at(20_000_000);
+    expect(p20['Founders']).toBeCloseTo((5_500_000 / 12_000_000) * 10_000_000, 2);
+    expect(p20['Buyer']).toBeCloseTo((500_000 / 12_000_000) * 10_000_000, 2);
+    expect(p20['Seed']).toBeCloseTo((2_000_000 / 12_000_000) * 10_000_000, 2);
+    expect(p20['A fund (Series A)']).toBeCloseTo((4_000_000 / 12_000_000) * 10_000_000, 2);
+    expect(p20['B fund (Series B)']).toBeCloseTo(10_000_000, 2);
+    const p100 = at(100_000_000);
+    expect(p100['Founders']).toBeCloseTo((5_500_000 / 14_000_000) * 100_000_000, 2);
+    expect(p100['B fund (Series B)']).toBeCloseTo((2_000_000 / 14_000_000) * 100_000_000, 2);
+    for (const exit of [0, 5_000_000, 12_000_000, 20_000_000, 100_000_000]) {
+      expect(exitWaterfall(path.final, exit, { dissolution: true }).payouts.map((p) => [p.id, p.payout, p.takes])).toEqual(
+        exitWaterfall(path.final, exit).payouts.map((p) => [p.id, p.payout, p.takes]),
+      );
+    }
+  });
+});
+
+describe('no SAFEs, and odd exits', () => {
+  it('only notes: repaid their principal first, pro rata if short; founders get the rest', () => {
+    const input: CapTableInput = {
+      holders: [{ name: 'Founders', kind: 'founder', shares: 1_000_000 }],
+      notes: [{ investor: 'N1', principal: 250_000 }, { investor: 'N2', principal: 500_000 }],
+    };
+    // $600K < $750K: the notes share 1:2; $1M: debt paid, $250K to the founders (the same as a sale).
+    expectPayouts(input, 600_000, { Founders: 0, N1: 200_000, N2: 400_000 });
+    expectPayouts(input, 1_000_000, { Founders: 250_000, N1: 250_000, N2: 500_000 });
+    expectPayouts(input, 1_000_000, { Founders: 250_000, N1: 250_000, N2: 500_000 }, false);
+  });
+
+  it('only common: the founders take what is left, the same as a sale', () => {
+    const input: CapTableInput = { holders: [{ name: 'Founders', kind: 'founder', shares: 1_000_000 }] };
+    expectPayouts(input, 1_000_000, { Founders: 1_000_000 });
+    expectPayouts(input, 0, { Founders: 0 });
+  });
+
+  it('a negative, non-finite or very large exit: clamped to 0, or paid in full at $1e15', () => {
+    const r = computeCapTable(ycExample1);
+    for (const bad of [-1, -1e9, NaN, Infinity]) {
+      const w = exitWaterfall(r, bad, { dissolution: true });
+      expect(w.exitValue).toBe(0);
+      expect(w.payouts.every((p) => p.payout === 0)).toBe(true);
+    }
+    // $1e15: the SAFEs still take their Purchase Amounts only ($200,000 and $800,000); the rest is shared by
+    // the 9,250,000 founder and 300,000 option shares.
+    const huge = exitWaterfall(r, 1e15, { dissolution: true });
+    expect(huge.payouts.find((p) => p.name === 'Investor A')!.payout).toBeCloseTo(200_000, 6);
+    expect(huge.payouts.find((p) => p.name === 'Investor B')!.payout).toBeCloseTo(800_000, 6);
+    const left = 1e15 - 1_000_000;
+    expect(huge.payouts.find((p) => p.name === 'Founders')!.payout).toBeCloseTo((left * 9_250_000) / 9_550_000, 2);
+    expect(huge.payouts.find((p) => p.name === 'Options granted')!.payout).toBeCloseTo((left * 300_000) / 9_550_000, 2);
+    expect(huge.payouts.reduce((a, p) => a + p.payout, 0)).toBeCloseTo(1e15, 2);
   });
 });
