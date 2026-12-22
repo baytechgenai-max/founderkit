@@ -8,6 +8,16 @@ First published release. Not tagged or dated yet: it is published once the GitHu
 are settled (launch checklist in `docs/LAUNCH.md`). Everything that was listed as Unreleased on 2026-12-11 is part
 of it.
 
+- **Compare term sheets: pay-to-play, and the notes' round-20/21 terms** (`compare_term_sheets`, the cap table
+  view and the web demo): each offer takes `payToPlay` (the round 21 provision): existing preferred holders priced
+  down who do not participate convert to common or a lesser series (`convertTo`), participants keep their
+  preference and buy their full pro rata share. The comparison shows the provision in words, each holder it
+  converts or admits, a pay-to-play step in "what each term costs" (last in the fixed order) and the difference in
+  ownership, preferences, sale proceeds and best-offer ranges; after the later rounds the conversion carries into
+  them. The saved round's own provision is replaced by the offer's, as its liquidation terms are (omitted = none).
+  A convertible note's anti-dilution (after the later rounds), MFN and annual compounding already applied to every
+  offer through the cap table; the comparison now states each in its insights. Defaults leave every existing
+  number unchanged.
 - **Annual compounding on convertible notes** (`cap_table_modeler`, the cap table view and the web demo's note
   editor): `compounding: "simple"` (default) or `"annual"`. Annual compounds once for each full 365 days
   (Actual/365) and adds simple interest for the days left over: `principal x (1 + rate)^years x (1 + rate x rest /

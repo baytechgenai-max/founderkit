@@ -186,7 +186,7 @@ describe('founderkit server over stdio', () => {
     const compare = await rpc('prompts/get', { name: 'compare-term-sheets' });
     const text = compare.messages[0].content.text as string;
     expect(text).toContain('compare_term_sheets');
-    for (const term of ['liquidation preference multiple', 'participating', 'option pool after the round', 'counter-offer']) expect(text).toContain(term);
+    for (const term of ['liquidation preference multiple', 'participating', 'option pool after the round', 'pay-to-play', 'counter-offer']) expect(text).toContain(term);
   });
 
   it('starts on sample data and says so to the model', async () => {

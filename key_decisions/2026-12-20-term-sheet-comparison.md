@@ -56,8 +56,9 @@ build them.
    (a non-participating preference below its conversion point), it says so: that is itself the negotiating point
    ("drop the 2x", not "raise the price"). The same is solved for the other lever, the preference multiple at the
    offer's own pre-money (on the sample: $396M pre-money, or at most 0.31x instead of 2x).
-5. **"What each term costs" uses one fixed order** (pre-money, amount, pool, multiple, participation, seniority) and
-   says that another order can split the difference differently; the steps always add up to the total.
+5. **"What each term costs" uses one fixed order** (pre-money, amount, pool, multiple, participation, seniority,
+   pay-to-play) and says that another order can split the difference differently; the steps always add up to the
+   total.
 6. **Offers are saved in the workspace** (`capTable.offers`, at most four, a whole list like later rounds), so a
    founder can come back to them, and **never put in read-only links**: a founder may not be free to share an
    investor's terms. A hand-made link that carries them has them dropped on open.
@@ -74,3 +75,27 @@ build them.
   question works as is: "compare your two term sheets; do the numbers match?").
 - Founders asking for different later rounds per offer (an investor who would lead the A, say): today every offer
   is followed by the same saved later rounds.
+
+## Addendum, 2026-12-23 (round 22): pay-to-play and the round-20/21 note terms
+
+1. **An offer takes `payToPlay`** (the same object as `PricedRound.payToPlay`, decided in
+   `key_decisions/2026-12-22-pay-to-play.md`): omitted = none. The offer's round carries it into the cap table's own
+   pay-to-play, so the existing engine does the work: existing preferred holders in scope not in `participating`
+   whose series is priced down convert to common (or `convertTo`, a lesser series), keeping their shares and losing
+   their preference (or part of it); a participant keeps its preferred and buys its full pro rata share.
+   *Alternative*: apply the saved round's provision to every offer. Rejected: an offer replaces the saved round's
+   terms (as its liquidation terms do), and two offers usually differ in whether they carry the provision at all.
+   "Use as the round" in the view copies the offer's provision onto the round.
+2. **What the comparison shows for it**: the offer's line in words (`payToPlayText`), the holders converted or
+   admitted (`OfferOutcome.payToPlay`), a "Pay-to-play" row side by side and a `payToPlay` step in "What each term
+   costs" (last in the fixed order), insights ("Pay-to-play: under P2P, Seed fund (Seed) converts to common:
+   preference $3M → $0, ownership 25%"), and through the existing waterfall and crossovers the difference in
+   preferences, proceeds and ranges. `afterLaterRounds` carries a conversion into the later rounds.
+3. **The round-20/21 note terms were not missing, but were invisible**: anti-dilution (in the later rounds),
+   MFN and annual compounding are the cap table's notes, so every offer already converted them through
+   `computeCapTable` / `computeRoundPath` (the offer's round is the note's conversion round; `closeDate` is kept).
+   The outcome now carries the anti-dilution rounds (`OfferOutcome.antiDilution`) and the insights state each:
+   "Anti-dilution: under High, Series A is priced below Angel note's conversion price ...", "MFN: under High,
+   Early's note converts at ... on the better terms of Later ...", "Annual compounding: under High, ...".
+4. **Checks**: `code/test/offers.paytoplay.test.ts` (16), `code/test/offers.notes.test.ts` (11), view, schema,
+   store and e2e. Rules: `docs/ACCURACY.md`, "Term sheet comparison".

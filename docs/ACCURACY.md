@@ -5,7 +5,7 @@ compare it with something written independently of the code, and what it leaves 
 read for this page; "not checked" means the formula is a common convention that was not compared with a primary
 source. Nothing here is legal, tax or investment advice.
 
-Last reviewed: 2026-12-22 (MFN and anti-dilution on convertible notes; 2026-12-21: a participation cap at or below the preference pays as non-participating, in the split and in a SAFE's Liquidity Capitalization; 2026-12-20: the term sheet comparison added; 2026-12-19: convertible notes and pro rata rights; earlier: later rounds, the second-engine check and the OCF import on 2026-12-17). Code: `code/src/` (pure functions, no dependencies).
+Last reviewed: 2026-12-23 (pay-to-play on a term sheet, and the notes' anti-dilution, MFN and annual compounding in the comparison; 2026-12-22: MFN and anti-dilution on convertible notes; 2026-12-21: a participation cap at or below the preference pays as non-participating, in the split and in a SAFE's Liquidity Capitalization; 2026-12-20: the term sheet comparison added; 2026-12-19: convertible notes and pro rata rights; earlier: later rounds, the second-engine check and the OCF import on 2026-12-17). Code: `code/src/` (pure functions, no dependencies).
 
 ## Sources read for this page
 
@@ -227,9 +227,9 @@ single public standard to check against, so each rule below is FounderKit's stat
   (`invested / shares`) converts to common stock, or to a lesser series on the terms given (`convertTo`), keeping
   its shares and losing its preference (or part of it); a participant keeps its preferred and buys its full pro
   rata share of the round. The conversion changes no share count, so the round price is unchanged. Not modelled:
-  pay-to-play for unconverted SAFEs or notes, a participation amount other than the full pro rata share, other
-  rights lost on conversion, and pay-to-play in term-sheet comparison. Decisions:
-  `key_decisions/2026-12-22-pay-to-play.md`.
+  pay-to-play for unconverted SAFEs or notes, a participation amount other than the full pro rata share, and
+  other rights lost on conversion. A term-sheet offer carries the same provision (`offers[i].payToPlay`; see the
+  term-sheet comparison below). Decisions: `key_decisions/2026-12-22-pay-to-play.md`.
 - **Later rounds start after the priced round.** With only SAFEs and no priced round, set the priced round first.
 - **Series names and terms**: each later round's terms apply to its own investors only. Holders entered by hand with
   preferred terms keep them.
@@ -247,7 +247,9 @@ its name and close date). Everything per offer is the cap table and the waterfal
 | Payout by sale price | The exit waterfall after the round, under each offer's liquidation terms; SAFEs and notes converting in the round get the offer's terms on their own amounts | Exit waterfall section; YC's Safe Preferred Stock | Checked: closed forms, and the independent waterfall on random cap tables |
 | Crossovers | Sale prices where one offer starts to pay the focus holder more than another. Each payout is a continuous, piecewise-linear function of the sale price; the difference of two is split into pieces until each is linear (checked at two inner points), so the zero inside a piece is exact; above 4x the largest preference, conversion breakpoint or post-money both are linear and a crossing there is solved from the slopes | Follows from the waterfall rules | Checked: a closed form, and an independent search on random cap tables |
 | Best offer by range | Between two consecutive crossovers or tie boundaries (where two offers start or stop paying the same) no pair changes order, so one probe per range decides it | Same | Checked: three probes per range against the independent waterfall |
-| What each term costs | From the first offer to each other one, change one term at a time in this order: pre-money, amount, pool, preference multiple, participation (with its cap), seniority; each step is the change in the focus holder's ownership and payout | A decomposition, not a source: the steps add up to the whole difference by construction; with another order the split between steps can differ (said in the text and the view) | Checked: the steps add up (to 10^-9), one step by hand |
+| What each term costs | From the first offer to each other one, change one term at a time in this order: pre-money, amount, pool, preference multiple, participation (with its cap), seniority, pay-to-play; each step is the change in the focus holder's ownership and payout | A decomposition, not a source: the steps add up to the whole difference by construction; with another order the split between steps can differ (said in the text and the view) | Checked: the steps add up (to 10^-9), one step by hand (including the pay-to-play step) |
+| Pay-to-play per offer (`offers[i].payToPlay`, 2026-12-23) | The offer's round carries the provision through the cap table's own pay-to-play: an existing preferred holder in scope not in `participating` whose series is priced below its own price per share converts to common (or `convertTo`, a lesser series) keeping its shares and losing its preference (or part of it); a participant keeps its preferred and buys its full pro rata share. Shares and round price do not move; preferences, the waterfall and (for a participant) ownership do. `afterLaterRounds` carries the conversion into the later rounds | Pay-to-play section (`key_decisions/2026-12-22-pay-to-play.md`) | Checked: `code/test/offers.paytoplay.test.ts`, by hand: conversion to common (total preferences $5M → $2M; founders get x - 5M against 2/3 (x - 2M) below $8M, x/2 above; P2P leads $2M–$12M), participation (Seed 33.3% and $3.67M preference, new investors 16.7%), a 0.5x shadow series (preference $1.5M; founders 2/3 (x - 2M) from $6.5M to $7.5M, x/2 above), `appliesTo`, after the Series A (preferences $11M against $8M; the path engine's waterfall agrees) |
+| Notes' anti-dilution, MFN and annual compounding (2026-12-23) | The cap table's notes, applied to every offer: the offer's round is the note's conversion round (lowest of cap, discount and the offer's round price; MFN on a later note's better cap or discount; annual compounding to the saved round's close date); with `afterLaterRounds` the offer's round is the seed a converted note's anti-dilution is carried into (a later round below its conversion price lowers it) | Convertible notes section; MFN and anti-dilution (`key_decisions/2026-12-22-convertible-anti-dilution-mfn.md`); annual compounding (`key_decisions/2026-12-22-note-annual-compounding.md`) | Checked: `code/test/offers.notes.test.ts`, by hand: full ratchet in the Series A (High: $1.00 → $0.5357, 3.7333M shares, founders 44.64% against 50.51% without; Low: $0.80 → $0.48, 4.1667M, 40% against 44.44%; $13.21M against $12M at a $30M sale); MFN (Early on Later's $10M cap at $1.00, founders 75.76% against 78.51% without; no effect at the $0.80 round price); annual compounding ($1.21M against $1.20M simple, founders 85.41% against 85.46%) |
 | After the later rounds (`afterLaterRounds`) | Each offer's round followed by the saved later rounds (the dilution path engine); the sale, its default prices (from the last round's post-money), crossovers, ranges, term steps and counter-offers are all after the last round, where every series keeps its own preference | Dilution path section | Checked: a seed and Series A case by hand (founders own 13/22 of the as-converted shares after Acme and the A; the crossover moves to `10M x fA / (fA - fB)`, $385M), and on 25 random cap tables the payouts equal the path engine's waterfall |
 | Counter-offer | For each offer that is not the best at one sale price (`matchAt`; default the tabled sale nearest 2x the largest post-money), the pre-money at which it, other terms unchanged, pays the focus holder as much as the best one: bisection from its own pre-money up (doubling to a bracket, then halving to 10^-9). The focus payout rises with the pre-money (the same money buys fewer shares; the preference is a multiple of the money). When no pre-money up to $10^12 is enough (the preference takes that sale first, whatever the price), it says so. The other lever: the highest preference multiple at which the offer, at its own pre-money, pays as much (bisection on 0 to its multiple; shown rounded down to 0.01x, a ceiling to ask for), or "even none is not enough" | Follows from the waterfall rules | Checked: closed forms for both levers, the impossible case, and on random cap tables the independent waterfall at the solved pre-money (it pays the target; 0.1% lower pays less) and at the solved multiple (it pays the target; 0.1% higher pays less) |
 
@@ -273,15 +275,25 @@ its name and close date). Everything per offer is the cap table and the waterfal
   lower pre-money pays less; every counter-offer multiple (18) pays the target and a 0.1% higher one pays less. The reference reads each offer as the round itself (not through the engine's `offerRound`); breaking that
   function, or interpolating crossovers at piece midpoints, fails the sweep.
 - **Text and view agree** (`frontend/test/offers.display.test.ts`): the assistant's payout rows and sale-range
-  sentence and the view's tables on 60 random cap tables.
+  sentence and the view's tables on 60 random cap tables (a third of the offers with a pay-to-play provision),
+  and the pay-to-play row, editor, term step and insights by hand.
+- **Round-20/21 terms in the comparison** (`code/test/offers.paytoplay.test.ts`, `code/test/offers.notes.test.ts`):
+  16 hand-computed pay-to-play cases and 11 note cases (anti-dilution, MFN, annual compounding), 27 of them failing
+  on the code before this change; backend schema, store and e2e (`compare_term_sheets` over stdio: ownership,
+  preferences, payout rows, the pay-to-play term step, the saved provision).
 
 ### Limits
 
 - **The sale is just after the offer's round, or after the saved later rounds** (`afterLaterRounds`); the later
   rounds are the same for every offer (as saved), and the offer's investors have no pro rata in them.
 - **The terms modelled are the money terms**: pre-money, amount, pool, preference multiple, participation and its
-  cap, seniority. Board seats, protective provisions, the new preferred's anti-dilution, redemption, dividends,
-  pay-to-play, drag-along and the investors' own pro rata in later rounds are not compared.
+  cap, seniority, pay-to-play (conversion to common or a lesser series, full pro rata participation). A note's
+  anti-dilution, MFN and annual compounding are the cap table's and apply to every offer, stated in the insights.
+  Board seats, protective provisions, the new preferred's own anti-dilution, redemption, dividends, drag-along and
+  the investors' own pro rata in later rounds are not compared.
+- **An offer's pay-to-play replaces the saved round's**, as its liquidation terms do: omitted means none. A
+  provision with participation by an amount other than the full pro rata share, or other rights lost on
+  conversion, is not modelled (see the pay-to-play limits above).
 - **The cost of each term depends on the order** of the steps (fixed, stated); the total does not.
 - **Counter-offers move one term at a time**: the pre-money, or the preference multiple. A pool size or a
   participation cap that would match is not solved for (dropping participation or matching the other offer's pool
