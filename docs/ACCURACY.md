@@ -420,7 +420,7 @@ every series pari passu.
 | Participating preferred in the Liquidity Capitalization | Counted: it takes its preference *and* an as-converted share, and the safe leaves out only securities paid a preference "in lieu of" the as-converted payment. Not counted when its cap is at or below its preference (2026-12-21): it never takes an as-converted share | YC post-money safe, "Liquidity Capitalization" third bullet | Reading, not settled by an example (review 2026-12-15, R4) |
 | Where the safe's Cash-Out Amount sits | On par with the most junior preferred series. With one level of preferred (any seniority number) that is on par with all preferred, as the safe says. Until review R2 (2026-12-15) safes sat at seniority 0, so a lone preferred series entered as seniority 1 was paid ahead of them | YC post-money safe 1(d)(ii): "On par with payments for other Safes and/or Preferred Stock" | Checked for one level of preferred. With stacked preferred the safe does not say which level: see limits |
 | Uncapped SAFE before a round | Takes its Purchase Amount (the Cash-Out Amount) | YC safe, "Cash-Out Amount" | Checked for an MFN-only safe (its Liquidity Price is the sale price, so converting pays the same). A discount-only safe can take more: the cap table shows a warning with the range (see limits) |
-| Dissolution Event (2026-12-23) | `exitWaterfall` / `exitPayouts` with `{ dissolution: true }` (`cap_table_modeler` `exitValue` + `dissolution: true`; the view's Event select). Before any priced round each SAFE takes its Purchase Amount (the Cash-Out Amount) **only** and never converts, whatever the cap or discount would pay in a sale; on par with preferred (the same seniority as in a sale), junior to notes as debt, senior to common, pro rata if the Proceeds are short. Preferred stock, notes and common are split as in a sale (a charter's deemed liquidation). After a priced round the SAFEs are already Safe Preferred Stock, so a dissolution is the same split as a sale. The view labels the SAFE "Purchase Amount back", filters the discount-only sale warning, and the text says "Dissolution at $X" | YC post-money safe, section 1(c) "Dissolution Event" and 1(d) "Liquidation Priority"; user guide Q&A A.5 and A.6 | Checked against the form and guide text; hand-computed (`code/test/waterfall.dissolution.test.ts`, `backend/test/dissolution.test.ts`, `frontend/test/dissolution.display.test.ts`): YC Example 1 at a $10M dissolution pays $200,000 and $800,000 against $500,000 and $1,000,000 in a sale; the same split as a sale after a round |
+| Dissolution Event (2026-12-23) | `exitWaterfall` / `exitPayouts` with `{ dissolution: true }` (`cap_table_modeler` `exitValue` + `dissolution: true`; the view's Event select). Before any priced round each SAFE takes its Purchase Amount (the Cash-Out Amount) **only** and never converts, whatever the cap or discount would pay in a sale; on par with preferred (the same seniority as in a sale), junior to notes as debt, senior to common, pro rata if the Proceeds are short. Preferred stock, notes and common are split as in a sale (a charter's deemed liquidation). After a priced round the SAFEs are already Safe Preferred Stock, so a dissolution is the same split as a sale. The view labels the SAFE "Purchase Amount back" and filters the discount-only sale warning; the text says "Dissolution at $X", labels the SAFE "(Purchase Amount back)", leaves that sale warning out too (QA round 25) and names convertible notes as debt when there is no SAFE | YC post-money safe, section 1(c) "Dissolution Event" and 1(d) "Liquidation Priority"; user guide Q&A A.5 and A.6 | Checked against the form and guide text; hand-computed (`code/test/waterfall.dissolution.test.ts`, `backend/test/dissolution.test.ts`, `frontend/test/dissolution.display.test.ts`): YC Example 1 at a $10M dissolution pays $200,000 and $800,000 against $500,000 and $1,000,000 in a sale; the same split as a sale after a round |
 | Breakpoint | The exit value above which a series converts, found by bisection on the exit value (60 steps) for the 12 series with the largest preferences, within a fixed amount of work (3 million series evaluations per waterfall; past it the rest are left out) | Own method | Checked by a property test (the choice changes across each breakpoint). Not always a single switch: see limits |
 
 ### Independent checks
@@ -463,17 +463,22 @@ every series pari passu.
   to $99M. The two reference calculators above (the review's and the brute force) count a participating series in
   the Liquidity Capitalization only when its cap is above its preference since the same day; with the old rule, 24
   of the review sweep's 7,884 comparisons disagreed with the fixed engine, all of this kind.
-- **Dissolution Event** (`code/test/waterfall.dissolution.test.ts`, 15 tests, 4 of them failing before the option
+- **Dissolution Event** (`code/test/waterfall.dissolution.test.ts`, 20 tests, 4 of them failing before the option
   existed; arithmetic in the comments): YC Example 1 at a $10M dissolution ($200,000 and $800,000, the $9M left
   shared by 9,250,000 founder and 300,000 option shares; $500,000 pays $100,000 and $400,000 pro rata; $3M pays the
   same as a sale); a SAFE next to preferred stock before a round at $15M (dissolution: SAFE $1M, Seed converts on the
   $14M left for $2.8M, founders $11.2M; sale: SAFE converts for $1.5M, Seed $2.7M, founders $10.8M), $4M, $2.5M
   pari passu and a participating Seed; a note as debt repaid first ($8M: note $1M, SAFE $500,000, founders $6.5M
   against $700,000 for the SAFE in a sale; $1.2M and $600K short); a 2x preferred series; after a priced round the
-  dissolution equals the sale at $2M, $10M and $40M; a discount-only SAFE gets its Purchase Amount at any exit. The
-  text (`backend/test/dissolution.test.ts`, 5 tests), the tool over stdio (`backend/test/server.e2e.test.ts`, 2
-  tests) and the view (`frontend/test/dissolution.display.test.ts`, 5 tests, including 40 random cap tables x 2 exits
-  where the text's payouts and labels equal the view's table) are checked against the same numbers.
+  dissolution equals the sale at $2M, $10M and $40M, with pay-to-play and a secondary sale, and after a later
+  Series B; only notes and only common; negative, non-finite and $1e15 exits; a discount-only SAFE gets its
+  Purchase Amount at any exit. The text (`backend/test/dissolution.test.ts`, 8 tests), the tool over stdio
+  (`backend/test/server.e2e.test.ts`, 3 tests) and the view (`frontend/test/dissolution.display.test.ts`, 7 tests,
+  including 40 random cap tables x 2 exits where the text's payouts and labels equal the view's table) are checked
+  against the same numbers. Independent QA (2026-12-23, round 25, `logs/2026-12-23-r25-fk-qa-dissolution.md`): a
+  brute-force dissolution reference written from section 1(c)/(d) agreed on 300 random cap tables x 8 exits (2,400
+  cases) and the post-round split equaled the sale on 257 random cap tables with rounds, later rounds, secondary
+  sales, pay-to-play and notes x 10 exits.
 - **Migration** (`backend/test/migration.liquidation.test.ts`): a workspace file written by 0.1 loads to the same cap
   table and the same section revisions that 0.1 computes, and gets the standard terms.
 
