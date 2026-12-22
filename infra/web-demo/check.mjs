@@ -128,21 +128,25 @@ async function settle(p, target) {
           ),
       );
     // Animation frames in the view's iframe can stop coming for a while (headless Chrome, 2026-12-22, 1280 px):
-    // its script still answers and its layout is done, so measure directly after a few seconds.
-    const height = await Promise.race([
-      measure(),
+    // its script still answers and its layout is done, so measure directly after a few seconds. The view's own
+    // size-changed message is sent on an animation frame too, so while frames are stalled the host keeps the old
+    // height: don't wait for it to match then.
+    const measured = await Promise.race([
+      measure().then((h) => ({ h, stalled: false }), () => ({ h: 0, stalled: true })),
       new Promise((resolve) =>
         setTimeout(
           () =>
             frame
               .evaluate(() => Math.ceil(document.documentElement.getBoundingClientRect().height))
-              .then(resolve, () => resolve(0)),
+              .then((h) => resolve({ h, stalled: true }), () => resolve({ h: 0, stalled: true })),
           4000,
         ),
       ),
     ]);
     // host.js: iframe height = max(420, the reported height).
-    await p.waitForFunction((h) => document.getElementById('view')?.style.height === `${Math.max(420, h)}px`, height, { timeout: 30000 });
+    if (!measured.stalled && measured.h > 0) {
+      await p.waitForFunction((h) => document.getElementById('view')?.style.height === `${Math.max(420, h)}px`, measured.h, { timeout: 30000 });
+    }
   }
   if (target) {
     await target.scrollIntoViewIfNeeded({ timeout: 30000 });
