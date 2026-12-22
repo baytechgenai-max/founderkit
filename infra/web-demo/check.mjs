@@ -1068,7 +1068,7 @@ try {
   // code/test/stripe.test.ts). Several currencies are refused with no save button; the subscriptions export is
   // previewed (MRR 610.00, 7 customers from June on), then saved into the metrics.
   const stripeDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'code', 'test', 'fixtures', 'stripe');
-  const stripeStep = await op.locator('#own li', { hasText: /Bill through Stripe, Paddle, Lemon Squeezy, Polar or Recurly/ }).innerText().catch(() => '');
+  const stripeStep = await op.locator('#own li', { hasText: /Bill through Stripe, Paddle, Lemon Squeezy, Polar, Recurly or RevenueCat/ }).innerText().catch(() => '');
   await ownIdle();
   await op.locator('#own [data-import="stripe"]').click();
   await ov().locator('#sub-file').waitFor({ state: 'attached', timeout: 20000 });
@@ -1095,7 +1095,7 @@ try {
     .then(() => true, () => false);
   check(
     'own company: a Stripe subscriptions export is previewed (MRR roll-forward, before and after, what is left out), then saved into the metrics; several currencies are refused',
-    /Stripe, Paddle, Lemon Squeezy, Polar or Recurly/.test(stripeStep) && /USD \(2\), EUR \(1\)/.test(stripeRefused) && stripeRefusedSave === 0 && /MRR \$610\.00/.test(stripePreviewText) &&
+    /Stripe, Paddle, Lemon Squeezy, Polar, Recurly or RevenueCat/.test(stripeStep) && /USD \(2\), EUR \(1\)/.test(stripeRefused) && stripeRefusedSave === 0 && /MRR \$610\.00/.test(stripePreviewText) &&
       /Customers[\s\S]*7/.test(stripePreviewText) && /trialing/.test(stripePreviewText) && !stripePanelWait && !stripeWait && stripeSaved,
     { stripeStep: stripeStep.slice(0, 200), stripePanelWait, stripeRefused: stripeRefused.slice(0, 300), stripeRefusedSave, stripePreviewText: stripePreviewText.slice(0, 900), stripeWait, stripeSaved },
   );
@@ -1112,6 +1112,7 @@ try {
     // Recurly's fixture ends in June 2026, and the demo picks the latest complete month at today's date: its MRR
     // and customers move month to month, so they are read from the preview line (below) rather than fixed.
     ['recurly', 'recurly', /Recurly subscriptions/, null, null, /before any coupon discount/],
+    ['revenuecat', 'revenuecat', /RevenueCat export/, null, null, /price_in_purchased_currency/],
   ]) {
     const dir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'code', 'test', 'fixtures', fixtureDir);
     await ownIdle();

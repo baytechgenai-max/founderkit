@@ -24,8 +24,8 @@ import { monthName } from './financials';
 import { currencySymbol } from './format';
 import type { MetricsInput } from './metrics';
 
-export type SubscriptionSource = 'stripe' | 'paddle' | 'lemonsqueezy' | 'polar' | 'recurly';
-export const SUBSCRIPTION_SOURCES: readonly SubscriptionSource[] = ['stripe', 'paddle', 'lemonsqueezy', 'polar', 'recurly'];
+export type SubscriptionSource = 'stripe' | 'paddle' | 'lemonsqueezy' | 'polar' | 'recurly' | 'revenuecat';
+export const SUBSCRIPTION_SOURCES: readonly SubscriptionSource[] = ['stripe', 'paddle', 'lemonsqueezy', 'polar', 'recurly', 'revenuecat'];
 
 export type SubscriptionAmountIs = 'per-unit' | 'total';
 
@@ -146,7 +146,12 @@ export type Col =
   | 'netDiscount'
   | 'usageType'
   | 'testMode'
-  | 'taxInclusive';
+  | 'taxInclusive'
+  | 'isTrial'
+  | 'isSandbox'
+  | 'ownership'
+  | 'store'
+  | 'renewalNumber';
 
 /** What a subscription status means for MRR (docs/ACCURACY.md has each source's table). */
 export interface StatusRule {
@@ -172,6 +177,11 @@ export interface SubscriptionProfile {
    * cell to an earlier one is refused as the same subscription twice.
    */
   noId?: boolean;
+  /** The export has no status column (RevenueCat's Transactions feed): every row has this status. */
+  impliedStatus?: string;
+  /** The row's id is made of several columns joined with "#" (RevenueCat: store_transaction_id and renewal_number,
+   * because Stripe reuses store_transaction_id across renewals). The first column is mapped to `id`. */
+  idParts?: Col[];
   /** The interval names its own count ("3 months"), so a missing interval-count column is not a warning. */
   intervalHasCount?: boolean;
   /** What to do with several currencies (default: filter by currency in the dashboard). */
@@ -232,6 +242,12 @@ export interface SubscriptionProfile {
   priceNote: string;
   /** What to do when the file seems filtered. */
   filterHint: string;
+  /** A row's end instant is the first instant it is no longer paid (RevenueCat's effective_end_time): a renewal
+   * starting at the same instant takes over, so the row counts through its end instant (a month measured at that
+   * instant still includes it). */
+  endInclusive?: boolean;
+  /** The export has no ended status (RevenueCat's Transactions feed): skip the "no ended subscriptions" warning. */
+  noEndedWarning?: boolean;
   /** Extra warnings from which columns the file has. */
   notes?: (has: (c: Col) => boolean) => string[];
 }
@@ -274,7 +290,7 @@ function findHeader(rows: CsvLine[], profile: SubscriptionProfile): Header | nul
       else if (c.trim()) unused.push(c.trim());
     });
     const named = cols.has('id') || (profile.noId === true && (cols.has('customer') || cols.has('customerEmail')));
-    if (named && cols.has('status') && (cols.has('amount') || cols.has('unitPrice') || refused.length > 0)) return { index: i, cols, unused, refused };
+    if (named && (cols.has('status') || profile.impliedStatus !== undefined) && (cols.has('amount') || cols.has('unitPrice') || refused.length > 0)) return { index: i, cols, unused, refused };
   }
   return null;
 }
@@ -357,6 +373,13 @@ function readInterval(raw: string): { unit: 'day' | 'week' | 'month' | 'year'; c
   const s = squash(raw).replace(/^every\s+/, '');
   const synonyms: Record<string, string> = { monthly: 'month', yearly: 'year', annual: 'year', annually: 'year', weekly: 'week', daily: 'day' };
   if (synonyms[s]) return { unit: synonyms[s] as 'month', count: 1 };
+  // ISO 8601 durations (RevenueCat's product_duration): P1D, P1W, P1M, P3M, P1Y.
+  const iso = /^p(\d+)([dwmy])$/.exec(s);
+  if (iso) {
+    const count = Number(iso[1]);
+    const unit = ({ d: 'day', w: 'week', m: 'month', y: 'year' } as const)[iso[2] as 'd' | 'w' | 'm' | 'y'];
+    return count >= 1 ? { unit, count } : null;
+  }
   const m = /^(\d+)?\s*(day|week|month|year)s?$/.exec(s);
   if (!m) return null;
   const count = m[1] ? Number(m[1]) : 1;
@@ -474,7 +497,7 @@ export function readSubscriptions(profile: SubscriptionProfile, text: string, na
 
   for (const r of body) {
     out.rows += 1;
-    const id = profile.noId ? `line ${r.line}` : cell(r, 'id');
+    const id = profile.noId ? `line ${r.line}` : profile.idParts ? profile.idParts.map((c) => cell(r, c)).join('#') : cell(r, 'id');
     if (profile.noId) {
       const whole = JSON.stringify(r.cells.map((c) => c.trim()));
       if (sameRows.has(whole)) {
@@ -483,8 +506,8 @@ export function readSubscriptions(profile: SubscriptionProfile, text: string, na
       }
       sameRows.set(whole, r.line);
     }
-    if (!id) {
-      fail(r, 'no subscription id.');
+    if (!id || (profile.idParts && profile.idParts.some((c) => cell(r, c) === ''))) {
+      fail(r, `no subscription id${profile.idParts ? ` (${profile.idParts.map(label).join(' and ')} are all needed)` : ''}.`);
       continue;
     }
     if (ids.has(id)) {
@@ -492,7 +515,7 @@ export function readSubscriptions(profile: SubscriptionProfile, text: string, na
       continue;
     }
     ids.set(id, r.line);
-    const statusKey = squash(cell(r, 'status').replace(/_/g, ' ')).replace(/\s+/g, '_');
+    const statusKey = profile.impliedStatus ?? squash(cell(r, 'status').replace(/_/g, ' ')).replace(/\s+/g, '_');
     const customerKey = byEmail ? cell(r, 'customer').toLowerCase() : cell(r, 'customer');
     const start = cols.has('start') && cell(r, 'start') ? date(r, 'start') : date(r, 'created');
     const d: Partial<Record<Col, number | null | 'bad'>> = {};
@@ -606,7 +629,7 @@ export function readSubscriptions(profile: SubscriptionProfile, text: string, na
       }
       if (rule.ended) endedRows += 1;
       if (rule.approx) approx.set(statusKey, (approx.get(statusKey) ?? 0) + 1);
-      to = end;
+      to = profile.endInclusive ? end + 1 : end;
     }
     if (to !== undefined && to <= from) {
       skip('ended before they paid (canceled during a trial, say)', id);
@@ -659,7 +682,7 @@ export function readSubscriptions(profile: SubscriptionProfile, text: string, na
   if (profile.invisibleDiscounts) out.warnings.push(profile.invisibleDiscounts.counted(out.subscriptions.length));
   if (netDiscounts) out.warnings.push(profile.netDiscount!.warning(netDiscounts));
   for (const [key, n] of approx) out.warnings.push(profile.statuses[key]!.approx!(n));
-  if (endedRows === 0) out.warnings.push(`The export has no ${profile.endedName} subscriptions. ${profile.filterHint}`);
+  if (endedRows === 0 && !profile.noEndedWarning) out.warnings.push(`The export has no ${profile.endedName} subscriptions. ${profile.filterHint}`);
   if (!cols.has('intervalCount') && !profile.intervalHasCount && !profile.intervalFromPeriod) out.warnings.push(`The export has no ${label('intervalCount')} column: every price is read as billed once per interval (a price billed every 3 months would read as monthly).`);
   if (profile.notes) out.warnings.push(...profile.notes((c) => cols.has(c)));
   out.warnings.push(profile.priceNote);

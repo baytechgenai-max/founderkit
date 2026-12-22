@@ -106,7 +106,7 @@ let ocfCountry = '';
 let ocfPreview: { files: Array<{ name: string; text: string }>; result: OcfImport; source: string } | null = null;
 /** Accounting exports read and previewed, waiting for "Save these numbers" (or Cancel). */
 let finPreview: { files: Array<{ name: string; text: string }>; result: FinancialsImport; source: string; decimal?: '.' | ',' } | null = null;
-/** A subscriptions export (Stripe, Paddle, Lemon Squeezy, Polar or Recurly) read and previewed, waiting for "Save these numbers" (or Cancel). */
+/** A subscriptions export (Stripe, Paddle, Lemon Squeezy, Polar, Recurly or RevenueCat) read and previewed, waiting for "Save these numbers" (or Cancel). */
 let subPreview: { text: string; source: string; kind: SubscriptionSource; result: SubscriptionImport } | null = null;
 /** The billing system the import panel is set to, and its choices: whether Stripe's Amount is per unit, and how coupons count ("" = refuse). */
 let subSource: SubscriptionSource = 'stripe';

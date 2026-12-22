@@ -662,10 +662,119 @@ export const RECURLY: SubscriptionProfile = {
 };
 
 
-export const PROFILES: Record<SubscriptionSource, SubscriptionProfile> = { stripe: STRIPE, paddle: PADDLE, lemonsqueezy: LEMONSQUEEZY, polar: POLAR, recurly: RECURLY };
+// ---------------------------------------------------------------------------------------------------------------
+// RevenueCat
+
+const REVENUECAT_HEADINGS: Record<string, Col> = {
+  'rc original app user id': 'customer',
+  'store transaction id': 'id',
+  'renewal number': 'renewalNumber',
+  'product duration': 'interval',
+  'start time': 'start',
+  'effective end time': 'endedAt',
+  'end time': 'endsAt',
+  'purchased currency': 'currency',
+  'price in purchased currency': 'amount',
+  'is auto renewable': 'autoRenew',
+  'is trial period': 'isTrial',
+  'is sandbox': 'isSandbox',
+  'ownership type': 'ownership',
+  store: 'store',
+};
+
+/** price_in_usd / purchase_price_* are USD-converted (or gross) columns, not the per-currency price RevenueCat's MRR query reads. */
+const REVENUECAT_OTHER_AMOUNTS = new Set(['purchase price in purchased currency', 'price in usd', 'purchase price in usd']);
+
+export const REVENUECAT_REQUIRED_COLUMNS = [
+  'rc_original_app_user_id',
+  'store_transaction_id and renewal_number',
+  'product_duration',
+  'start_time',
+  'effective_end_time',
+  'price_in_purchased_currency',
+  'purchased_currency',
+  'is_trial_period',
+  'is_auto_renewable',
+  'is_sandbox',
+  'ownership_type',
+  'store',
+];
+
+export const REVENUECAT: SubscriptionProfile = {
+  source: 'revenuecat',
+  vendor: 'RevenueCat',
+  fileName: 'the RevenueCat export',
+  what: 'a RevenueCat Transactions export',
+  impliedStatus: 'active',
+  idParts: ['id', 'renewalNumber'],
+  noEndedWarning: true,
+  endInclusive: true,
+  requireAlso: ['currency', 'isTrial', 'autoRenew', 'isSandbox', 'ownership', 'store', 'renewalNumber'],
+  headings: REVENUECAT_HEADINGS,
+  labels: {
+    id: 'store_transaction_id',
+    renewalNumber: 'renewal_number',
+    customer: 'rc_original_app_user_id',
+    amount: 'price_in_purchased_currency',
+    interval: 'product_duration',
+    currency: 'purchased_currency',
+    start: 'start_time',
+    endedAt: 'effective_end_time',
+    endsAt: 'end_time',
+    autoRenew: 'is_auto_renewable',
+    isTrial: 'is_trial_period',
+    isSandbox: 'is_sandbox',
+    ownership: 'ownership_type',
+    store: 'store',
+  },
+  required: REVENUECAT_REQUIRED_COLUMNS,
+  exportHelp:
+    'In RevenueCat open the Scheduled Data Exports integration (S3, Google Cloud Storage, Azure or Email), enable the Transactions feed, and tick at least rc_original_app_user_id, store_transaction_id, renewal_number, product_duration, start_time, end_time, effective_end_time, purchased_currency, price_in_purchased_currency, is_auto_renewable, is_trial_period, is_sandbox, ownership_type and store (CSV; the docs list every column at revenuecat.com/docs/integrations/scheduled-data-exports/transactions).',
+  statuses: {
+    active: {
+      stop: ['endedAt'],
+      noDate: 'it has no effective_end_time date, so the month it stops paying is unknown. Tick effective_end_time in the export columns (RevenueCat\'s own MRR query only counts transactions that have it).',
+    },
+  },
+  statusList: 'active (every transaction row is active until its effective_end_time)',
+  amountIsTotal: true,
+  amountNote: "RevenueCat's price_in_purchased_currency is the price of the whole transaction (after refunds), so there is nothing to choose.",
+  endedName: 'ended',
+  amountRefusal: {
+    headings: REVENUECAT_OTHER_AMOUNTS,
+    message: (found) =>
+      `the export has ${found.join(', ')} but no price_in_purchased_currency. RevenueCat's own MRR query reads price_in_purchased_currency (the price in the customer's currency, after refunds); price_in_usd is converted to USD and purchase_price_in_purchased_currency is before refunds. Tick price_in_purchased_currency in the Transactions feed columns.`,
+  },
+  currencyHint:
+    "RevenueCat's Transactions feed has no currency filter: split the file by purchased_currency, one file per currency, or convert first",
+  row: (cell) => {
+    if (truthy(cell('isTrial'))) return { skip: 'a free trial: not in MRR until the trial ends and they pay (RevenueCat leaves trials out of MRR)' };
+    if (!truthy(cell('autoRenew'))) return { skip: 'not an auto-renewable subscription (a one-time purchase): not recurring revenue' };
+    if (cell('store').trim().toLowerCase() === 'promotional') return { skip: 'promotional (granted, not paid): RevenueCat leaves it out of MRR' };
+    if (truthy(cell('isSandbox'))) return { skip: 'sandbox: not real revenue' };
+    if (cell('ownership').trim().toUpperCase() === 'FAMILY_SHARED') return { skip: 'family shared: RevenueCat leaves family-shared transactions out of active subscriptions and MRR' };
+    if (cell('interval').trim() === '') {
+      return { fail: 'product_duration is empty: RevenueCat does not know the standard duration of this product, so its monthly value cannot be worked out. Tick product_duration in the Transactions feed columns.' };
+    }
+    // RevenueCat's "Known quirks": Google invalidates a transaction by dating its end before its start.
+    const e = readSubscriptionDate(cell('endsAt'));
+    const st = readSubscriptionDate(cell('start'));
+    if (typeof e === 'number' && typeof st === 'number' && e <= st) {
+      return { skip: 'invalid transaction (end_time is on or before start_time: Google invalidates a transaction it could not bill)' };
+    }
+    return null;
+  },
+  freeWhy: 'free (price 0): left out of MRR, as Stripe leaves free plans out',
+  priceNote:
+    "Each transaction is counted at its price_in_purchased_currency (RevenueCat: the revenue generated by the transaction after full and partial refunds, in the currency the customer paid) normalised to a month by its product_duration (P1D, P1W, P1M, P3M, P6M, P1Y, ...: a month is 1, a year 1/12, a week 12/52 and a day 12/365, as in Stripe's MRR). RevenueCat's own MRR query uses 4 weeks per month for weekly products and the actual period length for intro offers; here a weekly product is 12/52 per week and an intro offer uses product_duration. A transaction counts from start_time until effective_end_time (RevenueCat's reference point for expiry, refunds and grace periods); a customer whose next renewal transaction is in the file keeps paying at the same price, so a renewal at the same price is no movement. RevenueCat updates a transaction's snapshot (a refund, a billing issue) across deliveries: use one export and, when you combine several, keep the latest updated_at of each store_transaction_id + renewal_number.",
+  filterHint: '',
+};
+
+
+export const PROFILES: Record<SubscriptionSource, SubscriptionProfile> = { stripe: STRIPE, paddle: PADDLE, lemonsqueezy: LEMONSQUEEZY, polar: POLAR, recurly: RECURLY, revenuecat: REVENUECAT };
 
 /** The sources' names for messages and the view. */
-export const SOURCE_NAMES: Record<SubscriptionSource, string> = { stripe: 'Stripe', paddle: 'Paddle', lemonsqueezy: 'Lemon Squeezy', polar: 'Polar', recurly: 'Recurly' };
+export const SOURCE_NAMES: Record<SubscriptionSource, string> = { stripe: 'Stripe', paddle: 'Paddle', lemonsqueezy: 'Lemon Squeezy', polar: 'Polar', recurly: 'Recurly', revenuecat: 'RevenueCat' };
 
 /** Reads a subscriptions export from the named source. */
 export function readSubscriptionExport(source: SubscriptionSource, text: string, name?: string, opts: SubscriptionOptions = {}): SubscriptionImport {
