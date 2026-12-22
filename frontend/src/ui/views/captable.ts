@@ -348,7 +348,7 @@ function laterRoundsSection(ws: Workspace, c: string, roundLabel: string, path: 
     table = list(path.warnings.map((w) => `Warning: ${w}`));
   }
   return `<h2>Later rounds</h2>
-    <p class='muted'>Rounds after ${esc(roundLabel)}, in order: how much each holder owns after each one. Each round starts from the cap table the round before it leaves: SAFEs, notes and earlier investors keep their shares and liquidation preferences, and the pool is topped up again. Holders with a pro rata % (and a round's investors, by its pro rata %) buy their share of each later round out of it. Anti-dilution is modelled for convertible notes that have it (broad-based or narrow-based weighted average, full ratchet); anti-dilution for the round's other preferred shares and secondary sales are not modelled.</p>
+    <p class='muted'>Rounds after ${esc(roundLabel)}, in order: how much each holder owns after each one. Each round starts from the cap table the round before it leaves: SAFEs, notes and earlier investors keep their shares and liquidation preferences, and the pool is topped up again. Holders with a pro rata % (and a round's investors, by its pro rata %) buy their share of each later round out of it. Anti-dilution is modelled for convertible notes that have it (broad-based or narrow-based weighted average, full ratchet) and pay-to-play can be set on the priced round or a later round; anti-dilution for the round's other preferred shares and secondary sales are not modelled.</p>
     ${table}
     <div class='list cap' tabindex='0' role='region' aria-label='Later rounds editor, scrollable'>
       ${editor}

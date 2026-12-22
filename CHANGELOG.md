@@ -15,6 +15,14 @@ of it.
   preference is on the larger amount. OCF import reads `COMPOUNDING` with an `ANNUAL` accrual period as annual
   compounding (other periods are still listed as not imported), and export writes it back. Defaults leave every
   existing number unchanged.
+- **Pay-to-play in a down round** (`cap_table_modeler`, the cap table view and the assistant's text): the priced
+  round or a later round can carry `payToPlay`: existing preferred holders not in `participating` whose series is
+  priced below their own price per share (`invested / shares`) convert to common stock, or to a defined lesser
+  series (`convertTo: { name, multiple, ... }`): same shares, preference lost or reduced. Participating holders
+  keep their preferred and buy their full pro rata share of the round. `appliesTo` limits the provision to named
+  series. The dilution path, the view and the assistant's text show each holder's choice, the round's total
+  preferences, founders' and existing holders' ownership with and against the same round without the provision,
+  and the exit waterfall with "vs" without pay-to-play. Defaults leave every existing number unchanged.
 - **Versioned UI preference key and dev replacement warnings**: layout and density are stored under
   `founderkit.ui.v2`; the unversioned key from older builds is migrated on first load and a key from a newer
   or unknown version is left unread with a notice in the status line. Registering a view, profile, toolbar

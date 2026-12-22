@@ -334,15 +334,23 @@ Carta-class tooling keep the official records.
   split after the last round. Anti-dilution is modelled for convertible notes that have it; anti-dilution for a
   round's other preferred shares and new SAFEs or notes between rounds are not modelled. Model an earlier closed
   round by entering the resulting share counts as holders.
+- **Pay-to-play** (`round.payToPlay`, on the priced round or a later round): a down-round term. An existing
+  preferred holder that does not participate (is not in `participating`) and whose series is priced below its own
+  price per share (`invested / shares`) converts to common stock, or to a defined lesser series (`convertTo:
+  { name, multiple, ... }`), keeping its shares and losing its liquidation preference (or part of it). A holder in
+  `participating` keeps its preferred and buys its full pro rata share of the round. `appliesTo` limits it to named
+  series. A holder converted in one round stays converted in later rounds. The view and the assistant show the
+  outcome per holder and the round with vs without the provision (ownership, preferences, and the exit waterfall's
+  payout vs). (record: [pay-to-play](key_decisions/2026-12-22-pay-to-play.md)).
 - **Exit payouts** follow the liquidation waterfall: each preferred series (the round's, the SAFEs converting in
   it, and earlier preferred you mark on a shareholder) takes its preference first, by seniority, then the greater
   of that or its as-converted share; participating preferred, with or without a cap, is supported (a cap at or
   below the preference counts the preference, so it pays exactly as non-participating). Defaults are
   1x non-participating, pari passu. The view and the assistant give the exit value above which each series
   converts. Option strike prices, taxes and debt are ignored. Rules and sources: [docs/ACCURACY.md](docs/ACCURACY.md).
-- **Not modelled**: SAFE anti-dilution and MFN, anti-dilution for a round's other preferred shares, pay-to-play,
-  compounding other than annual (each full 365 days) and day counts other than Actual/365, exit multiples, a
-  note's own maturity terms, new SAFEs or notes between priced rounds.
+- **Not modelled**: SAFE anti-dilution and MFN, anti-dilution for a round's other preferred shares, pay-to-play
+  for unconverted SAFEs or notes, compounding other than annual (each full 365 days) and day counts other than
+  Actual/365, exit multiples, a note's own maturity terms, new SAFEs or notes between priced rounds.
 - **Share precision**: the cap-table solver stops when a step is under one part in 10^12 of the capitalization,
   with an error bound. Terms that cannot be priced at all (SAFEs that would need more than the round gives them)
   are refused with a sentence saying what to change, not priced wrong. Shares are shown as whole shares and the

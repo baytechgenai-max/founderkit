@@ -222,6 +222,14 @@ single public standard to check against, so each rule below is FounderKit's stat
 - **Anti-dilution is modelled for convertible notes that have it only** (see the convertible notes section). A
   down round still warns that the round's other preferred shares are not adjusted. Secondary sales and new SAFEs
   or notes between rounds are not modelled. Pro rata rights are modelled (section above).
+- **Pay-to-play** (`PricedRound.payToPlay`, on the priced round or a later round) is modelled per existing
+  preferred holder: a holder not in `participating` whose series is priced below its own price per share
+  (`invested / shares`) converts to common stock, or to a lesser series on the terms given (`convertTo`), keeping
+  its shares and losing its preference (or part of it); a participant keeps its preferred and buys its full pro
+  rata share of the round. The conversion changes no share count, so the round price is unchanged. Not modelled:
+  pay-to-play for unconverted SAFEs or notes, a participation amount other than the full pro rata share, other
+  rights lost on conversion, and pay-to-play in term-sheet comparison. Decisions:
+  `key_decisions/2026-12-22-pay-to-play.md`.
 - **Later rounds start after the priced round.** With only SAFEs and no priced round, set the priced round first.
 - **Series names and terms**: each later round's terms apply to its own investors only. Holders entered by hand with
   preferred terms keep them.
@@ -273,7 +281,7 @@ its name and close date). Everything per offer is the cap table and the waterfal
   rounds are the same for every offer (as saved), and the offer's investors have no pro rata in them.
 - **The terms modelled are the money terms**: pre-money, amount, pool, preference multiple, participation and its
   cap, seniority. Board seats, protective provisions, the new preferred's anti-dilution, redemption, dividends,
-  pay-to-play, drag-along and the investors' own pro rata in later rounds are not compared.
+  drag-along and the investors' own pro rata in later rounds are not compared.
 - **The cost of each term depends on the order** of the steps (fixed, stated); the total does not.
 - **Counter-offers move one term at a time**: the pre-money, or the preference multiple. A pool size or a
   participation cap that would match is not solved for (dropping participation or matching the other offer's pool
