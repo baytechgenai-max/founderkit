@@ -1646,7 +1646,9 @@ root.addEventListener('change', (ev) => {
   if (section === 'notes' && key === 'investor' && value.trim() === '') {
     return refuse(el, "A name can't be empty.", "A name can't be empty. The previous name is kept.");
   }
-  if (!(el instanceof HTMLInputElement && (el.type === 'text' || isDate))) {
+  // A note's anti-dilution and MFN selects are words, not numbers.
+  const isNoteSelect = section === 'notes' && el instanceof HTMLSelectElement;
+  if (!isNoteSelect && !(el instanceof HTMLInputElement && (el.type === 'text' || isDate))) {
     const n = numberFrom(el);
     if (n === null && section === 'metrics' && isEmptied(el)) {
       // An optional metric input emptied: back to "Not entered" (not refused, not 0).
@@ -1680,7 +1682,14 @@ root.addEventListener('change', (ev) => {
     if (!notes[index]) return;
     const base = fieldBases(ws.capTable, { notes: true });
     const next: Record<string, unknown> = { ...notes[index]!, [key]: value };
-    if (isDate && value === '') delete next[key];
+    // 'none' and mfn off are the defaults: not stored, so the note stays as it was before these fields.
+    if (key === 'antiDilution') {
+      if (value === 'none') delete next.antiDilution;
+      else next.antiDilution = value;
+    } else if (key === 'mfn') {
+      if (value === '1') next.mfn = true;
+      else delete next.mfn;
+    } else if (isDate && value === '') delete next[key];
     notes[index] = next as unknown as (typeof notes)[number];
     ws.capTable.notes = notes;
     requestRender();

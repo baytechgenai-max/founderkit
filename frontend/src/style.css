@@ -147,7 +147,7 @@ details.detail[open] summary { margin-bottom: 6px; }
 .noterow { display: flex; flex-wrap: wrap; gap: 6px; align-items: flex-end; width: 100%; padding: 6px 0; border-bottom: 1px solid var(--line); }
 .noterow .f { flex: 1 1 120px; min-width: 0; }
 .noterow .f.wide { flex: 2 1 180px; }
-.noterow input { width: 100%; box-sizing: border-box; }
+.noterow input, .noterow select { width: 100%; box-sizing: border-box; min-width: 0; }
 .noterow button { padding: 4px 8px; }
 .saferow input, .saferow select { width: 100%; }
 .saferow button { padding: 4px 8px; }

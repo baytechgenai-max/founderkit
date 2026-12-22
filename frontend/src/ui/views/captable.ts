@@ -22,6 +22,13 @@ const kindLabel = (kind: string): string => (kind === 'pro-rata' ? 'pro rata' : 
 
 const HOLDER_KINDS = ['founder', 'investor', 'employee', 'advisor', 'other'] as const;
 const SAFE_KINDS = ['post-money', 'pre-money'] as const;
+const ANTI_DILUTION_KINDS: Array<[string, string]> = [
+  ['none', 'None'],
+  ['broad-based', 'Broad-based weighted average'],
+  ['narrow-based', 'Narrow-based weighted average'],
+  ['full-ratchet', 'Full ratchet'],
+];
+const antiDilutionLabel = (v: string | undefined): string => ANTI_DILUTION_KINDS.find(([k]) => k === (v ?? 'none'))?.[1] ?? 'None';
 
 /** Display case for enum values; the stored value never changes. */
 const titleCase = (v: string): string => v.charAt(0).toUpperCase() + v.slice(1);
@@ -167,12 +174,14 @@ function notesEditor(ws: Workspace, c: string): string {
           ${num(i, 'cap', `Pre-money cap (${esc(c)})`, n.cap, "min='0'", `Pre-money cap (${esc(c)})`)}
           ${num(i, 'discountPct', 'Discount %', n.discountPct, "min='0' max='90'", 'Discount %')}
           ${num(i, 'proRataPct', 'Pro rata %', n.proRataPct, "min='0' max='100'", 'Pro rata take-up %')}
+          <label class='f'><span>Anti-dilution</span><select data-s='notes' data-i='${i}' data-k='antiDilution' aria-label='Anti-dilution, note ${i + 1}'>${ANTI_DILUTION_KINDS.map(([v, l]) => `<option value='${v}'${(n.antiDilution ?? 'none') === v ? ' selected' : ''}>${l}</option>`).join('')}</select></label>
+          <label class='f'><span>MFN</span><select data-s='notes' data-i='${i}' data-k='mfn' aria-label='MFN clause, note ${i + 1}'><option value='0'${n.mfn === true ? '' : ' selected'}>No</option><option value='1'${n.mfn === true ? ' selected' : ''}>Yes</option></select></label>
           <button data-act='del-note' data-i='${i}' aria-label='Remove note from ${esc(n.investor)}'>×</button>
         </div>`,
       )
       .join('') || `<div class='row empty'>No convertible notes.</div>`;
   return `<h2>Convertible notes</h2>
-    <p class='muted'>A note converts in the priced round on its principal plus simple interest (Actual/365) from its issue date to the round's close date, at the lowest of its cap price, its discount price and the round price. The cap is a pre-money cap: it divides by the shares before the round plus the round's pool top-up, as a pre-money SAFE does. A round after the maturity date is flagged; what the note does at maturity is not modelled. Leave cap or discount at 0 if the note has neither.</p>
+    <p class='muted'>A note converts in the priced round on its principal plus simple interest (Actual/365) from its issue date to the round's close date, at the lowest of its cap price, its discount price and the round price. The cap is a pre-money cap: it divides by the shares before the round plus the round's pool top-up, as a pre-money SAFE does. A round after the maturity date is flagged; what the note does at maturity is not modelled. Leave cap or discount at 0 if the note has neither. Anti-dilution (if a later priced round prices below the note's conversion price): broad-based or narrow-based weighted average, or full ratchet, shown under Later rounds. MFN: the note converts at the lowest price of any later note in the list (a lower cap or a higher discount).</p>
     <div class='list cap notes' role='region' aria-label='Convertible notes editor'>
       ${rows}
       <button data-act='add-note'>+ Add note</button>
@@ -183,18 +192,18 @@ function notesTable(r: ReturnType<typeof computeCapTable>, c: string, after: Map
   if (r.noteConversions.length === 0) return '';
   const rows = r.noteConversions
     .map(
-      (n) => `<tr><th scope='row'>${esc(n.investor)}${n.pastMaturity ? ` <span class='muted'>past maturity</span>` : ''}</th><td>${fmtMoney(n.principal, c)}</td>
+      (n) => `<tr><th scope='row'>${esc(n.investor)}${n.pastMaturity ? ` <span class='muted'>past maturity</span>` : ''}${n.mfnApplied ? ` <span class='muted'>MFN</span>` : n.mfn ? ` <span class='muted'>MFN, no change</span>` : ''}</th><td>${fmtMoney(n.principal, c)}</td>
         <td>${n.days === null ? '–' : `${fmtMoney(n.interest, c)} <span class='muted'>${fmtNum(n.days)} days</span>`}</td><td>${fmtMoney(n.amount, c)}</td>
         <td>${n.shares > 0 ? (n.shares < 0.5 ? esc('<1') : fmtNum(n.shares)) : '–'}</td>
         <td>${n.price === null ? '–' : esc(fmtSharePrice(n.price, c))}</td>
-        <td>${BASIS_LABELS[n.basis]}</td><td>${n.shares > 0 ? stakePct(after.get(n.id) ?? n.pctAfter) : '–'}</td></tr>`,
+        <td>${BASIS_LABELS[n.basis]}</td><td>${n.shares > 0 ? stakePct(after.get(n.id) ?? n.pctAfter) : '–'}</td><td>${esc(antiDilutionLabel(n.antiDilution))}</td></tr>`,
     )
     .join('');
   const noRound = r.hasRound ? '' : ' Without a priced round notes do not convert; in a sale they are repaid their principal ahead of all stock.';
   return `<h2>Convertible notes</h2>
-    <p class='muted'>Each note converts its principal plus simple interest to the round's close date (Actual/365) at the lowest of its pre-money cap price, its discount price and the round price.${noRound}</p>
+    <p class='muted'>Each note converts its principal plus simple interest to the round's close date (Actual/365) at the lowest of its pre-money cap price, its discount price and the round price. A note with MFN takes the lowest price of any later note in the list; a note with anti-dilution is repriced if a later priced round falls below its conversion price (see Anti-dilution under Later rounds).${noRound}</p>
     <div class='scroll' tabindex='0' role='region' aria-label='Note conversions, scrollable'><table><caption class='sr-only'>Convertible note conversions</caption><tr><th scope='col'>Investor</th><th scope='col'>Principal</th><th scope='col'>Interest</th><th scope='col'>Converts</th>
-      <th scope='col'>Shares</th><th scope='col'>Price</th><th scope='col'>Converts at</th><th scope='col'>Ownership</th></tr>${rows}</table></div>`;
+      <th scope='col'>Shares</th><th scope='col'>Price</th><th scope='col'>Converts at</th><th scope='col'>Ownership</th><th scope='col'>Anti-dilution</th></tr>${rows}</table></div>`;
 }
 
 /** Who buys the round: pro rata purchases first, then the new investors. */
@@ -223,6 +232,35 @@ function liquidationFields(t: { multiple?: number; participating?: boolean; part
         ${field('round', 'liquidation.seniority', 'Seniority', t?.seniority ?? 0, 'higher is paid first')}
       </div>
       <p class='muted'>Applies to the new investors and to the SAFEs that convert in this round (on their own purchase amounts). Earlier preferred series are set per shareholder through the assistant. Amounts in ${esc(c)}.</p>`;
+}
+
+/** Anti-dilution adjustments in the later rounds, with the same round without the protection ("vs"). */
+function antiDilutionTable(path: RoundPath, c: string): string {
+  if (path.antiDilution.length === 0) return '';
+  const rows = path.antiDilution
+    .flatMap((round) =>
+      round.adjustments.map(
+        (a) => `<tr><th scope='row'>${esc(round.roundName)}: ${esc(a.name)}</th><td>${esc(antiDilutionLabel(a.type))}</td>
+          <td>${esc(fmtSharePrice(round.pricePerShare, c))}</td>
+          <td>${esc(fmtSharePrice(a.conversionPriceBefore, c))} → <b>${esc(fmtSharePrice(a.conversionPriceAfter, c))}</b></td>
+          <td>${fmtNum(a.sharesBefore)} → <b>${fmtNum(a.sharesAfter)}</b> <span class='muted'>+${fmtNum(a.extraShares)}</span></td>
+          <td>${stakePct(a.pctAfter)} <span class='muted'>vs ${stakePct(a.pctAfterWithout)}</span></td></tr>`,
+      ),
+    )
+    .join('');
+  const rounds = path.antiDilution
+    .map(
+      (round) => `<tr><th scope='row'>${esc(round.roundName)}</th>
+        <td>${esc(fmtSharePrice(round.pricePerShare, c))} <span class='muted'>vs ${esc(fmtSharePrice(round.pricePerShareWithout, c))}</span></td>
+        <td>${fmtNum(round.totalAfter)} <span class='muted'>vs ${fmtNum(round.totalAfterWithout)}</span></td>
+        <td>${stakePct(round.founderPctAfter)} <span class='muted'>vs ${stakePct(round.founderPctAfterWithout)}</span></td>
+        <td>${stakePct(round.existingPctAfter)} <span class='muted'>vs ${stakePct(round.existingPctAfterWithout)}</span></td></tr>`,
+    )
+    .join('');
+  return `<h2>Anti-dilution</h2>
+    <p class='muted'>A later round priced below a note's conversion price lowers that note's conversion price. Broad-based weighted average: CP' = CP × (A + B) / (A + C), where A is the fully diluted pre-round capitalization including the option pool (after its top-up) and all outstanding convertibles, B is the round's investment ÷ CP and C is the round's investment ÷ the round price. Narrow-based weighted average: the same formula with A = issued shares only (no granted options, no unissued pool, no convertibles). Full ratchet: CP' = the round price. The extra shares are issued before the round's new money, so they dilute existing holders, not the new investor; the note's liquidation preference stays on its principal plus interest. "vs" is the same round without anti-dilution. Anti-dilution for the round's other preferred shares is not modelled.</p>
+    <div class='scroll' tabindex='0' role='region' aria-label='Anti-dilution adjustments, scrollable'><table><caption class='sr-only'>Anti-dilution adjustments</caption><tr><th scope='col'>Round: note</th><th scope='col'>Protection</th><th scope='col'>Round price</th><th scope='col'>Conversion price</th><th scope='col'>Note shares</th><th scope='col'>Note ownership</th></tr>${rows}</table></div>
+    <div class='scroll' tabindex='0' role='region' aria-label='Anti-dilution effect on existing holders, scrollable'><table><caption class='sr-only'>Anti-dilution effect on the round</caption><tr><th scope='col'>Round</th><th scope='col'>Price per share</th><th scope='col'>Total shares</th><th scope='col'>Founders</th><th scope='col'>Existing holders</th></tr>${rounds}</table></div>`;
 }
 
 /**
@@ -263,12 +301,13 @@ function laterRoundsSection(ws: Workspace, c: string, roundLabel: string, path: 
     const prices = `<tr class='total'><th scope='row'>Price per share</th>${path.stages.map((s) => `<td>${s.pricePerShare === null ? '–' : esc(fmtSharePrice(s.pricePerShare, c))}</td>`).join('')}</tr>
       <tr class='total'><th scope='row'>Post-money</th>${path.stages.map((s) => `<td>${s.postMoney === null ? '–' : esc(fmtMoney(s.postMoney, c))}</td>`).join('')}</tr>`;
     table = `${list([...path.insights, ...path.warnings.map((w) => `Warning: ${w}`)])}
-    <div class='scroll' tabindex='0' role='region' aria-label='Dilution path, scrollable'><table><caption class='sr-only'>Fully diluted ownership after each round</caption><tr><th scope='col'>Holder</th>${head}</tr>${body}${prices}</table></div>`;
+    <div class='scroll' tabindex='0' role='region' aria-label='Dilution path, scrollable'><table><caption class='sr-only'>Fully diluted ownership after each round</caption><tr><th scope='col'>Holder</th>${head}</tr>${body}${prices}</table></div>
+    ${antiDilutionTable(path, c)}`;
   } else if (path) {
     table = list(path.warnings.map((w) => `Warning: ${w}`));
   }
   return `<h2>Later rounds</h2>
-    <p class='muted'>Rounds after ${esc(roundLabel)}, in order: how much each holder owns after each one. Each round starts from the cap table the round before it leaves: SAFEs, notes and earlier investors keep their shares and liquidation preferences, and the pool is topped up again. Holders with a pro rata % (and a round's investors, by its pro rata %) buy their share of each later round out of it. Anti-dilution and secondary sales are not modelled.</p>
+    <p class='muted'>Rounds after ${esc(roundLabel)}, in order: how much each holder owns after each one. Each round starts from the cap table the round before it leaves: SAFEs, notes and earlier investors keep their shares and liquidation preferences, and the pool is topped up again. Holders with a pro rata % (and a round's investors, by its pro rata %) buy their share of each later round out of it. Anti-dilution is modelled for convertible notes that have it (broad-based or narrow-based weighted average, full ratchet); anti-dilution for the round's other preferred shares and secondary sales are not modelled.</p>
     ${table}
     <div class='list cap' tabindex='0' role='region' aria-label='Later rounds editor, scrollable'>
       ${editor}

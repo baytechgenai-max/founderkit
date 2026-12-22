@@ -26,6 +26,22 @@ const render = (ws: Workspace): string =>
 
 const text = (html: string): string => html.replace(/<[^>]+>/g, ' ').replace(/&#39;/g, "'").replace(/\s+/g, ' ');
 
+/** Rows of the dilution path table: first cell -> the other cells. */
+function pathTableOf(html: string): Map<string, string[]> {
+  const start = html.indexOf('Fully diluted ownership after each round</caption>');
+  if (start < 0) return new Map();
+  const body = html.slice(start, html.indexOf('</table>', start));
+  const out = new Map<string, string[]>();
+  for (const row of body.split(/<tr[^>]*>/).slice(1)) {
+    const cells = row
+      .split(/<t[hd][^>]*>/)
+      .slice(1)
+      .map((c) => c.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim());
+    out.set(cells[0]!, cells.slice(1));
+  }
+  return out;
+}
+
 describe('cap table view: convertible notes', () => {
   // Case 1 of code/test/captable.notes.test.ts: 540,000 converts at 0.50 into 1,080,000 shares, 7.8% of 13,850,000.
   const ws = wsOf({
@@ -107,5 +123,76 @@ describe('cap table view: the exit note says what it does with debt (QA 2026-12-
 
   it('date inputs are bounded to the dates the tools accept', () => {
     expect(render(wsOf({ ...base, round: { preMoney: 10_000_000, investment: 2_000_000 } }))).toContain("type='date' min='1970-01-01' max='2100-12-31' data-s='round' data-k='closeDate'");
+  });
+});
+
+describe('cap table view: anti-dilution and MFN (2026-12-22)', () => {
+  // Base case of code/test/captable.antidilution.test.ts: note 500,000 at a 5,500,000 cap over 11,000,000
+  // shares (0.50, 1,000,000 shares); Seed 12M pre / 3M (1.00); Series A 3M pre / 1M (0.20, below 0.50).
+  const anti = (type: string) => ({
+    holders: [{ id: 'f', name: 'Founders', kind: 'founder', shares: 9_000_000 }],
+    optionsGranted: 1_000_000,
+    optionPoolAvailable: 1_000_000,
+    safes: [],
+    notes: [{ id: 'n', investor: 'Angel note', principal: 500_000, cap: 5_500_000, antiDilution: type }],
+    round: { name: 'Seed', investor: 'Seed fund', preMoney: 12_000_000, investment: 3_000_000 },
+    laterRounds: [{ name: 'Series A', investor: 'A fund', preMoney: 3_000_000, investment: 1_000_000 }],
+  });
+
+  it('shows the full-ratchet conversion price, shares and the dilution with vs without, and the text says the same', () => {
+    const ws = wsOf(anti('full-ratchet'));
+    const html = render(ws);
+    const t = text(html);
+    expect(t).toContain('Anti-dilution');
+    expect(t).toContain('Series A: Angel note Full ratchet USD 0.1786 USD 0.5000 → USD 0.1786 1,000,000 → 2,800,000 +1,800,000 12.5% vs 5%');
+    expect(t).toContain('Series A USD 0.1786 vs USD 0.2000 22,400,000 vs 20,000,000 40.2% vs 45% 62.5% vs 70%');
+    expect(t).toContain('Broad-based weighted average: CP');
+    expect(t).toContain('Narrow-based weighted average');
+    const summary = summarize('captable', ws, '2026-12-22', 'w.json');
+    expect(summary).toContain("Series A is priced below Angel note's conversion price (USD 0.5000 a share): Full ratchet lowers it to USD 0.1786");
+    expect(summary).toContain("the note's shares go from 1,000,000 to 2,800,000 (+1,800,000)");
+    expect(summary).toContain('Founders 40.2% against 45% without; existing holders 62.5% against 70%.');
+    // The dilution path table carries the adjusted shares too.
+    expect(pathTableOf(html).get('Angel note note')).toEqual(['–', '6.7%', '12.5%']);
+  });
+
+  it('a later round above the conversion price shows no anti-dilution table', () => {
+    const ws = wsOf({ ...anti('full-ratchet'), laterRounds: [{ name: 'Series A', investor: 'A fund', preMoney: 30_000_000, investment: 5_000_000 }] });
+    const html = render(ws);
+    expect(html).not.toContain('<h2>Anti-dilution</h2>');
+    expect(text(html)).not.toContain('Full ratchet lowers it');
+  });
+
+  it('edits anti-dilution and MFN on each note', () => {
+    const html = render(wsOf(anti('narrow-based')));
+    expect(html).toContain("data-s='notes' data-i='0' data-k='antiDilution'");
+    expect(html).toContain("<option value='narrow-based' selected>Narrow-based weighted average</option>");
+    expect(html).toContain("data-s='notes' data-i='0' data-k='mfn'");
+    expect(html).toContain("<option value='0' selected>No</option>");
+    expect(text(html)).toContain('Valuation cap 6.7% Narrow-based weighted average');
+  });
+
+  it('marks an MFN note in the notes table and says when MFN changes nothing', () => {
+    const base = {
+      holders: [{ id: 'f', name: 'Founders', kind: 'founder', shares: 9_000_000 }],
+      optionsGranted: 0,
+      optionPoolAvailable: 0,
+      safes: [],
+      round: { name: 'Seed', preMoney: 12_000_000, investment: 3_000_000 },
+    };
+    const applied = render(
+      wsOf({
+        ...base,
+        notes: [
+          { id: 'a', investor: 'Early angel', principal: 500_000, cap: 10_000_000, issueDate: '2025-01-01', mfn: true },
+          { id: 'b', investor: 'Later angel', principal: 500_000, cap: 4_500_000, issueDate: '2025-06-01' },
+        ],
+      }),
+    );
+    expect(text(applied)).toContain("Early angel MFN $500K");
+    expect(text(applied)).toContain("MFN applies Later angel's terms (cap $4.5M)");
+    const nothing = render(wsOf({ ...base, notes: [{ id: 's', investor: 'Solo', principal: 500_000, cap: 4_500_000, mfn: true }] }));
+    expect(text(nothing)).toContain('Solo MFN, no change $500K');
+    expect(text(nothing)).toContain('Solo: the note has an MFN clause, but no later note is in the list, so MFN changes nothing.');
   });
 });
