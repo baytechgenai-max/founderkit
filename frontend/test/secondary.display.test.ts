@@ -94,6 +94,26 @@ describe('cap table view: secondary sales', () => {
     expect(t).toContain('Angel fund 10% Common $750K');
   });
 
+
+  it('a holder converted by pay-to-play that also sells shares: the Pay-to-play table, Secondary sales and ownership agree (QA round 23)', () => {
+    const ws = wsOf({
+      ...base,
+      round: { ...base.round, payToPlay: {} },
+      secondaries: [{ seller: 'seed', shares: 1_000_000, pricePerShare: 0.5, buyer: { name: 'Buyer B' } }],
+    });
+    const t = text(render(ws, 6_000_000));
+    // Seed fund's remaining 2M shares convert to common: $3M -> $0, 2/13.5 = 14.8% (unchanged by the conversion).
+    expect(t).toContain('Series A: Seed fund Seed Converts to common $3M → $0 vs $2M 14.8% vs 14.8%');
+    // The sale is of common stock (converted first): 22.2% -> 14.8%, 2,000,000 left; Buyer B 7.4%.
+    expect(t).toContain('Seed fund Buyer B investor 1,000,000 common USD 0.5000 $500K 22.2% → 14.8% 2,000,000 left 7.4%');
+    expect(t).toContain('Seed fund investor 33.3% 14.8%');
+    expect(t).toContain('Buyer B investor – 7.4%');
+    // Exit at 6M: Series A takes its 2M preference; common (6M Founders + 2M Seed + 1M Buyer B) shares 4M.
+    expect(t).toContain('Seed fund 14.8% Common $889K vs $2M');
+    expect(t).toContain('Buyer B 7.4% Common $444K vs $1M');
+    expect(t).toContain('Founders 44.4% Common $2.67M vs $1M');
+  });
+
   it('with no sales there is no Secondary sales table, and the round-price editor hides the fixed price', () => {
     const none = render(wsOf({ ...base, secondaries: [] }));
     expect(none).not.toContain("aria-label='Secondary sales, scrollable'");

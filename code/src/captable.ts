@@ -467,14 +467,14 @@ export interface PayToPlayOutcome {
   convertedTo: 'common' | 'lesser' | null;
   /** For a converted holder: the lesser series' name (null for common). */
   convertedName: string | null;
-  /** The holder's shares (unchanged by pay-to-play). */
+  /** The holder's shares after any secondary sale at the round's close (unchanged by pay-to-play). */
   shares: number;
-  /** Ownership after the round. */
+  /** Ownership after the round (and any secondary sale at its close). */
   pctAfter: number;
-  /** Liquidation preference (multiple x money invested) of the holder's shares before and after the round. */
+  /** Liquidation preference (multiple x money invested) of the holder's shares before the round, and after it (after any secondary sale at its close). */
   preferenceBefore: number;
   preferenceAfter: number;
-  /** Preferred terms after the round: the original (participated/unchanged), the lesser series' (converted to it), or omitted (common). */
+  /** Preferred terms after the round (and any secondary sale): the original (participated/unchanged), the lesser series' (converted to it), or omitted (common or nothing left). */
   preferredAfter?: PreferredTerms;
 }
 
@@ -1378,10 +1378,15 @@ function capTable(raw: CapTableInput, withCounterfactuals: boolean): CapTableRes
     }
   });
   // Pay-to-play outcomes and what each one did (the round's provision, converted holders, participants).
+  // A secondary sale moves part of the holder's shares (and preference) to its buyer at the same close: the
+  // outcome states what is left of the holder's holding after the sale, so it agrees with the ownership rows.
   const payToPlay: PayToPlayOutcome[] = p2pDecisions.map((d) => {
     const h = holders[d.holderIndex]!;
     const orig = h.preferred!;
     const shares = adjustedHolderShares[d.holderIndex]!;
+    const left = eff[d.holderIndex]!.shares;
+    const frac = shares > 0 ? left / shares : 1;
+    const preferredAfter = d.preferredAfter && frac > 0 ? (frac === 1 ? d.preferredAfter : { ...d.preferredAfter, invested: num(d.preferredAfter.invested) * frac }) : undefined;
     // A participant's ownership and preference include what it buys pro rata in the round (round terms).
     const take = d.action === 'participated' ? proRata.find((t) => t.group === h.proRataGroup) : undefined;
     return {
@@ -1390,12 +1395,12 @@ function capTable(raw: CapTableInput, withCounterfactuals: boolean): CapTableRes
       series: orig.series ?? null,
       action: d.action,
       convertedTo: d.convertedTo,
-      convertedName: d.convertedTo === 'lesser' ? d.preferredAfter?.series ?? 'Shadow preferred' : null,
-      shares,
-      pctAfter: pct(shares + (take?.shares ?? 0), totalAfter),
+      convertedName: d.convertedTo === 'lesser' ? preferredAfter?.series ?? 'Shadow preferred' : null,
+      shares: left,
+      pctAfter: pct(left + (take?.shares ?? 0), totalAfter),
       preferenceBefore: normalizeTerms(orig).multiple * num(orig.invested),
-      preferenceAfter: (d.preferredAfter ? normalizeTerms(d.preferredAfter).multiple * num(d.preferredAfter.invested) : 0) + (take ? round!.terms.multiple * take.amount : 0),
-      ...(d.preferredAfter ? { preferredAfter: d.preferredAfter } : {}),
+      preferenceAfter: (preferredAfter ? normalizeTerms(preferredAfter).multiple * num(preferredAfter.invested) : 0) + (take ? round!.terms.multiple * take.amount : 0),
+      ...(preferredAfter ? { preferredAfter } : {}),
     };
   });
   if (round && payToPlay.length) {
@@ -1403,8 +1408,9 @@ function capTable(raw: CapTableInput, withCounterfactuals: boolean): CapTableRes
       const label = o.series ?? 'preferred';
       if (o.action === 'converted') {
         const what = o.convertedTo === 'lesser' ? `the lesser ${o.convertedName} series` : 'common stock';
+        const held = o.shares > 0 ? `its ${label} preferred (${fmtNum(o.shares)} shares)` : `its ${label} preferred (all its shares are sold in a secondary sale at the close)`;
         insights.push(
-          `${o.name} does not participate in ${round.name}'s pay-to-play: its ${label} preferred (${fmtNum(o.shares)} shares) converts to ${what}, giving up its ${fmtMoney(o.preferenceBefore, currency)} liquidation preference${o.preferenceAfter > 0 ? ` for ${fmtMoney(o.preferenceAfter, currency)}` : ''}. It owns ${fmtPct(o.pctAfter)} after the round.`,
+          `${o.name} does not participate in ${round.name}'s pay-to-play: ${held} converts to ${what}, giving up its ${fmtMoney(o.preferenceBefore, currency)} liquidation preference${o.preferenceAfter > 0 ? ` for ${fmtMoney(o.preferenceAfter, currency)}` : ''}. It owns ${fmtPct(o.pctAfter)} after the round.`,
         );
       } else if (o.action === 'participated') {
         const h = holders.find((x) => x.id === o.id)!;

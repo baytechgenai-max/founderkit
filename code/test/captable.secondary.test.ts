@@ -418,3 +418,111 @@ describe('secondary sales with pro rata, pay-to-play and later rounds', () => {
     close(w.payouts.reduce((s, p) => s + p.payout, 0), 6_000_000);
   });
 });
+
+describe('pay-to-play outcomes when the holder also sells shares at the close (QA round 23)', () => {
+  // Base A (Series A 4M pre / 2M, price 4/9, total 13.5M) with a pay-to-play provision. Seed fund sells
+  // 1,000,000 of its 3,000,000 shares at $0.50 to Buyer. The conversion comes first (the buyer holds the class
+  // the seller has after it), so the outcome describes the holder's remaining 2,000,000 shares: ownership and
+  // preference after the sale agree with the ownership rows and the Secondary sales table.
+  const sell1 = sale({ seller: 'seed', shares: 1_000_000, pricePerShare: 0.5, buyer: { name: 'Buyer' } });
+
+  it('converted to common: 2M shares left (14.81%), preference $3M -> $0; the buyer holds 1M common', () => {
+    const r = computeCapTable(roundA({ round: { name: 'Series A', investor: 'A fund', preMoney: 4_000_000, investment: 2_000_000, payToPlay: {} }, secondaries: [sell1] }));
+    const o = r.payToPlay[0]!;
+    expect(o).toMatchObject({ id: 'seed', action: 'converted', convertedTo: 'common' });
+    expect(o.preferredAfter).toBeUndefined();
+    close(o.shares, 2_000_000);
+    close(o.pctAfter, (100 * 2) / 13.5);
+    close(o.preferenceBefore, 3_000_000);
+    close(o.preferenceAfter, 0);
+    close(r.rows.find((x) => x.id === 'seed')!.pctAfter, o.pctAfter);
+    const ss = r.secondarySales[0]!;
+    expect(ss.preferred).toBeUndefined();
+    expect(ss.sellerPreferredAfter).toBeUndefined();
+    close(ss.sellerPctBefore, (100 * 3) / 13.5);
+    close(ss.sellerPctAfter, o.pctAfter);
+    close(exitWaterfall(r, 0, { breakpoints: false }).totalPreference, 2_000_000);
+    expect(r.insights.join('\n')).toContain('Seed fund does not participate in Series A\'s pay-to-play: its Seed preferred (2,000,000 shares) converts to common stock, giving up its $3M liquidation preference. It owns 14.8% after the round.');
+  });
+
+  it('participant: keeps 2M invested + buys its pro rata ($666,667); preference $3M -> $2.67M, ownership 25.93%', () => {
+    // Seed fund's pro rata is on the 3M shares it held entering the round: 3/9 x 2M = 666,666.67 at 4/9 =
+    // 1,500,000 shares. After the sale Seed fund has 2M shares + the 1.5M pro-rata shares = 3.5M / 13.5M = 25.9259%.
+    // Its preference: 1x x 2M kept + 1x x 666,666.67 pro rata = 2,666,666.67.
+    const r = computeCapTable(roundA({ round: { name: 'Series A', investor: 'A fund', preMoney: 4_000_000, investment: 2_000_000, payToPlay: { participating: ['seed'] } }, secondaries: [sell1] }));
+    const o = r.payToPlay[0]!;
+    expect(o).toMatchObject({ id: 'seed', action: 'participated' });
+    close(o.shares, 2_000_000);
+    close(o.pctAfter, (100 * 3.5) / 13.5);
+    close(o.preferenceBefore, 3_000_000);
+    close(o.preferenceAfter, 2_000_000 + 2_000_000 / 3);
+    expect(o.preferredAfter).toEqual({ invested: 2_000_000, series: 'Seed' });
+    close(r.proRata[0]!.shares, 1_500_000);
+    const ss = r.secondarySales[0]!;
+    expect(ss.preferred).toEqual({ invested: 1_000_000, series: 'Seed' });
+    expect(ss.sellerPreferredAfter).toEqual({ invested: 2_000_000, series: 'Seed' });
+    // Exit at 8M: the Seed series (Seed fund 2M + Buyer 1M, 3M preference) takes its preference; the round
+    // series (pro-rata 1.5M + new investors 3M, 2M preference, 4.5M shares) converts above 6M and shares the 5M
+    // left with the 6M common: 4.5/10.5 x 5M = 2,142,857.14 to the round series.
+    const w = exitWaterfall(r, 8_000_000, { breakpoints: false });
+    const pay = new Map(w.payouts.map((p) => [p.id, p.payout]));
+    close(pay.get('seed')!, 2_000_000);
+    close(pay.get('secondary-1')!, 1_000_000);
+    close(pay.get('pro-rata:seed')!, (1.5 / 4.5) * (4.5 / 10.5) * 5_000_000);
+    close(pay.get('new-investors')!, (3 / 4.5) * (4.5 / 10.5) * 5_000_000);
+    close(pay.get('f')!, (6 / 10.5) * 5_000_000);
+    close(w.totalPreference, 5_000_000);
+  });
+
+  it('converted to a 0.5x Shadow series: preference $3M -> $1M (2M kept; the buyer holds 1M invested as Shadow)', () => {
+    const r = computeCapTable(roundA({ round: { name: 'Series A', investor: 'A fund', preMoney: 4_000_000, investment: 2_000_000, payToPlay: { convertTo: { name: 'Shadow', multiple: 0.5 } } }, secondaries: [sell1] }));
+    const o = r.payToPlay[0]!;
+    expect(o).toMatchObject({ action: 'converted', convertedTo: 'lesser', convertedName: 'Shadow' });
+    close(o.shares, 2_000_000);
+    close(o.pctAfter, (100 * 2) / 13.5);
+    close(o.preferenceBefore, 3_000_000);
+    close(o.preferenceAfter, 1_000_000);
+    expect(o.preferredAfter).toEqual({ invested: 2_000_000, series: 'Shadow', multiple: 0.5 });
+    expect(r.secondarySales[0]!.preferred).toEqual({ invested: 1_000_000, series: 'Shadow', multiple: 0.5 });
+    expect(r.secondarySales[0]!.sellerPreferredAfter).toEqual({ invested: 2_000_000, series: 'Shadow', multiple: 0.5 });
+    // Total preference unchanged: Shadow 0.5 x (2M + 1M) = 1.5M + the Series A's 2M = 3.5M.
+    close(exitWaterfall(r, 0, { breakpoints: false }).totalPreference, 3_500_000);
+    expect(r.insights.join('\n')).toContain('giving up its $3M liquidation preference for $1M.');
+  });
+
+  it('a converted holder that sells every share holds nothing: shares 0, ownership 0%, preference $0', () => {
+    const r = computeCapTable(roundA({ round: { name: 'Series A', investor: 'A fund', preMoney: 4_000_000, investment: 2_000_000, payToPlay: {} }, secondaries: [sale({ seller: 'seed', shares: 3_000_000, pricePerShare: 0.5, buyer: { name: 'Buyer' } })] }));
+    const o = r.payToPlay[0]!;
+    close(o.shares, 0);
+    close(o.pctAfter, 0);
+    close(o.preferenceBefore, 3_000_000);
+    close(o.preferenceAfter, 0);
+    expect(o.preferredAfter).toBeUndefined();
+    expect(r.secondarySales[0]!.preferred).toBeUndefined();
+    close(r.secondarySales[0]!.sellerPctAfter, 0);
+    expect(r.insights.join('\n')).toContain('its Seed preferred (all its shares are sold in a secondary sale at the close) converts to common stock, giving up its $3M liquidation preference. It owns 0% after the round.');
+  });
+
+  it('the dilution path compares with and without pay-to-play on the same post-sale holding', () => {
+    // Seed fund has its own pro-rata right of 50%. With pay-to-play it buys 100% of its pro rata share:
+    // 666,666.67 (1,500,000 shares); without, 50%: 333,333.33 (750,000 shares). Both include the 2M shares left
+    // after the sale: 3.5M / 13.5M = 25.9259% with, 2.75M / 13.5M = 20.3704% without. Preferences: 2.6667M with
+    // (2M kept + 666,667 pro rata), 2M without (the 2M Seed preferred left after the sale; no conversion).
+    const path = computeRoundPath(
+      roundA({
+        holders: [{ ...holders()[0]! }, { ...holders()[1]!, proRataPct: 50 }],
+        round: { name: 'Series A', investor: 'A fund', preMoney: 4_000_000, investment: 2_000_000, payToPlay: { participating: ['seed'] } },
+        secondaries: [sell1],
+      }),
+    );
+    const pr = path.payToPlay[0]!;
+    const h = pr.holders[0]!;
+    close(pr.totalPreference, 5_000_000);
+    close(pr.totalPreferenceWithout, 5_000_000);
+    close(h.pctAfter, (100 * 3.5) / 13.5);
+    close(h.pctAfterWithout, (100 * 2.75) / 13.5);
+    close(h.preferenceAfter, 2_000_000 + 2_000_000 / 3);
+    close(h.preferenceAfterWithout, 2_000_000);
+    expect(path.insights.join('\n')).toContain('Series A pay-to-play: Seed fund participates and buys its pro rata share, keeping its Seed preference and owning 25.9% against 20.4% without pay-to-play.');
+  });
+});

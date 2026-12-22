@@ -248,12 +248,12 @@ the priced round closes, or today when no round is modelled.
 | What moves | `shares` of the seller's holding go to a new buyer row (id = the sale's id). No new shares are issued and the company receives none of the money: the round price, SAFE and note conversions, pool top-up, pro rata, anti-dilution, pay-to-play and the totals are unchanged from the same cap table without the sale | A transfer of existing shares; standard secondary sale | Definition; hand-computed (`code/test/captable.secondary.test.ts`) |
 | Price | `pricePerShare` the buyer pays, or `atRoundPrice: true` for the modelled round's price per share; proceeds = `shares x price` to the seller | Agreed price | Definition |
 | Class and preference | The buyer holds the seller's class: common stock; or preferred of the same series and terms with `invested x shares sold / shares held` moved to the buyer and the rest kept by the seller, so total preference (`multiple x invested`) is unchanged. Pro rata rights do not transfer | Technical reading: a direct secondary transfers the shares; transfer restrictions and rights of first refusal are not modelled | FounderKit's reading; hand-computed |
-| Timing | At the priced round's close (or today). The seller's pro rata in that round is on the shares it held entering it; later rounds start from the post-sale table, with the buyer and the seller's remaining shares and preference carried forward | Same transfer of existing shares | Hand-computed for one path |
+| Timing | At the priced round's close (or today). The seller's pro rata in that round is on the shares it held entering it; later rounds start from the post-sale table, with the buyer and the seller's remaining shares and preference carried forward. A pay-to-play conversion comes first: the buyer holds the class the seller has after it (common, or the lesser series), and the pay-to-play outcome for a holder that also sells states its shares, ownership and preference after the sale (so it agrees with the ownership rows and the dilution path's with/against pay-to-play) | Same transfer of existing shares | Hand-computed for one path and for a holder converted, participating or converted to a lesser series that sells (`captable.secondary.test.ts`) |
 | Founder ownership | `founderPctAfter` (and `founderDilutionPct`) counts the founder's shares after the sale; a founder that sells or buys moves the founder stake | Definition | Hand-computed |
 
 ### Independent checks
 
-- **By hand** (`code/test/captable.secondary.test.ts`, 13 tests): Founders 6M common, Seed 3M preferred (3M
+- **By hand** (`code/test/captable.secondary.test.ts`, 18 tests): Founders 6M common, Seed 3M preferred (3M
   invested, 1.00), Series A 4M pre / 2M at 4/9 (total 13.5M). Founders sell 1M at the round price: 1M x 4/9 =
   444,444.44; Founders 5M (37.037%), buyer 1M (7.4074%); total preferences 5M unchanged; at a 20M exit Founders
   7.41M and the buyer 1.48M. A fixed-price sale with no round (Founders 8M at $2.00 for 1M -> $2M; 80% -> 70%,
@@ -261,7 +261,11 @@ the priced round closes, or today when no round is modelled.
   invested 1M of the Seed series, Seed keeps 2M invested 2M; at a 6M exit Seed fund 2M, buyer 1M, Series A 2M,
   Founders 1M. Pro rata on the pre-sale shares; a pay-to-play conversion leaves the buyer common; a buyer sold
   on; a buyer and a scaled preference carried into a Series B (9M pre / 3M: Founders 27.78%, buyer 5.56%; at a
-  15M exit Seed fund 2M, buyer 1M, Founders 4.8M, A 3.6M, B 3.6M).
+  15M exit Seed fund 2M, buyer 1M, Founders 4.8M, A 3.6M, B 3.6M). A holder converted (to common or a 0.5x shadow
+  series) or participating in pay-to-play that also sells shares: its outcome states the shares, preference and
+  ownership left after the sale (e.g. 2M of 13.5M = 14.81%, preference $3M → $1M as Shadow; converted to common,
+  $3M → $0; participating, $3M → $2.67M and 25.93% including its 1.5M pro-rata shares), and the path compares with
+  and without pay-to-play on that same post-sale holding (25.9% against 20.4% with its own 50% pro-rata right).
 - **Round numbers unchanged**: the same cap table with SAFEs and a pool top-up gives the same price, total,
   pool top-up, SAFE shares and new investor shares with and without the sale (`captable.secondary.test.ts`).
 

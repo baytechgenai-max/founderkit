@@ -403,6 +403,11 @@ export function computeRoundPath(raw: RoundPathInput): RoundPath {
     const bought = res.proRata.filter((t) => t.group === o.id).reduce((s, t) => s + t.shares, 0);
     return res.totalAfter > 0 && row ? ((row.sharesAfter + bought) / res.totalAfter) * 100 : o.pctAfter;
   };
+  // A holder's liquidation preference in a result (its preferred terms on the shares it holds there; 0 for common).
+  const prefIn = (res: CapTableResult | null, o: PayToPlayOutcome): number => {
+    const c = res?.exit.find((x) => x.id === o.id);
+    return c ? c.terms.multiple * c.invested : o.preferenceBefore;
+  };
   const existingOf = (res: CapTableResult): number => res.rows.filter((row) => row.kind !== 'new-investor').reduce((s, row) => s + row.pctAfter, 0);
   for (let i = 0; i < results.length; i++) {
     const r = results[i]!;
@@ -419,9 +424,10 @@ export function computeRoundPath(raw: RoundPathInput): RoundPath {
       existingPctAfterWithout: existingOf(r0 ?? r),
       holders: outcomes.map((o) => ({
         ...o,
-        // Without pay-to-play: no conversion and no participation purchase; the holder keeps its shares and preference.
+        // Without pay-to-play: no conversion and no participation purchase; the holder keeps its shares (and
+        // what a secondary sale at the close left of them) and its preference.
         pctAfterWithout: r0 ? pctAfterIn(r0, o) : o.pctAfter,
-        preferenceAfterWithout: o.preferenceBefore,
+        preferenceAfterWithout: r0 ? prefIn(r0, o) : o.preferenceBefore,
       })),
     };
     payToPlay.push(pr);
