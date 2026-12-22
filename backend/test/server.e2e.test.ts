@@ -1990,6 +1990,10 @@ describe('note annual compounding through the tool (round 21)', () => {
 });
 
 describe('pay-to-play through cap_table_modeler (2026-12-22)', () => {
+  // The export_ocf block above leaves the workspace in EUR; this block's figures are in USD.
+  beforeAll(async () => {
+    await tool('set_company_profile', { currency: 'USD' });
+  });
   // Base case of code/test/captable.paytoplay.test.ts: Seed 3M shares at 1.00 (invested 3M); Series A 4M pre /
   // 2M invested at 4/9 (total 13.5M); preferences 5M, or 2M once Seed converts to common.
   const holders = [
