@@ -281,7 +281,7 @@ its name and close date). Everything per offer is the cap table and the waterfal
   rounds are the same for every offer (as saved), and the offer's investors have no pro rata in them.
 - **The terms modelled are the money terms**: pre-money, amount, pool, preference multiple, participation and its
   cap, seniority. Board seats, protective provisions, the new preferred's anti-dilution, redemption, dividends,
-  drag-along and the investors' own pro rata in later rounds are not compared.
+  pay-to-play, drag-along and the investors' own pro rata in later rounds are not compared.
 - **The cost of each term depends on the order** of the steps (fixed, stated); the total does not.
 - **Counter-offers move one term at a time**: the pre-money, or the preference multiple. A pool size or a
   participation cap that would match is not solved for (dropping participation or matching the other offer's pool
