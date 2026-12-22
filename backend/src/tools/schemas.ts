@@ -8,7 +8,7 @@
  * a field added there must not break saving.
  */
 import { z } from 'zod';
-import { DATE_MAX, DATE_MIN, STAGES, dayNumber, plausibleDate } from '@founderkit/core';
+import { DATE_MAX, DATE_MIN, MAX_SECONDARIES, STAGES, dayNumber, plausibleDate } from '@founderkit/core';
 
 type Shape = Record<string, z.ZodType>;
 
@@ -196,6 +196,46 @@ const payToPlayField = (strict: boolean) =>
     .describe(
       "Pay-to-play provision in this round (a down-round term): an existing preferred holder that does not participate (is not in `participating`) and whose series is priced down (the round price is below its invested / shares) converts to common (or the lesser series in convertTo), keeping its shares but losing its liquidation preference. Participating holders keep their preferred and buy their full pro rata share of the round. Changes nothing on an up round.",
     );
+/**
+ * A secondary sale: an existing holder sells shares to a buyer at a price per share (pricePerShare, or
+ * atRoundPrice: true for the round's price). Strict for the model (a whole number of shares above 0, one
+ * price); lenient for the view, which holds a row while it is being filled in.
+ */
+const secondaryRow = (strict: boolean) => {
+  const row = obj(
+    {
+      id: rowId,
+      seller: strict
+        ? z.string().min(1, 'A seller (holder id or name) is needed.').max(80)
+        : z.string().max(80),
+      shares: strict
+        ? z.number().int('Use a whole number of shares.').gt(0, 'shares must be more than 0; to remove a sale, leave it out of the list').max(1e13)
+        : shareCount,
+      pricePerShare: strict
+        ? z.number().gt(0, 'pricePerShare must be more than 0; give atRoundPrice: true to use the round price').max(1e12).optional()
+        : posMoney.optional(),
+      atRoundPrice: z.boolean().optional().describe("true = price the sale at the modelled round's price per share. Give this or pricePerShare, not both."),
+      buyer: obj(
+        {
+          name: label.optional().describe('Buyer name. Default "Secondary buyer".'),
+          kind: z.enum(['founder', 'investor', 'employee', 'advisor', 'other']).optional().describe('Buyer holder kind. Default investor.'),
+        },
+        strict,
+      ).optional(),
+    },
+    strict,
+  );
+  if (!strict) return row;
+  return row
+    .refine((s) => s.atRoundPrice === true || s.pricePerShare !== undefined, {
+      message: 'Give pricePerShare (more than 0) or atRoundPrice: true.',
+      path: ['pricePerShare'],
+    })
+    .refine((s) => !(s.atRoundPrice === true && s.pricePerShare !== undefined), {
+      message: 'Give pricePerShare or atRoundPrice, not both.',
+      path: ['pricePerShare'],
+    });
+};
 const roundObj = (strict: boolean, what: string) =>
   obj(
     {
@@ -221,6 +261,13 @@ const capTableShapeFor = (strict: boolean) => ({
     .max(100)
     .optional()
     .describe('Outstanding convertible notes. They convert in the priced round on principal plus simple interest to its closeDate, at the lowest of the pre-money cap price, the discount price and the round price. A note may have an MFN clause (the lowest price of any later note in the list) and anti-dilution (if a later priced round prices below its conversion price: broad-based or narrow-based weighted average, or full ratchet). Pass [] to remove them.'),
+  secondaries: z
+    .array(secondaryRow(strict))
+    .max(MAX_SECONDARIES)
+    .optional()
+    .describe(
+      'Secondary sales: existing holders sell shares to a buyer at a price per share (pricePerShare, or atRoundPrice: true for the round\'s price). A sale is modelled when the priced round closes (or today without a round): the money goes to the seller and none to the company; total shares, the round price, SAFE and note conversions and pro rata do not change; the buyer is a new row holding the seller\'s class (common, or the same preferred series with the money invested moved in proportion). Pro rata rights stay with the seller. Pass [] to remove them.',
+    ),
   round: obj(
     {
       name: label.optional(),

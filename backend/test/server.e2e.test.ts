@@ -2068,3 +2068,61 @@ describe('pay-to-play through cap_table_modeler (2026-12-22)', () => {
     expect(bad2.isError).toBe(true);
   });
 });
+
+describe('secondary sales through cap_table_modeler (2026-12-23)', () => {
+  // Base case of code/test/captable.secondary.test.ts: Founders 6M common; Seed fund 3M preferred (3M invested,
+  // 1.00 a share); Series A 4M pre / 2M invested at 4/9 (total 13.5M). Founders sell 1M common at the round price.
+  const holders = [
+    { id: 'f', name: 'Founders', kind: 'founder', shares: 6_000_000 },
+    { id: 'seed', name: 'Seed fund', kind: 'investor', shares: 3_000_000, preferred: { invested: 3_000_000, series: 'Seed' } },
+  ];
+  const round = { name: 'Series A', investor: 'A fund', preMoney: 4_000_000, investment: 2_000_000 };
+
+  it('models a founder selling common shares at the round price, shows the proceeds and saves the sale', async () => {
+    const res = await tool('cap_table_modeler', {
+      holders,
+      optionsGranted: 0,
+      optionPoolAvailable: 0,
+      safes: [],
+      notes: [],
+      laterRounds: [],
+      round,
+      secondaries: [{ id: 'sec-1', seller: 'f', shares: 1_000_000, atRoundPrice: true, buyer: { name: 'Early bird', kind: 'investor' } }],
+    });
+    expect(res.isError).toBeFalsy();
+    const body = res.content[0].text as string;
+    expect(body).toContain('Secondary sale: 1,000,000 common shares from Founders to Early bird at USD 0.4444 a share (the Series A price), $444K to Founders and none to the company. Founders: 5,000,000 shares left, 37% after Series A against 44.4% before the sale.');
+    expect(body).toContain('Cap table after Series A: Founders 37%, A fund (Series A) 33.3%, Seed fund 22.2%, Early bird 7.4%.');
+    expect(onDisk().capTable.secondaries).toEqual([{ id: 'sec-1', seller: 'f', shares: 1_000_000, atRoundPrice: true, buyer: { name: 'Early bird', kind: 'investor' } }]);
+    const r = await tool('cap_table_modeler', { exitValue: 20_000_000 });
+    expect(r.content[0].text).toContain('Early bird $1.48M (common)');
+  });
+
+  it('refuses a sale of more shares than the seller holds and one with no price', async () => {
+    // An engine refusal is reported in words (the cap table cannot be computed); a schema error is a tool error.
+    const bad = await tool('cap_table_modeler', { secondaries: [{ seller: 'f', shares: 9_000_000, atRoundPrice: true }], save: false });
+    expect(bad.isError).toBeFalsy();
+    expect(bad.content[0].text).toContain('Cap table: cannot be computed (Secondary sale 1: Founders cannot sell 9,000,000 shares; it holds 6,000,000 shares after Series A.)');
+    const bad2 = await tool('cap_table_modeler', { secondaries: [{ seller: 'f', shares: 10 }], save: false });
+    expect(bad2.isError).toBe(true);
+    expect(bad2.content[0].text).toContain('Give pricePerShare (more than 0) or atRoundPrice: true');
+  });
+
+  it('the view saves a secondary sale list, including a row being filled in', async () => {
+    const res = await tool('fk_save_section', {
+      section: 'capTable',
+      data: {
+        secondaries: [
+          { seller: 'f', shares: 0, atRoundPrice: true },
+          { seller: 'f', shares: 500_000, pricePerShare: 1.5, buyer: { name: 'Buyer B' } },
+        ],
+      },
+      view: 'captable',
+    });
+    expect(res.isError).toBeFalsy();
+    expect(onDisk().capTable.secondaries).toEqual([
+      { seller: 'f', shares: 0, atRoundPrice: true },
+      { seller: 'f', shares: 500_000, pricePerShare: 1.5, buyer: { name: 'Buyer B' } },
+    ]);
+  });
+});

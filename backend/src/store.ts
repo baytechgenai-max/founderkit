@@ -20,6 +20,7 @@ import type {
   PricedRound,
   RunwayInput,
   Safe,
+  SecondarySale,
   ConvertibleNote,
   FollowUp,
   FollowUpStatus,
@@ -27,7 +28,7 @@ import type {
   UpdateFigures,
   UpdateNarrative,
 } from '@founderkit/core';
-import { ANTI_DILUTION_TYPES, dayNumber, FOLLOW_UP_STATUSES, sampleSentUpdate, type AntiDilution, type SampleLastUpdate, isStage, MAX_LATER_ROUNDS, MAX_OFFERS, plausibleDate } from '@founderkit/core';
+import { ANTI_DILUTION_TYPES, dayNumber, FOLLOW_UP_STATUSES, sampleSentUpdate, type AntiDilution, type SampleLastUpdate, isStage, MAX_LATER_ROUNDS, MAX_OFFERS, MAX_SECONDARIES, plausibleDate } from '@founderkit/core';
 import sample from '../../data/sample-workspace.json';
 
 export interface Workspace {
@@ -429,6 +430,31 @@ function repairPayToPlay(input: unknown): PayToPlay | undefined {
   return out;
 }
 
+/**
+ * A secondary sale (2026-12-23) as stored: whole shares, one price (atRoundPrice: true, or a positive pricePerShare),
+ * buyer name and kind. Kept only when non-empty, so older files repair to the same JSON and keep their revisions.
+ * A row with 0 shares is kept (the view holds it while it is being filled in); the engine ignores it.
+ */
+function repairSecondary(input: unknown): SecondarySale | null {
+  const s = dict(input);
+  if (Object.keys(s).length === 0) return null;
+  const id = strOr(s.id).trim().slice(0, 60);
+  const seller = strOr(s.seller).trim().slice(0, 80);
+  const atRoundPrice = s.atRoundPrice === true;
+  const price = numOr(s.pricePerShare);
+  const out: SecondarySale = {
+    ...(id ? { id } : {}),
+    seller,
+    shares: shareCount(s.shares),
+    ...(atRoundPrice ? { atRoundPrice: true } : price > 0 ? { pricePerShare: Math.min(price, 1e12) } : {}),
+  };
+  const buyer = dict(s.buyer);
+  const name = strOr(buyer.name).trim().slice(0, 80);
+  const kind = HOLDER_KINDS.includes(strOr(buyer.kind) as HolderKind) ? (strOr(buyer.kind) as HolderKind) : undefined;
+  if (name || kind) out.buyer = { ...(name ? { name } : {}), ...(kind ? { kind } : {}) };
+  return out;
+}
+
 /** A priced round as stored, or null without a positive pre-money and investment. */
 function repairRound(input: unknown): PricedRound | null {
   const round = dict(input);
@@ -482,6 +508,11 @@ function repairCapTable(input: unknown, base: CapTableInput): CapTableInput {
     .map(repairOffer)
     .filter((o): o is NonNullable<ReturnType<typeof repairOffer>> => o !== null)
     .slice(0, MAX_OFFERS);
+  // Secondary sales (2026-12-23): only stored when there are some, so files without them keep their revisions.
+  const secondaries = (Array.isArray(c.secondaries) ? c.secondaries : [])
+    .map(repairSecondary)
+    .filter((s): s is SecondarySale => s !== null)
+    .slice(0, MAX_SECONDARIES);
   return {
     holders,
     optionsGranted: shareCount(c.optionsGranted, base.optionsGranted ?? 0),
@@ -489,6 +520,7 @@ function repairCapTable(input: unknown, base: CapTableInput): CapTableInput {
     safes,
     ...(notes.length ? { notes } : {}),
     round: repairedRound,
+    ...(secondaries.length ? { secondaries } : {}),
     ...(laterRounds.length ? { laterRounds } : {}),
     ...(offers.length ? { offers } : {}),
   };
