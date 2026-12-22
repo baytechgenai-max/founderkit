@@ -1700,7 +1700,6 @@ root.addEventListener('change', (ev) => {
   const isP2PField = (section === 'round' || section === 'later' || section === 'offer') && (key === 'payToPlay' || key === 'payToPlayParticipating');
   const isSecondaryText = section === 'secondary' && (key === 'seller' || key === 'atRoundPrice' || key === 'buyerName' || key === 'buyerKind');
   if (!isNoteSelect && !isP2PField && !isSecondaryText && !(el instanceof HTMLInputElement && (el.type === 'text' || isDate))) {
-  if (!isNoteSelect && !isP2PField && !isSecondaryText && !(el instanceof HTMLInputElement && (el.type === 'text' || isDate))) {
     const n = numberFrom(el);
     if (n === null && section === 'metrics' && isEmptied(el)) {
       // An optional metric input emptied: back to "Not entered" (not refused, not 0).
