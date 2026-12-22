@@ -432,10 +432,11 @@ try {
   const dissNote = await dissP.innerText().catch(() => '');
   const dissLabel = await view().locator("label.f:has(input[data-s='exit'][data-k='value']) span").innerText().catch(() => '');
   await modeSelect.selectOption('sale');
-  const backWait = await soft('waiting for the sale note', view().locator('p.muted', { hasText: /Dissolution Event: the company shuts down/ }).waitFor({ state: 'detached', timeout: 20000 }).then(() => true));
+  // soft resolves to null when the wait succeeds, an error string otherwise.
+  const backWait = await soft('waiting for the sale note', view().locator('p.muted', { hasText: /Dissolution Event: the company shuts down/ }).waitFor({ state: 'detached', timeout: 20000 }));
   check(
     'the Event select splits the exit as a Dissolution Event (a wind-down) and back to a sale',
-    /Dissolution Event: the company shuts down and distributes what is left/.test(dissNote) && /Amount left to distribute/.test(dissLabel) && backWait === true,
+    /Dissolution Event: the company shuts down and distributes what is left/.test(dissNote) && /Amount left to distribute/.test(dissLabel) && backWait === null,
     { dissNote: dissNote.slice(0, 120), dissLabel, backWait, dissWait },
   );
   await page.screenshot({ path: path.join(SHOTS, 'waterfall-1280.png'), fullPage: true });
