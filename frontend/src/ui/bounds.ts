@@ -48,6 +48,8 @@ const BOUNDS: Record<string, Bound> = {
   'offer.liquidation.seniority': { min: 0, max: 20, whole: true },
   'capTable.optionsGranted': SHARES,
   'capTable.optionPoolAvailable': SHARES,
+  'secondary.shares': SHARES,
+  'secondary.pricePerShare': POSITIVE,
 };
 
 export function boundFor(section: string, key: string): Bound {

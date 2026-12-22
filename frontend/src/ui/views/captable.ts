@@ -264,6 +264,64 @@ function antiDilutionTable(path: RoundPath, c: string): string {
     <div class='scroll' tabindex='0' role='region' aria-label='Anti-dilution effect on existing holders, scrollable'><table><caption class='sr-only'>Anti-dilution effect on the round</caption><tr><th scope='col'>Round</th><th scope='col'>Price per share</th><th scope='col'>Total shares</th><th scope='col'>Founders</th><th scope='col'>Existing holders</th></tr>${rounds}</table></div>`;
 }
 
+/**
+ * Secondary sales: existing shares move from a seller to a buyer at a price per share; the company receives
+ * nothing. Shows each sale, the seller's ownership after the round before and after it, and the buyer's stake.
+ */
+function secondaryTable(r: ReturnType<typeof computeCapTable>, c: string): string {
+  if (r.secondarySales.length === 0) return '';
+  const rows = r.secondarySales
+    .map(
+      (s) => `<tr><th scope='row'>${esc(s.sellerName)}</th><td>${esc(s.buyerName)} <span class='muted'>${esc(kindLabel(s.buyerKind))}</span></td>
+        <td>${fmtNum(s.shares)} <span class='muted'>${s.shareClass === 'preferred' ? `${esc(s.series ?? 'preferred')} preferred` : 'common'}</span></td>
+        <td>${esc(fmtSharePrice(s.pricePerShare, c))}${s.atRoundPrice ? ` <span class='muted'>round price</span>` : ''}</td>
+        <td>${fmtMoney(s.proceeds, c)}</td>
+        <td>${stakePct(s.sellerPctBefore)} → <b>${stakePct(s.sellerPctAfter)}</b> <span class='muted'>${fmtNum(s.sellerSharesAfter)} left</span></td>
+        <td>${stakePct(s.buyerPctAfter)}</td></tr>`,
+    )
+    .join('');
+  const total = totalRow(['', '', fmtNum(sum(r.secondarySales.map((s) => s.shares))), '', fmtMoney(sum(r.secondarySales.map((s) => s.proceeds)), c), '', '']);
+  return `<h2>Secondary sales</h2>
+    <p class='muted'>A secondary sale moves existing shares from a holder to a buyer at a price per share: the company receives nothing and total shares do not change. The buyer holds the seller's class (common, or the same preferred series with the money invested moved in proportion). A sale is modelled when the priced round closes (or today without a round), so the round price, SAFE conversions and pro rata do not change. "Round price" prices the sale at the round's price per share. Seller after: ownership after the round before → after the sale.</p>
+    <div class='scroll' tabindex='0' role='region' aria-label='Secondary sales, scrollable'><table><caption class='sr-only'>Secondary sales</caption><tr><th scope='col'>Seller</th><th scope='col'>Buyer</th><th scope='col'>Shares sold</th><th scope='col'>Price</th><th scope='col'>Proceeds</th><th scope='col'>Seller after</th><th scope='col'>Buyer after</th></tr>${rows}${total}</table></div>`;
+}
+
+/** Secondary sales editor: one row per sale (seller held id, shares, price basis and price, buyer name and kind). */
+function secondariesEditor(ws: Workspace, c: string): string {
+  const holders = (ws.capTable.holders ?? []) as Array<{ id?: string; name: string }>;
+  const sales = ws.capTable.secondaries ?? [];
+  const round = ws.capTable.round;
+  const hasRound = !!round && (round.preMoney ?? 0) > 0 && (round.investment ?? 0) > 0;
+  const rows = sales
+    .map((s, i) => {
+      const buyer = s.buyer ?? {};
+      const sellerId = s.seller ?? '';
+      const known = holders.some((h) => h.id === sellerId);
+      const opts = holders.map((h) => `<option value='${esc(h.id ?? '')}'${h.id === sellerId ? ' selected' : ''}>${esc(h.name)}</option>`).join('');
+      const extra = sellerId && !known ? `<option value='${esc(sellerId)}' selected>${esc(sellerId)}</option>` : '';
+      const blank = `<option value=''${sellerId ? '' : ' selected'}>Choose a holder</option>`;
+      const priceField = s.atRoundPrice
+        ? ''
+        : `<label class='f'><span>Price per share (${esc(c)})</span><input type='number' min='0' step='any' data-s='secondary' data-i='${i}' data-k='pricePerShare' value='${Number(s.pricePerShare) || 0}' aria-label='Price per share (${esc(c)}), secondary sale ${i + 1}'></label>`;
+      return `<div class='secondrow' role='group' aria-label='Secondary sale ${i + 1}'>
+          <label class='f'><span>Seller</span><select data-s='secondary' data-i='${i}' data-k='seller' aria-label='Seller, secondary sale ${i + 1}'>${blank}${opts}${extra}</select></label>
+          <label class='f'><span>Shares sold</span><input type='number' min='0' step='1' data-s='secondary' data-i='${i}' data-k='shares' value='${Number(s.shares) || 0}' aria-label='Shares sold, secondary sale ${i + 1}'></label>
+          <label class='f'><span>Price</span><select data-s='secondary' data-i='${i}' data-k='atRoundPrice' aria-label='Price basis, secondary sale ${i + 1}'><option value='0'${s.atRoundPrice ? '' : ' selected'}>Fixed price per share</option><option value='1'${s.atRoundPrice ? ' selected' : ''}>Round price${hasRound ? '' : ' (needs a priced round)'}</option></select></label>
+          ${priceField}
+          <label class='f'><span>Buyer</span><input type='text' maxlength='80' data-s='secondary' data-i='${i}' data-k='buyerName' value='${esc(buyer.name ?? '')}' placeholder='Secondary buyer' aria-label='Buyer name, secondary sale ${i + 1}'></label>
+          <label class='f'><span>Buyer kind</span><select data-s='secondary' data-i='${i}' data-k='buyerKind' aria-label='Buyer kind, secondary sale ${i + 1}'>${HOLDER_KINDS.map((k) => `<option value='${k}'${(buyer.kind ?? 'investor') === k ? ' selected' : ''}>${titleCase(k)}</option>`).join('')}</select></label>
+          <button data-act='del-secondary' data-i='${i}' aria-label='Remove secondary sale ${i + 1}'>×</button>
+        </div>`;
+    })
+    .join('') || `<div class='row empty'>No secondary sales.</div>`;
+  return `<h2>Secondary sales</h2>
+    <p class='muted'>A secondary sale: an existing holder sells shares to a buyer at a price per share (a fixed price, or the round's price per share when a priced round is modelled). The money goes to the seller and none to the company; total shares, the round's price and SAFE conversions do not change. The buyer gets the seller's class: common stock, or the same preferred series with the money invested moved in proportion. A sale of 0 shares is ignored while you fill the row in.</p>
+    <div class='list cap' role='region' aria-label='Secondary sales editor'>
+      ${rows}
+      <button data-act='add-secondary'>+ Add secondary sale</button>
+    </div>`;
+}
+
 /** Pay-to-play outcomes in the priced round and the later rounds, with the same round without the provision ("vs"). */
 function payToPlayTable(path: RoundPath, c: string): string {
   if (path.payToPlay.length === 0) return '';
@@ -348,7 +406,7 @@ function laterRoundsSection(ws: Workspace, c: string, roundLabel: string, path: 
     table = list(path.warnings.map((w) => `Warning: ${w}`));
   }
   return `<h2>Later rounds</h2>
-    <p class='muted'>Rounds after ${esc(roundLabel)}, in order: how much each holder owns after each one. Each round starts from the cap table the round before it leaves: SAFEs, notes and earlier investors keep their shares and liquidation preferences, and the pool is topped up again. Holders with a pro rata % (and a round's investors, by its pro rata %) buy their share of each later round out of it. Anti-dilution is modelled for convertible notes that have it (broad-based or narrow-based weighted average, full ratchet) and pay-to-play can be set on the priced round or a later round; anti-dilution for the round's other preferred shares and secondary sales are not modelled.</p>
+    <p class='muted'>Rounds after ${esc(roundLabel)}, in order: how much each holder owns after each one. Each round starts from the cap table the round before it leaves: SAFEs, notes and earlier investors keep their shares and liquidation preferences, and the pool is topped up again. Holders with a pro rata % (and a round's investors, by its pro rata %) buy their share of each later round out of it. Anti-dilution is modelled for convertible notes that have it (broad-based or narrow-based weighted average, full ratchet) and pay-to-play can be set on the priced round or a later round; secondary sales are modelled at the priced round's close (see Secondary sales). Anti-dilution for the round's other preferred shares and secondary sales between later rounds are not modelled.</p>
     ${table}
     <div class='list cap' tabindex='0' role='region' aria-label='Later rounds editor, scrollable'>
       ${editor}
@@ -395,7 +453,7 @@ const captable: ViewDefinition = {
       </div>
       ${roundComplete ? `${liquidationFields(round?.liquidation, c)}${payToPlayFields(round?.payToPlay)}` : `<p class='muted'>Both a pre-money valuation and an investment are needed before the round is modelled; until then, only capped SAFEs convert.</p>`}`;
     // Keep the editor available even when the table is empty or the current numbers cannot be priced.
-    const editors = `<details class='detail' data-keep='cap-editors'${noHolders ? ' open' : ''}><summary>Edit shareholders, option pool, SAFEs and notes</summary>
+    const editors = `<details class='detail' data-keep='cap-editors'${noHolders ? ' open' : ''}><summary>Edit shareholders, option pool, SAFEs, notes and secondary sales</summary>
       ${holdersEditor(ws)}
       <h2>Option pool</h2>
       <p class='muted'>Granted options count as fully diluted shares today. The unissued pool is reserved for future hires; a priced round can top it up to the target percentage, and that top-up dilutes existing holders and post-money SAFEs (pre-money SAFEs count it in their cap price, so it does not dilute them).</p>
@@ -405,6 +463,7 @@ const captable: ViewDefinition = {
       </div>
       ${safesEditor(ws, c)}
       ${notesEditor(ws, c)}
+      ${secondariesEditor(ws, c)}
     </details>`;
     if (noHolders) {
       return `<h2>Start the cap table</h2>
@@ -499,6 +558,7 @@ const captable: ViewDefinition = {
     ${safeTable(r, c, afterById)}
     ${notesTable(r, c, afterById)}
     ${r.hasRound ? allocationTable(r, c, roundLabel) : ''}
+    ${secondaryTable(r, c)}
     ${path ? payToPlayTable(path, c) : ''}
     ${roundFields}
     ${later}

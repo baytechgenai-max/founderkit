@@ -34,6 +34,7 @@ import {
   type Investor,
   type PricedRound,
   type SampleLastUpdate,
+  type SecondarySale,
   type Stage,
 } from '@founderkit/core';
 import sample from '../../data/sample-workspace.json';
@@ -610,6 +611,50 @@ function addOrDeleteNote(el: HTMLElement): void {
 
 /** A note id the server keeps (the store derives one only for rows that come without). */
 const newNoteId = (): string => `note-${Math.random().toString(36).slice(2, 10)}`;
+
+/** Adds a secondary sale (a default to edit) or removes one; the sales are saved as one list, like notes. */
+function addOrDeleteSecondary(el: HTMLElement): void {
+  if (!state) return;
+  if (state.draft) {
+    setStatus('What-if scenario: changes are not saved.', 'warn');
+    return;
+  }
+  const ws = state.workspace;
+  const base = fieldBases(ws.capTable, { secondaries: true });
+  const sales = [...(ws.capTable.secondaries ?? [])];
+  let note: string;
+  let focus: string;
+  if (el.dataset.act === 'add-secondary') {
+    if (sales.length >= 50) {
+      setStatus('Up to 50 secondary sales.', 'warn');
+      return;
+    }
+    const first = ws.capTable.holders?.[0];
+    const round = ws.capTable.round;
+    const hasRound = !!round && (round.preMoney ?? 0) > 0 && (round.investment ?? 0) > 0;
+    // A new sale starts at the first holder, 0 shares (ignored until filled in), priced at the round when there is one.
+    sales.push({
+      id: `secondary-${Math.random().toString(36).slice(2, 10)}`,
+      seller: first?.id ?? '',
+      shares: 0,
+      ...(hasRound ? { atRoundPrice: true } : { pricePerShare: 0 }),
+      buyer: { name: 'Secondary buyer', kind: 'investor' },
+    });
+    note = 'Added a secondary sale: choose the seller, shares and price';
+    focus = `[data-s='secondary'][data-i='${sales.length - 1}'][data-k='shares']`;
+  } else {
+    const index = Number(el.dataset.i);
+    const [gone] = sales.splice(index, 1);
+    if (!gone) return;
+    note = 'Removed the secondary sale';
+    focus = sales.length ? `[data-act='del-secondary'][data-i='${Math.min(index, sales.length - 1)}']` : `[data-act='add-secondary']`;
+  }
+  dropFieldMessages(`[data-s='secondary']`);
+  forceFocus = { selector: focus, select: el.dataset.act === 'add-secondary' };
+  ws.capTable.secondaries = sales;
+  requestRender();
+  save('capTable', { secondaries: sales }, note, null, base);
+}
 
 function selectorOf(el: HTMLElement): string | null {
   if (el.id) return `#${CSS.escape(el.id)}`;
@@ -1387,6 +1432,7 @@ root.addEventListener('click', (ev) => {
   if (act === 'add-row' || act === 'del-row') return addOrDeleteRow(el);
   if (act === 'add-later' || act === 'del-later') return addOrDeleteLaterRound(el);
   if (act === 'add-note' || act === 'del-note') return addOrDeleteNote(el);
+  if (act === 'add-secondary' || act === 'del-secondary') return addOrDeleteSecondary(el);
   if (act === 'add-offer' || act === 'del-offer' || act === 'use-offer') return offerAction(el);
   if (act === 'share' || act === 'share-copy' || act === 'share-close') return shareAction(act);
   if (act === 'add') return addInvestor();
@@ -1648,10 +1694,13 @@ root.addEventListener('change', (ev) => {
   if (section === 'notes' && key === 'investor' && value.trim() === '') {
     return refuse(el, "A name can't be empty.", "A name can't be empty. The previous name is kept.");
   }
-  // A note's anti-dilution and MFN selects, and a round's pay-to-play select and ids, are words, not numbers.
+  // A note's anti-dilution and MFN selects, a round's pay-to-play select and ids, and a secondary sale's
+  // seller, price basis, buyer name and kind, are words, not numbers.
   const isNoteSelect = section === 'notes' && el instanceof HTMLSelectElement;
   const isP2PField = (section === 'round' || section === 'later' || section === 'offer') && (key === 'payToPlay' || key === 'payToPlayParticipating');
-  if (!isNoteSelect && !isP2PField && !(el instanceof HTMLInputElement && (el.type === 'text' || isDate))) {
+  const isSecondaryText = section === 'secondary' && (key === 'seller' || key === 'atRoundPrice' || key === 'buyerName' || key === 'buyerKind');
+  if (!isNoteSelect && !isP2PField && !isSecondaryText && !(el instanceof HTMLInputElement && (el.type === 'text' || isDate))) {
+  if (!isNoteSelect && !isP2PField && !isSecondaryText && !(el instanceof HTMLInputElement && (el.type === 'text' || isDate))) {
     const n = numberFrom(el);
     if (n === null && section === 'metrics' && isEmptied(el)) {
       // An optional metric input emptied: back to "Not entered" (not refused, not 0).
@@ -1700,6 +1749,16 @@ root.addEventListener('change', (ev) => {
     ws.capTable.notes = notes;
     requestRender();
     save('capTable', { notes }, note, sel, base);
+  } else if (section === 'secondary') {
+    // The secondary sales are saved as one list; its base is the whole list before this edit.
+    const index = Number(el.dataset.i);
+    const sales = [...(ws.capTable.secondaries ?? [])];
+    if (!sales[index]) return;
+    const base = fieldBases(ws.capTable, { secondaries: true });
+    sales[index] = patchSecondary(sales[index]!, key, value);
+    ws.capTable.secondaries = sales;
+    requestRender();
+    save('capTable', { secondaries: sales }, note, sel, base);
   } else if (section === 'offer') {
     // The term sheets are saved as one list; its base is the whole list before this edit.
     const index = Number(el.dataset.i);
@@ -1906,6 +1965,30 @@ if (demo) {
       status = `Could not connect to the host: ${err instanceof Error ? err.message : String(err)}`;
       render();
     });
+}
+
+/** Edits one secondary sale from the view: the seller, shares, price basis and price, buyer name and kind. */
+function patchSecondary(cur: SecondarySale, key: string, value: string | number): SecondarySale {
+  const next: SecondarySale = { ...cur };
+  if (key === 'seller') next.seller = String(value);
+  else if (key === 'shares') next.shares = Number(value) || 0;
+  else if (key === 'pricePerShare') next.pricePerShare = Number(value) || 0;
+  else if (key === 'atRoundPrice') {
+    if (value === '1') {
+      next.atRoundPrice = true;
+      delete next.pricePerShare;
+    } else {
+      delete next.atRoundPrice;
+      next.pricePerShare = next.pricePerShare ?? 0;
+    }
+  } else if (key === 'buyerName') {
+    const name = String(value).trim().slice(0, 80);
+    next.buyer = { ...(next.buyer ?? {}), ...(name ? { name } : {}) };
+    if (!name) delete next.buyer.name;
+  } else if (key === 'buyerKind') {
+    next.buyer = { ...(next.buyer ?? {}), kind: String(value) as NonNullable<SecondarySale['buyer']>['kind'] };
+  }
+  return next;
 }
 
 /** Edits a round's pay-to-play from the view: the select picks common or a 0.5x shadow series; the ids field lists participants. */
