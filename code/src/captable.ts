@@ -247,6 +247,69 @@ export interface SecondarySale {
   buyer?: SecondaryBuyer;
 }
 
+/** At most this many option grants (see `OptionGrant`). */
+export const MAX_OPTION_GRANTS = 200;
+
+/**
+ * An option grant: `shares` options to buy common stock at `strikePrice` a share, and `exercised` of them
+ * already exercised. Vesting is not modelled.
+ *
+ * - The grants are the granted options (each counts as fully diluted from the start, as `optionsGranted` always
+ *   did): when `optionGrants` is non-empty, `optionsGranted` is not added.
+ * - An exercise issues `exercised` new common shares to the holder and pays `exercised x strikePrice` cash to the
+ *   company. The shares were already counted as granted options, so the fully diluted total and every holder's
+ *   fully diluted ownership are unchanged; issued shares rise by `exercised` (so the other holders' share of the
+ *   issued stock falls), the exercised shares move from "Options granted" to a new common row for the holder, and
+ *   the unexercised options stay granted. The exercise is modelled when the priced round closes (or today without
+ *   a round), like a secondary sale; the round price, SAFE and note conversions, pool top-up, pro rata,
+ *   anti-dilution and pay-to-play are unchanged.
+ * - In the exit waterfall an unexercised option is paid its spread: `shares x (common price - strike)` when the
+ *   common price is above the strike (in the money), nothing when it is at or below (out of the money, where it is
+ *   left out of the common split). The strike on in-the-money options is cash to the company on exercise
+ *   (`ExitWaterfall.strikeCash`). Exercised shares are common stock: paid the common price, having paid the strike.
+ *
+ * Decided in key_decisions/2026-12-23-option-grants-and-exercise.md.
+ */
+export interface OptionGrant {
+  id?: string;
+  /** Option holder (the common row an exercise creates is named after them). */
+  holder: string;
+  /** Options granted, in shares. */
+  shares: number;
+  /** Exercise (strike) price per share. */
+  strikePrice: number;
+  /** Shares already exercised (default 0; at most `shares`). */
+  exercised?: number;
+  /** Kind of the common row an exercise creates. Default 'employee'. */
+  kind?: HolderKind;
+}
+
+/** One option grant as modelled, with its exercise (in `CapTableResult.optionGrants`). */
+export interface OptionGrantOutcome {
+  id: string;
+  holder: string;
+  kind: HolderKind;
+  /** Options granted. */
+  shares: number;
+  strikePrice: number;
+  /** Shares exercised. */
+  exercised: number;
+  /** Shares still unexercised (shares - exercised). */
+  unexercised: number;
+  /** Cash paid to the company on exercise: exercised x strikePrice. */
+  cashPaid: number;
+  /** Row id of the common shares an exercise creates (null when none are exercised). */
+  holderId: string | null;
+  /** Ownership of the exercised common shares after the round (0 when none are exercised). */
+  pctAfter: number;
+  /** Value of the exercised shares at the round price (null without a priced round). */
+  valueAtRoundPrice: number | null;
+  /** Gain on the exercised shares at the round price: value less cash paid (null without a priced round). */
+  gainAtRoundPrice: number | null;
+  /** The strike is below the round price (in the money); null without a priced round. */
+  inTheMoney: boolean | null;
+}
+
 /** One secondary sale as modelled (in `CapTableResult.secondarySales`). */
 export interface SecondarySaleOutcome {
   /** The sale's id, which is also the buyer's row id (`buyer`). */
@@ -303,6 +366,12 @@ export interface CapTableInput {
    * changes no total, price or conversion.
    */
   secondaries?: SecondarySale[];
+  /**
+   * Option grants with a strike price and any exercise (see `OptionGrant`). When present these are the granted
+   * options (each counts as fully diluted; `optionsGranted` is ignored); exercised shares become a common row for
+   * the holder and pay `exercised x strikePrice` to the company.
+   */
+  optionGrants?: OptionGrant[];
   /**
    * Priced rounds after `round`, in order (`computeRoundPath` in rounds.ts). `computeCapTable` ignores
    * them: it is the cap table after `round`.
@@ -490,6 +559,17 @@ export interface CapTableResult {
   payToPlay: PayToPlayOutcome[];
   /** Secondary sales modelled at this round's close, or today without a round (empty when there are none). */
   secondarySales: SecondarySaleOutcome[];
+  /** Option grants with a strike price (empty when only the plain `optionsGranted` total is used). */
+  optionGrants: OptionGrantOutcome[];
+  /** Shares exercised under option grants (0 when none). */
+  optionsExercised: number;
+  /** Cash the company receives from exercises: sum of exercised x strikePrice. */
+  optionCash: number;
+  /** Options granted and still unexercised (0 when none). */
+  optionsOutstanding: number;
+  /** Issued shares entering (every holder's shares, after any anti-dilution) and after the exercise (before the round's new shares). */
+  issuedSharesBefore: number;
+  issuedSharesAfterExercise: number;
   /** Pro rata purchases in the round (empty without a round or rights). */
   proRata: ProRataTake[];
   hasRound: boolean;
@@ -544,6 +624,11 @@ export interface ExitClass {
    * converts to common at cap / Liquidity Capitalization; `fraction` is amount / cap.
    */
   liquidity?: { kind: 'post-money' | 'pre-money'; fraction: number };
+  /**
+   * Exercise price per share of a granted option (an unexercised `OptionGrant`; common terms, series null).
+   * Paid its spread when in the money at the exit, nothing when out of the money; 0 or omitted is a common share.
+   */
+  strike?: number;
 }
 
 /** The standard terms: 1x, non-participating, seniority 0. Clamps what an older file or hand edit may hold. */
@@ -694,8 +779,42 @@ function capTable(raw: CapTableInput, withCounterfactuals: boolean): CapTableRes
       proRataPct: clamp(num(h.proRataPct), 0, 100),
       proRataGroup: (typeof h.proRataGroup === 'string' && h.proRataGroup) || h.id || `holder-${i + 1}`,
     }));
-  const granted = Math.max(0, num(raw.optionsGranted));
+  const grantedPlain = Math.max(0, num(raw.optionsGranted));
   const available = Math.max(0, num(raw.optionPoolAvailable));
+  // Option grants (2026-12-23): holder, shares, strike price and any shares exercised. A row with 0 shares is one
+  // being filled in (the view): not a grant. When grants are listed they are the granted options.
+  const grantsIn = (Array.isArray(raw.optionGrants) ? raw.optionGrants : [])
+    .map((entry, gi) => {
+      const g = (entry && typeof entry === 'object' && !Array.isArray(entry) ? entry : {}) as Record<string, unknown>;
+      const shares = num(g.shares, 0);
+      if (!(shares > 0)) return null;
+      const who = typeof g.holder === 'string' && g.holder.trim() ? g.holder.trim().slice(0, 80) : `Option holder ${gi + 1}`;
+      const label = `Option grant ${gi + 1} (${who})`;
+      if (typeof g.strikePrice !== 'number' || !Number.isFinite(g.strikePrice) || g.strikePrice < 0) {
+        throw new Error(`${label}: strikePrice must be 0 or more.`);
+      }
+      const rawEx = num(g.exercised, 0);
+      if (g.exercised !== undefined && g.exercised !== null && (typeof g.exercised !== 'number' || !Number.isFinite(g.exercised) || g.exercised < 0)) {
+        throw new Error(`${label}: exercised must be 0 or more.`);
+      }
+      if (rawEx > shares * (1 + 1e-9)) {
+        throw new Error(`${label}: cannot exercise ${fmtNum(rawEx)} options; the grant is for ${fmtNum(shares)} shares.`);
+      }
+      const kindRaw = g.kind === undefined || g.kind === null ? 'employee' : g.kind;
+      if (typeof kindRaw !== 'string' || !HOLDER_KINDS.includes(kindRaw as HolderKind)) {
+        throw new Error(`${label}: kind must be founder, investor, employee, advisor or other.`);
+      }
+      return {
+        id: typeof g.id === 'string' && g.id.trim() ? g.id.trim().slice(0, 60) : `grant-${gi + 1}`,
+        holder: who,
+        shares,
+        strikePrice: Math.min(g.strikePrice, 1e12),
+        exercised: Math.min(rawEx, shares),
+        kind: kindRaw as HolderKind,
+      };
+    })
+    .filter((g): g is { id: string; holder: string; shares: number; strikePrice: number; exercised: number; kind: HolderKind } => g !== null);
+  const granted = grantsIn.length ? sum(grantsIn.map((g) => g.shares)) : grantedPlain;
   const safes = (raw.safes ?? [])
     .filter((s) => s && num(s.amount) > 0)
     .map((s, i) => ({
@@ -711,13 +830,19 @@ function capTable(raw: CapTableInput, withCounterfactuals: boolean): CapTableRes
   // SAFE). Rows, pro rata claims, exit classes and the dilution path are keyed by id, so a SAFE's or note's id that
   // a holder (or an earlier SAFE or note) already uses gets its list's prefix: "safe:1", "note:1" (QA 2026-12-19, B1).
   const taken = new Set<string>(['options-granted', 'option-pool', 'new-investors', ...holders.map((h) => h.id)]);
-  const uniqueId = (list: 'safe' | 'note' | 'pro-rata' | 'secondary', id: string): string => {
+  const uniqueId = (list: 'safe' | 'note' | 'pro-rata' | 'secondary' | 'grant' | 'option', id: string): string => {
     let out = id;
     for (let n = 1; taken.has(out); n++) out = n === 1 ? `${list}:${id}` : `${list}:${id}#${n}`;
     taken.add(out);
     return out;
   };
   for (const s of safes) s.id = uniqueId('safe', s.id);
+  const grants = grantsIn.map((g) => ({ ...g, id: uniqueId('grant', g.id) }));
+  const exercisedTotal = sum(grants.map((g) => g.exercised));
+  const optionCash = sum(grants.map((g) => g.exercised * g.strikePrice));
+  if (grants.length && grantedPlain > 0 && Math.abs(grantedPlain - granted) > 1e-9) {
+    warnings.push(`Option grants total ${fmtNum(granted)} shares; optionsGranted (${fmtNum(grantedPlain)}) is ignored while grants are listed.`);
+  }
   const round =
     raw.round && num(raw.round.preMoney) > 0 && num(raw.round.investment) > 0
       ? {
@@ -1131,6 +1256,18 @@ function capTable(raw: CapTableInput, withCounterfactuals: boolean): CapTableRes
     const preferred = d ? d.preferredAfter : h.preferred;
     return { id: h.id, name: h.name, kind: h.kind, shares: adjustedHolderShares[i]!, ...(preferred ? { preferred } : {}), holderIndex: i };
   });
+  // Option exercises (2026-12-23): exercised shares become a common row for the holder (paid for at the strike, cash
+  // to the company). They were already counted as granted options, so the totals and fully diluted ownership do not
+  // change; the new rows hold issued common stock. A holder of the same name stays a separate row (said in a warning).
+  const optionHolderIds: Array<string | null> = grants.map((g) => {
+    if (!(g.exercised > 0)) return null;
+    if (eff.some((e) => e.name.trim().toLowerCase() === g.holder.toLowerCase())) {
+      warnings.push(`Option grant (${g.holder}): the exercised shares are a separate common row from the holder already on the table with that name; the two are not merged.`);
+    }
+    const id = uniqueId('option', `exercise:${g.id}`);
+    eff.push({ id, name: g.holder, kind: g.kind, shares: g.exercised, holderIndex: null });
+    return id;
+  });
   const secondarySales: SecondarySaleOutcome[] = [];
   const rawSecondaries: unknown[] = Array.isArray(raw.secondaries) ? raw.secondaries : [];
   rawSecondaries.forEach((entry, si) => {
@@ -1244,16 +1381,18 @@ function capTable(raw: CapTableInput, withCounterfactuals: boolean): CapTableRes
     });
   }
   if (granted > 0) {
+    // Before the exercise every granted option is here; after it the exercised shares are the holder's common row.
+    const unexercised = granted - exercisedTotal;
     rows.push({
       id: 'options-granted',
       name: 'Options granted',
       kind: 'options',
       sharesBefore: granted,
       pctBefore: pct(granted, sPre),
-      sharesAfter: granted,
-      pctAfter: pct(granted, totalAfter),
+      sharesAfter: unexercised,
+      pctAfter: pct(unexercised, totalAfter),
       invested: 0,
-      value: valueOf(granted),
+      value: valueOf(unexercised),
     });
   }
   const safeConversions: SafeConversion[] = safes.map((s, i) => {
@@ -1432,6 +1571,44 @@ function capTable(raw: CapTableInput, withCounterfactuals: boolean): CapTableRes
       `Secondary sale: ${fmtNum(s.shares)} ${cls} shares from ${s.sellerName} to ${s.buyerName} at ${fmtSharePrice(s.pricePerShare, currency)} a share${at}, ${fmtMoney(s.proceeds, currency)} to ${s.sellerName} and none to the company. ${s.sellerName}: ${fmtNum(s.sellerSharesAfter)} shares left, ${fmtPct(s.sellerPctAfter)}${round ? ` after ${round.name}` : ''} against ${fmtPct(s.sellerPctBefore)} before the sale.`,
     );
   }
+  // Option grants and exercises (2026-12-23): cash to the company, new common shares, issued vs fully diluted
+  // ownership, and whether the strike is in the money at the round price.
+  const issuedSharesBefore = sum(adjustedHolderShares);
+  const issuedSharesAfterExercise = issuedSharesBefore + exercisedTotal;
+  const optionGrants: OptionGrantOutcome[] = grants.map((g, gi) => {
+    const valueAtRoundPrice = price === null ? null : g.exercised * price;
+    return {
+      id: g.id,
+      holder: g.holder,
+      kind: g.kind,
+      shares: g.shares,
+      strikePrice: g.strikePrice,
+      exercised: g.exercised,
+      unexercised: g.shares - g.exercised,
+      cashPaid: g.exercised * g.strikePrice,
+      holderId: optionHolderIds[gi] ?? null,
+      pctAfter: pct(g.exercised, totalAfter),
+      valueAtRoundPrice,
+      gainAtRoundPrice: valueAtRoundPrice === null ? null : valueAtRoundPrice - g.exercised * g.strikePrice,
+      inTheMoney: price === null ? null : g.strikePrice < price * (1 - 1e-12),
+    };
+  });
+  for (const o of optionGrants) {
+    const per = `${fmtSharePrice(o.strikePrice, currency)} a share`;
+    const money = o.inTheMoney === null || price === null || !round ? '' : o.inTheMoney
+      ? ` At the ${round.name} price of ${fmtSharePrice(price, currency)} a share they are worth ${fmtMoney(o.valueAtRoundPrice!, currency)}, a gain of ${fmtMoney(o.gainAtRoundPrice!, currency)} over the strike.`
+      : ` The strike (${fmtSharePrice(o.strikePrice, currency)}) is above the ${round.name} price (${fmtSharePrice(price, currency)}): the options are out of the money, so the exercise paid ${fmtMoney(o.cashPaid, currency)} for shares worth ${fmtMoney(o.valueAtRoundPrice!, currency)} at that price.`;
+    if (o.exercised > 0) {
+      insights.push(
+        `Option exercise: ${o.holder} exercised ${fmtNum(o.exercised)} options at ${per}: ${fmtMoney(o.cashPaid, currency)} to the company and ${fmtNum(o.exercised)} new common shares. Issued shares go from ${fmtNum(issuedSharesBefore)} to ${fmtNum(issuedSharesAfterExercise)} (the other holders' share of the issued stock falls from 100% to ${fmtPct(pct(issuedSharesBefore, issuedSharesAfterExercise))}); fully diluted ownership is unchanged, because the shares were already counted as granted options: ${o.holder} ${fmtPct(o.pctAfter)}, options granted ${fmtNum(o.unexercised)} left.${money}`,
+      );
+    } else if (o.unexercised > 0) {
+      const worth = o.inTheMoney === null || price === null || !round ? '' : o.inTheMoney
+        ? ` In the money at the ${round.name} price (${fmtSharePrice(price, currency)}): worth ${fmtMoney(o.unexercised * (price - o.strikePrice), currency)} at that price (the spread; the strike is cash to the company on exercise).`
+        : ` Out of the money at the ${round.name} price (${fmtSharePrice(price, currency)}): worth nothing at that price.`;
+      insights.push(`Options: ${o.holder} holds ${fmtNum(o.unexercised)} unexercised options at ${per}; none exercised.${worth}`);
+    }
+  }
   if (available + topUp > 0) {
     rows.push({
       id: 'option-pool',
@@ -1571,7 +1748,24 @@ function capTable(raw: CapTableInput, withCounterfactuals: boolean): CapTableRes
   // Holders and secondary buyers (the seller's shares and preferred terms as they stand after any sale; a
   // pay-to-play conversion is already in them).
   for (const e of eff) exit.push(exitClassOf(e));
-  if (granted > 0) {
+  if (grants.length) {
+    // Unexercised option grants: one class per grant, with its strike (paid its spread when in the money).
+    for (const g of grants) {
+      const unexercised = g.shares - g.exercised;
+      if (unexercised > 0) {
+        exit.push({
+          id: g.id,
+          name: `${g.holder} (options)`,
+          kind: 'options',
+          shares: unexercised,
+          invested: 0,
+          terms: common,
+          series: null,
+          ...(g.strikePrice > 0 ? { strike: g.strikePrice } : {}),
+        });
+      }
+    }
+  } else if (granted > 0) {
     exit.push({ id: 'options-granted', name: 'Options granted', kind: 'options', shares: granted, invested: 0, terms: common, series: null });
   }
   // A SAFE's Cash-Out Amount is "on par with payments for other Safes and/or Preferred Stock" (YC
@@ -1661,6 +1855,12 @@ function capTable(raw: CapTableInput, withCounterfactuals: boolean): CapTableRes
     noteProtections: protections.map((pr, k) => ({ id: pr.id, amount: pr.amount, conversionPrice: protPrices[k]!, antiDilution: pr.antiDilution })),
     payToPlay,
     secondarySales,
+    optionGrants,
+    optionsExercised: exercisedTotal,
+    optionCash,
+    optionsOutstanding: granted - exercisedTotal,
+    issuedSharesBefore,
+    issuedSharesAfterExercise,
     proRata,
     hasRound: round !== null,
     roundName: round ? round.name : null,

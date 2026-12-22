@@ -27,6 +27,7 @@ import {
   type CapTableResult,
   type Holder,
   type NoteProtection,
+  type OptionGrant,
   type PayToPlayOutcome,
   type PricedRound,
 } from './captable';
@@ -228,12 +229,18 @@ function carryForward(prev: CapTableResult, prevInput: CapTableInput, roundNo: n
       });
     }
   }
+  // Option grants: the unexercised options carry their strikes into the later rounds (the exercised shares are
+  // holder rows by now). With grants listed they are the granted options, so optionsGranted is left at 0.
+  const grants: OptionGrant[] = prev.optionGrants
+    .filter((g) => g.unexercised > 0)
+    .map((g) => ({ id: g.id, holder: g.holder, kind: g.kind, shares: g.unexercised, strikePrice: g.strikePrice }));
   return {
     holders,
-    optionsGranted,
+    optionsGranted: grants.length ? 0 : optionsGranted,
     optionPoolAvailable: pool,
     safes: [],
     round: null,
+    ...(grants.length ? { optionGrants: grants } : {}),
     ...(protections.length ? { noteProtections: protections } : {}),
     currency: prevInput.currency,
   };

@@ -38,7 +38,14 @@
  * safe owns a fixed fraction of whatever converts), every combination is tried for a stable one;
  * if none is stable the result says so (`stable: false`) and uses the convert-only walk.
  *
- * Planning model only: ignores option strike prices, taxes, debt, fees and escrow.
+ * Option grants with a strike price (exit classes with `strike` > 0, from `OptionGrant`): an unexercised option is
+ * paid its spread, `shares x (common price - strike)`, when the common price is above the strike (in the money), and
+ * nothing when it is at or below (out of the money: it is left out of the common split, so the common holders are
+ * not diluted by an option no one would exercise). The strike on the in-the-money options is cash to the company
+ * on exercise (`ExitWaterfall.strikeCash`); payouts plus `strikeCash` sum to the exit value. Exercised options are
+ * common shares (already paid for). A grant with a strike of 0 is paid as common stock, as `optionsGranted` did.
+ *
+ * Planning model only: ignores taxes, debt, fees and escrow.
  */
 import type { CapRowKind, CapTableResult, ExitClass, Terms } from './captable';
 
@@ -57,8 +64,8 @@ export function payingTerms(t: Terms): Terms {
   return t.participating && t.capMultiple <= t.multiple ? { ...t, participating: false, capMultiple: Infinity } : t;
 }
 
-/** How a holder is paid in this exit. */
-export type ExitTake = 'common' | 'preference' | 'converted' | 'participating';
+/** How a holder is paid in this exit. `options`: an unexercised option grant with a strike (its spread, or nothing). */
+export type ExitTake = 'common' | 'preference' | 'converted' | 'participating' | 'options';
 
 export interface ExitPayout {
   id: string;
@@ -70,6 +77,10 @@ export interface ExitPayout {
   takes: ExitTake;
   /** Liquidation preference in money (0 for common). */
   preference: number;
+  /** Exercise price per share of an option grant (omitted for everything else). */
+  strike?: number;
+  /** An option grant: the common price is above the strike, so it is paid its spread (false: out of the money, paid nothing). */
+  inTheMoney?: boolean;
 }
 
 export interface ExitSeries {
@@ -100,6 +111,8 @@ export interface ExitWaterfall {
   totalPreference: number;
   /** Value of one share of common stock at this exit. */
   commonPricePerShare: number;
+  /** Exercise price the company receives from in-the-money option grants at this exit (`shares x strike`); not part of the payouts. */
+  strikeCash: number;
   /** Money nobody can claim (only when no one holds as-converted shares; should not happen). */
   unallocated: number;
   /**
@@ -165,11 +178,19 @@ interface Evaluation {
   shares: number[];
   price: number;
   unallocated: number;
+  /** Per option grant (strike > 0): in the money at this exit. */
+  inMoney: boolean[];
+  /** Exercise price paid to the company by the in-the-money option grants at this exit. */
+  strikeCash: number;
 }
 
 class Model {
   readonly units: Unit[];
+  /** Common stock with no strike (strike-0 options included). */
   readonly commonShares: number;
+  /** Option grants with a strike (class index, shares, strike), in class order. */
+  readonly options: Array<{ index: number; shares: number; strike: number }>;
+  readonly optionShares: number;
   readonly totalPreference: number;
   private readonly order: number[];
   /** Series evaluated so far (see BREAKPOINT_WORK). */
@@ -181,10 +202,12 @@ class Model {
   ) {
     const byKey = new Map<string, Unit>();
     const units: Unit[] = [];
+    const options: Array<{ index: number; shares: number; strike: number }> = [];
     let commonShares = 0;
     classes.forEach((c, i) => {
       if (c.series === null) {
-        commonShares += c.shares;
+        if (c.strike !== undefined && c.strike > 0) options.push({ index: i, shares: c.shares, strike: c.strike });
+        else commonShares += c.shares;
         return;
       }
       const terms = payingTerms(c.terms);
@@ -222,6 +245,8 @@ class Model {
     }
     this.units = units;
     this.commonShares = commonShares;
+    this.options = options;
+    this.optionShares = sum(options.map((o) => o.shares));
     this.totalPreference = sum(units.map((u) => u.preference));
     this.order = units
       .map((_, i) => i)
@@ -233,8 +258,9 @@ class Model {
   private sharesFor(conv: boolean[]): number[] {
     const shares = this.units.map((u) => (u.liquidity ? 0 : u.shares));
     if (!this.units.some((u) => u.liquidity)) return shares;
-    // Liquidity Capitalization: everything taking the as-converted payout, without the unissued pool.
-    let base = this.commonShares;
+    // Liquidity Capitalization: everything taking the as-converted payout, without the unissued pool. Granted
+    // options (in the money or not) are counted, as the safe's "all options ... outstanding" does.
+    let base = this.commonShares + this.optionShares;
     this.units.forEach((u, i) => {
       if (!u.liquidity && (conv[i] || u.participating)) base += u.shares;
     });
@@ -255,6 +281,53 @@ class Model {
       if (u.liquidity?.kind === 'post-money' && conv[i]) shares[i] = u.liquidity.fraction * liquidityCap;
     });
     return shares;
+  }
+
+  /**
+   * The common price when `left` is split between `unitShares` (converted and participating series), the pure
+   * common stock and the option grants: `left = p x (unitShares + common + in-the-money option shares)`, an option
+   * being in the money when its strike is below p. Payouts: common and series at p a share, each in-the-money
+   * option its spread `shares x (p - strike)`; the strike itself is cash to the company (`strikeCash`), so payouts
+   * plus `strikeCash` equal `left`. The options are taken in strike order, each only while the price after
+   * including it is still above its strike: an option that would not gain by exercising (its strike at or above
+   * the price once its shares count) is out of the money, and so is every dearer one. With no pure common or
+   * units, the cheapest option sets the price (`left / shares`).
+   */
+  private splitCommon(left: number, unitShares: number): { p: number; inMoney: boolean[]; strikeCash: number } {
+    const options = this.options;
+    const inMoney = options.map(() => false);
+    const base = unitShares + this.commonShares;
+    if (!(left > 0)) return { p: 0, inMoney, strikeCash: 0 };
+    if (options.length === 0) return { p: base > 0 ? left / base : 0, inMoney, strikeCash: 0 };
+    const order = options.map((_, i) => i).sort((a, b) => options[a]!.strike - options[b]!.strike || a - b);
+    let S = base;
+    let NK = 0;
+    let p = S > 0 ? left / S : 0;
+    let k = 0;
+    if (S <= 0) {
+      const first = order[0]!;
+      const o = options[first]!;
+      const p1 = left / o.shares;
+      if (!(o.strike < p1)) return { p: 0, inMoney, strikeCash: 0 };
+      inMoney[first] = true;
+      S += o.shares;
+      NK += o.shares * o.strike;
+      p = p1;
+      k = 1;
+    }
+    for (; k < order.length; k++) {
+      const i = order[k]!;
+      const o = options[i]!;
+      if (!(o.strike < p)) break;
+      const S2 = S + o.shares;
+      const p2 = left / S2;
+      if (!(o.strike < p2)) break;
+      inMoney[i] = true;
+      S = S2;
+      NK += o.shares * o.strike;
+      p = p2;
+    }
+    return { p, inMoney, strikeCash: NK };
   }
 
   /** Splits `exit` with the units in `conv` converted to common. */
@@ -280,21 +353,28 @@ class Model {
       });
       left = Math.max(0, left - Math.min(left, total));
     }
-    // 2. The rest, pro rata to as-converted shares, with participation caps (water-filling).
+    // 2. The rest, pro rata to as-converted shares, with participation caps (water-filling). Option grants with a
+    // strike take their spread (common price less strike) when in the money and nothing when out of the money.
     const active: Array<{ unit: number; shares: number; room: number }> = [];
     units.forEach((u, i) => {
       if (conv[i]) active.push({ unit: i, shares: shares[i]!, room: Infinity });
       else if (u.participating) active.push({ unit: i, shares: shares[i]!, room: Math.max(0, u.capTotal - prefPaid[i]!) });
     });
     let price = 0;
+    let inMoney = this.options.map(() => false);
+    let strikeCash = 0;
     for (;;) {
-      const total = sum(active.map((a) => a.shares)) + this.commonShares;
+      const unitShares = sum(active.map((a) => a.shares));
+      const total = unitShares + this.commonShares + this.optionShares;
       if (!(total > 0) || left <= 0) break;
-      const p = left / total;
+      const split = this.splitCommon(left, unitShares);
+      const p = split.p;
       const capped = active.filter((a) => a.room < p * a.shares);
       if (capped.length === 0) {
         for (const a of active) pay[a.unit] = pay[a.unit]! + p * a.shares;
         price = p;
+        inMoney = split.inMoney;
+        strikeCash = split.strikeCash;
         left = 0;
         break;
       }
@@ -304,7 +384,7 @@ class Model {
         active.splice(active.indexOf(a), 1);
       }
     }
-    return { pay, shares, price, unallocated: Math.max(0, left) };
+    return { pay, shares, price, unallocated: Math.max(0, left), inMoney, strikeCash };
   }
 
   /** The first unit, in threshold order, that gains by flipping its choice (and the split if it does), or null. */
@@ -409,6 +489,8 @@ export function exitWaterfall(result: CapTableResult, exitValue: number, opts: E
   const { conv, ev, stable } = model.decide(exit);
   const unitOf = new Map<number, number>();
   model.units.forEach((u, ui) => u.members.forEach((m) => unitOf.set(m, ui)));
+  const optionOf = new Map<number, number>();
+  model.options.forEach((o, oi) => optionOf.set(o.index, oi));
 
   // As-converted ownership if every series converted: the "share" column, as before.
   const allShares = model.evaluate(0, model.units.map(() => true)).shares;
@@ -424,6 +506,23 @@ export function exitWaterfall(result: CapTableResult, exitValue: number, opts: E
     const ui = unitOf.get(i);
     const preference = c.terms.multiple * c.invested;
     if (ui === undefined) {
+      const oi = optionOf.get(i);
+      if (oi !== undefined) {
+        // An unexercised option grant with a strike: its spread when in the money, nothing when out of the money.
+        const strike = c.strike!;
+        const itm = ev.inMoney[oi]!;
+        return {
+          id: c.id,
+          name: c.name,
+          kind: c.kind,
+          pct: pct(c.shares, fdTotal),
+          payout: itm ? c.shares * (ev.price - strike) : 0,
+          takes: 'options' as const,
+          preference: 0,
+          strike,
+          inTheMoney: itm,
+        };
+      }
       return { id: c.id, name: c.name, kind: c.kind, pct: pct(c.shares, fdTotal), payout: c.shares * ev.price, takes: 'common' as const, preference: 0 };
     }
     const u = model.units[ui]!;
@@ -463,6 +562,7 @@ export function exitWaterfall(result: CapTableResult, exitValue: number, opts: E
     series,
     totalPreference: model.totalPreference,
     commonPricePerShare: ev.price,
+    strikeCash: ev.strikeCash,
     unallocated: ev.unallocated,
     stable,
     dissolution,
@@ -492,7 +592,7 @@ export function exitPayoutFn(result: CapTableResult): (exitValue: number) => num
     const { ev } = model.decide(Math.max(0, num(exitValue)));
     return classes.map((c, i) => {
       const ui = unitOf.get(i);
-      return ui === undefined ? c.shares * ev.price : ev.pay[ui]! * weights[i]!;
+      return ui === undefined ? c.shares * Math.max(0, ev.price - (c.strike ?? 0)) : ev.pay[ui]! * weights[i]!;
     });
   };
 }
