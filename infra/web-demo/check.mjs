@@ -423,6 +423,21 @@ try {
   const partWait = await soft('waiting for the participating save', page.waitForFunction(() => Object.values(localStorage).some((v) => /"participating":\s*true/.test(v)), null, { timeout: 20000 }));
   const leadAfter = await leadRow.innerText();
   check('participating preferred saves and shows preference plus a share', /Preference \+ share/.test(leadAfter), { leadAfter, partWait });
+
+  // Dissolution Event (round 23): the Event select switches the exit split to a wind-down and back to a sale.
+  const modeSelect = view().locator("select[data-s='exit'][data-k='mode']");
+  await modeSelect.selectOption('dissolution');
+  const dissP = view().locator('p.muted', { hasText: /Dissolution Event: the company shuts down/ }).first();
+  const dissWait = await soft('waiting for the dissolution note', dissP.waitFor({ timeout: 20000 }));
+  const dissNote = await dissP.innerText().catch(() => '');
+  const dissLabel = await view().locator("label.f:has(input[data-s='exit'][data-k='value']) span").innerText().catch(() => '');
+  await modeSelect.selectOption('sale');
+  const backWait = await soft('waiting for the sale note', view().locator('p.muted', { hasText: /Dissolution Event: the company shuts down/ }).waitFor({ state: 'detached', timeout: 20000 }).then(() => true));
+  check(
+    'the Event select splits the exit as a Dissolution Event (a wind-down) and back to a sale',
+    /Dissolution Event: the company shuts down and distributes what is left/.test(dissNote) && /Amount left to distribute/.test(dissLabel) && backWait === true,
+    { dissNote: dissNote.slice(0, 120), dissLabel, backWait, dissWait },
+  );
   await page.screenshot({ path: path.join(SHOTS, 'waterfall-1280.png'), fullPage: true });
 
   // Adding a later round in the view saves it and shows the path.

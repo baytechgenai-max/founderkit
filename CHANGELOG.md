@@ -4,6 +4,15 @@ All notable changes are listed here. Versions follow semantic versioning.
 
 ## 0.1.0 (unreleased)
 
+- **Dissolution Event** (`cap_table_modeler` with `exitValue` and `dissolution: true`; the cap table view's Event
+  select): splits the amount left when the company shuts down. Before any priced round each SAFE holder is paid its
+  Purchase Amount back and never converts (YC post-money safe, section 1(c) "Dissolution Event"; user guide Q&A
+  A.5), on par with preferred stock, junior to convertible notes as debt, senior to common, pro rata if the money is
+  short; preferred stock, notes and common are split as in a sale, and after a priced round the split equals a
+  sale's. The view labels the SAFE "Purchase Amount back", shows the dissolution note and filters the discount-only
+  sale warning; the assistant's text reads "Dissolution at $X". View-only, like the exit value: nothing is saved.
+  Defaults leave every existing number unchanged.
+
 First published release. Not tagged or dated yet: it is published once the GitHub organization and the npm name
 are settled (launch checklist in `docs/LAUNCH.md`). Everything that was listed as Unreleased on 2026-12-11 is part
 of it.

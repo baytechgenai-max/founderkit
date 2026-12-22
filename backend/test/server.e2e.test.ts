@@ -2147,6 +2147,8 @@ describe('Dissolution Event through cap_table_modeler (2026-12-23)', () => {
       safes: [{ id: 's1', investor: 'Safe holder', amount: 1_000_000, cap: 10_000_000 }],
       notes: [],
       laterRounds: [],
+      // The block above leaves a secondary sale at the round price: clear it so this cap table has no round.
+      secondaries: [],
       round: null,
     });
 

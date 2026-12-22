@@ -5,7 +5,7 @@ compare it with something written independently of the code, and what it leaves 
 read for this page; "not checked" means the formula is a common convention that was not compared with a primary
 source. Nothing here is legal, tax or investment advice.
 
-Last reviewed: 2026-12-23 (pay-to-play on a term sheet, and the notes' anti-dilution, MFN and annual compounding in the comparison; 2026-12-22: MFN and anti-dilution on convertible notes; 2026-12-21: a participation cap at or below the preference pays as non-participating, in the split and in a SAFE's Liquidity Capitalization; 2026-12-20: the term sheet comparison added; 2026-12-19: convertible notes and pro rata rights; earlier: later rounds, the second-engine check and the OCF import on 2026-12-17). Code: `code/src/` (pure functions, no dependencies).
+Last reviewed: 2026-12-23 (Dissolution Event: a SAFE before a priced round is paid its Purchase Amount back and never converts; earlier the same day: pay-to-play on a term sheet, and the notes' anti-dilution, MFN and annual compounding in the comparison; 2026-12-22: MFN and anti-dilution on convertible notes; 2026-12-21: a participation cap at or below the preference pays as non-participating, in the split and in a SAFE's Liquidity Capitalization; 2026-12-20: the term sheet comparison added; 2026-12-19: convertible notes and pro rata rights; earlier: later rounds, the second-engine check and the OCF import on 2026-12-17). Code: `code/src/` (pure functions, no dependencies).
 
 ## Sources read for this page
 
@@ -15,6 +15,7 @@ Last reviewed: 2026-12-23 (pay-to-play on a term sheet, and the notes' anti-dilu
 | Y Combinator, "Post-Money Safe User Guide" (SAFE User Guide PDF on the same page) | How the original (pre-money) safe differs (its comparison table), and two worked examples with full cap tables (Appendix II) | Downloaded 2026-12-15; both examples are now tests (`code/test/yc-guide.test.ts`) |
 | Y Combinator, post-money safe forms, re-read for the exit waterfall | "Liquidity Event" (the greater of the Cash-Out Amount or the Conversion Amount), "Liquidation Priority" (works like standard non-participating preferred: on par with other safes and preferred, senior to common), "Liquidity Capitalization" (only securities taking the as-converted payout, no unissued pool), "Safe Preferred Stock" (the round's preferences, seniority and liquidation multiple, priced at the Safe Price) | Downloaded again 2026-12-15 from the same page and read in the text |
 | Y Combinator, "Post-Money Safe User Guide", re-read for the exit waterfall | Q&A A.3 and A.6 (a safe in a sale), B.1 and B.2 (Safe Preferred Stock's liquidation amount is the Purchase Amount), Appendix II Example 1 questions 3 and 4 (a $10M and a $3M sale before a priced round, with numbers), and the version 1.2 note (a 2x Standard Preferred makes the Safe Preferred 2x too) | Downloaded again 2026-12-15; questions 3 and 4 are now tests (`code/test/waterfall.test.ts`) |
+| Y Combinator, post-money safe (Valuation Cap only, US) and "Post-Money Safe User Guide", re-read for the Dissolution Event | Safe section 1(c) "Dissolution Event": the Investor is entitled to "receive a portion of Proceeds equal to the Cash-Out Amount" (the Purchase Amount, section 1(b)); section 1(d) "Liquidation Priority": junior to outstanding indebtedness and convertible notes, on par with other Safes and Preferred Stock, senior to common, pro rata if the Proceeds are short; definitions of "Dissolution Event", "Cash-Out Amount" and "Proceeds". Guide Q&A A.5: "If the company shuts down and goes out of business (a 'Dissolution Event'), the safe holder is entitled to receive its Purchase Amount back"; A.6: junior to indebtedness (including convertible notes), on par with other safes and preferred, senior to common | Downloaded again 2026-12-23 from ycombinator.com/documents and read in the text (the .docx and the guide PDF) |
 | Brad Feld and Jason Mendelson, "Term Sheet: Liquidation Preference", Feld Thoughts, January 4, 2005 | The preference multiple; full, capped and no participation (a 3x cap includes the 1x preference); stacked versus pari passu series; holders take the preference or the as-converted amount, at their election, not both | Read 2026-12-15 |
 | Amended certificate of incorporation, Exhibit 3.2 to an S-1 filed on SEC EDGAR, November 2021 (accession 0001104659-21-133777) | Charter wording for one series: the greater of the preference or "such amount per share as would have been payable had all shares of Series A Preferred Stock been converted into Common Stock" (the choice is made for the whole series), and ratable sharing when the money does not cover the preference | Read 2026-12-15 (one company's charter, used as an example of the standard wording) |
 | @1984vc/cap-table 0.4.0 (npm, MIT), the engine behind 1984 Ventures' free cap table worksheet | A second, independently written implementation of the YC safe conversion and a priced round with a pool target; its README says to chain rounds by starting each from the shares the last one left | Run 2026-12-17 with its rounding turned off; 250 scenarios and 510 later rounds are now a test (`code/test/ref-1984vc.test.ts`) |
@@ -92,9 +93,10 @@ that cannot be priced (SAFEs that would need more than the round gives them).
 - **Promised Options** (post-money safe) have no separate field: enter them as granted options.
 - **No rounding to closing documents.** Shares and the price are exact; the view shows whole shares and a 4-decimal
   price and says the math is not rounded. A lawyer's pro forma can differ by a share per row.
-- **Not modelled**: MFN-only safes, a pre-money that excludes the SAFEs or the pool by negotiation (the YC guide's
-  footnote 1 case), and the Liquidity Event and Dissolution Event cases of a safe. Convertible notes and pro rata rights have their own
-  sections below. Rounds after the priced round are the dilution path below.
+- **Not modelled**: MFN-only safes and a pre-money that excludes the SAFEs or the pool by negotiation (the YC guide's
+  footnote 1 case). A SAFE in a Liquidity Event (a sale) and in a Dissolution Event are modelled in the exit waterfall
+  below. Convertible notes and pro rata rights have their own sections below. Rounds after the priced round are the
+  dilution path below.
 
 ## Convertible notes (`code/src/captable.ts`, `ConvertibleNote`)
 
@@ -409,6 +411,7 @@ every series pari passu.
 | Participating preferred in the Liquidity Capitalization | Counted: it takes its preference *and* an as-converted share, and the safe leaves out only securities paid a preference "in lieu of" the as-converted payment. Not counted when its cap is at or below its preference (2026-12-21): it never takes an as-converted share | YC post-money safe, "Liquidity Capitalization" third bullet | Reading, not settled by an example (review 2026-12-15, R4) |
 | Where the safe's Cash-Out Amount sits | On par with the most junior preferred series. With one level of preferred (any seniority number) that is on par with all preferred, as the safe says. Until review R2 (2026-12-15) safes sat at seniority 0, so a lone preferred series entered as seniority 1 was paid ahead of them | YC post-money safe 1(d)(ii): "On par with payments for other Safes and/or Preferred Stock" | Checked for one level of preferred. With stacked preferred the safe does not say which level: see limits |
 | Uncapped SAFE before a round | Takes its Purchase Amount (the Cash-Out Amount) | YC safe, "Cash-Out Amount" | Checked for an MFN-only safe (its Liquidity Price is the sale price, so converting pays the same). A discount-only safe can take more: the cap table shows a warning with the range (see limits) |
+| Dissolution Event (2026-12-23) | `exitWaterfall` / `exitPayouts` with `{ dissolution: true }` (`cap_table_modeler` `exitValue` + `dissolution: true`; the view's Event select). Before any priced round each SAFE takes its Purchase Amount (the Cash-Out Amount) **only** and never converts, whatever the cap or discount would pay in a sale; on par with preferred (the same seniority as in a sale), junior to notes as debt, senior to common, pro rata if the Proceeds are short. Preferred stock, notes and common are split as in a sale (a charter's deemed liquidation). After a priced round the SAFEs are already Safe Preferred Stock, so a dissolution is the same split as a sale. The view labels the SAFE "Purchase Amount back", filters the discount-only sale warning, and the text says "Dissolution at $X" | YC post-money safe, section 1(c) "Dissolution Event" and 1(d) "Liquidation Priority"; user guide Q&A A.5 and A.6 | Checked against the form and guide text; hand-computed (`code/test/waterfall.dissolution.test.ts`, `backend/test/dissolution.test.ts`, `frontend/test/dissolution.display.test.ts`): YC Example 1 at a $10M dissolution pays $200,000 and $800,000 against $500,000 and $1,000,000 in a sale; the same split as a sale after a round |
 | Breakpoint | The exit value above which a series converts, found by bisection on the exit value (60 steps) for the 12 series with the largest preferences, within a fixed amount of work (3 million series evaluations per waterfall; past it the rest are left out) | Own method | Checked by a property test (the choice changes across each breakpoint). Not always a single switch: see limits |
 
 ### Independent checks
@@ -451,6 +454,17 @@ every series pari passu.
   to $99M. The two reference calculators above (the review's and the brute force) count a participating series in
   the Liquidity Capitalization only when its cap is above its preference since the same day; with the old rule, 24
   of the review sweep's 7,884 comparisons disagreed with the fixed engine, all of this kind.
+- **Dissolution Event** (`code/test/waterfall.dissolution.test.ts`, 15 tests, 4 of them failing before the option
+  existed; arithmetic in the comments): YC Example 1 at a $10M dissolution ($200,000 and $800,000, the $9M left
+  shared by 9,250,000 founder and 300,000 option shares; $500,000 pays $100,000 and $400,000 pro rata; $3M pays the
+  same as a sale); a SAFE next to preferred stock before a round at $15M (dissolution: SAFE $1M, Seed converts on the
+  $14M left for $2.8M, founders $11.2M; sale: SAFE converts for $1.5M, Seed $2.7M, founders $10.8M), $4M, $2.5M
+  pari passu and a participating Seed; a note as debt repaid first ($8M: note $1M, SAFE $500,000, founders $6.5M
+  against $700,000 for the SAFE in a sale; $1.2M and $600K short); a 2x preferred series; after a priced round the
+  dissolution equals the sale at $2M, $10M and $40M; a discount-only SAFE gets its Purchase Amount at any exit. The
+  text (`backend/test/dissolution.test.ts`, 5 tests), the tool over stdio (`backend/test/server.e2e.test.ts`, 2
+  tests) and the view (`frontend/test/dissolution.display.test.ts`, 5 tests, including 40 random cap tables x 2 exits
+  where the text's payouts and labels equal the view's table) are checked against the same numbers.
 - **Migration** (`backend/test/migration.liquidation.test.ts`): a workspace file written by 0.1 loads to the same cap
   table and the same section revisions that 0.1 computes, and gets the standard terms.
 
@@ -458,6 +472,13 @@ every series pari passu.
 
 - **Option strike prices, taxes, debt, deal costs, escrow and earn-outs are ignored.** Granted options are paid as
   common shares.
+- **In a Dissolution Event the amount entered is the Proceeds legally available for distribution**: creditors other
+  than convertible notes (bank debt, trade payables, taxes), wind-down costs and escrow are not modelled; a note is
+  repaid its principal without interest, as in a sale before a round. The safe form gives the SAFE its Cash-Out
+  Amount only, never the Conversion Amount, so a SAFE is paid its Purchase Amount even where converting would pay
+  more; an original pre-money safe's dissolution clause was not read (the same rule is assumed). Whether a
+  charter's preferred stock actually takes its preference or converts on a dissolution is a question for the
+  charter; FounderKit applies the sale's waterfall to it.
 - **Declared but unpaid dividends, anti-dilution adjustments and other conversion-ratio changes are not modelled.**
   Preferred converts one to one.
 - **One choice per series.** Charters word it per series; FounderKit groups holders into a series by name, terms and
