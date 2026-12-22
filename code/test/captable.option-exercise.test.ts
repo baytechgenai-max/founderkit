@@ -452,7 +452,7 @@ describe('option grants and exercise: seeded sweep', () => {
 });
 
 describe('option grants in the OCF export', () => {
-  it('writes one OPTION grant per holder at its strike and exercised shares as common stock issued at the strike, with notes', () => {
+  it('writes one OPTION grant per grant at its strike and exercised shares as common stock issued from the plan at the strike, with notes', () => {
     const e = exportOcf(
       {
         company: { name: 'Co', currency: 'USD' },
@@ -467,7 +467,8 @@ describe('option grants in the OCF export', () => {
     const opt = tx.find((t) => t.object_type === 'TX_EQUITY_COMPENSATION_ISSUANCE')!;
     expect(opt).toMatchObject({ compensation_type: 'OPTION', quantity: '600000', stock_class_id: 'common', exercise_price: { amount: '0.1', currency: 'USD' } });
     const exercised = tx.find((t) => t.object_type === 'TX_STOCK_ISSUANCE' && t.share_price?.amount === '0.1')!;
-    expect(exercised).toMatchObject({ stock_class_id: 'common', quantity: '400000' });
+    // Issued from the stock plan, so the plan's reserve less what names it is the unissued pool (the round trip).
+    expect(exercised).toMatchObject({ stock_class_id: 'common', quantity: '400000', stock_plan_id: 'plan' });
     expect(exercised.stakeholder_id).toBe(opt.stakeholder_id);
     expect(items('Stakeholders.ocf.json').some((s) => s.name.legal_name === 'Alice')).toBe(true);
     // The stock plan reserves granted + pool = 2,000,000; common is authorized for issued + granted + pool = 10,000,000.
@@ -475,11 +476,13 @@ describe('option grants in the OCF export', () => {
     expect(plan.initial_shares_reserved).toBe('2000000');
     expect(items('StockClasses.ocf.json').find((c) => c.id === 'common')!.initial_shares_authorized).toBe('10000000');
     expect(e.counts.optionGrants).toBe(1);
+    expect(e.counts.stockIssuances).toBe(2);
     // The notes say what was assumed and what OCF cannot hold.
-    expect(e.assumed.join('\n')).toMatch(/Option grants: one OPTION grant per holder at the strike entered, unexercised options only/);
-    expect(e.assumed.join('\n')).toMatch(/the 400,000 exercised shares are written as common stock issued at the strike price, dated 2026-12-23/);
+    expect(e.assumed.join('\n')).toMatch(/Option grants: one OPTION grant per grant entered, at its strike, unexercised options only/);
+    expect(e.assumed.join('\n')).toMatch(/the 400,000 exercised shares are written as common stock issued from the plan at the strike price, dated 2026-12-23/);
     expect(e.notCarried.join('\n')).toMatch(/The option exercise dates \(400,000 exercised shares\): FounderKit does not record them/);
     expect(describeOcfExport(e)).toContain('one option grant');
+    expect(describeOcfExport(e)).toContain('2 stock issuances');
   });
 });
 

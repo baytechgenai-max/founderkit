@@ -10,8 +10,10 @@
  * - each preferred series with its terms -> a PREFERRED stock class: liquidation_preference_multiple,
  *   participation_cap_multiple, seniority (FounderKit's order, renumbered from 1), a 1:1 conversion into common;
  *   the money paid is quantity x share_price, exact to the cent (see `pricedIssuances`);
- * - options granted -> one OPTION grant from the stock plan; the plan reserves granted + unissued pool, so the
- *   pool is the plan's reserve less the grant (OCF-Tools' rule, as the importer counts it);
+ * - options granted -> one OPTION grant from the stock plan per grant entered (or one placeholder grant for the
+ *   plain total); an exercised option is common stock issued from the plan at its strike. The plan reserves granted
+ *   + unissued pool, and everything drawn from it (unexercised grants and exercised issuances) names the plan, so
+ *   the pool is the plan's reserve less what names it (OCF-Tools' rule, as the importer counts it);
  * - SAFEs -> SAFE convertible issuances (SAFE_CONVERSION: cap, discount, pre- or post-money);
  * - convertible notes -> NOTE convertible issuances (CONVERTIBLE_NOTE_CONVERSION: one simple Actual/365 rate
  *   accruing daily from the issue date, cap, discount).
@@ -241,9 +243,17 @@ export function exportOcf(source: OcfExportSource, options: OcfExportOptions = {
     notCarried.push(`Participation without a cap (${listNames(uncapped.map((c) => `"${c.name}"`))}): OCF 1.2.1 can only say participating up to a cap (participation_cap_multiple), so ${uncapped.length === 1 ? 'this class reads' : 'these classes read'} as non-participating there. Set the participation in the receiving system.`);
   }
   const commonShares = live.filter(({ i }) => !classOf.has(i)).reduce((s, { h }) => s + num(h.shares), 0);
-  // With option grants listed they are the granted options (as the engine reads them); otherwise the plain total.
-  const grantRows = (Array.isArray(cap.optionGrants) ? cap.optionGrants : []).filter((g) => g && num(g.shares) > 0);
-  const granted = grantRows.length ? Math.round(grantRows.reduce((a, g) => a + num(g.shares), 0)) : Math.max(0, Math.round(num(cap.optionsGranted)));
+  // Option grants (2026-12-23): with optionGrants listed they are the granted options (as the engine reads them),
+  // rounded to whole shares here; otherwise the plain total. One grant is written per grant entered.
+  const grants = (Array.isArray(cap.optionGrants) ? cap.optionGrants : [])
+    .map((g, i) => ({ g, i, name: txt(g?.holder).trim() || `Option holder ${i + 1}` }))
+    .filter(({ g }) => num(g?.shares) > 0)
+    .map(({ g, i, name }) => {
+      const shares = Math.round(num(g.shares));
+      const exercised = Math.min(shares, Math.max(0, Math.round(num(g.exercised))));
+      return { i, name, kind: HOLDER_KINDS.includes(g.kind as (typeof HOLDER_KINDS)[number]) ? g.kind! : 'employee', shares, strikePrice: Math.max(0, num(g.strikePrice)), exercised, unexercised: shares - exercised };
+    });
+  const granted = grants.length ? grants.reduce((a, g) => a + g.shares, 0) : Math.max(0, Math.round(num(cap.optionsGranted)));
   const pool = Math.max(0, Math.round(num(cap.optionPoolAvailable)));
   const stockClasses: Array<Record<string, unknown>> = [
     {
@@ -329,8 +339,10 @@ export function exportOcf(source: OcfExportSource, options: OcfExportOptions = {
     assumed.push(`${splitCertificates} preferred holding${splitCertificates === 1 ? '' : 's'} paid a total that is not a price per share with 10 decimals (OCF stores the price per share, and the preference is a multiple of the money paid): the last share of each is its own certificate at the price that makes the total exact to the cent.`);
   }
 
-  // Options: one grant per option holder when optionGrants are entered (strike price included); otherwise FounderKit
-  // records only the total granted, written as one placeholder grant at an exercise price of 0.
+  // Options: one grant per grant entered when optionGrants are listed (strike price included); otherwise
+  // FounderKit records only the total granted, written as one placeholder grant at an exercise price of 0.
+  // Exercised shares are common stock issued from the same plan at the strike, so the plan's reserve less what
+  // names the plan (unexercised grants and exercised issuances) is the unissued pool: an import returns it.
   let planId: string | null = null;
   const plans: Array<Record<string, unknown>> = [];
   if (granted > 0 || pool > 0) {
@@ -338,18 +350,10 @@ export function exportOcf(source: OcfExportSource, options: OcfExportOptions = {
     plans.push({ object_type: 'STOCK_PLAN', id: planId, plan_name: 'Equity Incentive Plan', initial_shares_reserved: String(granted + pool), default_cancellation_behavior: 'RETURN_TO_POOL', stock_class_ids: ['common'] });
     assumed.push(`Option pool: one stock plan ("Equity Incentive Plan", the name is a placeholder) reserving ${(granted + pool).toLocaleString('en-US')} shares, the options granted plus the unissued pool.`);
   }
-  const grants = (Array.isArray(cap.optionGrants) ? cap.optionGrants : [])
-    .map((g, i) => ({ g, i, name: txt(g?.holder).trim() || `Option holder ${i + 1}` }))
-    .filter(({ g }) => num(g?.shares) > 0)
-    .map(({ g, i, name }) => {
-      const shares = Math.round(num(g.shares));
-      const exercised = Math.min(shares, Math.max(0, Math.round(num(g.exercised))));
-      return { i, name, kind: HOLDER_KINDS.includes(g.kind as (typeof HOLDER_KINDS)[number]) ? g.kind! : 'employee', shares, strikePrice: Math.max(0, num(g.strikePrice)), exercised, unexercised: shares - exercised };
-    });
   let grantExercised = 0;
+  let optionGrantsWritten = 0;
   if (grants.length) {
     const grantStakeholder = new Map<string, string>();
-    let optionCount = 0;
     for (const g of grants) {
       let sh = holderStakeholder.get(g.name) ?? grantStakeholder.get(g.name);
       if (!sh) {
@@ -357,9 +361,10 @@ export function exportOcf(source: OcfExportSource, options: OcfExportOptions = {
         grantStakeholder.set(g.name, sh);
       }
       if (g.exercised > 0) {
-        // Exercised options: common stock issued to the holder at the strike price (cash paid to the company).
+        // Exercised options: common stock issued from the plan to the holder at the strike price (cash paid to the company).
         grantExercised += g.exercised;
         common += 1;
+        certificates += 1;
         const id = `cs-${common}`;
         tx.push({
           object_type: 'TX_STOCK_ISSUANCE',
@@ -371,18 +376,19 @@ export function exportOcf(source: OcfExportSource, options: OcfExportOptions = {
           security_id: id,
           custom_id: `CS-${common}`,
           stock_class_id: 'common',
+          ...(planId ? { stock_plan_id: planId } : {}),
           share_price: money(g.strikePrice),
           quantity: String(g.exercised),
           comments: [`Option exercise: ${g.exercised.toLocaleString('en-US')} of ${g.shares.toLocaleString('en-US')} options exercised at ${g.strikePrice.toLocaleString('en-US')} a share (FounderKit); the exercise date is not recorded, so it is dated ${asOf}.`],
         });
       }
       if (g.unexercised > 0) {
-        optionCount += 1;
+        optionGrantsWritten += 1;
         tx.push({
           object_type: 'TX_EQUITY_COMPENSATION_ISSUANCE',
-          id: `tx-opt-${optionCount}`,
-          security_id: `opt-${optionCount}`,
-          custom_id: `OPT-${optionCount}`,
+          id: `tx-opt-${optionGrantsWritten}`,
+          security_id: `opt-${optionGrantsWritten}`,
+          custom_id: `OPT-${optionGrantsWritten}`,
           date: asOf,
           stakeholder_id: sh,
           stock_plan_id: planId,
@@ -397,10 +403,11 @@ export function exportOcf(source: OcfExportSource, options: OcfExportOptions = {
         });
       }
     }
-    assumed.push(`Option grants: one OPTION grant per holder at the strike entered, unexercised options only (vesting and expiry are not recorded)${grantExercised > 0 ? `; the ${grantExercised.toLocaleString('en-US')} exercised share${grantExercised === 1 ? '' : 's'} ${grantExercised === 1 ? 'is' : 'are'} written as common stock issued at the strike price, dated ${asOf}` : ''}.`);
+    assumed.push(`Option grants: one OPTION grant per grant entered, at its strike, unexercised options only (vesting and expiry are not recorded)${grantExercised > 0 ? `; the ${grantExercised.toLocaleString('en-US')} exercised share${grantExercised === 1 ? '' : 's'} ${grantExercised === 1 ? 'is' : 'are'} written as common stock issued from the plan at the strike price, dated ${asOf}` : ''}.`);
     if (grantExercised > 0) notCarried.push(`The option exercise dates (${grantExercised.toLocaleString('en-US')} exercised share${grantExercised === 1 ? '' : 's'}): FounderKit does not record them, so the exercised shares are dated ${asOf} and the options as granted on the same date.`);
   } else if (granted > 0) {
     const sh = addStakeholder('Option holders (all grants)', 'INDIVIDUAL', 'EMPLOYEE', ['FounderKit records the total of options granted, not each grant: replace this with the real grants.']);
+    optionGrantsWritten += 1;
     tx.push({
       object_type: 'TX_EQUITY_COMPENSATION_ISSUANCE',
       id: 'tx-opt-1',
@@ -588,7 +595,7 @@ export function exportOcf(source: OcfExportSource, options: OcfExportOptions = {
       stakeholders: stakeholders.length,
       stockClasses: stockClasses.length,
       stockIssuances: certificates,
-      optionGrants: grantRows.length || (granted > 0 ? 1 : 0),
+      optionGrants: optionGrantsWritten,
       safes: safeCount,
       notes: noteCount,
       transactions: tx.length,
