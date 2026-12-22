@@ -40,9 +40,17 @@
  * Statuses: https://polar.sh/docs/concepts/orders-and-subscriptions ("Treat the less common incomplete_expired and
  * unpaid statuses as ended subscriptions"); a pause takes effect at current_period_end
  * (https://polar.sh/docs/features/subscriptions/manage#pause-and-resume).
+ * Recurly: the Subscriptions export (Analytics > Exports, version 7; also served by the Automated Exports API,
+ * GET /export_dates and GET /export_dates/{export_date}/export_files) is documented column by column at
+ * https://docs.recurly.com/recurly-subscriptions/docs/subscriptions-exports and in the official "complete export
+ * schema" workbook (Subscriptions_v7). Amounts: total_recurring_amount = unit_amount x quantity + add_on_amount in
+ * the currency's main unit (unit_amount 99 + add_on_amount 15 = total_recurring_amount 114; shipping is separately
+ * shipping_amount_in_cents), before coupon discounts (the export has no coupon column: list prices must be chosen).
+ * tax_inclusive says whether that amount includes tax (true is refused). There is no billing interval column: the
+ * interval is read from current_period_started_at and current_period_ends_at (whole calendar months or whole days).
  */
 import type { Col, StatusRule, SubscriptionProfile, SubscriptionSource } from './subscriptions';
-import { readSubscriptions, type SubscriptionImport, type SubscriptionOptions } from './subscriptions';
+import { readSubscriptionDate, readSubscriptions, type SubscriptionImport, type SubscriptionOptions } from './subscriptions';
 
 const plural = (n: number, one: string, many = `${one}s`): string => `${n} ${n === 1 ? one : many}`;
 const truthy = (v: string): boolean => /^(true|yes|1)$/i.test(v.trim());
@@ -503,10 +511,161 @@ export const POLAR: SubscriptionProfile = {
   },
 };
 
-export const PROFILES: Record<SubscriptionSource, SubscriptionProfile> = { stripe: STRIPE, paddle: PADDLE, lemonsqueezy: LEMONSQUEEZY, polar: POLAR };
+// Recurly
+
+const RECURLY_HEADINGS: Record<string, Col> = {
+  uuid: 'id',
+  'account code': 'customer',
+  email: 'customerEmail',
+  state: 'status',
+  'auto renew': 'autoRenew',
+  currency: 'currency',
+  quantity: 'quantity',
+  'total recurring amount': 'amount',
+  'current period started at': 'periodStart',
+  'current period ends at': 'periodEnd',
+  'trial ends at': 'trialEnd',
+  'activated at': 'start',
+  'created at': 'created',
+  'canceled at': 'canceledAt',
+  'expires at': 'endedAt',
+  'paused at': 'pausedAt',
+  'shipping amount in cents': 'shipping',
+  'pricing model': 'pricingModel',
+  'tax inclusive': 'taxInclusive',
+};
+
+/** unit_amount and add_on_amount are parts of the cycle, not the whole recurring charge: never read as the amount. */
+const RECURLY_PARTS = new Set(['unit amount', 'add on amount']);
+
+export const RECURLY_REQUIRED_COLUMNS = [
+  'uuid',
+  'account_code',
+  'state',
+  'total_recurring_amount',
+  'currency',
+  'current_period_started_at and current_period_ends_at',
+  'activated_at (or created_at)',
+  'tax_inclusive',
+  'pricing_model',
+];
+
+const recurlyStopped = (what: string): StatusRule => ({
+  stop: ['endedAt'],
+  noDate: `it is ${what} but has no expires_at date, so the month it stopped paying is unknown. Export again with version 7 (expires_at is filled in when a subscription cancels with its expected expiration date).`,
+  ended: true,
+});
+
+export const RECURLY: SubscriptionProfile = {
+  source: 'recurly',
+  vendor: 'Recurly',
+  fileName: 'the Recurly export',
+  what: 'a Recurly Subscriptions export',
+  requireAlso: ['currency', 'taxInclusive', 'pricingModel'],
+  intervalFromPeriod: true,
+  headings: RECURLY_HEADINGS,
+  labels: {
+    id: 'uuid',
+    customer: 'account_code',
+    customerEmail: 'email',
+    status: 'state',
+    amount: 'total_recurring_amount',
+    quantity: 'quantity',
+    currency: 'currency',
+    start: 'activated_at',
+    created: 'created_at',
+    trialEnd: 'trial_ends_at',
+    canceledAt: 'canceled_at',
+    endedAt: 'expires_at',
+    pausedAt: 'paused_at',
+    periodStart: 'current_period_started_at',
+    periodEnd: 'current_period_ends_at',
+    autoRenew: 'auto_renew',
+    shipping: 'shipping_amount_in_cents',
+    pricingModel: 'pricing_model',
+    taxInclusive: 'tax_inclusive',
+  },
+  required: RECURLY_REQUIRED_COLUMNS,
+  exportHelp:
+    'In the Recurly admin console open Analytics > Exports, choose Subscriptions (version 7), set Subscription Status to All, Export On to Activated and Time range to All Time, click Generate Export, download the ZIP, unzip it and choose the CSV inside. Set the site time zone to UTC first (Configuration > Site Settings) so the timestamps are stamped UTC. The API serves the same files: GET /export_dates, then GET /export_dates/{export_date}/export_files.',
+  statuses: {
+    // The export docs give "pending" as a state; the API and the subscription dashboard call a subscription whose
+    // start date has not arrived "future". Either way nothing has been invoiced yet.
+    pending: { skip: 'starts in the future (pending): not invoiced yet, so not in MRR until it starts' },
+    future: { skip: 'starts in the future (future): not invoiced yet, so not in MRR until it starts' },
+    active: {},
+    // Canceled: set to expire at the end of the current term and still active until expires_at ("date and time the
+    // subscription was/will churn"); Expired: churned at expires_at.
+    canceled: recurlyStopped('canceled'),
+    expired: recurlyStopped('expired'),
+    // Paused: no invoices are generated during a pause; paused_at is when the pause began (or will begin, for a
+    // scheduled pause), and Recurly pauses at the next billing date.
+    paused: {
+      stop: ['pausedAt'],
+      noDate: 'it is paused but has no paused_at date, so the month its payments stopped is unknown.',
+    },
+  },
+  statusList: 'active, canceled, expired, paused, pending, future',
+  amountIsTotal: true,
+  amountNote: "Recurly's total_recurring_amount is unit_amount x quantity + add_on_amount (the whole billing period, every seat and add-on), so there is nothing to choose.",
+  endedName: 'canceled or expired',
+  amountRefusal: {
+    headings: RECURLY_PARTS,
+    message: (found) =>
+      `the export has ${found.join(', ')} but no total_recurring_amount. total_recurring_amount is unit_amount x quantity + add_on_amount, the whole recurring charge for the billing period; export the Subscriptions report (version 7) with that column.`,
+  },
+  invisibleDiscounts: {
+    refuse:
+      'Recurly\'s Subscriptions export has no coupon or discount column, and total_recurring_amount (unit_amount x quantity + add_on_amount) is before any coupon discount, so FounderKit cannot tell which subscriptions have one. If you count MRR before discounts, import again choosing list prices (coupons: "list-price"); otherwise this export cannot be imported. Nothing was imported.',
+    counted: (n) =>
+      `${plural(n, 'subscription')} ${n === 1 ? 'is' : 'are'} counted at total_recurring_amount, before any coupon discount, as asked: MRR is before discounts. Recurly's Subscriptions export has no coupon or discount column, so a coupon on these subscriptions is not seen.`,
+  },
+  row: (cell) => {
+    const state = cell('status').trim().toLowerCase();
+    // A trial is the current billing period: trial_ends_at is after the period's start. Trials are not MRR, and
+    // the trial's length is not the billing interval (skip before the interval is read).
+    if (state === 'active' && cell('trialEnd') && cell('periodStart')) {
+      const te = readSubscriptionDate(cell('trialEnd'));
+      const ps = readSubscriptionDate(cell('periodStart'));
+      if (typeof te === 'number' && typeof ps === 'number' && te > ps) return { skip: 'in trial: not in MRR until the trial ends and they pay' };
+    }
+    const tax = cell('taxInclusive').trim().toLowerCase();
+    if (tax === '') return { fail: 'tax_inclusive is empty: the export does not say whether total_recurring_amount includes tax, so MRR without tax cannot be worked out.' };
+    if (truthy(tax)) {
+      return { fail: 'it is billed tax inclusive (tax_inclusive is TRUE), so total_recurring_amount includes tax and the export has no tax amount: MRR without tax cannot be worked out. Export from a site or plan with tax-exclusive pricing.' };
+    }
+    const model = cell('pricingModel').trim().toLowerCase();
+    if (model !== 'fixed') {
+      return {
+        fail:
+          model === 'ramp'
+            ? `its pricing_model is ramp: the export gives only the price of the current ramp interval (current_ramp_id), and earlier months were billed at other prices the export does not show, so its MRR cannot be computed.`
+            : model === ''
+              ? 'pricing_model is empty: the export does not say whether the subscription is fixed or ramp.'
+              : `pricing_model "${cell('pricingModel')}" is not fixed or ramp.`,
+      };
+    }
+    const shipping = cell('shipping').trim();
+    if (shipping !== '' && !/^0+(\.0+)?$/.test(shipping)) {
+      return { fail: `shipping_amount_in_cents is ${shipping}: total_recurring_amount is unit_amount x quantity + add_on_amount and does not include shipping, and the export does not say whether shipping recurs each billing cycle, so this subscription's MRR is ambiguous.` };
+    }
+    // auto_renew FALSE: "configured to expire at the end of the current term"; expires_at is when it churns.
+    if (state === 'active' && /^(false|no|0)$/i.test(cell('autoRenew').trim())) {
+      return { stop: ['endedAt'], stopNoDate: 'it is set not to renew (auto_renew is FALSE) but has no expires_at date, so the month it stops paying is unknown.' };
+    }
+    return null;
+  },
+  freeWhy: 'free (total_recurring_amount 0): left out of MRR, as Stripe leaves free plans out',
+  priceNote:
+    "Each subscription is counted at its total_recurring_amount today (Recurly: unit_amount x quantity + add_on_amount, before coupon discounts, in the currency's main unit) in every month it counts, so a plan or add-on changed since is carried back in time, and a subscription paused and resumed shows no pause. The Subscriptions export has no billing-interval column: the interval is read from the current billing period (current_period_started_at to current_period_ends_at), a whole number of calendar months (same day of month, or month end to month end) as that many months and any other whole number of days as that many days. A canceled subscription counts until expires_at; a paused one stops at paused_at; one that does not renew (auto_renew FALSE) counts until expires_at.",
+  filterHint: 'If the export was filtered by status, by export-on date or by time range, past months miss their churn or customers: choose Subscription Status All, Export On Activated and Time range All Time.',
+};
+
+
+export const PROFILES: Record<SubscriptionSource, SubscriptionProfile> = { stripe: STRIPE, paddle: PADDLE, lemonsqueezy: LEMONSQUEEZY, polar: POLAR, recurly: RECURLY };
 
 /** The sources' names for messages and the view. */
-export const SOURCE_NAMES: Record<SubscriptionSource, string> = { stripe: 'Stripe', paddle: 'Paddle', lemonsqueezy: 'Lemon Squeezy', polar: 'Polar' };
+export const SOURCE_NAMES: Record<SubscriptionSource, string> = { stripe: 'Stripe', paddle: 'Paddle', lemonsqueezy: 'Lemon Squeezy', polar: 'Polar', recurly: 'Recurly' };
 
 /** Reads a subscriptions export from the named source. */
 export function readSubscriptionExport(source: SubscriptionSource, text: string, name?: string, opts: SubscriptionOptions = {}): SubscriptionImport {

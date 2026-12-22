@@ -1,6 +1,6 @@
 /**
  * import_subscriptions: the scorecard's MRR, its movements and customer counts from a billing system's
- * subscriptions export (Stripe, Paddle, Lemon Squeezy or Polar), so a founder does not retype them. Shows what would change
+ * subscriptions export (Stripe, Paddle, Lemon Squeezy, Polar or Recurly), so a founder does not retype them. Shows what would change
  * first (the default); `save: true` saves it. The reading and the month-by-month MRR are in `@founderkit/core`
  * (`readSubscriptionExport`, `subscriptionPlan`), shared with the view. `import_stripe` (round 17) stays as an alias:
  * the same handler with the source fixed to Stripe, and the same results it always had.
@@ -33,7 +33,7 @@ import { modelInput } from './schemas';
 /** A subscriptions export runs to a few hundred bytes per subscription; this holds well over 10,000 of them. */
 export const MAX_SUBSCRIPTION_CHARS = 5_000_000;
 
-const NAME: Record<SubscriptionSource, string> = { stripe: 'Stripe', paddle: 'Paddle', lemonsqueezy: 'Lemon Squeezy', polar: 'Polar' };
+const NAME: Record<SubscriptionSource, string> = { stripe: 'Stripe', paddle: 'Paddle', lemonsqueezy: 'Lemon Squeezy', polar: 'Polar', recurly: 'Recurly' };
 
 function detailLines(imp: SubscriptionImport): string[] {
   return [...imp.warnings.map((w) => `Check: ${w}`), ...imp.notImported.map((n) => `Not imported: ${n}`)];
@@ -60,7 +60,7 @@ const COMMON = {
     .max(7)
     .optional()
     .describe('Use this month (YYYY-MM) instead of the latest complete one.'),
-  coupons: z.enum(['list-price']).optional().describe('"list-price": count subscriptions with a coupon or discount at the price before it (MRR before discounts). Only when the founder agrees. Not needed for Paddle, whose amounts are already net of discounts.'),
+  coupons: z.enum(['list-price']).optional().describe('"list-price": count subscriptions with a coupon or discount at the price before it (MRR before discounts). Only when the founder agrees. Not needed for Paddle, whose amounts are already net of discounts. Needed for Recurly, whose Subscriptions export has no coupon or discount column at all: without it a Recurly import is refused.'),
   decimal: z.enum(['.', ',']).optional().describe('The decimal mark of the amounts, when the founder says. Default: read from the file.'),
   save: z.boolean().optional().describe('Default false: show what would change, save nothing. true: save it.'),
 };
@@ -110,7 +110,7 @@ export function registerSubscriptionTools(server: McpServer, deps: ToolDeps): vo
     return payload(
       'runway',
       saved,
-      `No export was passed, so nothing changed. The Runway view is open at "Import from your billing system" with ${NAME[source]} chosen: the founder can choose the ${NAME[source]} subscriptions export (CSV) there (or pick another billing system) and sees what would change before anything is saved. Or pass the file's text in csv.`,
+      `No export was passed, so nothing changed. The Runway view is open at "Import from your billing system" with ${NAME[source]} chosen: the founder can choose the ${NAME[source]} subscriptions export (CSV) there (or pick another billing system from the menu) and sees what would change before anything is saved. Or pass the file's text in csv.`,
       { open: 'subscriptions', source },
     );
   }
@@ -119,11 +119,11 @@ export function registerSubscriptionTools(server: McpServer, deps: ToolDeps): vo
     server,
     'import_subscriptions',
     {
-      title: 'Import SaaS metrics from a billing export (Stripe, Paddle, Lemon Squeezy, Polar)',
+      title: 'Import SaaS metrics from a billing export (Stripe, Paddle, Lemon Squeezy, Polar, Recurly)',
       description:
-        `Import the SaaS scorecard's MRR, new, expansion, contraction and churned MRR, customers and new customers from the founder's subscriptions export (CSV) instead of typing them. source says where it is from: "stripe" (the Stripe Dashboard Subscriptions export, exported with All statuses), "paddle" (Paddle Billing's Subscriptions report: every status, no created-at filter) or "lemonsqueezy" (a subscriptions CSV with the columns named as in the Lemon Squeezy API: Lemon Squeezy documents a CSV export for orders only; amounts are cents, before tax) or "polar" (Polar's dashboard export, Sales > Subscriptions > Export CSV, with every status and the Net Amount, Currency, Current Period End, Trial End and cancellation date columns ticked). Pass the file's text as it is (csv). ${RULES} Called with no csv, it opens the Runway view at its "Import from your billing system" panel for the founder to choose the file there, and changes nothing. ${FLOW} It refuses what it cannot read without guessing: several currencies, an export in another currency than the workspace, amounts that include tax (Lemon Squeezy totals; Polar's Amount without Net Amount), currencies without hundredths in a Polar export, a subscription that ended without an end date, coupons or discounts the export does not show unless coupons="list-price", and for Stripe quantities above 1 unless amountIs says whether Amount is per unit. Differences by source: Paddle's amount is what the last paid cycle charged, excluding tax and net of discounts, and Paddle's report shows today's state only; Lemon Squeezy cancelled subscriptions count until ends_at, and a paused or unpaid one stops at updated_at (stated in the text); Polar's Net Amount is after the discount in force today and without tax, a paused subscription stops at its current period end, and its export has no subscription id, so rows are named by line.`,
+        `Import the SaaS scorecard's MRR, new, expansion, contraction and churned MRR, customers and new customers from the founder's subscriptions export (CSV) instead of typing them. source says where it is from: "stripe" (the Stripe Dashboard Subscriptions export, exported with All statuses), "paddle" (Paddle Billing's Subscriptions report: every status, no created-at filter) or "lemonsqueezy" (a subscriptions CSV with the columns named as in the Lemon Squeezy API: Lemon Squeezy documents a CSV export for orders only; amounts are cents, before tax), "polar" (Polar's dashboard export, Sales > Subscriptions > Export CSV, with every status and the Net Amount, Currency, Current Period End, Trial End and cancellation date columns ticked) or "recurly" (Analytics > Exports > Subscriptions, version 7, all statuses, activated, all time; unzip the CSV; amounts are total_recurring_amount in main units, before coupon discounts, and the interval is read from the current billing period). Pass the file's text as it is (csv). ${RULES} Called with no csv, it opens the Runway view at its "Import from your billing system" panel for the founder to choose the file there, and changes nothing. ${FLOW} It refuses what it cannot read without guessing: several currencies, an export in another currency than the workspace, amounts that include tax (Lemon Squeezy totals; Polar's Amount without Net Amount; Recurly tax_inclusive rows), currencies without hundredths in a Polar export, ramp-priced or shipping-charged Recurly subscriptions, a subscription that ended without an end date, coupons or discounts the export does not show unless coupons="list-price" (for Recurly the export has no coupon column at all, so coupons="list-price" is always needed), and for Stripe quantities above 1 unless amountIs says whether Amount is per unit. Differences by source: Paddle's amount is what the last paid cycle charged, excluding tax and net of discounts, and Paddle's report shows today's state only; Lemon Squeezy cancelled subscriptions count until ends_at, and a paused or unpaid one stops at updated_at (stated in the text); Polar's Net Amount is after the discount in force today and without tax, a paused subscription stops at its current period end, and its export has no subscription id, so rows are named by line; Recurly's canceled subscriptions count until expires_at, paused stops at paused_at, and the interval (calendar months or days) comes from current_period_started_at to current_period_ends_at (stated in the text).`,
       inputSchema: modelInput({
-        source: z.enum(SUBSCRIPTION_SOURCES as [SubscriptionSource, ...SubscriptionSource[]]).describe('Where the export is from: "stripe", "paddle", "lemonsqueezy" or "polar". Ask the founder if it is not clear.'),
+        source: z.enum(SUBSCRIPTION_SOURCES as [SubscriptionSource, ...SubscriptionSource[]]).describe('Where the export is from: "stripe", "paddle", "lemonsqueezy", "polar" or "recurly". Ask the founder if it is not clear.'),
         csv: z.string().max(MAX_SUBSCRIPTION_CHARS).optional().describe("The subscriptions export's text, exactly as exported."),
         ...COMMON,
         amountIs: AMOUNT_IS,
@@ -141,7 +141,7 @@ export function registerSubscriptionTools(server: McpServer, deps: ToolDeps): vo
     {
       title: 'Import SaaS metrics from Stripe',
       description:
-        `Import the SaaS scorecard's MRR, new, expansion, contraction and churned MRR, customers and new customers from the founder's Stripe Dashboard Subscriptions export (CSV, exported with All statuses), instead of typing them. Same as import_subscriptions with source "stripe" (use that one for Paddle, Lemon Squeezy or Polar exports). Pass the file's text as it is (csv). ${RULES} Called with no csv, it opens the Runway view at its "Import from your billing system" panel with Stripe chosen, and changes nothing. ${FLOW} It refuses what it cannot read without guessing: several currencies, an export in another currency than the workspace, quantities above 1 unless amountIs says whether Amount is per unit, coupons unless coupons="list-price" (MRR before discounts), a canceled subscription without an end date.`,
+        `Import the SaaS scorecard's MRR, new, expansion, contraction and churned MRR, customers and new customers from the founder's Stripe Dashboard Subscriptions export (CSV, exported with All statuses), instead of typing them. Same as import_subscriptions with source "stripe" (use that one for Paddle, Lemon Squeezy, Polar or Recurly exports). Pass the file's text as it is (csv). ${RULES} Called with no csv, it opens the Runway view at its "Import from your billing system" panel with Stripe chosen, and changes nothing. ${FLOW} It refuses what it cannot read without guessing: several currencies, an export in another currency than the workspace, quantities above 1 unless amountIs says whether Amount is per unit, coupons unless coupons="list-price" (MRR before discounts), a canceled subscription without an end date.`,
       inputSchema: modelInput({
         csv: z.string().max(MAX_SUBSCRIPTION_CHARS).optional().describe("The Stripe subscriptions export's text, exactly as exported."),
         ...COMMON,

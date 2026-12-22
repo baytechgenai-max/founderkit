@@ -212,7 +212,7 @@ const runway: ViewDefinition = {
       <div id='fin-preview'></div>
     </details>
     <details class='detail csv' data-keep='subscriptions'>
-      <summary>Import from your billing system (Stripe, Paddle, Lemon Squeezy or Polar: MRR, churn and customers for the SaaS metrics)</summary>
+      <summary>Import from your billing system (Stripe, Paddle, Lemon Squeezy, Polar or Recurly: MRR, churn and customers for the SaaS metrics)</summary>
       <p class='muted'>Instead of typing MRR and its movements: choose where you bill, then choose the subscriptions export. MRR is computed month by month (trials, free and ended subscriptions excluded); the latest complete month goes into the Metrics tab. You see what changes, and what is left out and why, before anything is saved. The file stays in this window.</p>
       <p class='muted' id='sub-help'></p>
       <div class='csv-bar'>

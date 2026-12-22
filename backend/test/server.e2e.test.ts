@@ -1706,7 +1706,7 @@ describe('import_stripe over stdio (round 17)', () => {
   });
 });
 
-describe('import_subscriptions over stdio (round 19: Paddle, Lemon Squeezy and Polar)', () => {
+describe('import_subscriptions over stdio (round 19: Paddle, Lemon Squeezy, Polar and Recurly)', () => {
   const csv = (vendor: string) => readFileSync(path.join(repoRoot, 'code', 'test', 'fixtures', vendor, 'subscriptions.csv'), 'utf8');
 
   it('previews and saves a Paddle subscriptions report (worked by hand in code/test/subscriptions.vendors.test.ts)', async () => {
@@ -1797,6 +1797,38 @@ describe('import_subscriptions over stdio (round 19: Paddle, Lemon Squeezy and P
     const open = await tool('import_subscriptions', { source: 'polar' });
     expect(open.content[0].text).toMatch(/^No export was passed, so nothing changed\. The Runway view is open at "Import from your billing system" with Polar chosen/);
     expect(open.structuredContent).toMatchObject({ view: 'runway', open: 'subscriptions', source: 'polar' });
+  });
+
+  it('previews and saves a Recurly Subscriptions export with list prices chosen (worked by hand in code/test/subscriptions.recurly.test.ts); without that choice or with a tax-inclusive row it is refused and changes nothing', async () => {
+    await tool('reset_workspace', { mode: 'empty' });
+    await tool('saas_metrics_scorecard', { mrr: 300 });
+    const before = JSON.stringify(onDisk());
+    const noCoupons = await tool('import_subscriptions', { source: 'recurly', csv: csv('recurly'), month: '2026-06', save: true });
+    expect(noCoupons.isError).toBe(true);
+    expect(noCoupons.content[0].text as string).toContain("has no coupon or discount column");
+    expect(JSON.stringify(onDisk())).toBe(before);
+    const inclusive = 'uuid,account_code,state,auto_renew,currency,total_recurring_amount,tax_inclusive,pricing_model,shipping_amount_in_cents,activated_at,current_period_started_at,current_period_ends_at,canceled_at,expires_at,paused_at,trial_ends_at\nu1,acct1,active,TRUE,USD,100,TRUE,fixed,0,2026-01-10 10:00:00 UTC,2026-06-10 10:00:00 UTC,2026-07-10 10:00:00 UTC,,,,';
+    const tax = await tool('import_subscriptions', { source: 'recurly', csv: inclusive, coupons: 'list-price', save: true });
+    expect(tax.isError).toBe(true);
+    expect(tax.content[0].text as string).toContain('it is billed tax inclusive (tax_inclusive is TRUE)');
+    expect(JSON.stringify(onDisk())).toBe(before);
+    const res = await tool('import_subscriptions', { source: 'recurly', csv: csv('recurly'), month: '2026-06', coupons: 'list-price' });
+    expect(res.isError).toBeFalsy();
+    const text = res.content[0].text as string;
+    expect(text).toContain('Preview, nothing saved yet. Read 17 subscriptions from the Recurly export (14 paying subscriptions)');
+    expect(text).toContain('Jun 2026: MRR $660.00 + new $36.50 + reactivated $40.00 + expansion $0.00 - contraction $0.00 - churned $35.00 = $701.50; 9 customers');
+    expect(text).toContain('Check: 14 subscriptions are counted at total_recurring_amount, before any coupon discount, as asked');
+    expect(text).toContain('Check: Each subscription is counted at its total_recurring_amount today');
+    expect(text).toMatch(/Not imported: 1 subscription in trial: not in MRR until the trial ends and they pay: \w+\./);
+    expect(res.structuredContent.subscriptions).toMatchObject({ source: 'recurly', month: '2026-06' });
+    expect(JSON.stringify(onDisk())).toBe(before);
+    const saved = await tool('import_subscriptions', { source: 'recurly', csv: csv('recurly'), month: '2026-06', coupons: 'list-price', save: true });
+    expect(saved.isError).toBeFalsy();
+    expect(saved.content[0].text).toContain('Imported from the Recurly export.');
+    expect(onDisk().metrics).toMatchObject({ mrr: 701.5, newMrr: 76.5, expansionMrr: 0, churnedMrr: 35, contractionMrr: 0, customers: 9, newCustomers: 1 });
+    const open = await tool('import_subscriptions', { source: 'recurly' });
+    expect(open.content[0].text).toMatch(/^No export was passed, so nothing changed\. The Runway view is open at "Import from your billing system" with Recurly chosen/);
+    expect(open.structuredContent).toMatchObject({ view: 'runway', open: 'subscriptions', source: 'recurly' });
   });
 });
 

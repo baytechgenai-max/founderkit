@@ -1045,7 +1045,7 @@ try {
   // code/test/stripe.test.ts). Several currencies are refused with no save button; the subscriptions export is
   // previewed (MRR 610.00, 7 customers from June on), then saved into the metrics.
   const stripeDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'code', 'test', 'fixtures', 'stripe');
-  const stripeStep = await op.locator('#own li', { hasText: /Bill through Stripe, Paddle, Lemon Squeezy or Polar/ }).innerText().catch(() => '');
+  const stripeStep = await op.locator('#own li', { hasText: /Bill through Stripe, Paddle, Lemon Squeezy, Polar or Recurly/ }).innerText().catch(() => '');
   await ownIdle();
   await op.locator('#own [data-import="stripe"]').click();
   await ov().locator('#sub-file').waitFor({ state: 'attached', timeout: 20000 });
@@ -1072,18 +1072,21 @@ try {
     .then(() => true, () => false);
   check(
     'own company: a Stripe subscriptions export is previewed (MRR roll-forward, before and after, what is left out), then saved into the metrics; several currencies are refused',
-    /Stripe, Paddle, Lemon Squeezy or Polar/.test(stripeStep) && /USD \(2\), EUR \(1\)/.test(stripeRefused) && stripeRefusedSave === 0 && /MRR \$610\.00/.test(stripePreviewText) &&
+    /Stripe, Paddle, Lemon Squeezy, Polar or Recurly/.test(stripeStep) && /USD \(2\), EUR \(1\)/.test(stripeRefused) && stripeRefusedSave === 0 && /MRR \$610\.00/.test(stripePreviewText) &&
       /Customers[\s\S]*7/.test(stripePreviewText) && /trialing/.test(stripePreviewText) && !stripePanelWait && !stripeWait && stripeSaved,
     { stripeStep: stripeStep.slice(0, 200), stripePanelWait, stripeRefused: stripeRefused.slice(0, 300), stripeRefusedSave, stripePreviewText: stripePreviewText.slice(0, 900), stripeWait, stripeSaved },
   );
 
-  // Round 19: the same panel for Paddle, Lemon Squeezy and Polar: each button opens it with that source chosen; the
-  // synthetic reports (worked by hand in code/test/subscriptions.vendors.test.ts and subscriptions.polar.test.ts) are
-  // previewed and saved. Polar comes after Lemon Squeezy so its save (717, 9) differs from the one before it.
+  // Round 19: the same panel for Paddle, Lemon Squeezy, Polar and Recurly: each button opens it with that source
+  // chosen; the synthetic reports (worked by hand in code/test/subscriptions.vendors.test.ts,
+  // subscriptions.polar.test.ts and subscriptions.recurly.test.ts) are previewed and saved. Polar comes after Lemon
+  // Squeezy so its save (717, 9) differs from the one before it. Recurly's export has no coupon column, so it needs
+  // list prices chosen first.
   for (const [which, fixtureDir, shown, mrr, customers, note] of [
     ['paddle', 'paddle', /Paddle subscriptions/, 717, 9, /recurring discount/],
     ['lemonsqueezy', 'lemonsqueezy', /Lemon Squeezy subscriptions/, 570, 6, /updated_at/],
     ['polar', 'polar', /Polar subscriptions/, 717, 9, /discount in force today/],
+    ['recurly', 'recurly', /Recurly subscriptions/, 701.5, 9, /before any coupon discount/],
   ]) {
     const dir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'code', 'test', 'fixtures', fixtureDir);
     await ownIdle();
@@ -1093,8 +1096,10 @@ try {
     const chosen = await ov().locator('#sub-source').inputValue().catch(() => '');
     const subPanel = ov().locator("details[data-keep='subscriptions']");
     if ((await subPanel.getAttribute('open')) === null) await ov().locator('summary', { hasText: /Import from your billing system/ }).click();
+    if (which === 'recurly') await ov().locator('#sub-coupons').selectOption('list-price');
     await ov().locator('#sub-file').setInputFiles(path.join(dir, 'subscriptions.csv'));
-    await ov().locator('#sub-preview .fin-preview', { hasText: new RegExp(`MRR \\$${mrr}\\.00`) }).waitFor({ timeout: 20000 }).catch(() => {});
+    const mrrRe = new RegExp(`MRR \\$${mrr.toFixed(2).replace('.', '\\.')}`);
+    await ov().locator('#sub-preview .fin-preview', { hasText: mrrRe }).waitFor({ timeout: 20000 }).catch(() => {});
     const text = await ov().locator('#sub-preview .fin-preview').innerText().catch(() => '');
     const amountHidden = await ov().locator('#sub-amount').isHidden().catch(() => false);
     await ownIdle();
@@ -1110,7 +1115,7 @@ try {
       .then(() => true, () => false);
     check(
       `own company: the ${which} button opens the import panel with that source chosen; its report is previewed (MRR, before and after, what is left out, the source's notes), then saved into the metrics`,
-      chosen === which && shown.test(text) && new RegExp(`MRR \\$${mrr}\\.00`).test(text) && note.test(text) && /Not imported/.test(text) && amountHidden && !waited && saved,
+      chosen === which && shown.test(text) && mrrRe.test(text) && note.test(text) && /Not imported/.test(text) && amountHidden && !waited && saved,
       { which, chosen, text: text.slice(0, 900), amountHidden, waited, saved },
     );
   }

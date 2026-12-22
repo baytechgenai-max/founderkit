@@ -13,6 +13,13 @@ of it.
   Polar's open-source exporter) is read at its Net Amount, without tax and after the discount in force; Amount alone
   (tax included for tax-inclusive prices) and currencies without hundredths are refused, rows have no id and are named
   by line, a paused subscription stops at its current period end.
+- **SaaS metrics from Recurly** (`import_subscriptions` with `source: "recurly"`, the Runway view's billing import menu,
+  and the web demo's own-company mode): Recurly's Subscriptions export (Analytics > Exports, version 7; columns from the
+  documented table and the official export schema workbook) is read at `total_recurring_amount` (unit_amount x quantity +
+  add_on_amount, in the currency's main unit), before coupon discounts (the export has no coupon column, so list prices
+  must be chosen); the billing interval is read from the current billing period (calendar months or whole days), tax
+  inclusive, ramp-priced and shipping rows are refused, canceled counts until `expires_at`, paused stops at `paused_at`,
+  and `auto_renew` FALSE stops at `expires_at`.
 - **SaaS metrics from Paddle and Lemon Squeezy** (`import_subscriptions` with `source`, the Runway view's "Import from
   your billing system" menu, and the web demo's own-company mode): Paddle's Subscriptions report (amounts without tax,
   after discounts) and a Lemon Squeezy subscriptions CSV (cents, before tax; totals that include tax are refused) go

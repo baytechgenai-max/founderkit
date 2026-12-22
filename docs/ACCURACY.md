@@ -32,6 +32,14 @@ Last reviewed: 2026-12-21 (a participation cap at or below the preference pays a
 | Lemon Squeezy, "Subscriptions" (help) and "Migration" (docs.lemonsqueezy.com/help/products/subscriptions, /migration) | What each status means ("cancelled": valid until the end of the period; "paused": collection paused; "unpaid": all retries failed); an existing subscription keeps its price until its plan is changed; Lemon Squeezy stops processing on 31 March 2027 and told merchants to export "customers, orders, and subscriptions" without a layout | Read 2026-12-22 |
 | Polar, "Subscriptions" (polar.sh/docs/features/subscriptions/introduction#export-subscriptions), "Orders & subscriptions" (/docs/concepts/orders-and-subscriptions), "Managing subscriptions" (/docs/features/subscriptions/manage#pause-and-resume), "Tax-inclusive pricing" (/docs/features/tax-inclusive-pricing), "Discounts" (/docs/features/discounts) | The dashboard's Export CSV (Sales, Subscriptions, actions menu, pick the columns; dashboard only); the statuses and that incomplete_expired and unpaid are ended; a pause takes effect at current_period_end; tax behaviour "Location based" (the default) is inclusive outside the US, Canada and India; discounts run once, for some months or forever | Read 2026-12-22 (the live pages and the same files in the repository) |
 | Polar, open source: github.com/polarsource/polar at commit d9e4dc7834db8134657c89412c21662fdb8391ad (2026-12-21): `server/polar/subscription/export.py`, `server/polar/models/subscription.py`, `server/polar/models/subscription_product_price.py`, `clients/apps/web/src/components/Subscriptions/ExportSubscriptionsModal.tsx` | The export's headings, default columns and formats (amount = stored cents / 100; ISO dates in the chosen zone; "3 months"; no id); Amount is after the discount and includes inclusive tax, Net Amount is "the recurring amount net of inclusive tax"; a metered price adds 0 to the amount; seats are included | Read 2026-12-22 |
+| Recurly, "Subscriptions - export", docs.recurly.com/recurly-subscriptions/docs/subscriptions-exports | The Subscriptions export's columns one by one: uuid, account_code, email, plan_code, state, auto_renew, currency, quantity, unit_amount, add_on_amount, total_recurring_amount (= unit_amount x quantity + add_on_amount), current_period_started_at / current_period_ends_at, trial_started_at / trial_ends_at, billing cycles, activated_at / canceled_at / expires_at, paused_at, shipping_amount_in_cents (in cents; example 500), pricing_model, current_ramp_id, tax_inclusive, subscription_api_id, ...; state example "pending, active, canceled, expired"; filters (All, Live, Renewing, Trial, Canceled, Past Due, Future, Expired, Paused); Export On (Activated, Modified, Created) and Time range; version 7 changelog | Read 2026-12-22 (page HTML; its screenshot shows the v7 export dialog) |
+| Recurly, "complete export schema" workbook (Google Sheets, linked from the exports pages) | The Subscriptions_v7 sheet's exact column order and data types (incl. ship_address_*, created_at, subscription_api_id, gateway_code, price_segment_id / price_segment_code); README data types (numeric 0.00 / 1000.001; timestamps 2023-01-01 03:00:58.000000 MST); Coupon_Redemptions_v2 (discount, discount_percent, total_discount, timeframe, subscription_id); Subscriptions_History_v7 (version_plan_interval_unit / length; version_shipping_amount 5 vs shipping_amount_in_cents 500) | Downloaded 2026-12-22 (xlsx, 32 sheets) |
+| Recurly, API v3 OpenAPI spec (recurly.com/developers/api/spec/v2021-02-25.yaml) | Subscription.state enum (active, canceled, expired, failed, future, paused); Plan.interval_unit enum (days, months) and interval_length; Subscription.subtotal "Estimated total, before tax", tax_inclusive, current_period_started_at / ends_at; `GET /export_dates` and `GET /export_dates/{export_date}/export_files` (presigned links, MD5) | Downloaded 2026-12-22 |
+| Recurly, "Data exports" and "Automated exports", docs.recurly.com/recurly-subscriptions/docs/export-overview and /automated-exports | Exports run from Analytics > Exports (all plans) or the API; exports use the site time zone; ZIP is the default; Automated Exports (API retrieval) is an add-on, nightly full snapshots, presigned URLs | Read 2026-12-22 |
+| Recurly, "Subscription dashboard", "Pause subscription", "Expire/cancel subscription", docs.recurly.com/recurly-subscriptions/docs/subscription-dashboard, /pause-subscription, /expire-subscription | What each state means: future (not invoiced), active (paying or in trial), canceled (will expire at end of term, still active until then), expired (churned); pauses take effect at the next billing date, no invoices during a pause | Read 2026-12-22 |
+| Recurly, "Coupons redemption - export" and "Adjustments - coupons - export", docs.recurly.com/recurly-subscriptions/docs/coupons-redemption, /adjustments-coupons | A coupon redemptions export exists (discount, discount_percent, total_discount, timeframe, subscription_id) but only appears with Multiple Coupons Per Account enabled; discounts are invoice adjustments, not a Subscriptions export column | Read 2026-12-22 |
+| Recurly, "Monthly recurring revenue" (dashboard), docs.recurly.com/recurly-subscriptions/docs/monthly-recurring-revenue | Recurly's own MRR: invoiced recurring charges with start and end dates; taxes, usage, one-time charges excluded; coupon discounts and failed-invoice recurring charges are optional per site analytics setting; multi-currency converted daily | Read 2026-12-22 |
+| Recurly, "Decimal pricing" and "Currencies", docs.recurly.com/recurly-subscriptions/docs/decimal-pricing, /currencies | Decimal prices exist on items/add-ons (not the Subscriptions export); 141 currencies, no conversion by Recurly | Read 2026-12-22 |
 
 Not checked (pages refused automated access or moved): David Skok's SaaS metrics articles (LTV : CAC, CAC payback),
 the Social Capital quick ratio article, Scale Venture Partners' magic number page, and the NVCA model certificate of
@@ -682,11 +690,11 @@ the own-company demo, in a browser.
 
 ## SaaS metrics from a subscriptions export
 
-Stripe (round 17, 2026-12-21), then Paddle, Lemon Squeezy and Polar (round 19, 2026-12-22). One engine
+Stripe (round 17, 2026-12-21), then Paddle, Lemon Squeezy, Polar and Recurly (round 19, 2026-12-22). One engine
 (`code/src/subscriptions.ts`: the months, the movements, net revenue retention, the scorecard plan) and one profile
 per source (`code/src/subscription-profiles.ts`: headings, statuses, amounts), so the MRR rules are the same code for
-all four where the sources' statuses mean the same thing. This section describes Stripe, then Paddle, Lemon
-Squeezy and Polar, then what is common.
+all five where the sources' statuses mean the same thing. This section describes Stripe, then Paddle, Lemon
+Squeezy, Polar and Recurly, then what is common.
 
 ### Stripe
 
@@ -862,25 +870,81 @@ first), in UTC and in UTC+08:00; no real export was available to compare with.
   in their own browser; it never asks for a Polar token. The same layout comes from the private
   `GET /v1/subscriptions/export` endpoint the dashboard calls, which is not in Polar's public API reference.
 
+### Recurly (the Subscriptions export)
+
+What it reads. Recurly documents this export column by column (https://docs.recurly.com/recurly-subscriptions/docs/subscriptions-exports,
+version 7, read 2026-12-22) and in the "complete export schema" workbook the page links to (`Subscriptions_v7`). The
+founder generates it in the admin console under Analytics > Exports (Subscriptions, version 7, Subscription Status All,
+Export On Activated, Time range All Time), downloads a ZIP and unzips the CSV; the same files are served by the API
+(`GET /export_dates`, then `GET /export_dates/{export_date}/export_files`, documented as the Automated Exports
+add-on). Required: `uuid`, `account_code` (or `email`), `state`, `total_recurring_amount`, `currency`,
+`current_period_started_at` and `current_period_ends_at`, `activated_at` (or `created_at`), `tax_inclusive`,
+`pricing_model`. Read when present: `auto_renew`, `quantity`, `trial_ends_at`, `canceled_at`, `expires_at`, `paused_at`,
+`shipping_amount_in_cents`. Every other column (plan, unit_amount, add_on_amount, billing cycles, terms, ship_address_*,
+…) is listed as not used. The fixture is synthetic and follows the workbook's column order; no real export was
+available to compare with.
+
+- **Amount.** `total_recurring_amount` = `unit_amount` x `quantity` + `add_on_amount`, a number in the currency's
+  main unit: the documented example is `unit_amount` 99 + `add_on_amount` 15 = `total_recurring_amount` 114, with
+  shipping separately in cents (`shipping_amount_in_cents` 500; the History export writes `version_shipping_amount` 5).
+  MRR reads `total_recurring_amount` only; a file with only `unit_amount` / `add_on_amount` is refused (quantity and
+  add-ons would be lost). `quantity` is already in it (no `amountIs` question). A non-zero `shipping_amount_in_cents`
+  is refused: `total_recurring_amount` does not include shipping and whether it recurs each cycle is not documented.
+  `tax_inclusive` TRUE means the amount includes tax and the export has no tax amount, so the row is refused; an empty
+  `tax_inclusive` is refused too (FALSE is read as tax-exclusive, as Recurly's own MRR excludes taxes).
+- **Discounts.** The Subscriptions export has **no coupon or discount column**: `total_recurring_amount` is before
+  coupons (discounts are invoice adjustments; Coupon Redemptions is a separate export that the docs say appears only
+  when "Multiple Coupons Per Account" is enabled). FounderKit therefore cannot see or refuse discounts row by row:
+  a Recurly import is refused unless the founder chooses list prices (`coupons: "list-price"`), and then every
+  subscription is counted at its list price with a warning (MRR before discounts).
+- **Interval.** There is no billing-interval column (Recurly plans bill every N days or N months: API `Plan.interval_unit`
+  is days or months). The interval is read from the current billing period, `current_period_started_at` to
+  `current_period_ends_at`: at the same local time of day and ending k calendar months after the start (same day of the
+  month, or the start on the 31st clamped to the last day of a shorter month) it is k months; otherwise the whole
+  number of days it spans. Differing times of day, missing dates, or an end on or before the start are refused. A
+  day-based plan whose period happens to end on the same day of the month (e.g. every 31 days from the 15th) reads as
+  monthly (about 2% off); that is the documented limit of a date-derived interval. A subscription in trial has the
+  trial as its current period (`trial_ends_at` after `current_period_started_at`): it is left out (not paying yet), so
+  its trial length is never read as the billing interval; a trial that converted counts from `trial_ends_at`.
+- **Statuses.** The docs do not agree on the vocabulary: the Subscriptions export page's `state` example lists
+  `pending, active, canceled, expired`; the Churned export page adds the deprecated `modified, converted`; the History
+  export lists `active, canceled, paused, expired`; the API enum is `active, canceled, expired, failed, future, paused`.
+  Read: `active` counts (past-due is not a state; the export filter is on the invoice); `pending` and `future` are left
+  out (start date not arrived, nothing invoiced); `canceled` (set to expire at the end of the current term, still
+  active until then) stops counting at `expires_at`; `expired` stops at `expires_at`; `paused` stops at `paused_at`
+  (Recurly pauses at the next billing date and generates no invoices during a pause; a resumption later is not shown,
+  like other sources); an `active` row with `auto_renew` FALSE ("configured to expire at the end of the current term")
+  stops at `expires_at`. A canceled or expired row without `expires_at`, a paused row without `paused_at`, and an
+  active non-renewing row without `expires_at` are refused. Any other state (`failed`, the deprecated `modified` /
+  `converted`, an unknown word) is refused.
+- **Ramp pricing.** `pricing_model` ramp is refused: the export carries only the current ramp interval's amount
+  (`current_ramp_id`) and earlier months were billed at other prices the export does not show. `fixed` is required; an
+  empty `pricing_model` is refused.
+- **Dates.** The export stamps timestamps in the site time zone with its abbreviation ("2009-12-04 00:46:59 PST",
+  "2023-01-01 03:00:58.000000 MST"). UTC, GMT and the unambiguous US zone abbreviations (PST, PDT, MST, MDT, EST, EDT,
+  AKST, AKDT, HST) are converted to UTC; any other abbreviation (CST, IST, BST, …) reads as two places and is refused,
+  with the README's advice to set the site time zone to UTC before exporting.
+
 ### What is the same, and what differs
 
-| | Stripe | Paddle | Lemon Squeezy | Polar |
-|---|---|---|---|---|
-| Layout | not published: named columns required | published, read as documented | not published for subscriptions: columns named as in the API | dashboard export documented; columns from its open-source exporter; no id |
-| Amount | main unit, per unit or total (`amountIs`) | main unit, whole cycle, ex tax, net of discounts | cents, `subtotal` whole cycle or `unit_price` per unit, ex tax | main unit, `Net Amount`, whole cycle (seats included), ex tax, net of discounts |
-| Tax | not in the price | excluded by definition | totals include tax: refused; subtotal read | `Amount` may include tax: refused without `Net Amount` |
-| Discounts | coupon: refused unless `list-price` | already net (warning when one is in force) | `discount_total`: refused unless `list-price` | already net (warning when `Discount` is set) |
-| Counts | active, past_due | active, past_due | active, past_due, and cancelled until `ends_at` | active, past_due |
-| Left out | trialing, incomplete, paused, free, metered | trialing, never billed, free | on_trial, test mode, usage-based, free | trialing, trial_ended, incomplete, free or usage-only |
-| Stops | canceled: ended / canceled at; unpaid: period start (stated) | canceled: ends / canceled at; paused: paused at | cancelled, expired: `ends_at`; paused, unpaid: `updated_at` (stated) | canceled, unpaid: ended / ends / canceled at; paused: current period end |
-| Several currencies, workspace currency, unknown status, duplicates, bad dates | refused | refused | refused | refused (duplicates: identical rows); also zero-decimal currencies |
+| | Stripe | Paddle | Lemon Squeezy | Polar | Recurly |
+|---|---|---|---|---|---|
+| Layout | not published: named columns required | published, read as documented | not published for subscriptions: columns named as in the API | dashboard export documented; columns from its open-source exporter; no id | published (docs table + `Subscriptions_v7` workbook), read as documented |
+| Amount | main unit, per unit or total (`amountIs`) | main unit, whole cycle, ex tax, net of discounts | cents, `subtotal` whole cycle or `unit_price` per unit, ex tax | main unit, `Net Amount`, whole cycle (seats included), ex tax, net of discounts | `total_recurring_amount` (unit_amount x quantity + add_on_amount), main unit, ex tax, before discounts |
+| Tax | not in the price | excluded by definition | totals include tax: refused; subtotal read | `Amount` may include tax: refused without `Net Amount` | `tax_inclusive` TRUE or empty: refused |
+| Discounts | coupon: refused unless `list-price` | already net (warning when one is in force) | `discount_total`: refused unless `list-price` | already net (warning when `Discount` is set) | no column at all: always refused unless `list-price` |
+| Interval | `Interval` x `Interval Count` | interval x frequency | `renewal_interval_unit` x quantity | `Billing Interval` ("3 months" carries the count) | read from the current billing period (calendar months or whole days) |
+| Counts | active, past_due | active, past_due | active, past_due, and cancelled until `ends_at` | active, past_due | active, canceled until `expires_at`, non-renewing until `expires_at` |
+| Left out | trialing, incomplete, paused, free, metered | trialing, never billed, free | on_trial, test mode, usage-based, free | trialing, trial_ended, incomplete, free or usage-only | pending/future, in trial, free |
+| Stops | canceled: ended / canceled at; unpaid: period start (stated) | canceled: ends / canceled at; paused: paused at | cancelled, expired: `ends_at`; paused, unpaid: `updated_at` (stated) | canceled, unpaid: ended / ends / canceled at; paused: current period end | canceled, expired, auto_renew FALSE: `expires_at`; paused: `paused_at` |
+| Several currencies, workspace currency, unknown status, duplicates, bad dates | refused | refused | refused | refused (duplicates: identical rows); also zero-decimal currencies | refused |
 
 The months, the movements (new, reactivation, expansion, contraction, churn, per customer), ARPA, logo churn, 12-month
-net revenue retention and the fields saved into the scorecard are the same for all four.
+net revenue retention and the fields saved into the scorecard are the same for all five.
 
 ### Limits
 
-- **Prices changed in place.** The export has each subscription's price today (Paddle: what its last cycle charged; Lemon Squeezy: its invoice subtotal; Polar: its Net Amount). A plan changed on the same
+- **Prices changed in place.** The export has each subscription's price today (Paddle: what its last cycle charged; Lemon Squeezy: its invoice subtotal; Polar: its Net Amount; Recurly: its total_recurring_amount). A plan changed on the same
   subscription counts at today's price from its start, so that change is not seen as expansion or contraction, and the
   months before it carry today's price. Every preview says so. The latest month is right; earlier months
   are as right as the export allows.
@@ -901,6 +965,11 @@ its VAT, seats, "3 months" and "2 weeks", a trial, a scheduled cancellation, a p
 reactivation, a discount, trialing / trial_ended / incomplete_expired / usage-only rows), the same file in UTC+08:00 with
 an end that falls in another month locally, every refusal, a round trip into `computeMetrics`, and the roll-forward
 property on 200 random exports (time-zone offsets, microseconds, interval counts, tax-inclusive Amount columns).
+`code/test/subscriptions.recurly.test.ts`: a 17-row Recurly Subscriptions v7 export (the workbook's 60 columns) worked
+out month by month by hand in the test (canceled until `expires_at`, trial, yearly, quarterly, 10-day interval, paused
+at `paused_at`, expired, `auto_renew` FALSE until `expires_at`, add-on expansion, reactivation, pending and free rows),
+the interval read from period dates (month-end clamping and a 30-day period), zone abbreviations (PST/PDT/MDT, CST
+refused), every refusal, the roll-forward property on 200 random exports, and a round trip into `computeMetrics`.
 `code/test/stripe.test.ts`: six months of a hand-built export worked out by hand in the test (monthly, yearly, a
 trial, cancellations, an upgrade and a downgrade by replacement, a past_due, a reactivation, a trialing, an
 incomplete and a canceled-in-trial subscription), Stripe's own $12,500 example, interval normalisation, 12-month NRR

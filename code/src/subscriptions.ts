@@ -7,7 +7,7 @@
  * This file is the engine, shared by every source: the months, the movements, net revenue retention, the scorecard
  * plan and the plain-language description. What differs between billing systems (column headings, statuses, whether
  * the amount is per unit or for the cycle, whether it is in cents, tax and discounts) is a `SubscriptionProfile`
- * (`subscription-profiles.ts`: Stripe, Paddle, Lemon Squeezy, Polar), each citing its vendor's public documentation.
+ * (`subscription-profiles.ts`: Stripe, Paddle, Lemon Squeezy, Polar, Recurly), each citing its vendor's public documentation.
  * `stripe.ts` keeps the original Stripe entry points.
  *
  * The MRR rules are Stripe's (https://docs.stripe.com/billing/subscriptions/analytics.md, "Monthly Recurring
@@ -24,8 +24,8 @@ import { monthName } from './financials';
 import { currencySymbol } from './format';
 import type { MetricsInput } from './metrics';
 
-export type SubscriptionSource = 'stripe' | 'paddle' | 'lemonsqueezy' | 'polar';
-export const SUBSCRIPTION_SOURCES: readonly SubscriptionSource[] = ['stripe', 'paddle', 'lemonsqueezy', 'polar'];
+export type SubscriptionSource = 'stripe' | 'paddle' | 'lemonsqueezy' | 'polar' | 'recurly';
+export const SUBSCRIPTION_SOURCES: readonly SubscriptionSource[] = ['stripe', 'paddle', 'lemonsqueezy', 'polar', 'recurly'];
 
 export type SubscriptionAmountIs = 'per-unit' | 'total';
 
@@ -98,7 +98,7 @@ export interface SubscriptionImport {
   ok: boolean;
   /** Where the export is from. */
   source: SubscriptionSource;
-  /** "Stripe", "Paddle", "Lemon Squeezy", "Polar". */
+  /** "Stripe", "Paddle", "Lemon Squeezy", "Polar", "Recurly". */
   vendor: string;
   name: string;
   currency: string | null;
@@ -139,6 +139,9 @@ export type Col =
   | 'updatedAt'
   | 'periodStart'
   | 'periodEnd'
+  | 'autoRenew'
+  | 'shipping'
+  | 'pricingModel'
   | 'coupon'
   | 'netDiscount'
   | 'usageType'
@@ -179,6 +182,16 @@ export interface SubscriptionProfile {
   what: string;
   /** Columns that must be present besides the id, customer, status, amount, interval and a start date. */
   requireAlso?: Col[];
+  /**
+   * The export has no billing-interval column (Recurly): the interval is read from the current billing period
+   * (periodStart to periodEnd), a whole number of calendar months or of days (docs/ACCURACY.md).
+   */
+  intervalFromPeriod?: boolean;
+  /**
+   * The export has no coupon or discount column at all, so discounts cannot be seen or refused row by row (Recurly):
+   * importing needs the founder's list-price choice (`coupons: "list-price"`), and the warning says so.
+   */
+  invisibleDiscounts?: { refuse: string; counted: (n: number) => string };
   /** Column headings (lower case, spaces for underscores, no "(UTC)") and what they are. */
   headings: Record<string, Col>;
   /** How messages name each column (the heading the vendor uses). */
@@ -207,8 +220,8 @@ export interface SubscriptionProfile {
   blankAmount?: { skip: string; fail: string };
   /** Said when the interval is empty. */
   blankInterval?: string;
-  /** Per-row checks after the status: leave the row out, or refuse it. */
-  row?: (cell: (c: Col) => string) => { skip?: string; fail?: string } | null;
+  /** Per-row checks after the status: leave the row out, refuse it, or give it its own stop date columns. */
+  row?: (cell: (c: Col) => string) => { skip?: string; fail?: string; stop?: Col[]; stopNoDate?: string } | null;
   /** Discounts the export shows only as a flag or an amount that may not recur: refused unless list prices are chosen. */
   discount?: { of: (raw: string) => string | null; refuse: (what: string) => string; counted: (n: number) => string };
   /** The amount is already net of a discount: how many are in force, for a warning. */
@@ -267,15 +280,22 @@ function findHeader(rows: CsvLine[], profile: SubscriptionProfile): Header | nul
 }
 
 /**
+ * Time zone abbreviations an export may stamp on its timestamps (Recurly writes the site's: "2009-12-04 00:46:59 PST",
+ * "2010-03-24 17:18:46 PDT", "2016-09-02 15:53:18 UTC"). Only abbreviations that name one offset are read; "CST",
+ * "IST", "BST" and the like read as two places and are refused (docs/ACCURACY.md).
+ */
+const ZONE_MINUTES: Record<string, number> = { UTC: 0, GMT: 0, PST: -480, PDT: -420, MST: -420, MDT: -360, EST: -300, EDT: -240, AKST: -540, AKDT: -480, HST: -600 };
+
+/**
  * A date as exports write it, read as UTC unless it names an offset: "2026-01-15 10:23", "2026-01-15 10:23:45",
- * "2026-01-15T10:23:45Z", "2026-01-15T10:23:45+08:00", "2026-01-15", or Unix seconds. Anything else ("1/2/2026"
- * reads two ways) is not a date here.
+ * "2026-01-15T10:23:45Z", "2026-01-15T10:23:45+08:00", "2026-01-15", "2026-01-15 10:23:45 PST" (UTC, GMT and the
+ * US zone abbreviations above), or Unix seconds. Anything else ("1/2/2026" reads two ways) is not a date here.
  */
 export function readSubscriptionDate(raw: string): number | null | { error: string } {
   const s = raw.trim();
   if (s === '') return null;
   if (/^\d{9,10}$/.test(s)) return Number(s) * 1000;
-  const m = /^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?)?\s*(Z|UTC|[+-]\d{2}:?\d{2})?$/i.exec(s);
+  const m = /^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?)?\s*(Z|[+-]\d{2}:?\d{2}|[A-Za-z]{2,5})?$/i.exec(s);
   if (!m) return { error: `"${s}" is not a date FounderKit reads (it reads 2026-01-15, 2026-01-15 10:23 and ISO times)` };
   const [, y, mo, d, h = '0', mi = '0', se = '0', zone] = m;
   let t = Date.UTC(Number(y), Number(mo) - 1, Number(d), Number(h), Number(mi), Number(se));
@@ -287,8 +307,49 @@ export function readSubscriptionDate(raw: string): number | null | { error: stri
     const z = zone.replace(':', '');
     const sign = z.startsWith('-') ? -1 : 1;
     t -= sign * (Number(z.slice(1, 3)) * 60 + Number(z.slice(3, 5))) * 60_000;
+  } else if (zone && !/^z$/i.test(zone)) {
+    const minutes = ZONE_MINUTES[zone.toUpperCase()];
+    if (minutes === undefined) {
+      return { error: `"${s}" uses the time zone "${zone}", which FounderKit does not read safely (most abbreviations read as two places); export again with the site time zone set to UTC` };
+    }
+    t -= minutes * 60_000;
   }
   return t;
+}
+
+/** The local wall-clock fields a timestamp writes, without applying its zone ("2026-01-10 10:00:00 UTC" -> fields). */
+function localFields(raw: string): { y: number; mo: number; d: number; h: number; mi: number; s: number } | null {
+  const m = /^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{2}):(\d{2})(?::(\d{2}))?)?/.exec(raw.trim());
+  if (!m) return null;
+  return { y: Number(m[1]), mo: Number(m[2]), d: Number(m[3]), h: Number(m[4] ?? '0'), mi: Number(m[5] ?? '0'), s: Number(m[6] ?? '0') };
+}
+
+/**
+ * The billing interval read from a subscription's current billing period (Recurly's export has no interval column):
+ * both timestamps at the same local time of day, and either the end is k calendar months after the start (same day
+ * of the month, or the last day of a shorter month for a start on the 31st) -> k months, or whole days -> that many
+ * days. Anything else (times of day differ, end not after start) is refused rather than guessed.
+ */
+function intervalFromPeriod(startRaw: string, endRaw: string): { unit: 'day' | 'week' | 'month' | 'year'; count: number } | { error: string } {
+  const a = localFields(startRaw);
+  const b = localFields(endRaw);
+  if (!a || !b) return { error: `the current billing period ("${startRaw.trim()}" to "${endRaw.trim()}") could not be read, so the billing interval is unknown.` };
+  if (b.h !== a.h || b.mi !== a.mi || b.s !== a.s) {
+    return { error: `the current billing period runs from "${startRaw.trim()}" to "${endRaw.trim()}", whose times of day differ: it is not a whole number of days, so the billing interval cannot be read from it.` };
+  }
+  const startDay = Date.UTC(a.y, a.mo - 1, a.d);
+  const endDay = Date.UTC(b.y, b.mo - 1, b.d);
+  if (endDay <= startDay) {
+    return { error: `the current billing period ends on or before the day it starts ("${startRaw.trim()}" to "${endRaw.trim()}"), so the billing interval cannot be read from it.` };
+  }
+  const k = (b.y - a.y) * 12 + (b.mo - a.mo);
+  if (k >= 1) {
+    const ty = a.y + Math.floor((a.mo - 1 + k) / 12);
+    const tm = ((a.mo - 1 + k) % 12) + 1;
+    const last = new Date(Date.UTC(ty, tm, 0)).getUTCDate();
+    if (b.y === ty && b.mo === tm && b.d === Math.min(a.d, last)) return { unit: 'month', count: k };
+  }
+  return { unit: 'day', count: Math.round((endDay - startDay) / 86_400_000) };
 }
 
 /** "month", "year", "3 months", "every 3 months": the unit and how many of it. */
@@ -349,10 +410,15 @@ export function readSubscriptions(profile: SubscriptionProfile, text: string, na
   const missing: string[] = [];
   if (!cols.has('customer')) missing.push(label('customer'));
   if (!cols.has('amount') && !cols.has('unitPrice')) missing.push(label('amount'));
-  for (const c of ['interval', ...(profile.requireAlso ?? [])] as Col[]) if (!cols.has(c)) missing.push(label(c));
+  const intervalCols: Col[] = profile.intervalFromPeriod ? ['periodStart', 'periodEnd'] : ['interval'];
+  for (const c of [...intervalCols, ...(profile.requireAlso ?? [])] as Col[]) if (!cols.has(c)) missing.push(label(c));
   if (!cols.has('start') && !cols.has('created')) missing.push(`${label('created')} or ${label('start')}`);
   if (missing.length) {
     out.errors.push(`${name} has no ${missing.join(', ')} column${missing.length === 1 ? '' : 's'}, which FounderKit needs to compute MRR month by month. Export it again with ${missing.length === 1 ? 'that column' : 'those columns'}; nothing was imported.`);
+    return out;
+  }
+  if (profile.invisibleDiscounts && opts.coupons !== 'list-price') {
+    out.errors.push(`${name}: ${profile.invisibleDiscounts.refuse}`);
     return out;
   }
   if (header.unused.length) out.notImported.push(`Columns not used: ${header.unused.join(', ')}.`);
@@ -460,6 +526,8 @@ export function readSubscriptions(profile: SubscriptionProfile, text: string, na
       fail(r, rowCheck.fail);
       continue;
     }
+    const stopCols = rowCheck?.stop ?? rule.stop;
+    const stopNoDate = rowCheck?.stop ? rowCheck.stopNoDate : rule.noDate;
     // The amount: a whole number of cents, or a decimal in the currency's main unit.
     const rawAmount = cell(r, amountCol);
     let amountCents: number | null = null;
@@ -501,12 +569,16 @@ export function readSubscriptions(profile: SubscriptionProfile, text: string, na
       }
       quantity = Number(q);
     }
-    const interval = readInterval(cell(r, 'interval'));
-    if (!interval) {
-      fail(r, cell(r, 'interval') === '' && profile.blankInterval ? profile.blankInterval : `${label('interval')} "${cell(r, 'interval')}" is not day, week, month or year.`);
+    const interval = profile.intervalFromPeriod
+      ? typeof d.periodStart === 'number' && typeof d.periodEnd === 'number'
+        ? intervalFromPeriod(cell(r, 'periodStart'), cell(r, 'periodEnd'))
+        : { error: `it has no ${label('periodStart')} or no ${label('periodEnd')} date, so the billing interval (read from the current billing period) is unknown.` }
+      : readInterval(cell(r, 'interval'));
+    if (!interval || 'error' in interval) {
+      fail(r, interval && 'error' in interval ? interval.error : cell(r, 'interval') === '' && profile.blankInterval ? profile.blankInterval : `${label('interval')} "${cell(r, 'interval')}" is not day, week, month or year.`);
       continue;
     }
-    if (cols.has('intervalCount') && cell(r, 'intervalCount') !== '') {
+    if (!profile.intervalFromPeriod && cols.has('intervalCount') && cell(r, 'intervalCount') !== '') {
       const n = cell(r, 'intervalCount');
       if (!/^[1-9]\d*$/.test(n)) {
         fail(r, `${label('intervalCount')} "${n}" is not a whole number of 1 or more.`);
@@ -519,9 +591,9 @@ export function readSubscriptions(profile: SubscriptionProfile, text: string, na
 
     const from = Math.max(start, typeof d.trialEnd === 'number' ? d.trialEnd : -Infinity, typeof d.firstPaid === 'number' ? d.firstPaid : -Infinity);
     let to: number | undefined;
-    if (rule.stop) {
+    if (stopCols) {
       let end: number | undefined;
-      for (const c of rule.stop) {
+      for (const c of stopCols) {
         const v = d[c];
         if (typeof v === 'number') {
           end = v;
@@ -529,7 +601,7 @@ export function readSubscriptions(profile: SubscriptionProfile, text: string, na
         }
       }
       if (end === undefined) {
-        fail(r, rule.noDate ?? `it is ${cell(r, 'status')} but has no date for when it stopped paying, so the month is unknown.`);
+        fail(r, stopNoDate ?? `it is ${cell(r, 'status')} but has no date for when it stopped paying, so the month is unknown.`);
         continue;
       }
       if (rule.ended) endedRows += 1;
@@ -584,10 +656,11 @@ export function readSubscriptions(profile: SubscriptionProfile, text: string, na
     return out;
   }
   if (discounts) out.warnings.push(profile.discount!.counted(discounts));
+  if (profile.invisibleDiscounts) out.warnings.push(profile.invisibleDiscounts.counted(out.subscriptions.length));
   if (netDiscounts) out.warnings.push(profile.netDiscount!.warning(netDiscounts));
   for (const [key, n] of approx) out.warnings.push(profile.statuses[key]!.approx!(n));
   if (endedRows === 0) out.warnings.push(`The export has no ${profile.endedName} subscriptions. ${profile.filterHint}`);
-  if (!cols.has('intervalCount') && !profile.intervalHasCount) out.warnings.push(`The export has no ${label('intervalCount')} column: every price is read as billed once per interval (a price billed every 3 months would read as monthly).`);
+  if (!cols.has('intervalCount') && !profile.intervalHasCount && !profile.intervalFromPeriod) out.warnings.push(`The export has no ${label('intervalCount')} column: every price is read as billed once per interval (a price billed every 3 months would read as monthly).`);
   if (profile.notes) out.warnings.push(...profile.notes((c) => cols.has(c)));
   out.warnings.push(profile.priceNote);
 

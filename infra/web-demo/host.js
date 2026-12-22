@@ -490,14 +490,14 @@ async function openTool(name, args = {}, { reveal = false } = {}) {
   }
 }
 /**
- * "Import from QuickBooks, Xero or a CSV" (import_financials) and "Import from Stripe / Paddle / Lemon Squeezy / Polar"
- * (import_subscriptions with that source, `data-import='stripe'|'paddle'|'lemonsqueezy'|'polar'`): the tool with no file
+ * "Import from QuickBooks, Xero or a CSV" (import_financials) and "Import from Stripe / Paddle / Lemon Squeezy / Polar / Recurly"
+ * (import_subscriptions with that source, `data-import='stripe'|'paddle'|'lemonsqueezy'|'polar'|'recurly'`): the tool with no file
  * opens the Runway view at its import panel. The frame gets the focus first: the view puts it on
  * the file input only when the frame has it.
  */
 function openImport(which) {
   iframe.focus();
-  const billing = ['stripe', 'paddle', 'lemonsqueezy', 'polar'].includes(which);
+  const billing = ['stripe', 'paddle', 'lemonsqueezy', 'polar', 'recurly'].includes(which);
   return openTool(billing ? 'import_subscriptions' : 'import_financials', billing ? { source: which } : {}, { reveal: true });
 }
 for (const b of document.querySelectorAll('#own [data-open]')) {

@@ -1,5 +1,5 @@
 /**
- * The subscriptions import preview (Stripe, Paddle, Lemon Squeezy, Polar): what a billing export changes in the SaaS
+ * The subscriptions import preview (Stripe, Paddle, Lemon Squeezy, Polar, Recurly): what a billing export changes in the SaaS
  * scorecard, the month's MRR roll-forward, what it leaves out and why, shown before anything is saved. Built with DOM
  * nodes and textContent (no HTML strings): `subscriptionPreviewModel` is pure and unit-tested
  * (`frontend/test/subscriptions.preview.test.ts`), `renderSubscriptionPreview` turns it into elements with the same
@@ -13,6 +13,7 @@ export const SUBSCRIPTION_SOURCES_MENU: Array<{ value: SubscriptionSource; label
   { value: 'paddle', label: 'Paddle' },
   { value: 'lemonsqueezy', label: 'Lemon Squeezy' },
   { value: 'polar', label: 'Polar' },
+  { value: 'recurly', label: 'Recurly' },
 ];
 
 /** How to get each export, and what to know about it: shown above the file chooser as text. */
@@ -21,6 +22,7 @@ export const SUBSCRIPTION_HELP: Record<SubscriptionSource, string> = {
   paddle: 'In Paddle open Reports and create a Subscriptions report with every status and no created-at filter, then choose its CSV. Amounts are what the last paid cycle charged, without tax and after discounts. The report shows today\'s state only.',
   lemonsqueezy: 'Lemon Squeezy documents a CSV export for orders only, so choose a subscriptions CSV with the columns named as in its API: id, customer_id, status, created_at, ends_at, updated_at, renewal_interval_unit, and subtotal in cents (before tax). Totals that include tax are refused.',
   polar: 'In Polar open Sales, Subscriptions, clear the filters, choose Export CSV from the actions menu, start the date range before your first subscription, and tick Net Amount, Currency, Current Period End, Trial End, Canceled At, Ends At, Ended At and Discount as well as the default columns. Net Amount is without tax and after discounts; Amount alone may include tax and is refused.',
+  recurly: 'In the Recurly admin console open Analytics > Exports, choose Subscriptions (version 7), Subscription Status All, Export On Activated and Time range All Time, Generate Export, then unzip the CSV. Set the site time zone to UTC first. Amounts are total_recurring_amount (unit_amount x quantity + add_on_amount, before coupon discounts: choose list prices), the interval is read from the current billing period, and tax-inclusive, ramp or shipping rows are refused.',
 };
 
 export type PreviewBlock =
