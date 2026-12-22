@@ -23,6 +23,7 @@ import { fmtMoney, fmtNum, fmtPct, fmtSharePrice } from './format';
 import { payingTerms } from './waterfall';
 
 export type HolderKind = 'founder' | 'investor' | 'employee' | 'advisor' | 'other';
+export const HOLDER_KINDS: readonly HolderKind[] = ['founder', 'investor', 'employee', 'advisor', 'other'];
 
 /**
  * Liquidation terms of a series of preferred stock. Every field is optional; the defaults are
@@ -203,6 +204,84 @@ export interface PricedRound {
   proRataPct?: number;
 }
 
+/** At most this many secondary sales (see `SecondarySale`). */
+export const MAX_SECONDARIES = 50;
+
+/** The buyer of secondary shares: a new holder row of the sale's id (`SecondarySaleOutcome.buyer`). */
+export interface SecondaryBuyer {
+  /** Default "Secondary buyer". */
+  name?: string;
+  /** Default 'investor'. */
+  kind?: HolderKind;
+}
+
+/**
+ * A secondary sale: an existing holder (the seller) sells some of its shares to a buyer at a price per share.
+ * The company receives none of the money and issues no shares: the sale moves shares between holders when the
+ * priced round closes (or today when no round is modelled), so the round price, SAFE and note conversions, pool
+ * top-up, pro rata and anti-dilution are unchanged; the seller's shares fall and the buyer holds them.
+ *
+ * - The buyer holds the seller's class: common stock, or preferred stock of the same series and terms with the
+ *   money invested moved in proportion (`invested x shares sold / shares held`), so total preferences do not
+ *   change. Pro rata rights are not transferred: the seller keeps its right on its remaining shares, the buyer
+ *   has none. The seller's pro rata in the round itself is on the shares it held entering the round.
+ * - `pricePerShare` is the price the buyer pays; `atRoundPrice: true` prices the sale at the modelled round's
+ *   price per share instead (one of the two, not both).
+ * - The buyer is a separate row: a buyer with the same name as an existing holder is not merged (a warning
+ *   says so). A buyer may sell in a later secondary sale.
+ * - A row with 0 shares is ignored (a row being filled in the view). Anything else the engine cannot read is
+ *   refused with a sentence.
+ *
+ * Decided in key_decisions/2026-12-23-secondary-sale.md.
+ */
+export interface SecondarySale {
+  id?: string;
+  /** Holder id, or name (case-insensitive). */
+  seller: string;
+  /** Shares sold: more than 0 and no more than the seller holds after the round. */
+  shares: number;
+  /** Price per share the buyer pays. Give this or `atRoundPrice: true`. */
+  pricePerShare?: number;
+  /** Price the sale at the modelled round's price per share (needs a priced round). */
+  atRoundPrice?: boolean;
+  buyer?: SecondaryBuyer;
+}
+
+/** One secondary sale as modelled (in `CapTableResult.secondarySales`). */
+export interface SecondarySaleOutcome {
+  /** The sale's id, which is also the buyer's row id (`buyer`). */
+  id: string;
+  /** The seller's row id and name. */
+  seller: string;
+  sellerName: string;
+  sellerKind: HolderKind;
+  buyer: string;
+  buyerName: string;
+  buyerKind: HolderKind;
+  shares: number;
+  pricePerShare: number;
+  /** Priced at the round's price per share. */
+  atRoundPrice: boolean;
+  /** Money the buyer pays the seller: shares x price per share. The company receives nothing. */
+  proceeds: number;
+  /** 'common' or 'preferred': the class of the shares sold (the buyer receives the same). */
+  shareClass: 'common' | 'preferred';
+  /** The seller's series name before the sale (null for common or unnamed preferred). */
+  series: string | null;
+  /** The seller's shares right before and after this sale (after the round). */
+  sellerSharesBefore: number;
+  sellerSharesAfter: number;
+  /** The seller's ownership after the round, before and after this sale. */
+  sellerPctBefore: number;
+  sellerPctAfter: number;
+  /** The buyer's ownership after the sale. */
+  buyerPctAfter: number;
+  /** What the buyer receives: the same preferred series with its share of the money invested (omitted for common). */
+  preferred?: PreferredTerms;
+  /** The seller's preferred terms after the sale (omitted when it holds none). */
+  sellerPreferredAfter?: PreferredTerms;
+}
+
 export interface CapTableInput {
   holders: Holder[];
   /** Options already granted (counted as fully diluted shares). */
@@ -218,6 +297,12 @@ export interface CapTableInput {
    */
   noteProtections?: NoteProtection[];
   round?: PricedRound | null;
+  /**
+   * Secondary sales: existing holders sell shares to a buyer at a price per share (see `SecondarySale`). The sale
+   * is modelled when `round` closes (or today without a round): it moves shares and preferences between rows and
+   * changes no total, price or conversion.
+   */
+  secondaries?: SecondarySale[];
   /**
    * Priced rounds after `round`, in order (`computeRoundPath` in rounds.ts). `computeCapTable` ignores
    * them: it is the cap table after `round`.
@@ -403,6 +488,8 @@ export interface CapTableResult {
   noteProtections: NoteProtection[];
   /** Existing preferred holders affected by this round's pay-to-play provision (empty when the round has none). */
   payToPlay: PayToPlayOutcome[];
+  /** Secondary sales modelled at this round's close, or today without a round (empty when there are none). */
+  secondarySales: SecondarySaleOutcome[];
   /** Pro rata purchases in the round (empty without a round or rights). */
   proRata: ProRataTake[];
   hasRound: boolean;
@@ -623,7 +710,7 @@ function capTable(raw: CapTableInput, withCounterfactuals: boolean): CapTableRes
   // SAFE). Rows, pro rata claims, exit classes and the dilution path are keyed by id, so a SAFE's or note's id that
   // a holder (or an earlier SAFE or note) already uses gets its list's prefix: "safe:1", "note:1" (QA 2026-12-19, B1).
   const taken = new Set<string>(['options-granted', 'option-pool', 'new-investors', ...holders.map((h) => h.id)]);
-  const uniqueId = (list: 'safe' | 'note' | 'pro-rata', id: string): string => {
+  const uniqueId = (list: 'safe' | 'note' | 'pro-rata' | 'secondary', id: string): string => {
     let out = id;
     for (let n = 1; taken.has(out); n++) out = n === 1 ? `${list}:${id}` : `${list}:${id}#${n}`;
     taken.add(out);
@@ -1032,21 +1119,129 @@ function capTable(raw: CapTableInput, withCounterfactuals: boolean): CapTableRes
   const leadInvestment = round ? Math.max(0, round.investment - proRataMoney) : 0;
   const leadShares = proRata.length === 0 ? newInvestorShares : price ? leadInvestment / price : 0;
 
+  // Secondary sales (2026-12-23): existing shares move from a holder to a buyer at a price per share, at the
+  // priced round's close (or today without a round). No new shares are issued, so the price, SAFE and note
+  // shares, pool top-up, pro rata and anti-dilution solved above are unchanged; the buyer holds the seller's
+  // class (common, or the same preferred series with the money invested moved in proportion).
+  const p2pByHolder = new Map(p2pDecisions.map((d) => [d.holderIndex, d]));
+  type Eff = { id: string; name: string; kind: HolderKind; shares: number; preferred?: PreferredTerms; holderIndex: number | null };
+  const eff: Eff[] = holders.map((h, i) => {
+    const d = p2pByHolder.get(i);
+    const preferred = d ? d.preferredAfter : h.preferred;
+    return { id: h.id, name: h.name, kind: h.kind, shares: adjustedHolderShares[i]!, ...(preferred ? { preferred } : {}), holderIndex: i };
+  });
+  const secondarySales: SecondarySaleOutcome[] = [];
+  const rawSecondaries: unknown[] = Array.isArray(raw.secondaries) ? raw.secondaries : [];
+  rawSecondaries.forEach((entry, si) => {
+    const s = (entry && typeof entry === 'object' && !Array.isArray(entry) ? entry : {}) as Record<string, unknown>;
+    const rawShares = num(s.shares, 0);
+    // A row with 0 shares is one being filled in (the view): not a sale.
+    if (!(rawShares > 0)) return;
+    const label = `Secondary sale ${si + 1}`;
+    const sellerRaw = typeof s.seller === 'string' ? s.seller.trim() : '';
+    if (!sellerRaw) throw new Error(`${label}: the seller must be a holder id or name.`);
+    const byId = eff.find((e) => e.id === sellerRaw);
+    const byName = eff.filter((e) => e.name.trim().toLowerCase() === sellerRaw.toLowerCase());
+    const seller = byId ?? (byName.length === 1 ? byName[0] : undefined);
+    if (!seller) {
+      if (byName.length > 1) throw new Error(`${label}: "${sellerRaw}" matches more than one holder; use the holder's id.`);
+      throw new Error(`${label}: no holder with id or name "${sellerRaw}".`);
+    }
+    if (s.atRoundPrice !== undefined && typeof s.atRoundPrice !== 'boolean') throw new Error(`${label}: atRoundPrice must be true or false.`);
+    const atRound = s.atRoundPrice === true;
+    const fixed = typeof s.pricePerShare === 'number' && Number.isFinite(s.pricePerShare) ? s.pricePerShare : undefined;
+    if (atRound && fixed !== undefined) throw new Error(`${label}: give pricePerShare or atRoundPrice, not both.`);
+    if (!atRound && fixed === undefined) throw new Error(`${label}: give pricePerShare (more than 0) or atRoundPrice: true.`);
+    if (!atRound && !(fixed! > 0)) throw new Error(`${label}: pricePerShare must be more than 0.`);
+    let unitPrice: number;
+    if (atRound) {
+      if (!round || price === null) throw new Error(`${label}: atRoundPrice needs a priced round; give pricePerShare instead.`);
+      unitPrice = price;
+    } else unitPrice = fixed!;
+    if (s.buyer !== undefined && s.buyer !== null && (typeof s.buyer !== 'object' || Array.isArray(s.buyer))) throw new Error(`${label}: buyer must be an object with a name and kind.`);
+    const b = (s.buyer && typeof s.buyer === 'object' ? s.buyer : {}) as Record<string, unknown>;
+    const bKind = b.kind === undefined ? 'investor' : b.kind;
+    if (typeof bKind !== 'string' || !HOLDER_KINDS.includes(bKind as HolderKind)) throw new Error(`${label}: buyer.kind must be founder, investor, employee, advisor or other.`);
+    if (b.name !== undefined && b.name !== null && typeof b.name !== 'string') throw new Error(`${label}: buyer.name must be text.`);
+    const bName = (typeof b.name === 'string' && b.name.trim() ? b.name.trim() : 'Secondary buyer').slice(0, 80);
+    const available = seller.shares;
+    if (rawShares > available * (1 + 1e-9)) {
+      throw new Error(`${label}: ${seller.name} cannot sell ${fmtNum(rawShares)} shares; it holds ${fmtNum(available)} shares${round ? ` after ${round.name}` : ''}.`);
+    }
+    const take = Math.min(rawShares, available);
+    const before = available;
+    const sellerPref = seller.preferred;
+    const buyerId = uniqueId('secondary', typeof s.id === 'string' && s.id.trim() ? s.id.trim().slice(0, 60) : `secondary-${si + 1}`);
+    let buyerPref: PreferredTerms | undefined;
+    let sellerPrefAfter: PreferredTerms | undefined;
+    if (sellerPref && before > 0) {
+      const invested = num(sellerPref.invested);
+      const left = before - take;
+      buyerPref = { ...sellerPref, invested: invested * (take / before) };
+      if (left > 1e-9 * Math.max(1, before)) sellerPrefAfter = { ...sellerPref, invested: invested * (left / before) };
+    }
+    // A buyer with a holder's name is kept as its own row (never merged): say so.
+    if (eff.some((e) => e.name.trim().toLowerCase() === bName.toLowerCase())) {
+      warnings.push(`${label}: the buyer "${bName}" has the same name as a holder already on the table; it is a separate row and the two are not merged.`);
+    }
+    seller.shares = before - take;
+    seller.preferred = sellerPrefAfter;
+    eff.push({ id: buyerId, name: bName, kind: bKind as HolderKind, shares: take, ...(buyerPref ? { preferred: buyerPref } : {}), holderIndex: null });
+    secondarySales.push({
+      id: buyerId,
+      seller: seller.id,
+      sellerName: seller.name,
+      sellerKind: seller.kind,
+      buyer: buyerId,
+      buyerName: bName,
+      buyerKind: bKind as HolderKind,
+      shares: take,
+      pricePerShare: unitPrice,
+      atRoundPrice: atRound,
+      proceeds: take * unitPrice,
+      shareClass: sellerPref ? 'preferred' : 'common',
+      series: sellerPref?.series ?? null,
+      sellerSharesBefore: before,
+      sellerSharesAfter: seller.shares,
+      sellerPctBefore: pct(before, totalAfter),
+      sellerPctAfter: pct(seller.shares, totalAfter),
+      buyerPctAfter: pct(take, totalAfter),
+      ...(buyerPref ? { preferred: buyerPref } : {}),
+      ...(sellerPrefAfter ? { sellerPreferredAfter: sellerPrefAfter } : {}),
+    });
+  });
+
   const rows: CapRow[] = [];
   holders.forEach((h, i) => {
     const shares = adjustedHolderShares[i]!;
+    const after = eff[i]!.shares;
     rows.push({
       id: h.id,
       name: h.name,
       kind: h.kind,
       sharesBefore: shares,
       pctBefore: pct(shares, sPre),
-      sharesAfter: shares,
-      pctAfter: pct(shares, totalAfter),
+      sharesAfter: after,
+      pctAfter: pct(after, totalAfter),
       invested: 0,
-      value: valueOf(shares),
+      value: valueOf(after),
     });
   });
+  // Secondary buyers: their own rows (not holders before the sale).
+  for (const e of eff) {
+    if (e.holderIndex !== null) continue;
+    rows.push({
+      id: e.id,
+      name: e.name,
+      kind: e.kind,
+      sharesBefore: 0,
+      pctBefore: 0,
+      sharesAfter: e.shares,
+      pctAfter: pct(e.shares, totalAfter),
+      invested: 0,
+      value: valueOf(e.shares),
+    });
+  }
   if (granted > 0) {
     rows.push({
       id: 'options-granted',
@@ -1222,6 +1417,14 @@ function capTable(raw: CapTableInput, withCounterfactuals: boolean): CapTableRes
       }
     }
   }
+  // Secondary sales: what each seller sold, at what price, and what it kept.
+  for (const s of secondarySales) {
+    const cls = s.shareClass === 'preferred' ? `${s.series ?? 'preferred'} preferred` : 'common';
+    const at = s.atRoundPrice && round ? ` (the ${round.name} price)` : '';
+    insights.push(
+      `Secondary sale: ${fmtNum(s.shares)} ${cls} shares from ${s.sellerName} to ${s.buyerName} at ${fmtSharePrice(s.pricePerShare, currency)} a share${at}, ${fmtMoney(s.proceeds, currency)} to ${s.sellerName} and none to the company. ${s.sellerName}: ${fmtNum(s.sellerSharesAfter)} shares left, ${fmtPct(s.sellerPctAfter)}${round ? ` after ${round.name}` : ''} against ${fmtPct(s.sellerPctBefore)} before the sale.`,
+    );
+  }
   if (available + topUp > 0) {
     rows.push({
       id: 'option-pool',
@@ -1262,9 +1465,12 @@ function capTable(raw: CapTableInput, withCounterfactuals: boolean): CapTableRes
     });
   }
 
+  // Founders before the sale (today's shares into the round) and after it (a founder that sells, or a founder
+  // that buys, moves the founder stake).
   const founderShares = sum(holders.map((h, i) => (h.kind === 'founder' ? adjustedHolderShares[i]! : 0)));
+  const founderSharesAfter = sum(eff.filter((e) => e.kind === 'founder').map((e) => e.shares));
   const founderPctBefore = pct(founderShares, sPre);
-  const founderPctAfter = pct(founderShares, totalAfter);
+  const founderPctAfter = pct(founderSharesAfter, totalAfter);
   const founderDilutionPct = founderPctBefore > 0 ? (1 - founderPctAfter / founderPctBefore) * 100 : 0;
   const safePctAfter = pct(sum(safeShares), totalAfter);
   const notePctAfter = pct(sum(noteShares), totalAfter);
@@ -1338,28 +1544,26 @@ function capTable(raw: CapTableInput, withCounterfactuals: boolean): CapTableRes
   for (const h of holders) if (h.preferred) termsNote(h.name, h.preferred);
   if (round) termsNote(round.name, raw.round?.liquidation);
   const exit: ExitClass[] = [];
-  const p2pByHolder = new Map(p2pDecisions.map((d) => [d.holderIndex, d]));
-  holders.forEach((h, i) => {
-    const shares = adjustedHolderShares[i]!;
-    // Pay-to-play: a converted holder's shares are common (or the lesser series) in the exit waterfall.
-    const d = p2pByHolder.get(i);
-    const p = d ? d.preferredAfter : h.preferred;
+  const exitClassOf = (e: Eff): ExitClass => {
+    const p = e.preferred;
     if (p) {
       const terms = normalizeTerms(p);
       const invested = num(p.invested);
-      exit.push({
-        id: h.id,
-        name: h.name,
-        kind: h.kind,
-        shares,
+      return {
+        id: e.id,
+        name: e.name,
+        kind: e.kind,
+        shares: e.shares,
         invested,
         terms,
-        series: seriesKey(`holder:${(p.series ?? '').trim().toLowerCase() || h.id}`, terms, invested / shares),
-      });
-    } else {
-      exit.push({ id: h.id, name: h.name, kind: h.kind, shares, invested: 0, terms: common, series: null });
+        series: seriesKey(`holder:${(p.series ?? '').trim().toLowerCase() || e.id}`, terms, invested / e.shares),
+      };
     }
-  });
+    return { id: e.id, name: e.name, kind: e.kind, shares: e.shares, invested: 0, terms: common, series: null };
+  };
+  // Holders and secondary buyers (the seller's shares and preferred terms as they stand after any sale; a
+  // pay-to-play conversion is already in them).
+  for (const e of eff) exit.push(exitClassOf(e));
   if (granted > 0) {
     exit.push({ id: 'options-granted', name: 'Options granted', kind: 'options', shares: granted, invested: 0, terms: common, series: null });
   }
@@ -1449,6 +1653,7 @@ function capTable(raw: CapTableInput, withCounterfactuals: boolean): CapTableRes
     antiDilution,
     noteProtections: protections.map((pr, k) => ({ id: pr.id, amount: pr.amount, conversionPrice: protPrices[k]!, antiDilution: pr.antiDilution })),
     payToPlay,
+    secondarySales,
     proRata,
     hasRound: round !== null,
     roundName: round ? round.name : null,

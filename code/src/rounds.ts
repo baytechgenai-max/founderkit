@@ -152,6 +152,10 @@ function carryForward(prev: CapTableResult, prevInput: CapTableInput, roundNo: n
   const terms = round.liquidation ?? {};
   const takes = new Map(prev.proRata.map((t) => [t.id, t]));
   const converted = new Map(prev.payToPlay.filter((o) => o.action === 'converted').map((o) => [o.id, o]));
+  // Secondary sales: the seller keeps its remaining shares and its terms after the sale; a buyer keeps the class
+  // it bought (common, or the same preferred series with its share of the money invested).
+  const sold = new Map(prev.secondarySales.map((o) => [o.seller, o]));
+  const buyers = new Map(prev.secondarySales.map((o) => [o.buyer, o]));
   const protections: NoteProtection[] = !antiDilution
     ? []
     : prev.noteProtections.length
@@ -205,8 +209,11 @@ function carryForward(prev: CapTableResult, prevInput: CapTableInput, roundNo: n
     } else {
       const h = original.get(row.id);
       // Pay-to-play: a holder whose preferred converted keeps the converted terms (common, or the lesser series).
+      // Secondary sale: the seller keeps the terms left after it; a buyer keeps the class it bought.
       const conv = converted.get(row.id);
-      const preferred = conv ? conv.preferredAfter : h?.preferred;
+      const s = sold.get(row.id);
+      const buyer = buyers.get(row.id);
+      const preferred = buyer ? buyer.preferred : s ? s.sellerPreferredAfter : conv ? conv.preferredAfter : h?.preferred;
       holders.push({
         id: row.id,
         name: row.name,

@@ -261,7 +261,8 @@ export function offerRound(offer: TermSheetOffer, base: PricedRound | null | und
 
 /** The cap table with this offer as its priced round (later rounds are added back by `model` when they are compared). */
 function inputFor(capTable: CapTableInput, offer: TermSheetOffer): CapTableInput {
-  const { laterRounds: _later, offers: _offers, ...rest } = capTable as CapTableInput & { offers?: unknown };
+  // Secondary sales are not part of the comparison: the offers are compared on the cap table before them.
+  const { laterRounds: _later, offers: _offers, secondaries: _secondaries, ...rest } = capTable as CapTableInput & { offers?: unknown };
   return { ...rest, round: offerRound(offer, capTable.round) };
 }
 
@@ -291,7 +292,7 @@ function resolveFocus(capTable: CapTableInput, focus: string | undefined, warnin
   const founders = (r: CapTableResult): Set<string> => new Set(r.rows.filter((row) => row.kind === 'founder').map((row) => row.id));
   let today: CapTableResult | null = null;
   try {
-    const { laterRounds: _later, ...rest } = capTable;
+    const { laterRounds: _later, secondaries: _secondaries, ...rest } = capTable;
     today = computeCapTable({ ...rest, round: null });
   } catch {
     today = null;
