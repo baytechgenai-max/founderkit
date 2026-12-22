@@ -549,11 +549,17 @@ const captable: ViewDefinition = {
     const dissolutionNote = dissolution
       ? `Dissolution Event: the company shuts down and distributes what is left (creditors and debt first).${preRoundSafe.size ? ' Each SAFE holder is paid its Purchase Amount back and never converts (YC post-money safe, Dissolution Event).' : ''} `
       : '';
+    // Before a round, a dissolution repays notes as debt and pays each SAFE its Purchase Amount only, never the
+    // greater of preference or as-converted; after a round the split is the same as a sale's.
+    const preRoundDebt = dissolution && (preRoundSafe.size > 0 || exitTable.exit.some((x) => x.kind === 'note' && x.shares === 0));
+    const prefSentence = preRoundDebt
+      ? `Debt is repaid first, then preferences by seniority; preferred stock takes the greater of its preference or its as-converted share${preRoundSafe.size ? ', and each SAFE before a round takes its Purchase Amount only' : ''}.`
+      : 'Preferred is paid first, by seniority; each series then takes the greater of its preference or its as-converted share.';
     const exitNote =
       dissolutionNote +
       (prefSeries.length === 0
         ? 'No liquidation preferences: everyone is paid by ownership.'
-        : `Liquidation preferences total ${fmtMoney(w.totalPreference, c)} (${joinWords([...new Set(prefSeries.map(termsText))])}). Preferred is paid first, by seniority; each series then takes the greater of its preference or its as-converted share.${breaks.length ? ` ${breaks.join('; ')}.` : ''}${
+        : `Liquidation preferences total ${fmtMoney(w.totalPreference, c)} (${joinWords([...new Set(prefSeries.map(termsText))])}). ${prefSentence}${breaks.length ? ` ${breaks.join('; ')}.` : ''}${
             w.stable
               ? ''
               : ' At this exit no choice is stable for every series (SAFEs next to earlier preferred stock, before a new round): the split shown converts each series that gains by converting, in order. A lawyer’s waterfall may differ.'

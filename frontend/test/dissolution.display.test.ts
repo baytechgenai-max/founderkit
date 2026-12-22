@@ -110,6 +110,30 @@ describe('cap table view: dissolution event', () => {
     expect(diss).not.toContain('Purchase Amount back');
     expect(diss).not.toContain('Each SAFE holder is paid its Purchase Amount back');
     expect(diss).toContain('Dissolution Event: the company shuts down and distributes what is left (creditors and debt first).');
+    // After a round the split is a sale's, so the sale sentence stands and no SAFE clause is added.
+    expect(diss).toContain('Preferred is paid first, by seniority; each series then takes the greater of its preference or its as-converted share.');
+    expect(diss).not.toContain('each SAFE before a round takes its Purchase Amount only');
+  });
+
+  it('before a round the note says a SAFE takes its Purchase Amount only, not the greater of preference or as-converted', () => {
+    const sale = captable.render(state(base(mixed)), ctx(15_000_000));
+    expect(sale).toContain('Preferred is paid first, by seniority; each series then takes the greater of its preference or its as-converted share.');
+    const diss = captable.render(state(base(mixed)), ctx(15_000_000, 'dissolution'));
+    expect(diss).toContain('Debt is repaid first, then preferences by seniority; preferred stock takes the greater of its preference or its as-converted share, and each SAFE before a round takes its Purchase Amount only.');
+    expect(diss).not.toContain('each series then takes the greater of its preference or its as-converted share');
+  });
+
+  it('only notes: the note says debt is repaid first and the footer says the notes are debt', () => {
+    const w = base({ holders: [{ id: 'f', name: 'Founders', kind: 'founder', shares: 1_000_000 }], notes: [{ id: 'n', investor: 'Note holder', principal: 300_000 }] });
+    const diss = captable.render(state(w), ctx(500_000, 'dissolution'));
+    expect(table(diss, 'Exit payouts')).toEqual([
+      ['Founders', '100%', 'Common', '$200K'],
+      ['Note holder', '0%', 'Preference', '$300K'],
+      ['Total', '100%', '', '$500K'],
+    ]);
+    expect(diss).toContain('Debt is repaid first, then preferences by seniority; preferred stock takes the greater of its preference or its as-converted share.');
+    expect(diss).not.toContain('each SAFE before a round takes its Purchase Amount only');
+    expect(diss).toContain('The convertible notes are debt here: repaid their principal first, without interest.');
   });
 });
 
