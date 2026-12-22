@@ -135,6 +135,6 @@ describe('notes: compounding (round 21)', () => {
   it('stores compounding only when annual; simple and invalid are not stored', () => {
     expect(repairNote({ investor: 'N', principal: 1, compounding: 'simple' })).not.toHaveProperty('compounding');
     expect(repairNote({ investor: 'N', principal: 1, compounding: 'monthly' })).not.toHaveProperty('compounding');
-    expect(repairNote({ investor: 'N', principal: 1, compounding: 'annual' }).compounding).toBe('annual');
+    expect(repairNote({ investor: 'N', principal: 1, compounding: 'annual' })?.compounding).toBe('annual');
   });
 });
