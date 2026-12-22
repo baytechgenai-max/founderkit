@@ -114,7 +114,7 @@ unissued pool`; YC's Company Capitalization counts them too). An exercise theref
 
 ## Checks
 
-`code/test/captable.option-exercise.test.ts`: 12 hand-computed core tests (part exercise with issued vs fully
+`code/test/captable.option-exercise.test.ts`: 13 core tests (11 hand-computed: part exercise with issued vs fully
 diluted ownership and the exit spread; zero exercise; all exercised; strike above the exit price; strike above
 the round price; in the money at the round price with the round numbers unchanged; later rounds; next to
 preferred stock and in a dissolution; grants replacing `optionsGranted` and a strike-0 grant; refusals; founder

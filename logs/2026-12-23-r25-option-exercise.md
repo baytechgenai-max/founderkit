@@ -60,7 +60,7 @@ reason was found to switch to another gap.
 
 ## Tests (written first; all new core tests fail on the old code)
 
-- `code/test/captable.option-exercise.test.ts` (13, hand-computed in the comments; 13/13 fail on main's core):
+- `code/test/captable.option-exercise.test.ts` (13: 11 hand-computed in the comments, a seeded sweep, the OCF export test; 13/13 fail on main's core):
   part exercise (Founders 8M, pool 1M, Alice 1M at $0.10, 400,000 exercised: $40,000 cash, issued 8M -> 8.4M, FD
   Founders 80% / Alice 4% / options 6% / pool 10%; $10M exit p = 10/9: Founders $8.89M, Alice common $444K, Alice
   options $607K, strike cash $60,000, payouts + strike cash = $10M); zero exercise; all exercised; strike above
