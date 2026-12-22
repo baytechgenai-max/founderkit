@@ -112,6 +112,8 @@ export function exitLines(ws: Workspace, exitValue: number, opts: { dissolution?
     // A SAFE before any priced round (no shares yet: an uncapped or discount-only SAFE has no `liquidity`):
     // in a dissolution it takes its Purchase Amount only (Cash-Out Amount).
     const preRoundSafe = new Set(r.exit.filter((x) => x.kind === 'safe' && x.shares === 0).map((x) => x.id));
+    // An unconverted note before a priced round: debt, repaid its principal (no interest) in a dissolution.
+    const preRoundNotes = r.exit.some((x) => x.kind === 'note' && x.shares === 0);
     const takes = (p: (typeof w.payouts)[number]) => (dissolution && preRoundSafe.has(p.id) ? 'Purchase Amount back' : how[p.takes]);
     const sorted = [...w.payouts].sort((a, b) => b.payout - a.payout);
     const shown = sorted.slice(0, 8).map((p) => `${p.name} ${fmtMoney(p.payout, c)} (${takes(p)})`);
@@ -123,7 +125,9 @@ export function exitLines(ws: Workspace, exitValue: number, opts: { dissolution?
       lines.push(
         preRoundSafe.size
           ? '- Dissolution Event: the company shuts down and distributes what is left. Each SAFE holder is paid its Purchase Amount back and never converts (YC post-money safe, Dissolution Event); convertible notes are repaid their principal as debt; preferred stock takes its preference, or converts if that pays more; common last.'
-          : '- Dissolution Event: the company shuts down and distributes what is left (creditors and debt first). Preferred stock takes its preference, or converts if that pays more; common last.',
+          : preRoundNotes
+            ? '- Dissolution Event: the company shuts down and distributes what is left (creditors and debt first). Convertible notes are repaid their principal as debt; preferred stock takes its preference, or converts if that pays more; common last.'
+            : '- Dissolution Event: the company shuts down and distributes what is left (creditors and debt first). Preferred stock takes its preference, or converts if that pays more; common last.',
       );
     }
     const waiting = w.series.filter((s) => !s.converts && s.breakpoint !== null).slice(0, 4);
@@ -197,7 +201,7 @@ function pathLines(ws: Workspace): string[] {
   }
 }
 
-function capTableLines(ws: Workspace): string[] {
+function capTableLines(ws: Workspace, dissolution = false): string[] {
   if (!ws.capTable.holders || ws.capTable.holders.length === 0) return ['Cap table: not set up yet.'];
   try {
     const r = computeCapTable({ ...ws.capTable, currency: ws.company.currency });
@@ -208,11 +212,14 @@ function capTableLines(ws: Workspace): string[] {
       .slice(0, 6)
       .map((row) => `${row.name} ${fmtPct(row.pctAfter)}`)
       .join(', ');
+    // A discount-only SAFE takes more than its money in a sale before a round, but in a dissolution it gets its
+    // Purchase Amount by the safe's own terms (section 1(c)), so the sale warning is left out (as in the view).
+    const warnings = dissolution ? r.warnings.filter((w) => !/discount-only SAFE can take more/.test(w)) : r.warnings;
     return [
       `Cap table${r.hasRound ? ` after ${r.roundName}` : ''}: ${top}.`,
       ...r.insights.map((i) => `- ${i}`),
       ...preferenceLine(r, ws.company.currency),
-      ...r.warnings.map((w) => `- Warning: ${w}`),
+      ...warnings.map((w) => `- Warning: ${w}`),
       ...pathLines(ws),
       ...((ws.capTable.offers ?? []).length
         ? [`- Term sheets saved for comparison: ${(ws.capTable.offers ?? []).map((o) => o.name).join(', ')} (compare_term_sheets compares them; the cap table above uses the priced round, not these).`]
@@ -317,7 +324,7 @@ export function updateLines(ws: Workspace, today: string): string[] {
   return lines;
 }
 
-export function summarize(view: View, ws: Workspace, today: string, file: string, ui: UiSupport = 'unknown'): string {
+export function summarize(view: View, ws: Workspace, today: string, file: string, ui: UiSupport = 'unknown', opts: { dissolution?: boolean } = {}): string {
   const month = today.slice(0, 7);
   const lines: string[] = [`FounderKit: ${ws.company.name}`];
   if (ws.isSample) {
@@ -327,7 +334,7 @@ export function summarize(view: View, ws: Workspace, today: string, file: string
   }
   lines.push('');
   if (view === 'overview' || view === 'runway') lines.push(...runwayLines(ws, month), '');
-  if (view === 'overview' || view === 'captable') lines.push(...capTableLines(ws), '');
+  if (view === 'overview' || view === 'captable') lines.push(...capTableLines(ws, opts.dissolution === true), '');
   if (view === 'overview' || view === 'metrics') lines.push(...metricsLines(ws), '');
   if (view === 'overview' || view === 'pipeline') lines.push(...pipelineLines(ws, today), '');
   if (view === 'update') lines.push(...updateLines(ws, today), '');

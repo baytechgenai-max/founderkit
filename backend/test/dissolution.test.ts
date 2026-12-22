@@ -3,7 +3,7 @@
  * code/test/waterfall.dissolution.test.ts, as the model reads them.
  */
 import { describe, expect, it } from 'vitest';
-import { exitLines } from '../src/summaries';
+import { exitLines, summarize } from '../src/summaries';
 import type { Workspace } from '../src/store';
 
 const ws = (capTable: Workspace['capTable']): Workspace =>
@@ -72,5 +72,43 @@ describe('exitLines: a sale and a dissolution at the same value', () => {
       round: { name: 'Series A', investor: 'A', preMoney: 1_000_000, investment: 100_000 },
     });
     expect(exitLines(bad, 10_000_000, { dissolution: true })[0]).toMatch(/^Dissolution: cannot be computed \(/);
+  });
+
+  it('only notes: the dissolution note says they are repaid their principal as debt', () => {
+    // Founders 1,000,000 common; a $300,000 note (no SAFEs). $500K: the note (debt) is repaid its principal
+    // first and the founders get $200,000.
+    const w = ws({ holders: [{ id: 'f', name: 'Founders', kind: 'founder', shares: 1_000_000 }], notes: [{ id: 'n', investor: 'Note holder', principal: 300_000 }] });
+    const diss = exitLines(w, 500_000, { dissolution: true });
+    expect(diss[0]).toBe('Dissolution at $500K through the liquidation waterfall: Note holder $300K (preference), Founders $200K (common).');
+    expect(diss[1]).toBe('- Dissolution Event: the company shuts down and distributes what is left (creditors and debt first). Convertible notes are repaid their principal as debt; preferred stock takes its preference, or converts if that pays more; common last.');
+  });
+
+  it('the discount-only sale warning is left out of a dissolution summary, as in the view', () => {
+    // $500,000, 20% discount, no cap: a sale before a round can take up to $625,000 (the warning); a dissolution
+    // pays the Purchase Amount by section 1(c), so the warning does not apply.
+    const w = ws({ holders: [{ id: 'f', name: 'Founders', kind: 'founder', shares: 1_000_000 }], safes: [{ id: 's', investor: 'Discount safe', amount: 500_000, discountPct: 20 }] });
+    expect(summarize('captable', w, '2026-12-23', 'workspace.json', 'no')).toContain('discount-only SAFE can take more');
+    const diss = summarize('captable', w, '2026-12-23', 'workspace.json', 'no', { dissolution: true });
+    expect(diss).not.toContain('discount-only SAFE can take more');
+    expect(diss).toContain('Cap table: Founders 100%.');
+    expect(exitLines(w, 10_000_000, { dissolution: true })[0]).toBe('Dissolution at $10M through the liquidation waterfall: Founders $9.5M (common), Discount safe $500K (Purchase Amount back).');
+  });
+
+  it('after later rounds a dissolution reads like the sale, after the last round', () => {
+    // Founders 8M; SAFE $500K at an $8M cap; Series A $5M at $20M pre; Series B $10M at $60M pre. After Series
+    // B the SAFEs are Safe Preferred Stock, so the dissolution equals the sale at every exit.
+    const w = ws({
+      holders: [{ id: 'f', name: 'Founders', kind: 'founder', shares: 8_000_000 }],
+      safes: [{ id: 's', investor: 'Safe holder', amount: 500_000, cap: 8_000_000 }],
+      round: { name: 'Series A', investor: 'A fund', preMoney: 20_000_000, investment: 5_000_000 },
+      laterRounds: [{ name: 'Series B', investor: 'B fund', preMoney: 60_000_000, investment: 10_000_000 }],
+    });
+    for (const exit of [2_000_000, 10_000_000, 50_000_000, 200_000_000]) {
+      const sale = exitLines(w, exit);
+      const diss = exitLines(w, exit, { dissolution: true });
+      expect(diss[0]).toBe(sale[0]!.replace(/^Exit at /, 'Dissolution at '));
+      expect(diss[0]).toContain('after Series B');
+      expect(diss.join('\n')).not.toContain('Purchase Amount back');
+    }
   });
 });

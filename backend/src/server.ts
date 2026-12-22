@@ -128,8 +128,10 @@ export function createFounderKitServer({ store, html }: ServerDeps): McpServer {
       perRequestText(await handler(...args), args[args.length - 1] as ServerContext | undefined),
     )) as unknown as typeof server.registerTool;
 
-  const text = (view: View, ws: Workspace, today: string, note?: string) => {
-    const build = (ui: UiSupport) => `${note ? `${note}\n\n` : ''}${summarize(view, ws, today, store.file, ui)}`;
+  // `dissolution`: the request is a Dissolution Event question (cap_table_modeler's dissolution: true), so the
+  // cap table summary leaves out the discount-only SAFE's sale warning (the view filters it too).
+  const text = (view: View, ws: Workspace, today: string, note?: string, dissolution = false) => {
+    const build = (ui: UiSupport) => `${note ? `${note}\n\n` : ''}${summarize(view, ws, today, store.file, ui, { dissolution })}`;
     const ui = uiSupport();
     return { content: [{ type: 'text' as const, text: build(ui) }], builder: { ui, build } };
   };
@@ -144,7 +146,7 @@ export function createFounderKitServer({ store, html }: ServerDeps): McpServer {
    */
   const payload: Payload = (view, ws, note, extra = {}) => {
     const today = isoDate();
-    const { content, builder } = text(view, ws, today, note);
+    const { content, builder } = text(view, ws, today, note, extra.dissolution === true);
     return withBuilder({
       content,
       structuredContent: {
@@ -169,7 +171,7 @@ export function createFounderKitServer({ store, html }: ServerDeps): McpServer {
     const today = isoDate();
     const sections: Partial<Pick<Workspace, Section>> = {};
     for (const s of touched.sections) (sections as Record<Section, unknown>)[s] = ws[s];
-    const { content, builder } = text(view, ws, today, note);
+    const { content, builder } = text(view, ws, today, note, extra.dissolution === true);
     return withBuilder({
       content,
       structuredContent: {

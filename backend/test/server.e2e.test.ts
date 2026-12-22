@@ -2185,4 +2185,35 @@ describe('Dissolution Event through cap_table_modeler (2026-12-23)', () => {
     const bad = await tool('cap_table_modeler', { exitValue: 15_000_000, dissolution: 'yes', save: false });
     expect(bad.isError).toBe(true);
   });
+
+  it('a discount-only SAFE: the dissolution text leaves out the sale warning; exit 0 works; a negative or too-large exit is refused', async () => {
+    // Founders 1,000,000 common; a $500,000 SAFE with a 20% discount and no cap (code/test/waterfall.dissolution.test.ts).
+    const set = await tool('cap_table_modeler', {
+      holders: [{ id: 'f', name: 'Founders', kind: 'founder', shares: 1_000_000 }],
+      optionsGranted: 0,
+      optionPoolAvailable: 0,
+      safes: [{ id: 's', investor: 'Discount safe', amount: 500_000, discountPct: 20 }],
+      notes: [],
+      laterRounds: [],
+      secondaries: [],
+      round: null,
+    });
+    expect(set.isError).toBeFalsy();
+    const diss = await tool('cap_table_modeler', { exitValue: 10_000_000, dissolution: true });
+    const body = diss.content[0].text as string;
+    expect(body).toContain('Dissolution at $10M through the liquidation waterfall: Founders $9.5M (common), Discount safe $500K (Purchase Amount back).');
+    // The cap table summary keeps its sale warning, but not when the request is a dissolution (as in the view).
+    expect(body).not.toContain('discount-only SAFE can take more');
+    const sale = await tool('cap_table_modeler', { exitValue: 10_000_000 });
+    expect(sale.content[0].text).toContain('discount-only SAFE can take more');
+    // Exit 0 is a real answer (a wind-down with nothing left), not a missing exitValue.
+    const zero = await tool('cap_table_modeler', { exitValue: 0, dissolution: true });
+    expect(zero.isError).toBeFalsy();
+    expect(zero.structuredContent.exitValue).toBe(0);
+    expect(zero.structuredContent.dissolution).toBe(true);
+    expect(zero.content[0].text).toContain('Dissolution at $0 through the liquidation waterfall: Founders $0 (common), Discount safe $0 (Purchase Amount back).');
+    // Negative and beyond 1e15 are refused by the schema.
+    expect((await tool('cap_table_modeler', { exitValue: -1, dissolution: true })).isError).toBe(true);
+    expect((await tool('cap_table_modeler', { exitValue: 1e16, dissolution: true })).isError).toBe(true);
+  });
 });
