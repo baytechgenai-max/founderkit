@@ -1988,3 +1988,37 @@ describe('note annual compounding through the tool (round 21)', () => {
     expect(bad.content[0].text).toContain('compounding');
   });
 });
+
+describe('pay-to-play through cap_table_modeler (2026-12-22)', () => {
+  // Base case of code/test/captable.paytoplay.test.ts: Seed 3M shares at 1.00 (invested 3M); Series A 4M pre /
+  // 2M invested at 4/9 (total 13.5M); preferences 5M, or 2M once Seed converts to common.
+  const holders = [
+    { id: 'f', name: 'Founders', kind: 'founder', shares: 6_000_000 },
+    { id: 'seed', name: 'Seed fund', kind: 'investor', shares: 3_000_000, preferred: { invested: 3_000_000, series: 'Seed' } },
+  ];
+  const round = { name: 'Series A', investor: 'A fund', preMoney: 4_000_000, investment: 2_000_000 };
+
+  it('converts a non-participant to common, shows with vs without, and saves the provision', async () => {
+    const res = await tool('cap_table_modeler', { holders, optionsGranted: 0, optionPoolAvailable: 0, safes: [], notes: [], laterRounds: [], round: { ...round, payToPlay: {} } });
+    expect(res.isError).toBeFalsy();
+    const body = res.content[0].text as string;
+    expect(body).toContain("Seed fund does not participate in Series A's pay-to-play: its Seed preferred (3,000,000 shares) converts to common stock, giving up its $3M liquidation preference. It owns 22.2% after the round.");
+    expect(onDisk().capTable.round!.payToPlay).toEqual({});
+    const r = await tool('cap_table_modeler', { round: { ...round, payToPlay: { convertTo: { name: 'Shadow', multiple: 0.5 } } }, save: false });
+    expect(r.content[0].text).toContain('converts to the lesser Shadow series, giving up its $3M liquidation preference for $1.5M.');
+  });
+
+  it('a participant keeps its preference and buys its pro rata share', async () => {
+    const res = await tool('cap_table_modeler', { ...(await tool('cap_table_modeler', { holders, optionsGranted: 0, optionPoolAvailable: 0, safes: [], notes: [], laterRounds: [], round })).structuredContent.workspace.capTable, round: { ...round, payToPlay: { participating: ['seed'] } }, save: false });
+    expect(res.isError).toBeFalsy();
+    expect(res.content[0].text).toContain("Seed fund participates in Series A's pay-to-play: it keeps its Seed preference ($3.67M) and buys $667K (1,500,000 shares) of the round at USD 0.4444 a share; it owns 33.3% after the round.");
+  });
+
+  it('refuses an unknown convertTo and a non-object provision', async () => {
+    const bad = await tool('cap_table_modeler', { round: { ...round, payToPlay: { convertTo: 'shadow' } }, save: false });
+    expect(bad.isError).toBe(true);
+    expect(bad.content[0].text).toContain('payToPlay.convertTo');
+    const bad2 = await tool('cap_table_modeler', { round: { ...round, payToPlay: 'yes' }, save: false });
+    expect(bad2.isError).toBe(true);
+  });
+});

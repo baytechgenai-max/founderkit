@@ -264,6 +264,44 @@ function antiDilutionTable(path: RoundPath, c: string): string {
     <div class='scroll' tabindex='0' role='region' aria-label='Anti-dilution effect on existing holders, scrollable'><table><caption class='sr-only'>Anti-dilution effect on the round</caption><tr><th scope='col'>Round</th><th scope='col'>Price per share</th><th scope='col'>Total shares</th><th scope='col'>Founders</th><th scope='col'>Existing holders</th></tr>${rounds}</table></div>`;
 }
 
+/** Pay-to-play outcomes in the priced round and the later rounds, with the same round without the provision ("vs"). */
+function payToPlayTable(path: RoundPath, c: string): string {
+  if (path.payToPlay.length === 0) return '';
+  const holders = path.payToPlay
+    .flatMap((round) =>
+      round.holders.map(
+        (h) => `<tr><th scope='row'>${esc(round.roundName)}: ${esc(h.name)}</th><td>${esc(h.series ?? '–')}</td>
+          <td>${h.action === 'participated' ? 'Participates' : `Converts to ${h.convertedTo === 'lesser' ? esc(h.convertedName ?? 'lesser series') : 'common'}`}</td>
+          <td>${fmtMoney(h.preferenceBefore, c)} → <b>${fmtMoney(h.preferenceAfter, c)}</b> <span class='muted'>vs ${fmtMoney(h.preferenceAfterWithout, c)}</span></td>
+          <td>${stakePct(h.pctAfter)} <span class='muted'>vs ${stakePct(h.pctAfterWithout)}</span></td></tr>`,
+      ),
+    )
+    .join('');
+  const rounds = path.payToPlay
+    .map(
+      (round) => `<tr><th scope='row'>${esc(round.roundName)}</th>
+        <td>${esc(fmtMoney(round.totalPreference, c))} <span class='muted'>vs ${esc(fmtMoney(round.totalPreferenceWithout, c))}</span></td>
+        <td>${stakePct(round.founderPctAfter)} <span class='muted'>vs ${stakePct(round.founderPctAfterWithout)}</span></td>
+        <td>${stakePct(round.existingPctAfter)} <span class='muted'>vs ${stakePct(round.existingPctAfterWithout)}</span></td></tr>`,
+    )
+    .join('');
+  return `<h2>Pay-to-play</h2>
+    <p class='muted'>In a round with a pay-to-play provision, an existing preferred holder that does not participate (does not buy its pro rata share of the round) and whose series is priced down (the round price is below its own price per share) converts to common stock, or to a lesser series, keeping its shares and losing its liquidation preference (or part of it). A holder that participates keeps its preferred and buys its full pro rata share of the round. Ownership is unchanged by a conversion; participation adds shares, so the other holders are diluted slightly more. "vs" is the same round without pay-to-play.</p>
+    <div class='scroll' tabindex='0' role='region' aria-label='Pay-to-play holders, scrollable'><table><caption class='sr-only'>Pay-to-play outcomes</caption><tr><th scope='col'>Round: holder</th><th scope='col'>Series</th><th scope='col'>Choice</th><th scope='col'>Liquidation preference</th><th scope='col'>Ownership</th></tr>${holders}</table></div>
+    <div class='scroll' tabindex='0' role='region' aria-label='Pay-to-play effect on the round, scrollable'><table><caption class='sr-only'>Pay-to-play effect on the round</caption><tr><th scope='col'>Round</th><th scope='col'>Total preferences</th><th scope='col'>Founders</th><th scope='col'>Existing holders</th></tr>${rounds}</table></div>`;
+}
+
+/** Pay-to-play editor for the priced round: converts non-participants to common, or to a 0.5x shadow series. */
+function payToPlayFields(t: { participating?: string[]; convertTo?: unknown } | undefined): string {
+  const mode = t === undefined ? '' : typeof t.convertTo === 'object' && t.convertTo !== null ? 'lesser' : 'common';
+  const ids = (t?.participating ?? []).join(', ');
+  return `<div class='fields'>
+      <label class='f'><span>Pay-to-play</span><select data-s='round' data-k='payToPlay' aria-label='Pay-to-play provision in this round'><option value=''${mode === '' ? ' selected' : ''}>No</option><option value='common'${mode === 'common' ? ' selected' : ''}>Yes: non-participants convert to common</option><option value='lesser'${mode === 'lesser' ? ' selected' : ''}>Yes: convert to a 0.5x shadow series</option></select></label>
+      <label class='f'><span>Participating holder ids</span><input type='text' data-s='round' data-k='payToPlayParticipating' value='${esc(ids)}' placeholder='comma separated' aria-label='Pay-to-play participating shareholder ids'></label>
+    </div>
+    <p class='muted'>Pay-to-play (a down-round term): an existing preferred holder not listed as participating whose series is priced below its own price per share converts to common (or a 0.5x shadow series): it keeps its shares and loses its liquidation preference. Listed holders keep their preferred and buy their full pro rata share of the round. Set exact terms (series, lesser multiple, participants) through the assistant.</p>`;
+}
+
 /**
  * Rounds after the priced round (`ws.capTable.laterRounds`), the dilution path through them, and an editor.
  * `path` is null when it could not be computed (`error` says why) or no round is modelled.
@@ -278,6 +316,8 @@ function laterRoundsSection(ws: Workspace, c: string, roundLabel: string, path: 
           <label class='f'><span>Investment (${esc(c)})</span><input type='number' min='1' step='any' data-s='later' data-i='${i}' data-k='investment' value='${Number(r.investment) || 0}' aria-label='New investment (${esc(c)}), later round ${i + 1}'></label>
           <label class='f'><span>Pool after, %</span><input type='number' min='0' max='50' step='any' data-s='later' data-i='${i}' data-k='targetPoolPct' value='${Number(r.targetPoolPct) || 0}' aria-label='Post-round option pool %, later round ${i + 1}'></label>
           <label class='f'><span>Its pro rata %</span><input type='number' min='0' max='100' step='any' data-s='later' data-i='${i}' data-k='proRataPct' value='${Number(r.proRataPct) || 0}' aria-label='Pro rata take-up % of its investors in later rounds, later round ${i + 1}'></label>
+          <label class='f'><span>Pay-to-play</span><select data-s='later' data-i='${i}' data-k='payToPlay' aria-label='Pay-to-play provision, later round ${i + 1}'>${[['', 'No'], ['common', 'Yes: non-participants convert to common'], ['lesser', 'Yes: to a 0.5x shadow series']].map(([v, l]) => `<option value='${v}'${(r.payToPlay === undefined ? '' : typeof r.payToPlay.convertTo === 'object' && r.payToPlay.convertTo !== null ? 'lesser' : 'common') === v ? ' selected' : ''}>${l}</option>`).join('')}</select></label>
+          <label class='f'><span>Participating holder ids</span><input type='text' data-s='later' data-i='${i}' data-k='payToPlayParticipating' value='${esc((r.payToPlay?.participating ?? []).join(', '))}' placeholder='comma separated' aria-label='Pay-to-play participating shareholder ids, later round ${i + 1}'></label>
           <button data-act='del-later' data-i='${i}' aria-label='Remove later round ${esc(r.name || String(i + 1))}'>×</button>
         </div>`,
     )
@@ -353,7 +393,7 @@ const captable: ViewDefinition = {
         <label class='f'><span>Close date</span><input type='date' min='${DATE_MIN}' max='${DATE_MAX}' data-s='round' data-k='closeDate' value='${esc(round?.closeDate ?? '')}'><em>notes accrue interest to it</em></label>
         ${field('round', 'proRataPct', "Its investors' pro rata", round?.proRataPct, '% in later rounds')}
       </div>
-      ${roundComplete ? liquidationFields(round?.liquidation, c) : `<p class='muted'>Both a pre-money valuation and an investment are needed before the round is modelled; until then, only capped SAFEs convert.</p>`}`;
+      ${roundComplete ? `${liquidationFields(round?.liquidation, c)}${payToPlayFields(round?.payToPlay)}` : `<p class='muted'>Both a pre-money valuation and an investment are needed before the round is modelled; until then, only capped SAFEs convert.</p>`}`;
     // Keep the editor available even when the table is empty or the current numbers cannot be priced.
     const editors = `<details class='detail' data-keep='cap-editors'${noHolders ? ' open' : ''}><summary>Edit shareholders, option pool, SAFEs and notes</summary>
       ${holdersEditor(ws)}
@@ -425,9 +465,12 @@ const captable: ViewDefinition = {
     ]);
     const w = exitWaterfall(exitTable, ctx.exitValue);
     const exit = w.payouts;
+    // With pay-to-play in any round: the same exit without the provision, as "vs".
+    const withoutExit = path?.finalWithoutPayToPlay && path.payToPlay.length ? exitWaterfall(path.finalWithoutPayToPlay, ctx.exitValue, { breakpoints: false }) : null;
+    const withoutPayout = withoutExit ? new Map(withoutExit.payouts.map((p) => [p.id, p.payout])) : null;
     const payouts =
       exit
-        .map((p) => `<tr><th scope='row'>${esc(p.name)}</th><td>${stakePct(p.pct)}</td><td>${TAKES[p.takes]}</td><td>${fmtMoney(p.payout, c)}</td></tr>`)
+        .map((p) => `<tr><th scope='row'>${esc(p.name)}</th><td>${stakePct(p.pct)}</td><td>${TAKES[p.takes]}</td><td>${fmtMoney(p.payout, c)}${withoutPayout ? ` <span class='muted'>vs ${fmtMoney(withoutPayout.get(p.id) ?? 0, c)}</span>` : ''}</td></tr>`)
         .join('') +
       (exit.length > 0 ? totalRow([esc(fmtPct(sum(exit.map((p) => p.pct)))), '', fmtMoney(sum(exit.map((p) => p.payout)), c)]) : '');
     const prefSeries = w.series.filter((x) => x.preference > 0);
@@ -456,6 +499,7 @@ const captable: ViewDefinition = {
     ${safeTable(r, c, afterById)}
     ${notesTable(r, c, afterById)}
     ${r.hasRound ? allocationTable(r, c, roundLabel) : ''}
+    ${path ? payToPlayTable(path, c) : ''}
     ${roundFields}
     ${later}
     ${offersSection(ws, ctx)}
@@ -465,7 +509,7 @@ const captable: ViewDefinition = {
     <div class='fields'>${field('exit', 'value', 'Exit value (planning figure, not saved)', ctx.exitValue, c)}</div>
     <p class='muted'>${esc(exitNote)}</p>
     <div class='scroll' tabindex='0' role='region' aria-label='Exit payouts, scrollable'><table><caption class='sr-only'>Exit payouts</caption><tr><th scope='col'>Holder</th><th scope='col'>Ownership</th><th scope='col'>Takes</th><th scope='col'>Payout</th></tr>${payouts}</table></div>
-    <p class='muted'>Ownership is as converted, without the unissued pool. ${exitTable.exit.some((x) => x.kind === 'note' && x.shares === 0) ? 'The convertible notes are debt here: repaid their principal first, without interest. Ignores option strike prices, taxes, other debt and deal costs.' : 'Ignores option strike prices, taxes, debt and deal costs.'} A planning model, not legal or tax advice.</p>`;
+    <p class='muted'>Ownership is as converted, without the unissued pool.${withoutPayout ? ' The second payout ("vs") is the same exit with no pay-to-play provision.' : ''} ${exitTable.exit.some((x) => x.kind === 'note' && x.shares === 0) ? 'The convertible notes are debt here: repaid their principal first, without interest. Ignores option strike prices, taxes, other debt and deal costs.' : 'Ignores option strike prices, taxes, debt and deal costs.'} A planning model, not legal or tax advice.</p>`;
   },
   brief(s: State): Brief | null {
     const ws = s.workspace;

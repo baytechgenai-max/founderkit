@@ -1646,9 +1646,10 @@ root.addEventListener('change', (ev) => {
   if (section === 'notes' && key === 'investor' && value.trim() === '') {
     return refuse(el, "A name can't be empty.", "A name can't be empty. The previous name is kept.");
   }
-  // A note's anti-dilution and MFN selects are words, not numbers.
+  // A note's anti-dilution and MFN selects, and a round's pay-to-play select and ids, are words, not numbers.
   const isNoteSelect = section === 'notes' && el instanceof HTMLSelectElement;
-  if (!isNoteSelect && !(el instanceof HTMLInputElement && (el.type === 'text' || isDate))) {
+  const isP2PField = (section === 'round' || section === 'later') && (key === 'payToPlay' || key === 'payToPlayParticipating');
+  if (!isNoteSelect && !isP2PField && !(el instanceof HTMLInputElement && (el.type === 'text' || isDate))) {
     const n = numberFrom(el);
     if (n === null && section === 'metrics' && isEmptied(el)) {
       // An optional metric input emptied: back to "Not entered" (not refused, not 0).
@@ -1724,7 +1725,12 @@ root.addEventListener('change', (ev) => {
     const rounds = [...(ws.capTable.laterRounds ?? [])];
     if (!rounds[index]) return;
     const base = fieldBases(ws.capTable, { laterRounds: true });
-    rounds[index] = { ...rounds[index]!, [key]: value };
+    if (isP2PField) {
+      const p2p = patchPayToPlay(rounds[index]!.payToPlay, key!, String(value));
+      rounds[index] = { ...rounds[index]! };
+      if (p2p) rounds[index]!.payToPlay = p2p;
+      else delete rounds[index]!.payToPlay;
+    } else rounds[index] = { ...rounds[index]!, [key]: value };
     ws.capTable.laterRounds = rounds;
     requestRender();
     save('capTable', { laterRounds: rounds }, note, sel, base);
@@ -1733,7 +1739,12 @@ root.addEventListener('change', (ev) => {
     const base = fieldBases(ws.capTable, { round: true });
     const current = { preMoney: 0, investment: 0, ...(ws.capTable.round ?? {}) } as PricedRound;
     let round: PricedRound;
-    if (key.startsWith('liquidation.')) {
+    if (isP2PField) {
+      const p2p = patchPayToPlay(current.payToPlay, key!, String(value));
+      round = { ...current };
+      if (p2p) round.payToPlay = p2p;
+      else delete round.payToPlay;
+    } else if (key.startsWith('liquidation.')) {
       // Liquidation terms live in round.liquidation; a 0 cap is "no cap", so it is not stored.
       const term = key.slice('liquidation.'.length);
       const terms: Record<string, unknown> = { ...(current.liquidation ?? {}) };
@@ -1887,4 +1898,19 @@ if (demo) {
       status = `Could not connect to the host: ${err instanceof Error ? err.message : String(err)}`;
       render();
     });
+}
+
+/** Edits a round's pay-to-play from the view: the select picks common or a 0.5x shadow series; the ids field lists participants. */
+function patchPayToPlay(cur: PricedRound['payToPlay'] | undefined, key: string, value: string): PricedRound['payToPlay'] | undefined {
+  const next: NonNullable<PricedRound['payToPlay']> = { ...(cur ?? {}) };
+  if (key === 'payToPlay') {
+    if (value === '') return undefined;
+    if (value === 'lesser') next.convertTo = { name: 'Shadow', multiple: 0.5 };
+    else delete next.convertTo;
+  } else {
+    const ids = value.split(',').map((x) => x.trim()).filter(Boolean);
+    if (ids.length) next.participating = ids;
+    else delete next.participating;
+  }
+  return next;
 }
