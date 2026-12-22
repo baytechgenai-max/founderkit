@@ -412,6 +412,7 @@ export function exportOcf(source: OcfExportSource, options: OcfExportOptions = {
   let noteCount = 0;
   const maturities: string[] = [];
   const ratesWithoutDate: string[] = [];
+  const antiDilutionLines: string[] = [];
   for (const { n, name } of notes.filter(({ n }) => num(n?.principal) > 0)) {
     noteCount += 1;
     const id = `note-${noteCount}`;
@@ -428,6 +429,7 @@ export function exportOcf(source: OcfExportSource, options: OcfExportOptions = {
     };
     if (num(n.cap) > 0) mech.conversion_valuation_cap = money(num(n.cap));
     if (num(n.discountPct) > 0) mech.conversion_discount = fraction(Math.min(90, num(n.discountPct)));
+    if (n.mfn === true) mech.conversion_mfn = true;
     const comments: string[] = [];
     const maturity = typeof n.maturityDate === 'string' && dayNumber(n.maturityDate) !== null ? n.maturityDate.trim() : null;
     if (maturity) {
@@ -437,6 +439,11 @@ export function exportOcf(source: OcfExportSource, options: OcfExportOptions = {
     if (num(n.proRataPct) > 0) {
       comments.push(`Pro rata right (FounderKit): buys ${ocfNumeric(num(n.proRataPct))}% of its pro rata share of the round it converts in.`);
       proRataLines.push(`${name}'s note ${ocfNumeric(num(n.proRataPct))}%`);
+    }
+    const antiDilution = typeof n.antiDilution === 'string' && n.antiDilution !== 'none' ? n.antiDilution : null;
+    if (antiDilution) {
+      comments.push(`Anti-dilution (FounderKit): ${antiDilution}.`);
+      antiDilutionLines.push(`${name} (${antiDilution})`);
     }
     tx.push({
       object_type: 'TX_CONVERTIBLE_ISSUANCE',
@@ -464,6 +471,7 @@ export function exportOcf(source: OcfExportSource, options: OcfExportOptions = {
   if (maturities.length) notCarried.push(`Maturity dates of convertible notes (${listNames(maturities)}): OCF 1.2.1 has no field for one, so ${maturities.length === 1 ? 'it is' : 'they are'} only in the note's comments.`);
   if (ratesWithoutDate.length) notCarried.push(`Interest rates of notes with no issue date (${listNames(ratesWithoutDate)}): FounderKit counts no interest without one, and OCF needs the date the interest starts, so the rate is not written. Add the issue date and export again.`);
   if (proRataLines.length) notCarried.push(`Pro rata rights (${listNames(proRataLines)}): OCF 1.2.1 has no field with FounderKit's meaning (a convertible's pro_rata has no defined unit, and stock has none), so they are only in comments. Set them in the receiving system.`);
+  if (antiDilutionLines.length) notCarried.push(`Anti-dilution terms of convertible notes (${listNames(antiDilutionLines)}): OCF 1.2.1 has no field for them, so they are only in the notes' comments. Set them in the receiving system.`);
   if (groupNames.size) notCarried.push(`Rows that are one holder for pro rata (${listNames([...groupNames.values()].map((g) => g.join(' + ')))}): each row is its own stakeholder in the package.`);
 
   // What is in FounderKit's cap table but is not an issued security.

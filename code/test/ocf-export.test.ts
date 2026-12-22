@@ -419,3 +419,32 @@ describe('round trip on seeded random workspaces: export, validate, import, comp
     }
   });
 });
+
+describe('note anti-dilution and MFN in the OCF package (2026-12-22)', () => {
+  const ws: OcfExportSource = {
+    company: { name: 'Co', currency: 'USD' },
+    capTable: {
+      holders: [{ name: 'Founders', kind: 'founder', shares: 9_000_000 }],
+      optionsGranted: 0,
+      optionPoolAvailable: 0,
+      safes: [],
+      notes: [{ investor: 'Angel', principal: 500_000, interestRatePct: 8, issueDate: '2025-01-01', cap: 4_500_000, mfn: true, antiDilution: 'broad-based' }],
+      round: null,
+    },
+  };
+
+  it('writes mfn: true as conversion_mfn, and lists anti-dilution as not carried (comments only)', () => {
+    const e = exportOcf(ws, AT);
+    expect(validate(e)).toEqual(allValid(e));
+    const tx = (e.files.find((f) => f.name === 'Transactions.ocf.json')!.json as any).items;
+    const noteTx = tx.find((t: any) => t.convertible_type === 'NOTE');
+    const mech = noteTx.conversion_triggers[0].conversion_right.conversion_mechanism;
+    expect(mech.conversion_mfn).toBe(true);
+    expect(noteTx.comments.join(' ')).toContain('Anti-dilution (FounderKit): broad-based');
+    expect(e.notCarried.join('\n')).toContain('Anti-dilution terms of convertible notes (Angel (broad-based)): OCF 1.2.1 has no field for them');
+    const r = reimport(e);
+    expect(r.errors).toEqual([]);
+    expect(r.capTable!.notes).toEqual([{ investor: 'Angel', principal: 500_000, interestRatePct: 8, issueDate: '2025-01-01', cap: 4_500_000, mfn: true }]);
+    expect(r.notes.join('\n')).toContain('it is an MFN note; imported with mfn: true');
+  });
+});

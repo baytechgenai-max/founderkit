@@ -19,7 +19,7 @@
  *
  * This is a planning model, not legal or tax advice.
  */
-import { fmtMoney, fmtPct } from './format';
+import { fmtMoney, fmtNum, fmtPct, fmtSharePrice } from './format';
 import { payingTerms } from './waterfall';
 
 export type HolderKind = 'founder' | 'investor' | 'employee' | 'advisor' | 'other';
@@ -104,8 +104,14 @@ export interface Safe {
  *   terms (repayment, conversion at a set price, extension) and is not modelled.
  * - Before any priced round a note does not convert: in a sale it is a debt, repaid its principal ahead of all
  *   stock (interest and any repayment premium not counted).
+ * - MFN (`mfn`): converts at the lowest price of any later note in the list (lowest cap, highest discount).
+ * - Anti-dilution (`antiDilution`): if a LATER priced round (`laterRounds`) prices below the note's conversion
+ *   price, the conversion price falls (broad-based or narrow-based weighted average, or full ratchet; see
+ *   `NoteProtection`) and the extra shares dilute existing holders, not the new investor. The conversion round
+ *   itself never triggers it: the note converts at the lowest of cap, discount and round price.
  *
- * Decided in key_decisions/2026-12-19-convertible-notes-pro-rata.md.
+ * Decided in key_decisions/2026-12-19-convertible-notes-pro-rata.md and
+ * key_decisions/2026-12-22-convertible-anti-dilution-mfn.md.
  */
 export interface ConvertibleNote {
   id?: string;
@@ -124,6 +130,18 @@ export interface ConvertibleNote {
   discountPct?: number;
   /** Pro rata right in the round the note converts in, as for a SAFE (`Safe.proRataPct`). */
   proRataPct?: number;
+  /**
+   * Anti-dilution on the note's conversion price if a later priced round (`laterRounds`) prices below it:
+   * 'none' (default), 'broad-based' or 'narrow-based' weighted average, or 'full-ratchet' (see
+   * `NoteProtection` for the formulas and which shares enter A).
+   */
+  antiDilution?: AntiDilution;
+  /**
+   * Most-favoured-nation clause (default false): the note converts at the lowest price of any later note
+   * in the list (a note issued after it by `issueDate`; without dates, a note listed after it): the lowest
+   * cap and the highest discount among those notes. MFN changes nothing when no later note is better.
+   */
+  mfn?: boolean;
 }
 
 export interface PricedRound {
@@ -153,6 +171,11 @@ export interface CapTableInput {
   safes?: Safe[];
   /** Convertible notes; they convert in `round` (see `ConvertibleNote`). */
   notes?: ConvertibleNote[];
+  /**
+   * Anti-dilution carried into `round` by notes that converted in an earlier priced round. Set by the
+   * dilution path (`computeRoundPath`); not saved on the workspace.
+   */
+  noteProtections?: NoteProtection[];
   round?: PricedRound | null;
   /**
    * Priced rounds after `round`, in order (`computeRoundPath` in rounds.ts). `computeCapTable` ignores
@@ -169,6 +192,61 @@ export interface CapTableInput {
 
 export type CapRowKind = HolderKind | 'options' | 'pool' | 'safe' | 'note' | 'new-investor' | 'pro-rata';
 export type SafeBasis = 'cap' | 'discount' | 'round' | 'unconverted';
+
+/**
+ * Anti-dilution on a convertible note's conversion price: what happens if a LATER priced round prices below
+ * the note's conversion price (a down round). The note converts in the priced round at the lowest of its cap,
+ * discount and the round price, so that round can never price below its conversion price; the protection
+ * applies at `laterRounds` (see `NoteProtection` and `rounds.ts`).
+ */
+export type AntiDilution = 'none' | 'broad-based' | 'narrow-based' | 'full-ratchet';
+export const ANTI_DILUTION_TYPES: readonly AntiDilution[] = ['none', 'broad-based', 'narrow-based', 'full-ratchet'];
+
+/**
+ * A note that converted in an earlier priced round and carries anti-dilution protection into this round.
+ * Carried by the dilution path (`computeRoundPath`), not saved on the workspace.
+ *
+ * At a round priced below `conversionPrice`:
+ * - full-ratchet: the conversion price becomes the round price;
+ * - broad-based weighted average: CP' = CP x (A + B) / (A + C), where A is the fully diluted capitalization
+ *   just before the round's new shares (every holder's shares, granted options, the unissued pool after its
+ *   top-up, and every SAFE and note converting in the round), B = round investment / CP and C = round
+ *   investment / round price;
+ * - narrow-based weighted average: the same formula with A = issued shares only (every holder's shares,
+ *   including earlier conversions; no granted options, no unissued pool, no pool top-up, no convertibles).
+ * The note's shares become amount / CP'. The extra shares are issued before the round's new money, so they
+ * dilute existing holders and not the new investor, and the round price is solved with them in the pre-money.
+ */
+export interface NoteProtection {
+  /** Holder row id of the converted note (its note id). */
+  id: string;
+  /** Principal + interest the note converted on. */
+  amount: number;
+  /** The note's conversion price entering this round (its shares are amount / conversionPrice). */
+  conversionPrice: number;
+  antiDilution: Exclude<AntiDilution, 'none'>;
+}
+
+/** One anti-dilution adjustment applied in a round (in `CapTableResult.antiDilution`). */
+export interface AntiDilutionAdjustment {
+  /** Holder (note) row id. */
+  id: string;
+  name: string;
+  type: Exclude<AntiDilution, 'none'>;
+  conversionPriceBefore: number;
+  conversionPriceAfter: number;
+  /** The note's shares at the old and the new conversion price (amount / CP). */
+  sharesBefore: number;
+  sharesAfter: number;
+  extraShares: number;
+  /** The note's ownership of the company after the round, with anti-dilution shares in the pre-money. */
+  pctAfter: number;
+  /** Denominator A of the weighted-average formula; null for full ratchet. */
+  a: number | null;
+  /** Shares the round's money would buy at the old conversion price (B) and buys at the round price (C); null for full ratchet. */
+  b: number | null;
+  c: number | null;
+}
 
 export interface CapRow {
   id: string;
@@ -210,6 +288,14 @@ export interface NoteConversion {
   maturityDate: string | null;
   /** The round closes after the maturity date. */
   pastMaturity: boolean;
+  /** The note's anti-dilution type ('none' by default). */
+  antiDilution: AntiDilution;
+  /** The note has an MFN clause. */
+  mfn: boolean;
+  /** MFN lowered this note's conversion price (a later note had a lower cap or a higher discount). */
+  mfnApplied: boolean;
+  /** Ids of the later notes whose terms MFN applied (empty unless `mfnApplied`). */
+  mfnFrom: string[];
 }
 
 /**
@@ -242,6 +328,10 @@ export interface CapTableResult {
   rows: CapRow[];
   safeConversions: SafeConversion[];
   noteConversions: NoteConversion[];
+  /** Anti-dilution adjustments applied in this round (empty unless `noteProtections` triggered). */
+  antiDilution: AntiDilutionAdjustment[];
+  /** Note protections carried out of this round, with their conversion prices after any adjustment. */
+  noteProtections: NoteProtection[];
   /** Pro rata purchases in the round (empty without a round or rights). */
   proRata: ProRataTake[];
   hasRound: boolean;
@@ -374,8 +464,17 @@ export function noteInterest(principal: number, ratePct: number, from: string | 
 }
 
 export function computeCapTable(raw: CapTableInput): CapTableResult {
+  return capTable(raw, true);
+}
+
+/**
+ * `withCounterfactuals` lets an MFN note compare against the same cap table with its own clause off (one
+ * level only, so the comparison cannot recurse).
+ */
+function capTable(raw: CapTableInput, withCounterfactuals: boolean): CapTableResult {
   const currency = raw.currency || 'USD';
   const warnings: string[] = [];
+  const insights: string[] = [];
 
   const holders = (raw.holders ?? [])
     .filter((h) => h && num(h.shares) > 0)
@@ -441,10 +540,17 @@ export function computeCapTable(raw: CapTableInput): CapTableResult {
     if (issued !== null && due !== null && due < issued) {
       throw new Error(`${who}: the note's maturity date (${n.maturityDate!.trim()}) is before its issue date (${n.issueDate!.trim()}). Check the dates.`);
     }
+    if (n.antiDilution !== undefined && !ANTI_DILUTION_TYPES.includes(n.antiDilution)) {
+      throw new Error(`${who}: antiDilution must be one of none, broad-based, narrow-based, full-ratchet (got "${String(n.antiDilution)}").`);
+    }
+    if (n.mfn !== undefined && typeof n.mfn !== 'boolean') {
+      throw new Error(`${who}: mfn must be true or false.`);
+    }
   }
   const notes = (raw.notes ?? [])
-    .filter((n) => n && num(n.principal) > 0)
-    .map((n, i) => {
+    .map((n, rawIndex) => ({ n, rawIndex }))
+    .filter(({ n }) => n && num(n.principal) > 0)
+    .map(({ n, rawIndex }, i) => {
       const principal = num(n.principal);
       const rate = clamp(num(n.interestRatePct), 0, 100);
       const accrued = round ? noteInterest(principal, rate, n.issueDate, round.closeDate) : { days: null, interest: 0 };
@@ -460,6 +566,9 @@ export function computeCapTable(raw: CapTableInput): CapTableResult {
         cap: Math.max(0, num(n.cap)),
         discountPct: clamp(num(n.discountPct), 0, 90),
         proRataPct: clamp(num(n.proRataPct), 0, 100),
+        antiDilution: (n.antiDilution ?? 'none') as AntiDilution,
+        mfn: n.mfn === true,
+        rawIndex,
         days: accrued.days,
         interest: accrued.interest,
         amount: principal + accrued.interest,
@@ -470,7 +579,68 @@ export function computeCapTable(raw: CapTableInput): CapTableResult {
   // Options or a pool alone are not a company: the table showed "Option pool 100%" and an exit
   // paid no one, while the message below already said a holder is needed.
   if (!(sum(holders.map((h) => h.shares)) > 0)) throw new Error('The cap table needs at least one holder with shares.');
-  const sPre = sum(holders.map((h) => h.shares)) + granted + available;
+  const holderIndex = new Map(holders.map((h, i) => [h.id, i]));
+  const protections = (raw.noteProtections ?? []).map((pr) => {
+    const at = holderIndex.get(pr.id);
+    if (at === undefined) throw new Error(`noteProtections: no holder with id "${pr.id}".`);
+    const who = holders[at]!.name;
+    if (pr.antiDilution !== 'broad-based' && pr.antiDilution !== 'narrow-based' && pr.antiDilution !== 'full-ratchet') {
+      throw new Error(`${who}: antiDilution must be broad-based, narrow-based or full-ratchet.`);
+    }
+    if (!(Number.isFinite(pr.conversionPrice) && pr.conversionPrice > 0)) throw new Error(`${who}: the conversion price must be more than 0.`);
+    if (!(Number.isFinite(pr.amount) && pr.amount > 0)) throw new Error(`${who}: the amount converted must be more than 0.`);
+    return { id: pr.id, amount: pr.amount, conversionPrice: pr.conversionPrice, antiDilution: pr.antiDilution, holderIndex: at };
+  });
+  const sPreBase = sum(holders.map((h) => h.shares)) + granted + available;
+
+  // MFN: a note with the clause converts on the lowest cap and the highest discount of any LATER note in the
+  // list (by issueDate; without both dates, list order). Notes all convert in `round`, before the next priced
+  // round, so every note in the list is a candidate; only notes issued after this one count.
+  const noteDays = notes.map((n) => dayNumber(n.issueDate));
+  const isLaterNote = (i: number, j: number): boolean =>
+    i !== j && (noteDays[i] !== null && noteDays[j] !== null ? noteDays[j]! > noteDays[i]! : j > i);
+  const mfnTerms = notes.map((n, i) => {
+    let cap = n.cap;
+    let capFrom: string | null = null;
+    let discountPct = n.discountPct;
+    let discFrom: string | null = null;
+    if (n.mfn) {
+      for (let j = 0; j < notes.length; j++) {
+        if (!isLaterNote(i, j)) continue;
+        const other = notes[j]!;
+        if (other.cap > 0 && (cap === 0 || other.cap < cap)) {
+          cap = other.cap;
+          capFrom = other.id;
+        }
+        if (other.discountPct > discountPct) {
+          discountPct = other.discountPct;
+          discFrom = other.id;
+        }
+      }
+    }
+    return { cap, capFrom, discountPct, discFrom };
+  });
+  // Same order as a SAFE (a tie keeps the earlier name): cap, discount, round.
+  const notePrice = (cap: number, discountPct: number, capDenom: number, p: number): { price: number; why: SafeBasis } => {
+    let best = Infinity;
+    let why: SafeBasis = 'round';
+    if (cap > 0) {
+      best = cap / capDenom;
+      why = 'cap';
+    }
+    if (discountPct > 0) {
+      const discounted = p * (1 - discountPct / 100);
+      if (discounted < best) {
+        best = discounted;
+        why = 'discount';
+      }
+    }
+    if (p < best) {
+      best = p;
+      why = 'round';
+    }
+    return { price: best, why };
+  };
 
   const postCapFraction = sum(
     safes.filter((s) => s.kind === 'post-money' && s.cap > 0).map((s) => s.amount / s.cap),
@@ -496,10 +666,17 @@ export function computeCapTable(raw: CapTableInput): CapTableResult {
   let topUp = 0;
   const basis: SafeBasis[] = safes.map(() => 'unconverted');
   const noteBasis: SafeBasis[] = notes.map(() => 'unconverted');
+  // Anti-dilution: each protected note's shares at its conversion price entering this round. The extra shares
+  // sit in the round's pre-money and raise the round price, so they are solved with it.
+  let protShares = protections.map((pr) => pr.amount / pr.conversionPrice);
+  let protPrices = protections.map((pr) => pr.conversionPrice);
+  let protAbc = protections.map(() => ({ a: null as number | null, b: null as number | null, c: null as number | null }));
   let converged = false;
   let lastDelta = Infinity;
   let stalled = 0;
   for (let iter = 0; iter < 50_000; iter++) {
+    const extraShares = protections.map((pr, k) => Math.max(0, protShares[k]! - holders[pr.holderIndex]!.shares));
+    const sPre = sPreBase + sum(extraShares);
     // Company Capitalization of the YC post-money safe: every Converting Security, notes included.
     const companyCap = sPre + sum(safeShares) + sum(noteShares);
     const preFD = companyCap + topUp;
@@ -532,38 +709,43 @@ export function computeCapTable(raw: CapTableInput): CapTableResult {
       return Number.isFinite(best) && best > 0 ? s.amount / best : 0;
     });
     // Notes convert only in a priced round, on principal + interest; the cap is a pre-money cap with the
-    // round's pool increase in the denominator, as for a pre-money safe (ConvertibleNote).
+    // round's pool increase in the denominator, as for a pre-money safe (ConvertibleNote). An MFN note uses
+    // the lowest cap and the highest discount among the notes issued after it.
     const nextNoteShares = notes.map((n, i) => {
       if (!round) {
         noteBasis[i] = 'unconverted';
         return 0;
       }
-      // Same order as a SAFE (a tie keeps the earlier name): cap, discount, round.
-      let best = Infinity;
-      let why: SafeBasis = 'round';
-      if (n.cap > 0) {
-        best = n.cap / (sPre + topUp);
-        why = 'cap';
-      }
-      if (n.discountPct > 0) {
-        const discounted = p * (1 - n.discountPct / 100);
-        if (discounted < best) {
-          best = discounted;
-          why = 'discount';
-        }
-      }
-      if (p < best) {
-        best = p;
-        why = 'round';
-      }
-      noteBasis[i] = why;
-      return Number.isFinite(best) && best > 0 ? n.amount / best : 0;
+      const q = notePrice(mfnTerms[i]!.cap, mfnTerms[i]!.discountPct, sPre + topUp, p);
+      noteBasis[i] = q.why;
+      return Number.isFinite(q.price) && q.price > 0 ? n.amount / q.price : 0;
+    });
+    // Anti-dilution: a round priced below a protected note's conversion price lowers that conversion price.
+    // A (broad-based) = the fully diluted pre-round capitalization before this round's adjustment: every
+    // holder's shares as they entered the round, granted options, the unissued pool after its top-up, and
+    // every converting SAFE and note. A (narrow-based) = issued shares only: the holders' shares, with no
+    // options, no unissued pool and no convertibles. B = investment / CP; C = investment / round price.
+    const preFDBase = sPreBase + sum(safeShares) + sum(noteShares) + topUp;
+    const narrowA = sum(holders.map((h) => h.shares));
+    const nextProt = protections.map((pr) => {
+      const cp = pr.conversionPrice;
+      if (!round || !(p > 0) || p >= cp) return { price: cp, shares: pr.amount / cp, a: null, b: null, c: null };
+      if (pr.antiDilution === 'full-ratchet') return { price: p, shares: pr.amount / p, a: null, b: null, c: null };
+      const a = pr.antiDilution === 'broad-based' ? preFDBase : narrowA;
+      const b = round.investment / cp;
+      const c = round.investment / p;
+      const next = cp * ((a + b) / (a + c));
+      return { price: next, shares: pr.amount / next, a, b, c };
     });
     let delta = Math.abs(nextTopUp - topUp);
     for (let i = 0; i < nextShares.length; i++) delta = Math.max(delta, Math.abs(nextShares[i]! - safeShares[i]!));
     for (let i = 0; i < nextNoteShares.length; i++) delta = Math.max(delta, Math.abs(nextNoteShares[i]! - noteShares[i]!));
+    for (let k = 0; k < nextProt.length; k++) delta = Math.max(delta, Math.abs(nextProt[k]!.shares - protShares[k]!));
     safeShares = nextShares;
     noteShares = nextNoteShares;
+    protShares = nextProt.map((x) => x.shares);
+    protPrices = nextProt.map((x) => x.price);
+    protAbc = nextProt.map(({ a, b, c }) => ({ a, b, c }));
     topUp = nextTopUp;
     const scale = Math.max(1, preFD);
     const rate = delta / lastDelta;
@@ -583,6 +765,32 @@ export function computeCapTable(raw: CapTableInput): CapTableResult {
     );
   }
 
+  // Holder shares with any anti-dilution shares in place; rows, pro rata and exits use them.
+  const adjustedHolderShares = holders.map((h) => h.shares);
+  const antiDilution: AntiDilutionAdjustment[] = [];
+  protections.forEach((pr, k) => {
+    const cpAfter = protPrices[k]!;
+    const sharesBefore = pr.amount / pr.conversionPrice;
+    const sharesAfter = pr.amount / cpAfter;
+    adjustedHolderShares[pr.holderIndex] = sharesAfter;
+    if (round && cpAfter < pr.conversionPrice * (1 - 1e-12)) {
+      antiDilution.push({
+        id: pr.id,
+        name: holders[pr.holderIndex]!.name,
+        type: pr.antiDilution,
+        conversionPriceBefore: pr.conversionPrice,
+        conversionPriceAfter: cpAfter,
+        sharesBefore,
+        sharesAfter,
+        extraShares: sharesAfter - sharesBefore,
+        pctAfter: 0,
+        a: protAbc[k]!.a,
+        b: protAbc[k]!.b,
+        c: protAbc[k]!.c,
+      });
+    }
+  });
+  const sPre = sum(adjustedHolderShares) + granted + available;
   const companyCap = sPre + sum(safeShares) + sum(noteShares);
   const preFD = companyCap + topUp;
   const price = round ? round.preMoney / preFD : null;
@@ -591,6 +799,7 @@ export function computeCapTable(raw: CapTableInput): CapTableResult {
   }
   const newInvestorShares = round && price ? round.investment / price : 0;
   const totalAfter = preFD + newInvestorShares;
+  for (const a of antiDilution) a.pctAfter = pct(a.sharesAfter, totalAfter);
   const valueOf = (shares: number): number | null => (price === null ? null : shares * price);
 
   // Pro rata purchases (ProRataTake): a share of the round's money, not extra money; price and size unchanged.
@@ -600,17 +809,18 @@ export function computeCapTable(raw: CapTableInput): CapTableResult {
     // Keyed by list and id, never by a bare id: a holder and a SAFE may share an id, and one claim then took the
     // other's place (QA 2026-12-19, B1). Holder rows of one group are one claim.
     const claims = new Map<string, Claim>();
-    for (const h of holders) {
+    holders.forEach((h, i) => {
+      const shares = adjustedHolderShares[i]!;
       const key = `holder\u0000${h.proRataGroup}`;
       const g = claims.get(key);
       if (g) {
-        g.shares += h.shares;
+        g.shares += shares;
         if (h.id === h.proRataGroup) g.name = h.name;
         g.takePct = Math.max(g.takePct, h.proRataPct);
       } else {
-        claims.set(key, { group: h.proRataGroup, name: h.name, shares: h.shares, takePct: h.proRataPct, continues: true });
+        claims.set(key, { group: h.proRataGroup, name: h.name, shares, takePct: h.proRataPct, continues: true });
       }
-    }
+    });
     safes.forEach((s, i) => {
       if (s.proRataPct > 0) claims.set(`safe\u0000${s.id}`, { group: s.id, name: s.investor, shares: safeShares[i]!, takePct: s.proRataPct, continues: false });
     });
@@ -649,19 +859,20 @@ export function computeCapTable(raw: CapTableInput): CapTableResult {
   const leadShares = proRata.length === 0 ? newInvestorShares : price ? leadInvestment / price : 0;
 
   const rows: CapRow[] = [];
-  for (const h of holders) {
+  holders.forEach((h, i) => {
+    const shares = adjustedHolderShares[i]!;
     rows.push({
       id: h.id,
       name: h.name,
       kind: h.kind,
-      sharesBefore: h.shares,
-      pctBefore: pct(h.shares, sPre),
-      sharesAfter: h.shares,
-      pctAfter: pct(h.shares, totalAfter),
+      sharesBefore: shares,
+      pctBefore: pct(shares, sPre),
+      sharesAfter: shares,
+      pctAfter: pct(shares, totalAfter),
       invested: 0,
-      value: valueOf(h.shares),
+      value: valueOf(shares),
     });
-  }
+  });
   if (granted > 0) {
     rows.push({
       id: 'options-granted',
@@ -701,6 +912,21 @@ export function computeCapTable(raw: CapTableInput): CapTableResult {
       pctAfter: pct(shares, totalAfter),
     };
   });
+  // MFN: did a later note lower this note's conversion price? Compare the effective terms with its own at the
+  // solved price and cap denominator; the binding better term names the note it came from.
+  const capDenom = sPre + topUp;
+  const mfnApplied = notes.map((n, i) => {
+    if (!round || !n.mfn || price === null) return false;
+    const eff = notePrice(mfnTerms[i]!.cap, mfnTerms[i]!.discountPct, capDenom, price);
+    const own = notePrice(n.cap, n.discountPct, capDenom, price);
+    return eff.price < own.price * (1 - 1e-12);
+  });
+  const mfnFrom = notes.map((_, i) => {
+    if (!mfnApplied[i] || price === null) return [];
+    const eff = notePrice(mfnTerms[i]!.cap, mfnTerms[i]!.discountPct, capDenom, price);
+    const src = eff.why === 'cap' ? mfnTerms[i]!.capFrom : eff.why === 'discount' ? mfnTerms[i]!.discFrom : null;
+    return src ? [src] : [];
+  });
   const noteConversions: NoteConversion[] = notes.map((n, i) => {
     const shares = noteShares[i]!;
     rows.push({
@@ -727,6 +953,10 @@ export function computeCapTable(raw: CapTableInput): CapTableResult {
       pctAfter: pct(shares, totalAfter),
       maturityDate: n.maturityDate,
       pastMaturity: n.pastMaturity,
+      antiDilution: n.antiDilution,
+      mfn: n.mfn,
+      mfnApplied: mfnApplied[i]!,
+      mfnFrom: mfnFrom[i]!,
     };
   });
   if (notes.length && !round) {
@@ -734,8 +964,8 @@ export function computeCapTable(raw: CapTableInput): CapTableResult {
       `${notes.length === 1 ? 'The convertible note converts' : 'Convertible notes convert'} only in a priced round, so ${notes.length === 1 ? 'it is' : 'they are'} not shown as shares yet. In a sale before then a note is a debt: the exit split repays its principal ahead of all stock (interest and any repayment premium in the note are not counted).`,
     );
   }
-  for (const n of notes) {
-    if (!round) break;
+  notes.forEach((n, i) => {
+    if (!round) return;
     if (n.rate > 0 && n.days === null) {
       warnings.push(
         `${n.investor}: no interest is counted on this note, because ${dayNumber(n.issueDate) === null ? 'its issue date' : "the round's close date"} is not set. It converts on its principal only.`,
@@ -748,7 +978,27 @@ export function computeCapTable(raw: CapTableInput): CapTableResult {
         `${n.investor}: the round closes after this note's maturity date (${n.maturityDate}). What a note does at maturity (repayment, conversion at a set price, an extension) is in its own terms and is not modelled; it is shown converting in this round, with interest to the close date, as if extended.`,
       );
     }
-  }
+    if (n.mfn) {
+      const hasLater = notes.some((_, j) => isLaterNote(i, j));
+      if (!hasLater) {
+        warnings.push(`${n.investor}: the note has an MFN clause, but no later note is in the list, so MFN changes nothing.`);
+      } else if (!mfnApplied[i]) {
+        warnings.push(`${n.investor}: MFN changes nothing: no later note has a lower cap or a higher discount that lowers this note's conversion price.`);
+      } else if (price !== null) {
+        const srcNames = mfnFrom[i].map((id) => notes.find((x) => x.id === id)?.investor ?? id).join(', ');
+        // The same cap table with this note's MFN off: its own price and shares, for the comparison.
+        const ownInput: CapTableInput = { ...raw, notes: (raw.notes ?? []).map((x, j) => (j === n.rawIndex && x ? { ...x, mfn: false } : x)) };
+        const without = withCounterfactuals ? capTable(ownInput, false).noteConversions.find((c) => c.id === n.id) : undefined;
+        const eff = notePrice(mfnTerms[i]!.cap, mfnTerms[i]!.discountPct, capDenom, price);
+        const ownPrice = without?.price ?? notePrice(n.cap, n.discountPct, capDenom, price).price;
+        const ownShares = without?.shares ?? n.amount / ownPrice;
+        const terms = [mfnTerms[i]!.cap > 0 ? `cap ${fmtMoney(mfnTerms[i]!.cap, currency)}` : '', mfnTerms[i]!.discountPct > 0 ? `${fmtPct(mfnTerms[i]!.discountPct)} discount` : ''].filter(Boolean).join(', ');
+        insights.push(
+          `${n.investor}: MFN applies ${srcNames}'s terms (${terms}): its conversion price falls from ${fmtSharePrice(ownPrice, currency)} to ${fmtSharePrice(eff.price, currency)} and its shares rise from ${fmtNum(ownShares)} to ${fmtNum(noteShares[i]!)} (${fmtNum(noteShares[i]! - ownShares)} more).`,
+        );
+      }
+    }
+  });
   if (available + topUp > 0) {
     rows.push({
       id: 'option-pool',
@@ -789,7 +1039,7 @@ export function computeCapTable(raw: CapTableInput): CapTableResult {
     });
   }
 
-  const founderShares = sum(holders.filter((h) => h.kind === 'founder').map((h) => h.shares));
+  const founderShares = sum(holders.map((h, i) => (h.kind === 'founder' ? adjustedHolderShares[i]! : 0)));
   const founderPctBefore = pct(founderShares, sPre);
   const founderPctAfter = pct(founderShares, totalAfter);
   const founderDilutionPct = founderPctBefore > 0 ? (1 - founderPctAfter / founderPctBefore) * 100 : 0;
@@ -814,7 +1064,6 @@ export function computeCapTable(raw: CapTableInput): CapTableResult {
     warnings.push('Founders hold less than 50% after this round.');
   }
 
-  const insights: string[] = [];
   if (founderShares > 0) {
     // Nothing converts or is issued (no round, no SAFEs): "go from 100% to 100%" says nothing.
     insights.push(
@@ -866,7 +1115,8 @@ export function computeCapTable(raw: CapTableInput): CapTableResult {
   for (const h of holders) if (h.preferred) termsNote(h.name, h.preferred);
   if (round) termsNote(round.name, raw.round?.liquidation);
   const exit: ExitClass[] = [];
-  for (const h of holders) {
+  holders.forEach((h, i) => {
+    const shares = adjustedHolderShares[i]!;
     const p = h.preferred;
     if (p) {
       const terms = normalizeTerms(p);
@@ -875,15 +1125,15 @@ export function computeCapTable(raw: CapTableInput): CapTableResult {
         id: h.id,
         name: h.name,
         kind: h.kind,
-        shares: h.shares,
+        shares,
         invested,
         terms,
-        series: seriesKey(`holder:${(p.series ?? '').trim().toLowerCase() || h.id}`, terms, invested / h.shares),
+        series: seriesKey(`holder:${(p.series ?? '').trim().toLowerCase() || h.id}`, terms, invested / shares),
       });
     } else {
-      exit.push({ id: h.id, name: h.name, kind: h.kind, shares: h.shares, invested: 0, terms: common, series: null });
+      exit.push({ id: h.id, name: h.name, kind: h.kind, shares, invested: 0, terms: common, series: null });
     }
-  }
+  });
   if (granted > 0) {
     exit.push({ id: 'options-granted', name: 'Options granted', kind: 'options', shares: granted, invested: 0, terms: common, series: null });
   }
@@ -970,6 +1220,8 @@ export function computeCapTable(raw: CapTableInput): CapTableResult {
     rows,
     safeConversions,
     noteConversions,
+    antiDilution,
+    noteProtections: protections.map((pr, k) => ({ id: pr.id, amount: pr.amount, conversionPrice: protPrices[k]!, antiDilution: pr.antiDilution })),
     proRata,
     hasRound: round !== null,
     roundName: round ? round.name : null,

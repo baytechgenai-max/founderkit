@@ -10,13 +10,34 @@
  * The question it answers is "how much will I own after this round and the next one?", and in a
  * sale after the last round, who gets what (every series keeps its own preference and price).
  *
+ * Anti-dilution: a note that converted in the priced round with `antiDilution` set keeps its conversion price
+ * into the later rounds (`NoteProtection`). A later round priced below that price lowers it (broad-based or
+ * narrow-based weighted average, or full ratchet) and adds the note's extra shares before the new money; the path
+ * also runs the same rounds without the protections to show what each one changes (`RoundPath.antiDilution`).
+ *
  * This is a planning model, not legal or tax advice.
  */
-import { computeCapTable, type CapRowKind, type CapTableInput, type CapTableResult, type Holder, type PricedRound } from './captable';
-import { fmtMoney, fmtPct, fmtSharePrice } from './format';
+import {
+  computeCapTable,
+  type AntiDilution,
+  type AntiDilutionAdjustment,
+  type CapRowKind,
+  type CapTableInput,
+  type CapTableResult,
+  type Holder,
+  type NoteProtection,
+  type PricedRound,
+} from './captable';
+import { fmtMoney, fmtNum, fmtPct, fmtSharePrice } from './format';
 
 /** At most this many rounds after the priced round. */
 export const MAX_LATER_ROUNDS = 4;
+
+const ANTI_DILUTION_LABELS: Record<Exclude<AntiDilution, 'none'>, string> = {
+  'broad-based': 'Broad-based weighted average',
+  'narrow-based': 'Narrow-based weighted average',
+  'full-ratchet': 'Full ratchet',
+};
 
 /** `laterRounds` are ignored (with a warning) when `round` is not set. */
 export type RoundPathInput = CapTableInput;
@@ -45,6 +66,29 @@ export interface RoundStage {
   holders: StageHolder[];
 }
 
+/** One anti-dilution adjustment in a later round, with the same round's numbers without the protection. */
+export interface AntiDilutionAdjustmentCompared extends AntiDilutionAdjustment {
+  /** The note's ownership after the round without anti-dilution. */
+  pctAfterWithout: number;
+}
+
+/** A later round in which at least one converted note's anti-dilution lowered its conversion price. */
+export interface AntiDilutionRound {
+  roundName: string;
+  /** The round's price per share with the anti-dilution shares in its pre-money, and without them. */
+  pricePerShare: number;
+  pricePerShareWithout: number;
+  totalAfter: number;
+  totalAfterWithout: number;
+  /** Founders' ownership after the round, with and without anti-dilution (the dilution to existing holders). */
+  founderPctAfter: number;
+  founderPctAfterWithout: number;
+  /** Everyone on the table before the round (not the adjusted notes, not the round's new investors), with and without. */
+  existingPctAfter: number;
+  existingPctAfterWithout: number;
+  adjustments: AntiDilutionAdjustmentCompared[];
+}
+
 export interface RoundPath {
   /** Today, then one stage per priced round. Just today when no round is set. */
   stages: RoundStage[];
@@ -54,6 +98,8 @@ export interface RoundPath {
   final: CapTableResult;
   /** Name of the last round, or null when no round is set. */
   finalRoundName: string | null;
+  /** Later rounds where a note's anti-dilution applied (empty when none did). */
+  antiDilution: AntiDilutionRound[];
   warnings: string[];
   insights: string[];
 }
@@ -68,13 +114,22 @@ export function laterRoundsOf(input: Pick<RoundPathInput, 'laterRounds'>): Price
 /**
  * The cap table a round leaves, as the input for the next round. `roundNo` numbers the new-investor
  * row ids (`round-1` is the priced round), so the same investors keep one id through later stages.
+ * With `antiDilution`, the notes that converted in the priced round and asked for anti-dilution carry
+ * their conversion price into the next round (the current price after any earlier adjustment).
  */
-function carryForward(prev: CapTableResult, prevInput: CapTableInput, roundNo: number): CapTableInput {
+function carryForward(prev: CapTableResult, prevInput: CapTableInput, roundNo: number, antiDilution: boolean): CapTableInput {
   const original = new Map((prevInput.holders ?? []).map((h, i) => [h.id || `holder-${i + 1}`, h]));
   const round = prevInput.round!;
   const roundName = prev.roundName ?? `Round ${roundNo}`;
   const terms = round.liquidation ?? {};
   const takes = new Map(prev.proRata.map((t) => [t.id, t]));
+  const protections: NoteProtection[] = !antiDilution
+    ? []
+    : prev.noteProtections.length
+      ? prev.noteProtections.map((p) => ({ ...p }))
+      : prev.noteConversions
+          .filter((c) => c.antiDilution !== 'none' && c.shares > 0 && c.price !== null)
+          .map((c) => ({ id: c.id, amount: c.amount, conversionPrice: c.price!, antiDilution: c.antiDilution as Exclude<AntiDilution, 'none'> }));
   // The group's right in the next rounds: the take-up of the holder rows in it (a SAFE's or note's right ends here).
   const groupPct = (group: string): number => {
     let best = 0;
@@ -131,7 +186,15 @@ function carryForward(prev: CapTableResult, prevInput: CapTableInput, roundNo: n
       });
     }
   }
-  return { holders, optionsGranted, optionPoolAvailable: pool, safes: [], round: null, currency: prevInput.currency };
+  return {
+    holders,
+    optionsGranted,
+    optionPoolAvailable: pool,
+    safes: [],
+    round: null,
+    ...(protections.length ? { noteProtections: protections } : {}),
+    currency: prevInput.currency,
+  };
 }
 
 const stageHolders = (r: CapTableResult, after: boolean, roundNo: number): StageHolder[] =>
@@ -145,8 +208,8 @@ const stageHolders = (r: CapTableResult, after: boolean, roundNo: number): Stage
       pct: after ? row.pctAfter : row.pctBefore,
     }));
 
-/** The priced round and every later round, in order. Throws as `computeCapTable` does, naming the round. */
-export function computeRoundPath(raw: RoundPathInput): RoundPath {
+/** The priced round and its later rounds, with or without the notes' anti-dilution (the same path twice). */
+function runPath(raw: RoundPathInput, antiDilution: boolean): { first: CapTableResult; results: CapTableResult[]; stages: RoundStage[]; warnings: string[]; ignored: boolean } {
   const later = laterRoundsOf(raw);
   const warnings: string[] = [];
   const first = computeCapTable(raw);
@@ -164,7 +227,7 @@ export function computeRoundPath(raw: RoundPathInput): RoundPath {
   };
   if (!first.hasRound) {
     if (later.length) warnings.push('Later rounds are modelled after the priced round: set the priced round first.');
-    return { stages: [today], results: [], final: first, finalRoundName: null, warnings, insights: [] };
+    return { first, results: [], stages: [today], warnings, ignored: true };
   }
 
   const stageOf = (r: CapTableResult, roundNo: number, investment: number): RoundStage => ({
@@ -187,7 +250,7 @@ export function computeRoundPath(raw: RoundPathInput): RoundPath {
   later.forEach((round, i) => {
     const roundNo = i + 2;
     const named = { ...round, name: round.name || `Round ${roundNo}` };
-    const input: CapTableInput = { ...carryForward(prev, prevInput, roundNo - 1), round: named };
+    const input: CapTableInput = { ...carryForward(prev, prevInput, roundNo - 1, antiDilution), round: named };
     let r: CapTableResult;
     try {
       r = computeCapTable(input);
@@ -199,23 +262,76 @@ export function computeRoundPath(raw: RoundPathInput): RoundPath {
     prev = r;
     prevInput = input;
   });
+  return { first, results, stages, warnings, ignored: false };
+}
 
+/** The priced round and every later round, in order. Throws as `computeCapTable` does, naming the round. */
+export function computeRoundPath(raw: RoundPathInput): RoundPath {
+  const later = laterRoundsOf(raw);
+  const main = runPath(raw, true);
+  const { first, results, stages } = main;
+  const warnings = [...main.warnings];
+  if (main.ignored) return { stages, results: [], final: first, finalRoundName: null, antiDilution: [], warnings, insights: [] };
+
+  // Without anti-dilution: the same path with the notes' protections left out, to show what each one changes.
+  const anyProtected = first.noteConversions.some((c) => c.antiDilution !== 'none' && c.shares > 0 && c.price !== null);
+  const plain = anyProtected ? runPath(raw, false) : null;
   const currency = raw.currency || 'USD';
   const insights: string[] = [];
   if (later.length && first.founderPctBefore > 0) {
     insights.push(`Founders: ${stages.map((s) => `${fmtPct(s.founderPct)} ${s.roundName ? `after ${s.label}` : 'today'}`).join(' → ')}.`);
   }
+  const antiDilution: AntiDilutionRound[] = [];
   for (let i = 1; i < results.length; i++) {
     const r = results[i]!;
     const prevPrice = results[i - 1]!.pricePerShare!;
     const step = r.pricePerShare! / prevPrice;
+    const r0 = plain?.results[i] ?? null;
+    const adjusted = r.antiDilution;
+    if (adjusted.length) {
+      const adjIds = new Set(adjusted.map((a) => a.id));
+      // Everyone on the table before the round: not the round's new investors or pro rata buyers, not the notes adjusted here.
+      const existingPct = (res: CapTableResult): number =>
+        res.rows.filter((row) => row.kind !== 'new-investor' && row.kind !== 'pro-rata' && !adjIds.has(row.id)).reduce((s, row) => s + row.pctAfter, 0);
+      const ar: AntiDilutionRound = {
+        roundName: r.roundName ?? `Round ${i + 1}`,
+        pricePerShare: r.pricePerShare!,
+        pricePerShareWithout: r0?.pricePerShare ?? r.pricePerShare!,
+        totalAfter: r.totalAfter,
+        totalAfterWithout: r0?.totalAfter ?? r.totalAfter,
+        founderPctAfter: r.founderPctAfter,
+        founderPctAfterWithout: r0?.founderPctAfter ?? r.founderPctAfter,
+        existingPctAfter: existingPct(r),
+        existingPctAfterWithout: existingPct(r0 ?? r),
+        adjustments: adjusted.map((a) => {
+          const without = r0?.rows.find((row) => row.id === a.id);
+          return { ...a, pctAfterWithout: without ? without.pctAfter : (a.sharesBefore / (r0?.totalAfter ?? r.totalAfter)) * 100 };
+        }),
+      };
+      antiDilution.push(ar);
+      for (const a of ar.adjustments) {
+        insights.push(
+          `${ar.roundName} is priced below ${a.name}'s conversion price (${fmtSharePrice(a.conversionPriceBefore, currency)} a share): ${ANTI_DILUTION_LABELS[a.type]} lowers it to ${fmtSharePrice(a.conversionPriceAfter, currency)}; the note's shares go from ${fmtNum(a.sharesBefore)} to ${fmtNum(a.sharesAfter)} (+${fmtNum(a.extraShares)}), ${fmtPct(a.pctAfter)} of the company against ${fmtPct(a.pctAfterWithout)} without anti-dilution. Founders ${fmtPct(ar.founderPctAfter)} against ${fmtPct(ar.founderPctAfterWithout)} without; existing holders ${fmtPct(ar.existingPctAfter)} against ${fmtPct(ar.existingPctAfterWithout)}.`,
+        );
+      }
+    }
     insights.push(
       `${r.roundName}: ${fmtMoney(stages[i + 1]!.investment!, currency)} at ${fmtMoney(r.preMoney!, currency)} pre-money, ${fmtSharePrice(r.pricePerShare!, currency)} a share (${step >= 1 ? `${step.toFixed(2)}x` : `down ${fmtPct((1 - step) * 100)}`} on ${results[i - 1]!.roundName}).`,
     );
-    if (step < 1) warnings.push(`${r.roundName} is priced below ${results[i - 1]!.roundName} (a down round). Anti-dilution protection, which would give earlier investors more shares, is not modelled.`);
+    if (step < 1) {
+      warnings.push(
+        `${r.roundName} is priced below ${results[i - 1]!.roundName} (a down round). ${adjusted.length ? 'Anti-dilution is applied to the convertible notes that have it; anti-dilution for the round’s other preferred shares is not modelled.' : 'Anti-dilution for preferred shares is not modelled.'}`,
+      );
+      // Notes without protection: their shares do not change, and the founder should know why.
+      for (const c of first.noteConversions) {
+        if (c.antiDilution === 'none' && c.shares > 0 && c.price !== null && c.price > r.pricePerShare! * (1 + 1e-12)) {
+          insights.push(`${r.roundName} is priced below ${c.investor}'s conversion price (${fmtSharePrice(c.price, currency)} a share): the note has no anti-dilution (antiDilution: none), so its shares do not change.`);
+        }
+      }
+    }
   }
   for (const r of results.slice(1)) for (const w of r.warnings) if (!w.startsWith('No holder is marked as a founder')) warnings.push(`${r.roundName}: ${w}`);
-  return { stages, results, final: results[results.length - 1]!, finalRoundName: results[results.length - 1]!.roundName, warnings, insights };
+  return { stages, results, final: results[results.length - 1]!, finalRoundName: results[results.length - 1]!.roundName, antiDilution, warnings, insights };
 }
 
 /** Ownership by holder across the stages: one row per id, `pcts[i]` null where the holder is not yet on the table. */
