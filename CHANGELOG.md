@@ -4,6 +4,20 @@ All notable changes are listed here. Versions follow semantic versioning.
 
 ## 0.1.0 (unreleased)
 
+- **Option grants and exercise** (`cap_table_modeler`, `compare_term_sheets`, the cap table view and the web demo):
+  the cap table takes `optionGrants`: each grant a holder, shares, strike price and any shares exercised (vesting is
+  not modelled). When listed the grants are the granted options (their sum replaces `optionsGranted`). Exercising
+  moves the exercised shares from Options granted to a new common row for the holder and pays
+  `exercised x strikePrice` cash to the company: issued shares rise (the other holders' share of the issued stock
+  falls), fully diluted ownership is unchanged (granted options were already counted). In the exit waterfall an
+  unexercised option is paid its spread (common price less strike) when in the money and nothing when out of the
+  money (left out of the common split); the strike on the in-the-money options is cash to the company
+  (`strikeCash`), so payouts plus strike cash equal the exit value. Grants carry their strikes into the later
+  rounds; exercised shares are common stock. The view shows an Option grants table and editor and the exit's
+  Options take and strike note; the assistant's text gives the cash, issued vs fully diluted ownership and the
+  in-the-money value or loss at the round price. OCF export writes one OPTION grant per holder at its strike and
+  the exercised shares as common stock issued at the strike, with notes. Defaults leave every existing number
+  unchanged.
 - **Dissolution Event** (`cap_table_modeler` with `exitValue` and `dissolution: true`; the cap table view's Event
   select): splits the amount left when the company shuts down. Before any priced round each SAFE holder is paid its
   Purchase Amount back and never converts (YC post-money safe, section 1(c) "Dissolution Event"; user guide Q&A

@@ -279,6 +279,77 @@ the priced round closes, or today when no round is modelled.
   priced round's close or today), and secondary sales in term-sheet comparison (`offers.ts` leaves them out).
   Decisions: `key_decisions/2026-12-23-secondary-sale.md`.
 
+## Option grants and exercise (`CapTableInput.optionGrants`)
+
+"Alice has 1,000,000 options at $0.10 and exercised 400,000: what did the company receive, who is diluted, what
+does everyone get in a sale, and what happens to the rest in the next round?" An option grant is `shares`
+options to buy common stock at `strikePrice` a share, with `exercised` shares already exercised. Vesting is not
+modelled. The exercise is modelled when the priced round closes, or today when no round is modelled.
+
+| Rule | In FounderKit | Source | Status |
+|---|---|---|---|
+| Granted options | When `optionGrants` is listed, the granted total is the sum of the grants (`optionsGranted` is ignored, with a warning when a non-zero total differs). Granted options count in the fully diluted total `S = issued + granted + unissued pool`, as they always did: granting dilutes the existing holders | Standard fully diluted capitalization; YC post-money safe "Company Capitalization" counts "all options ... outstanding" | Definition; checked against YC's capitalization in the SAFE tests |
+| Exercise | `exercised` shares move from Options granted to a new common row for the holder (id `exercise:<grant id>`, kind `employee` unless set). The company receives `exercised x strikePrice` cash. Issued shares rise by `exercised` (the other holders' share of the issued stock becomes `issuedBefore / (issuedBefore + exercised)`); the fully diluted total and every holder's fully diluted ownership are unchanged, because the shares were already counted as granted options | Option mechanics: an option is the right to buy shares at the exercise price; exercising issues the shares and pays the exercise price to the company. No stock plan or option agreement was re-read for this page | **FounderKit's reading**; hand-computed (`code/test/captable.option-exercise.test.ts`). The company's cash is reported (`optionCash`, `cashPaid`), not added to the cap table or to the exit value |
+| Timing | At the priced round's close (or today): the round price, SAFE and note conversions, pool top-up, pro rata, anti-dilution and pay-to-play are unchanged (the fully diluted total is the same either way). A holder with the same name as a shareholder gets its own common row, with a warning | As for secondary sales | Hand-computed; a same-name holder tested |
+| Value at the round price | `valueAtRoundPrice = exercised x round price`; `gainAtRoundPrice = value - cashPaid`; `inTheMoney = strike < round price`. An exercise when the strike is above the round price is reported as a loss | Definition | Hand-computed |
+| Exit waterfall: unexercised options | An unexercised grant with a strike is an exit class (`strike`) paid its **spread** `shares x (common price - strike)` when in the money, and nothing when out of the money. Out-of-the-money options are left out of the common split (so common is not diluted by an option no one would exercise). The strike on the in-the-money options is cash to the company: `ExitWaterfall.strikeCash`. **Payouts plus `strikeCash` equal the exit value** | Standard "options in the money are exercised, out of the money are not": the exit value is the price the buyer pays for the equity, and an option holder's share is the spread, the strike going to the company | **FounderKit's reading**; hand-computed. The alternative (adding the strike to the pot, payouts summing to the exit) pays option holders more than the spread and takes it from common; rejected |
+| Solving the common price | `left = p x (units + pure common + in-the-money option shares)` after preferences and participation caps. Options are taken in strike order, each only while the price after including it stays above its strike (an option that would not gain by exercising is out of the money, and so is every dearer one). With no pure common, the cheapest option sets the price (`left / shares`) | Standard water-fill; the stability test is "an option holder exercises only if the price after the exercise is above the strike" | FounderKit's reading; hand-computed and in a seeded sweep |
+| Exercised shares | Common stock: paid the common price (having paid the strike), carried as an ordinary common holder row into the later rounds | Definition | Hand-computed; a later-round path tested |
+| Strike 0, plain total | A grant at strike 0, and the plain `optionsGranted` total (no grants listed), are paid as common stock with no strike cash: exactly the old treatment (`takes: 'common'`) | — | Every existing waterfall test unchanged |
+| Later rounds | Unexercised options carry their strikes into the next round (`optionGrants` with the unexercised shares); the exit after the last round pays their spread. Options granted after a round's close out of the post-round pool are not modelled separately | As `optionsGranted` always carried | Hand-computed (Seed then Series A) |
+| OCF export | One `OPTION` grant per holder at its strike for the unexercised shares; exercised shares as common stock issued at the strike price. Notes say what is assumed (one grant per holder, no vesting or expiry) and what is not carried (exercise dates, dated the as-of date) | OCF `exercise_price` on `TX_EQUITY_COMPENSATION_ISSUANCE`; `TX_STOCK_ISSUANCE` for the shares | Checked against the vendored OCF 1.2.1 schemas (the export tests validate every file) |
+
+### Independent checks
+
+- **By hand** (`code/test/captable.option-exercise.test.ts`, arithmetic in the comments): Founders 8M, pool 1M,
+  Alice 1M options at $0.10, 400,000 exercised: $40,000 cash, issued 8M -> 8.4M (the other holders' share of the
+  issued stock 95.2%), fully diluted Founders 80%, Alice 4%, options 6%, pool 10%; at a $10M exit p = 10/9,
+  Founders 8,888,888.89, Alice's common 444,444.44, Alice's options 606,666.67 (the spread), strike cash $60,000
+  (payouts 9.94M + 60,000 = $10M). Zero exercise; all exercised (no options left, no strike cash); strike $2.00
+  above a $10M exit's $1.25 price (paid nothing, Founders take $10M) and above an $8M pre / $2M seed's $0.8889
+  price (exercising 500,000 paid $1M for $444,444.44, a loss of $555,555.56); in the money at a seed price of
+  7/9 ($311,111.11 value, $271,111.11 gain; the round price, pool top-up, total and ownership unchanged without
+  the exercise); Seed then Series A (price 7/3, total 15M, Founders 53.3333%, Alice 2.6667%, options 4%;
+  at a $50M exit p = 350/96, Founders 29,166,666.67, Alice's options 2,127,500, strike cash $60,000); next to a
+  1x preferred series (preference paid first, then the spread; $22M exit where it converts); a dissolution; a
+  strike-0 grant paid as common; grants replacing `optionsGranted`; refusals; a founder-kind grant.
+- **Seeded sweep** (60 random cap tables with 1-3 grants, random strikes, half with a priced round, 5 exits
+  each): payouts plus strike cash equal the exit; every in-the-money option pays exactly `shares x (p - strike)`
+  at the one common price and every out-of-the-money option pays nothing; strike cash is the strike on the
+  in-the-money options; when the in-the-money set is the same with and without the exercise, Founders' payout is
+  unchanged, the holder's payout less the cash paid equals its option row without the exercise, and the company's
+  strike cash falls by the cash already paid; out of the money, exercising dilutes the other holders.
+- **OCF export**: the OPTION grant (600,000 left, `exercise_price` 0.1), the common issuance for the 400,000
+  exercised shares at 0.1, the stock plan reserve (granted + pool) and common authorized (issued + granted +
+  pool), and the notes (assumed, not carried) are asserted in the same test file.
+- **Text, tool, view**: the exit line ("Alice (options) $607K (options)") and strike note
+  (`backend/test/server.e2e.test.ts`), the view's Option grants table, editor, ownership and exit rows
+  (`frontend/test/option-exercise.display.test.ts`), the tool's refusals and the view save
+  (`backend/test/option-exercise.test.ts`, e2e), and one browser check in `infra/web-demo/check.mjs`.
+
+### Limits
+
+- **Vesting, expiry, early exercise (83(b)), ISO/NSO tax and withholding are not modelled**; an option is
+  exercised in full or in part as entered.
+- **The company's cash from exercises is reported, not carried**: `optionCash` (and `cashPaid`) is the cash
+  received; it is not added to the runway, to the exit value or to a later round's pre-money.
+- **The exit value is the price paid for the equity**: the strike on in-the-money options is withheld from the
+  option holder's share and paid to the company, so payouts plus `strikeCash` equal the exit value. If a buyer
+  pays an enterprise value including the company's cash, the numbers differ by that cash.
+- **Out-of-the-money options are left out of the common split** (not exercised). Where including an option would
+  push the common price below its strike, it is treated as not exercised (it would not gain); a very large
+  option grant can therefore be worth nothing at an exit even though the price without it is above its strike.
+- **Grants are the granted options**: entering `optionGrants` replaces `optionsGranted`. A mix ("some options
+  with a strike, plus a plain total without one") is not modelled; enter every grant.
+- **Options after a priced round**: grants are part of the pre-round fully diluted count, so options granted
+  after a round's close out of the post-round pool (and options granted between later rounds) are not modelled
+  separately; enter the resulting share counts as holders, or model the grant as entering the round.
+- **Term-sheet comparison** applies the saved grants to every offer as entered (the exit spread is priced in
+  each offer's waterfall); options granted out of an offer's pool top-up are not granted to holders.
+- **OCF import** reads options as the plain total with no strike (`optionsGranted`); exercise prices are not
+  imported, and the export's placeholder grant (no `optionGrants`) still has `exercise_price` 0.
+  Decisions: `key_decisions/2026-12-23-option-grants-and-exercise.md`.
+
 ## Term sheet comparison (`code/src/offers.ts`)
 
 "We have two term sheets: which is better for us?" Two to four offers for the next priced round, each modelled as
@@ -484,8 +555,8 @@ every series pari passu.
 
 ### Limits
 
-- **Option strike prices, taxes, debt, deal costs, escrow and earn-outs are ignored.** Granted options are paid as
-  common shares.
+- **Option grants with a strike are paid their spread (see "Option grants and exercise"); the plain `optionsGranted`
+  total has no strike and is paid as common shares. Taxes, debt, deal costs, escrow and earn-outs are ignored.**
 - **In a Dissolution Event the amount entered is the Proceeds legally available for distribution**: creditors other
   than convertible notes (bank debt, trade payables, taxes), wind-down costs and escrow are not modelled; a note is
   repaid its principal without interest, as in a sale before a round. The safe form gives the SAFE its Cash-Out
@@ -710,7 +781,7 @@ cap table as it stands is written as issuances on the as-of date (today, local t
 | Common stock | Class `Common Stock`, `share_price` 0 | FounderKit does not record what common holders paid: said in the notes |
 | Preferred terms | One PREFERRED class per series and terms (same series name, case-insensitive, and the same normalised terms, as the cap table groups them); a row with no series name is its own class, named after the holder | `liquidation_preference_multiple`; `participation_cap_multiple` as entered; `seniority` renumbered 1, 2, ... in FounderKit's order (common 0); a 1:1 RATIO_CONVERSION into common |
 | Money paid for preferred | `quantity` x `share_price`, exact | One issuance at invested / shares when that price has at most 10 decimals; otherwise the last share is its own certificate at the price that makes the total exact (said in the notes). The importer then reads the same money to the cent |
-| Options granted, unissued pool | One stock plan reserving granted + pool; one OPTION grant of the total to a placeholder stakeholder "Option holders (all grants)", `exercise_price` 0, no expiration | FounderKit records the total, not the grants: said in the notes. OCF-Tools' pool rule gives back the same pool |
+| Options granted, unissued pool | One stock plan reserving granted + pool. With `optionGrants`: one OPTION grant per holder for the unexercised shares at its `exercise_price`, and the exercised shares as a common `TX_STOCK_ISSUANCE` at the same price (notes say so, and that exercise dates are not recorded). Without grants: one OPTION grant of the total to a placeholder stakeholder "Option holders (all grants)", `exercise_price` 0, no expiration | With grants, OCF holds the grants as entered; without, FounderKit records the total, not the grants: said in the notes. OCF-Tools' pool rule gives back the same pool |
 | SAFE | `TX_CONVERTIBLE_ISSUANCE` SAFE, SAFE_CONVERSION: cap, discount (20% = 0.2), PRE_MONEY / POST_MONEY, MFN false | |
 | Convertible note | `TX_CONVERTIBLE_ISSUANCE` NOTE, CONVERTIBLE_NOTE_CONVERSION: one `interest_rates` entry from the issue date, ACTUAL_365, DEFERRED payout, cap, discount, `conversion_mfn: true` when `mfn` is set, COMPOUNDING with ANNUAL accrual when `compounding: 'annual'` (else SIMPLE with DAILY accrual); dated the issue date | A rate with no issue date (FounderKit counts no interest) is not written, and said. Anti-dilution has no OCF field: listed as not carried and only in the note's comments |
 | Company | Issuer `legal_name`, `formation_date`, `country_of_formation` | Both required by OCF, not recorded by FounderKit: given to the tool or the view's two optional fields, or written as the as-of date and US and said |
@@ -720,7 +791,7 @@ record's own `comments`): pro rata rights (stock has no field; a convertible's `
 grouped as one holder for pro rata, a note's maturity date (OCF 1.2.1 has none), a note's anti-dilution terms (no
 OCF field), participation without a cap, the
 modelled priced round, later rounds and term sheets (plans, not issued stock), valuations (FounderKit records no
-409A), and seniority numbers other than 0, 1, 2... (OCF keeps the order; every import, FounderKit's included, numbers
+409A), the dates of option exercises (dated the as-of date), and seniority numbers other than 0, 1, 2... (OCF keeps the order; every import, FounderKit's included, numbers
 them again from 0, so a modelled round's seniority compared with them is flagged).
 
 **Tests** (`code/test/ocf-export.test.ts`, no network: the 188 vendored official schemas):

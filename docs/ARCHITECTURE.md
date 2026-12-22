@@ -197,6 +197,6 @@ browser for design work, where it runs in demo mode on bundled sample data.
 ## Deliberate limits
 
 - No cloud sync, accounts or telemetry.
-- No option strike prices, taxes or debt in exit math (liquidation preferences are modelled: `code/src/waterfall.ts`).
-- The option pool is a single unissued bucket; grants are one row.
+- Option grants carry a strike price and exercise (spread in the exit, strike cash to the company: `code/src/waterfall.ts`); the plain `optionsGranted` total has no strike. Taxes, vesting and expiry are not modelled.
+- The option pool is a single unissued bucket; grants are `optionGrants` rows when entered, else one `optionsGranted` total.
 - Invoices, bank feeds and live accounting integrations are out of scope; this is a planning tool.

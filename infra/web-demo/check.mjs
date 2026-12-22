@@ -439,6 +439,46 @@ try {
     /Dissolution Event: the company shuts down and distributes what is left/.test(dissNote) && /Amount left to distribute/.test(dissLabel) && backWait === null,
     { dissNote: dissNote.slice(0, 120), dissLabel, backWait, dissWait },
   );
+  // Option grants and exercise (round 25): add a grant in the editor (Sam, 200,000 options at $0.50, 100,000
+  // exercised), see the Option grants table, Sam's common row and the Options take in the exit; then remove it
+  // and put the sample's plain options granted total (600,000) back.
+  const capEditors = view().locator("details[data-keep='cap-editors']");
+  if (!(await capEditors.evaluate((d) => d.open))) await tap(page, capEditors.locator(':scope > summary'));
+  const grantIdle = () => view().locator('[data-status]:not([data-tone="busy"])').waitFor({ timeout: 20000 });
+  await tap(page, view().locator("[data-act='add-grant']"));
+  await view().locator("input[data-s='grant'][data-i='0'][data-k='shares']").waitFor({ timeout: 20000 });
+  await grantIdle();
+  const setGrant = async (key, value) => {
+    const input = view().locator(`input[data-s='grant'][data-i='0'][data-k='${key}']`);
+    await input.fill(value);
+    await input.press('Tab');
+    await grantIdle();
+  };
+  await setGrant('holder', 'Sam (engineer)');
+  await setGrant('shares', '200000');
+  await setGrant('strikePrice', '0.5');
+  await setGrant('exercised', '100000');
+  const grantWait = await soft('waiting for the Option grants table', view().locator("table:has(caption:text('Option grants'))").waitFor({ timeout: 20000 }));
+  const grantTable = await view().locator("table:has(caption:text('Option grants'))").innerText().catch(() => '');
+  const grantOwn = await view().locator("table:has(caption:text('Ownership before and after')) tr", { hasText: 'Sam (engineer)' }).innerText().catch(() => '');
+  const grantExit = await view().locator("table:has(caption:text('Exit payouts')) tr", { hasText: 'Sam (engineer) (options)' }).innerText().catch(() => '');
+  const grantSaved = await page.evaluate(() => Object.values(localStorage).some((v) => /"optionGrants":\s*\[/.test(v) && /"exercised":\s*100000/.test(v) && /"strikePrice":\s*0\.5/.test(v)));
+  check(
+    'an option grant typed into the editor exercises into a common row, pays its strike to the company and is paid its spread in the exit',
+    grantWait === null && /Sam \(engineer\).*200,000.*USD 0\.5000.*100,000.*100,000.*\$50K/.test(grantTable) && /Sam \(engineer\)/.test(grantOwn) && /Options/.test(grantExit) && grantSaved,
+    { grantTable: grantTable.slice(0, 300), grantOwn, grantExit, grantSaved, grantWait },
+  );
+  await tap(page, view().locator("[data-act='del-grant'][data-i='0']"));
+  await grantIdle();
+  const grantedField = view().locator("input[data-k='optionsGranted']");
+  await grantedField.waitFor({ timeout: 20000 });
+  await grantedField.fill('600000');
+  await grantedField.press('Tab');
+  await grantIdle();
+  const restored = await page.evaluate(() => Object.values(localStorage).some((v) => /"optionsGranted":\s*600000/.test(v) && !/"optionGrants":\s*\[/.test(v)));
+  check('removing the grant and restoring the plain options granted total returns the sample cap table', restored, { restored });
+  if (await capEditors.evaluate((d) => d.open)) await tap(page, capEditors.locator(':scope > summary'));
+
   await page.screenshot({ path: path.join(SHOTS, 'waterfall-1280.png'), fullPage: true });
 
   // Adding a later round in the view saves it and shows the path.
