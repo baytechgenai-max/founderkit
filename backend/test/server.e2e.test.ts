@@ -2129,3 +2129,52 @@ describe('secondary sales through cap_table_modeler (2026-12-23)', () => {
     ]);
   });
 });
+
+describe('Dissolution Event through cap_table_modeler (2026-12-23)', () => {
+  beforeAll(async () => {
+    await tool('set_company_profile', { currency: 'USD' });
+  });
+  // code/test/waterfall.dissolution.test.ts, the $15M case: Founders 8M common; Seed fund 2M preferred
+  // shares bought for $2M (1x non-participating); SAFE $1M post-money at a $10M cap. No priced round.
+  const setup = () =>
+    tool('cap_table_modeler', {
+      holders: [
+        { id: 'f', name: 'Founders', kind: 'founder', shares: 8_000_000 },
+        { id: 'seed', name: 'Seed fund', kind: 'investor', shares: 2_000_000, preferred: { invested: 2_000_000, series: 'Seed' } },
+      ],
+      optionsGranted: 0,
+      optionPoolAvailable: 0,
+      safes: [{ id: 's1', investor: 'Safe holder', amount: 1_000_000, cap: 10_000_000 }],
+      notes: [],
+      laterRounds: [],
+      round: null,
+    });
+
+  it('splits a $15M wind-down with the SAFE paid its Purchase Amount back, and the view gets dissolution: true', async () => {
+    const set = await setup();
+    expect(set.isError).toBeFalsy();
+    const res = await tool('cap_table_modeler', { exitValue: 15_000_000, dissolution: true });
+    expect(res.isError).toBeFalsy();
+    const body = res.content[0].text as string;
+    expect(body).toContain('Dissolution at $15M through the liquidation waterfall: Founders $11.2M (common), Seed fund $2.8M (converts), Safe holder $1M (Purchase Amount back).');
+    expect(body).toContain('Each SAFE holder is paid its Purchase Amount back and never converts (YC post-money safe, Dissolution Event)');
+    expect(res.structuredContent.exitValue).toBe(15_000_000);
+    expect(res.structuredContent.dissolution).toBe(true);
+    // The same exit as a sale converts the SAFE: $1.5M. No dissolution flag, so the view goes back to a sale.
+    const sale = await tool('cap_table_modeler', { exitValue: 15_000_000 });
+    expect(sale.content[0].text).toContain('Exit at $15M through the liquidation waterfall: Founders $10.8M (common), Seed fund $2.7M (converts), Safe holder $1.5M (converts).');
+    expect(sale.structuredContent.dissolution).toBeUndefined();
+    // The exit question saved nothing.
+    expect(onDisk().capTable.safes).toEqual([{ id: 's1', investor: 'Safe holder', amount: 1_000_000, cap: 10_000_000 }]);
+    expect(onDisk().capTable.round).toBeNull();
+  });
+
+  it('dissolution without an exitValue tells the model to pass one; a non-boolean is refused', async () => {
+    const res = await tool('cap_table_modeler', { dissolution: true, save: false });
+    expect(res.isError).toBeFalsy();
+    expect(res.content[0].text).toContain('Dissolution mode on: pass exitValue (the amount left to distribute) to split the wind-down.');
+    expect(res.structuredContent.dissolution).toBe(true);
+    const bad = await tool('cap_table_modeler', { exitValue: 15_000_000, dissolution: 'yes', save: false });
+    expect(bad.isError).toBe(true);
+  });
+});

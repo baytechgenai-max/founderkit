@@ -25,7 +25,7 @@ export function registerCapTableTools(server: McpServer, deps: ToolDeps): void {
     {
       title: 'Cap table and dilution modeler',
       description:
-        'Show an interactive cap table: current ownership, SAFE conversion (post-money and pre-money, caps and discounts), convertible notes (simple or annually compounded interest to the round\'s closeDate, pre-money cap, discount, maturity, MFN: the lowest price of a later note, anti-dilution in later down rounds: broad-based or narrow-based weighted average or full ratchet), a priced round with option pool top-up, pro rata rights (proRataPct on holders, SAFEs, notes and rounds), secondary sales (secondaries: an existing holder sells shares to a buyer at a price per share, or at the round price: proceeds to the seller, the cap table after, and the buyer carried into later rounds), founder dilution and exit payouts through the liquidation waterfall (preferences, participation, seniority). Pass exitValue to answer "what do we each get if we sell for X". Pass holders, SAFEs, notes or round terms the founder mentioned; omitted fields keep their saved values. holders, safes and notes each replace the saved list, so include the entries that should stay. Set save=false for a hypothetical term sheet.',
+        'Show an interactive cap table: current ownership, SAFE conversion (post-money and pre-money, caps and discounts), convertible notes (simple or annually compounded interest to the round\'s closeDate, pre-money cap, discount, maturity, MFN: the lowest price of a later note, anti-dilution in later down rounds: broad-based or narrow-based weighted average or full ratchet), a priced round with option pool top-up, pro rata rights (proRataPct on holders, SAFEs, notes and rounds), secondary sales (secondaries: an existing holder sells shares to a buyer at a price per share, or at the round price: proceeds to the seller, the cap table after, and the buyer carried into later rounds), founder dilution and exit payouts through the liquidation waterfall (preferences, participation, seniority). Pass exitValue to answer "what do we each get if we sell for X", and exitValue with dissolution: true to answer "if we shut down with $X left, who gets what": a Dissolution Event, where each SAFE holder is paid its Purchase Amount back and never converts (YC post-money safe, Dissolution Event), notes are repaid their principal as debt, preferred takes its preference or converts if that pays more, and common is paid last. Pass holders, SAFEs, notes or round terms the founder mentioned; omitted fields keep their saved values. holders, safes and notes each replace the saved list, so include the entries that should stay. Set save=false for a hypothetical term sheet.',
       inputSchema: modelInput({
         ...capTableShape,
         save: z.boolean().optional().describe('Default true. false = what-if only, nothing is saved.'),
@@ -35,19 +35,29 @@ export function registerCapTableTools(server: McpServer, deps: ToolDeps): void {
           .max(1e15)
           .optional()
           .describe('A sale price to split through the liquidation waterfall (who gets what). Not saved.'),
+        dissolution: z
+          .boolean()
+          .optional()
+          .describe('With exitValue: true = split it as a Dissolution Event (the company shuts down and distributes what is left) instead of a sale: each SAFE before a priced round gets its Purchase Amount back and never converts (YC post-money safe, Dissolution Event). Default false (a sale). Not saved.'),
       }),
       annotations: OVERWRITE,
       _meta: { ui },
     },
-    async ({ save, exitValue, ...fields }) => {
+    async ({ save, exitValue, dissolution, ...fields }) => {
       const patch = defined(fields);
       // An exit value is a question about the numbers, not a change: the waterfall goes first in
-      // the text, and the view's exit field shows the same value.
+      // the text, and the view's exit field shows the same value (and the same event: sale or dissolution).
+      const windDown = dissolution === true;
       const exit = (ws: Parameters<typeof exitLines>[0], note?: string) => {
-        const lines = exitValue === undefined ? [] : exitLines(ws, exitValue);
+        const lines =
+          exitValue === undefined
+            ? windDown
+              ? ['Dissolution mode on: pass exitValue (the amount left to distribute) to split the wind-down.']
+              : []
+            : exitLines(ws, exitValue, { dissolution: windDown });
         return [lines.join('\n'), note].filter(Boolean).join('\n\n') || undefined;
       };
-      const extra = exitValue === undefined ? {} : { exitValue };
+      const extra = { ...(exitValue === undefined ? {} : { exitValue }), ...(windDown ? { dissolution: true } : {}) };
       if (Object.keys(patch).length === 0) {
         const ws = await store.load();
         return payload('captable', ws, exit(ws), extra);

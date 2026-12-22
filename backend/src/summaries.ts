@@ -95,21 +95,37 @@ function preferenceLine(r: CapTableResult, c: string): string[] {
   return [`- Liquidation preferences ${fmtMoney(w.totalPreference, c)} (${terms}); ${tail}.`];
 }
 
-/** The waterfall at one exit value, for the model (cap_table_modeler's exitValue). */
-export function exitLines(ws: Workspace, exitValue: number): string[] {
+/**
+ * The waterfall at one exit value, for the model (cap_table_modeler's exitValue). `dissolution: true` splits a
+ * Dissolution Event (the company shuts down): each SAFE before a priced round is paid its Purchase Amount back
+ * and never converts (YC post-money safe, Dissolution Event).
+ */
+export function exitLines(ws: Workspace, exitValue: number, opts: { dissolution?: boolean } = {}): string[] {
   const c = ws.company.currency;
+  const dissolution = opts.dissolution === true;
   try {
     // With later rounds, a sale is after the last one: every series keeps its own preference.
     const path = computeRoundPath({ ...ws.capTable, currency: c });
     const r = path.final;
-    const w = exitWaterfall(r, exitValue);
+    const w = exitWaterfall(r, exitValue, { dissolution });
     const how = { common: 'common', preference: 'preference', converted: 'converts', participating: 'preference + share' } as const;
+    // A SAFE before any priced round (no shares yet: an uncapped or discount-only SAFE has no `liquidity`):
+    // in a dissolution it takes its Purchase Amount only (Cash-Out Amount).
+    const preRoundSafe = new Set(r.exit.filter((x) => x.kind === 'safe' && x.shares === 0).map((x) => x.id));
+    const takes = (p: (typeof w.payouts)[number]) => (dissolution && preRoundSafe.has(p.id) ? 'Purchase Amount back' : how[p.takes]);
     const sorted = [...w.payouts].sort((a, b) => b.payout - a.payout);
-    const shown = sorted.slice(0, 8).map((p) => `${p.name} ${fmtMoney(p.payout, c)} (${how[p.takes]})`);
+    const shown = sorted.slice(0, 8).map((p) => `${p.name} ${fmtMoney(p.payout, c)} (${takes(p)})`);
     const rest = sorted.slice(8);
     if (rest.length) shown.push(`${rest.length} more ${fmtMoney(rest.reduce((a, p) => a + p.payout, 0), c)}`);
     const after = path.results.length > 1 ? ` after ${path.finalRoundName}` : '';
-    const lines = [`Exit at ${fmtMoney(w.exitValue, c)}${after} through the liquidation waterfall: ${shown.join(', ')}.`];
+    const lines = [`${dissolution ? 'Dissolution' : 'Exit'} at ${fmtMoney(w.exitValue, c)}${after} through the liquidation waterfall: ${shown.join(', ')}.`];
+    if (dissolution) {
+      lines.push(
+        preRoundSafe.size
+          ? '- Dissolution Event: the company shuts down and distributes what is left. Each SAFE holder is paid its Purchase Amount back and never converts (YC post-money safe, Dissolution Event); convertible notes are repaid their principal as debt; preferred stock takes its preference, or converts if that pays more; common last.'
+          : '- Dissolution Event: the company shuts down and distributes what is left (creditors and debt first). Preferred stock takes its preference, or converts if that pays more; common last.',
+      );
+    }
     const waiting = w.series.filter((s) => !s.converts && s.breakpoint !== null).slice(0, 4);
     if (waiting.length) lines.push(`- ${waiting.map((s) => `${seriesName(s)} converts above ${fmtMoney(s.breakpoint!, c)}`).join('; ')}.`);
     if (!w.stable) {
@@ -117,7 +133,7 @@ export function exitLines(ws: Workspace, exitValue: number): string[] {
     }
     return lines;
   } catch (err) {
-    return [`Exit: cannot be computed (${err instanceof Error ? err.message : String(err)}).`];
+    return [`${dissolution ? 'Dissolution' : 'Exit'}: cannot be computed (${err instanceof Error ? err.message : String(err)}).`];
   }
 }
 
