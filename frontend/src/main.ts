@@ -40,7 +40,7 @@ import sample from '../../data/sample-workspace.json';
 import { RESERVED_ACTIONS, runAction, type ActionApi, type StatusTone } from './ui/actions';
 import { clampTo, SHARES } from './ui/bounds';
 import { adoptedStatus, esc, localIso } from './ui/components';
-import { persistUiConfig, resolveUiConfig } from './ui/config';
+import { persistUiConfig, resolveUiConfigState } from './ui/config';
 import { isEventList, LIST_KEYS, type EventList } from './ui/event-lists';
 import { paintFieldMessages, type FieldMessage } from './ui/field-errors';
 import './ui/profiles'; // registers the built-in layouts
@@ -137,7 +137,15 @@ let callChain: Promise<unknown> = Promise.resolve();
 const epochs = new SectionEpochs();
 /** A reload of the saved workspace is already queued. */
 let refreshQueued = false;
-let uiConfig: UiConfig = resolveUiConfig(location.search);
+const initialUi = resolveUiConfigState(location.search);
+let uiConfig: UiConfig = initialUi.config;
+// A stored preference from another schema version: migrated (old key moved to the current
+// one) or refused (newer/unknown key). Say so in the status line instead of ignoring it.
+if (initialUi.notice) {
+  status = initialUi.notice;
+  statusTone = 'warn';
+  announce(initialUi.notice);
+}
 /**
  * Inline messages under fields (refused, clamped or rejected input), keyed by the
  * field's selector. Painted after every render; see `ui/field-errors.ts`.

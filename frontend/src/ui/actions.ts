@@ -91,10 +91,14 @@ export const RESERVED_ACTIONS: ReadonlySet<string> = new Set([
   'share-close',
 ]);
 
-export const actionRegistry = new Registry<ActionDefinition>();
-export const toolbarRegistry = new Registry<ToolbarItem>();
+export const actionRegistry = new Registry<ActionDefinition>('action');
+export const toolbarRegistry = new Registry<ToolbarItem>('toolbar item');
 
-/** Registers an action. A reserved (shell) id is refused with a console warning, because it would never run. */
+/**
+ * Registers an action. A reserved (shell) id is refused with a console warning, because it
+ * would never run. Any other id that is already registered replaces the earlier action; in
+ * a dev build or under vitest that logs one warning per id (see `registry.ts`).
+ */
 export function registerAction(action: ActionDefinition): boolean {
   if (RESERVED_ACTIONS.has(action.id)) {
     console.warn(`FounderKit: action id '${action.id}' is reserved by the shell; pick a namespaced id such as 'myview:${action.id}'.`);

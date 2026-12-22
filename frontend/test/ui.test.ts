@@ -7,7 +7,15 @@
  */
 import { describe, expect, it } from 'vitest';
 import sample from '../../data/sample-workspace.json';
-import { persistUiConfig, resolveUiConfig, UI_STORAGE_KEY } from '../src/ui/config';
+import {
+  LEGACY_UI_STORAGE_KEY,
+  LEGACY_UI_STORAGE_KEY_V1,
+  persistUiConfig,
+  resolveUiConfig,
+  resolveUiConfigState,
+  UI_SCHEMA_VERSION,
+  UI_STORAGE_KEY,
+} from '../src/ui/config';
 import { classicProfile, briefingProfile } from '../src/ui/profiles';
 import { profileRegistry, viewRegistry } from '../src/ui/registry';
 import type { State, UiContext, Workspace } from '../src/ui/types';
@@ -99,6 +107,103 @@ describe('UI config', () => {
       },
     } as unknown as Storage;
     expect(() => persistUiConfig({ profile: 'classic', density: 'compact' }, blocked)).not.toThrow();
+  });
+});
+
+describe('versioned UI key', () => {
+  it('puts the schema version in the current key and names the pre-versioning key', () => {
+    expect(UI_SCHEMA_VERSION).toBe(2);
+    expect(UI_STORAGE_KEY).toBe('founderkit.ui.v2');
+    expect(LEGACY_UI_STORAGE_KEY).toBe('founderkit.ui');
+    expect(LEGACY_UI_STORAGE_KEY_V1).toBe('founderkit.ui.v1');
+  });
+
+  it('reads the current key with no notice', () => {
+    const store = memoryStorage({ [UI_STORAGE_KEY]: JSON.stringify({ profile: 'one-pager', density: 'compact' }) });
+    const r = resolveUiConfigState('', store);
+    expect(r).toEqual({ config: { profile: 'one-pager', density: 'compact' }, source: 'current' });
+    expect(r.notice).toBeUndefined();
+  });
+
+  it('migrates the unversioned key from older builds: uses it, writes the current key, removes the old one', () => {
+    const store = memoryStorage({ [LEGACY_UI_STORAGE_KEY]: JSON.stringify({ profile: 'briefing', density: 'compact' }) });
+    const r = resolveUiConfigState('', store);
+    expect(r.config).toEqual({ profile: 'briefing', density: 'compact' });
+    expect(r.source).toBe('migrated');
+    expect(r.notice).toMatch(/older key \(founderkit\.ui\)/);
+    expect(r.notice).toContain(UI_STORAGE_KEY);
+    expect(JSON.parse(store.getItem(UI_STORAGE_KEY)!)).toEqual({ profile: 'briefing', density: 'compact' });
+    expect(store.getItem(LEGACY_UI_STORAGE_KEY)).toBeNull();
+    // The next load reads the current key and says nothing.
+    expect(resolveUiConfigState('', store)).toEqual({ config: { profile: 'briefing', density: 'compact' }, source: 'current' });
+  });
+
+  it('migrates an explicit older version key the same way', () => {
+    const store = memoryStorage({ [LEGACY_UI_STORAGE_KEY_V1]: JSON.stringify({ profile: 'one-pager' }) });
+    const r = resolveUiConfigState('', store);
+    expect(r.config.profile).toBe('one-pager');
+    expect(r.source).toBe('migrated');
+    expect(store.getItem(LEGACY_UI_STORAGE_KEY_V1)).toBeNull();
+    expect(JSON.parse(store.getItem(UI_STORAGE_KEY)!).profile).toBe('one-pager');
+  });
+
+  it('still returns a legacy value when the store cannot be written, and retries the migration next load', () => {
+    const data = new Map([[LEGACY_UI_STORAGE_KEY, JSON.stringify({ profile: 'briefing' })]]);
+    const store = {
+      getItem: (k: string) => data.get(k) ?? null,
+      setItem: () => {
+        throw new Error('blocked');
+      },
+      removeItem: (k: string) => data.delete(k),
+      key: (i: number) => [...data.keys()][i] ?? null,
+      get length() {
+        return data.size;
+      },
+    } as unknown as Storage;
+    const r = resolveUiConfigState('', store);
+    expect(r.config.profile).toBe('briefing');
+    expect(r.source).toBe('migrated');
+    expect(data.get(LEGACY_UI_STORAGE_KEY)).toBe(JSON.stringify({ profile: 'briefing' }));
+  });
+
+  it('refuses a newer version key with a clear notice and leaves it untouched', () => {
+    const newer = JSON.stringify({ profile: 'future-layout', density: 'compact', columns: 3 });
+    const store = memoryStorage({ 'founderkit.ui.v3': newer });
+    const r = resolveUiConfigState('', store);
+    expect(r.config).toEqual({ profile: 'classic', density: 'comfortable' });
+    expect(r.source).toBe('unsupported');
+    expect(r.notice).toMatch(/newer FounderKit version \(founderkit\.ui\.v3\)/);
+    expect(r.notice).toMatch(/not read/);
+    expect(store.getItem('founderkit.ui.v3')).toBe(newer);
+    expect(store.getItem(UI_STORAGE_KEY)).toBeNull();
+  });
+
+  it('refuses an unknown version suffix the same way', () => {
+    const store = memoryStorage({ 'founderkit.ui.vnext': JSON.stringify({ profile: 'briefing' }) });
+    const r = resolveUiConfigState('', store);
+    expect(r.config).toEqual({ profile: 'classic', density: 'comfortable' });
+    expect(r.source).toBe('unsupported');
+    expect(r.notice).toMatch(/founderkit\.ui\.vnext/);
+    expect(store.getItem('founderkit.ui.vnext')).not.toBeNull();
+  });
+
+  it('reads the current key even when older or unrelated keys are also present', () => {
+    const store = memoryStorage({
+      [UI_STORAGE_KEY]: JSON.stringify({ profile: 'briefing' }),
+      [LEGACY_UI_STORAGE_KEY]: JSON.stringify({ profile: 'one-pager' }),
+      'founderkit.ui.other': 'x',
+      unrelated: 'y',
+    });
+    const r = resolveUiConfigState('', store);
+    expect(r.config.profile).toBe('briefing');
+    expect(r.source).toBe('current');
+    expect(r.notice).toBeUndefined();
+  });
+
+  it('still lets the URL override a migrated stored value', () => {
+    const store = memoryStorage({ [LEGACY_UI_STORAGE_KEY]: JSON.stringify({ profile: 'briefing', density: 'compact' }) });
+    expect(resolveUiConfigState('?ui=classic&density=comfortable', store).config).toEqual({ profile: 'classic', density: 'comfortable' });
+    expect(JSON.parse(store.getItem(UI_STORAGE_KEY)!).profile).toBe('briefing');
   });
 });
 
