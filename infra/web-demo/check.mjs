@@ -1105,11 +1105,13 @@ try {
   // subscriptions.polar.test.ts and subscriptions.recurly.test.ts) are previewed and saved. Polar comes after Lemon
   // Squeezy so its save (717, 9) differs from the one before it. Recurly's export has no coupon column, so it needs
   // list prices chosen first.
-  for (const [which, fixtureDir, shown, mrr, customers, note] of [
+  for (const [which, fixtureDir, shown, fixedMrr, fixedCustomers, note] of [
     ['paddle', 'paddle', /Paddle subscriptions/, 717, 9, /recurring discount/],
     ['lemonsqueezy', 'lemonsqueezy', /Lemon Squeezy subscriptions/, 570, 6, /updated_at/],
     ['polar', 'polar', /Polar subscriptions/, 717, 9, /discount in force today/],
-    ['recurly', 'recurly', /Recurly subscriptions/, 701.5, 9, /before any coupon discount/],
+    // Recurly's fixture ends in June 2026, and the demo picks the latest complete month at today's date: its MRR
+    // and customers move month to month, so they are read from the preview line (below) rather than fixed.
+    ['recurly', 'recurly', /Recurly subscriptions/, null, null, /before any coupon discount/],
   ]) {
     const dir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'code', 'test', 'fixtures', fixtureDir);
     await ownIdle();
@@ -1121,9 +1123,23 @@ try {
     if ((await subPanel.getAttribute('open')) === null) await ov().locator('summary', { hasText: /Import from your billing system/ }).click();
     if (which === 'recurly') await ov().locator('#sub-coupons').selectOption('list-price');
     await ov().locator('#sub-file').setInputFiles(path.join(dir, 'subscriptions.csv'));
-    const mrrRe = new RegExp(`MRR \\$${mrr.toFixed(2).replace('.', '\\.')}`);
-    await ov().locator('#sub-preview .fin-preview', { hasText: mrrRe }).waitFor({ timeout: 20000 }).catch(() => {});
-    const text = await ov().locator('#sub-preview .fin-preview').innerText().catch(() => '');
+    const preview0 = ov().locator('#sub-preview .fin-preview');
+    if (fixedMrr === null) await preview0.filter({ hasText: shown }).waitFor({ timeout: 20000 }).catch(() => {});
+    else await preview0.filter({ hasText: new RegExp(`MRR \\$${fixedMrr.toFixed(2).replace('.', '\\.')}`) }).waitFor({ timeout: 20000 }).catch(() => {});
+    const text = await preview0.innerText().catch(() => '');
+    let mrr = fixedMrr;
+    let customers = fixedCustomers;
+    if (mrr === null) {
+      const got = /MRR \$([\d,]+\.\d\d)[^\n]*; (\d+) customers/.exec(text);
+      if (got) {
+        mrr = Number(got[1].replace(/,/g, ''));
+        customers = Number(got[2]);
+      } else {
+        mrr = NaN;
+        customers = NaN;
+      }
+    }
+    const mrrRe = new RegExp(`MRR \\$${Number.isFinite(mrr) ? mrr.toFixed(2).replace('.', '\\.') : '__never__'}`);
     const amountHidden = await ov().locator('#sub-amount').isHidden().catch(() => false);
     await ownIdle();
     if ((await subPanel.getAttribute('open')) === null) await ov().locator('summary', { hasText: /Import from your billing system/ }).click();
