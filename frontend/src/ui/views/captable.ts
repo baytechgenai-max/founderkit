@@ -561,7 +561,9 @@ const captable: ViewDefinition = {
       ? `After is ownership once ${esc(roundLabel)} closes: existing holders are diluted by ${joinWords(diluters)}. Value is each stake at the round price.`
       : r.safePctAfter > 0
         ? 'No priced round is modelled, so After shows capped SAFEs converted at their caps; uncapped SAFEs and discounts need a round price.'
-        : 'No priced round is modelled and no SAFE converts yet, so After equals Before; add a valuation cap or a priced round to see dilution.';
+        : r.optionsExercised > 0
+          ? 'No priced round is modelled and no SAFE converts; After shows the exercised options as common shares (fully diluted ownership of every other row is unchanged).'
+          : 'No priced round is modelled and no SAFE converts yet, so After equals Before; add a valuation cap or a priced round to see dilution.';
     // Each figure is rounded on its own, as in the text the model reads (call 12): a column
     // rounded as a whole showed figures the model never saw, and equal stakes as unequal.
     const afterById = new Map(r.rows.map((row) => [row.id, row.pctAfter]));
