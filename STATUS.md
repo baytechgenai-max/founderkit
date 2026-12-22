@@ -1,5 +1,7 @@
 # FounderKit — status
 
+**2026-12-22, round 20, branch `r20/ui-registry`: versioned `founderkit.ui` key and dev replacement warnings.** Layout/density preferences now live under `founderkit.ui.v2` (`UI_SCHEMA_VERSION` in `ui/config.ts`): the unversioned `founderkit.ui` key and `founderkit.ui.v1` from older builds are read once, copied to the new key and removed; a newer or unknown version key (`founderkit.ui.v3`, `founderkit.ui.vnext`) is never read and the status line says so. Registering a view, profile, toolbar item or non-reserved action id twice now logs one dev-only warning per id (gated on `import.meta.env.DEV`, absent from the production bundle) naming the id and the replaced entry. Built-in row/form actions stay in `main.ts` (not a small change; see log). Tests: 18 new (9 versioned key, 9 warnings). Gates: `npm run verify` exit 0, 69 files, 1057 pass, 1 skip; `npm run demo:check` 71 passed, 0 failed. Log: `logs/2026-12-22-r20-ui-registry.md`. Not merged or pushed.
+
 **2026-12-22, round 19, branch `r19/fk-polar`: Polar subscriptions export.** `import_subscriptions` takes `source: "polar"` (Runway billing import menu and the web demo too): Polar's documented dashboard export (Sales, Subscriptions, Export CSV; columns from its open-source exporter at d9e4dc7) is read at Net Amount (without tax, after discounts); Amount alone, several or zero-decimal currencies, ended or paused rows without their dates and identical rows are refused; no token or API call. Tests: 15 new (hand-worked months, UTC+8 copy, 200-export roll-forward property), e2e, preview, demo check. Log: `logs/2026-12-22-r19-polar.md`. Not merged or pushed.
 
 **2026-12-22, round 19, branch `r19/fk-chargebee`: stopped, no documented Chargebee export shape.** Chargebee's public docs confirm a dashboard/API subscriptions CSV export exists (Export Data: Download data and import-friendly file; Subscriptions index Export as CSV; `POST /v2/exports/subscriptions`), but publish no column list for it, contradict each other on whether it is one joined CSV or several, and their only column names come from screenshots that mix old Product Catalog 1.0 columns with 2.0 and two date formats. Amount/date rendering, tax and discount columns are undocumented, the API `mrr` field is asynchronous and site-config dependent (Regular vs Flexible, optional one-time/metered items), and the 2.0 schema has no documented current-term amount field. Building an import profile would be guessing, so no code was written; research recorded in `logs/2026-12-22-r19-chargebee.md`. Gates: none (no changes).
@@ -460,6 +462,25 @@ Recorded in `key_decisions/2026-12-12-optimize-calls.md`:
   forward to the model, and which hosts declare MCP Apps support.
 
 ## Test / optimize loop
+
+### 2026-12-22, versioned UI key and replacement warnings (Next queue item 8)
+
+- **Versioned `founderkit.ui` key**: the current key is `founderkit.ui.v2` (`UI_SCHEMA_VERSION = 2` in
+  `ui/config.ts`), same `{ profile, density }` payload. The unversioned `founderkit.ui` (and
+  `founderkit.ui.v1`, or any `founderkit.ui.v<n>` below 2) is read once, copied to the current key and
+  removed; a newer/unknown key (`founderkit.ui.v3`, `founderkit.ui.vnext`) is never read and the status
+  line says so. `resolveUiConfigState()` returns `{ config, source, notice? }`; `resolveUiConfig()`
+  still returns the config. URL still overrides stored values.
+- **Dev warning on replacement registrations**: `Registry<T>` (views, profiles, actions, toolbar items)
+  logs one `console.warn` per id per registry when a registration replaces an earlier one, naming the
+  kind, the id and the old/new labels. Reserved shell action ids keep their existing refusal warning.
+  Gated on `import.meta.env.DEV` (typed by `src/env.d.ts`); the built bundles contain no warning text.
+- **Not done (optional)**: built-in row/form actions stay in `main.ts` as reserved shell actions — they
+  depend on module state (`ActionApi` has no row-draft/preview/confirm surface), so moving them is not a
+  small change.
+- **Gates** (scratch copy, heavy queue, Node 24.22): `npm run verify` exit 0, typecheck clean, 69 test
+  files, 1057 passed, 1 skipped, both builds and demo build clean; `npm run demo:check` 71 passed, 0 failed.
+  Log: `logs/2026-12-22-r20-ui-registry.md`.
 
 ### 2026-12-20, stateless HTTP (Next queue item 7)
 
@@ -943,10 +964,10 @@ Details: `logs/2026-12-11-engine-stream.md`, `logs/2026-12-11-ui-stream.md`.
    the HTTP transport from the tarball.
 7. ~~**Stateless HTTP**~~ (done 2026-12-20, see "stateless HTTP" above): read the 2026-07-28 per-request
    capability envelope so the text fallback knows whether the host renders views.
-8. **Remaining UI items**: a versioned `founderkit.ui` key; a dev warning when a view,
-   profile or non-reserved action registration replaces an earlier one (today only
-   reserved shell action ids warn); optionally move the built-in row/form actions onto the
-   action registry.
+8. ~~**Remaining UI items**~~ (versioned `founderkit.ui.v2` key and dev replacement warnings done
+   2026-12-22, see "versioned UI key and replacement warnings" above): optionally move the built-in
+   row/form actions onto the action registry (not done: they close over `main.ts` state and `ActionApi`
+   has no row-draft/preview surface).
 9. **Publish**: the name stays `founderkit-mcp` (free on 2026-12-15; the owner reserves it); then
    make the repository public and publish to npm (checklist in `docs/LAUNCH.md`).
 10. **Still unverified**: Windows, and a founder's own spreadsheet (the fixtures are
@@ -968,7 +989,7 @@ Details: `logs/2026-12-11-engine-stream.md`, `logs/2026-12-11-ui-stream.md`.
 ## Verify it
 
 ```bash
-npm run verify     # typecheck, all 759 tests, both builds, the web demo build
+npm run verify     # typecheck, all 1057 tests (1 skipped), both builds, the web demo build
 npm test           # tests only
 npm run dev        # HTTP server from source on http://127.0.0.1:3333/mcp
 ```

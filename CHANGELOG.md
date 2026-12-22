@@ -8,6 +8,10 @@ First published release. Not tagged or dated yet: it is published once the GitHu
 are settled (launch checklist in `docs/LAUNCH.md`). Everything that was listed as Unreleased on 2026-12-11 is part
 of it.
 
+- **Versioned UI preference key and dev replacement warnings**: layout and density are stored under
+  `founderkit.ui.v2`; the unversioned key from older builds is migrated on first load and a key from a newer
+  or unknown version is left unread with a notice in the status line. Registering a view, profile, toolbar
+  item or non-reserved action id twice logs one dev-only warning naming the id and the replaced entry.
 - **SaaS metrics from Polar** (`import_subscriptions` with `source: "polar"`, the Runway view's billing import menu, and
   the web demo's own-company mode): Polar's dashboard subscriptions export (Sales, Subscriptions, Export CSV; layout from
   Polar's open-source exporter) is read at its Net Amount, without tax and after the discount in force; Amount alone

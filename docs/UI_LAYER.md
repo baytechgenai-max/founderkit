@@ -1,6 +1,6 @@
 # The pluggable UI layer
 
-Last verified against the code: **2026-12-11**.
+Last verified against the code: **2026-12-22**.
 
 The view ships as one self-contained HTML file, so "pluggable" here means *code
 seams*, not a runtime plugin loader. Every screen and every layout is a plain object
@@ -106,6 +106,14 @@ registerToolbarItem({ id: 'goals-ask', label: 'Ask about goals', action: 'goals:
   `fresh`, `import-csv`, `add-row`, `del-row`, `add`, `undo`) are dispatched first.
   `registerAction` refuses them with a console warning instead of registering an
   action that could never run. Any other id replaces an earlier registration.
+- **Replacement warnings (dev only).** Registering a view, profile, toolbar item or
+  non-reserved action id that already exists replaces the earlier entry and logs one
+  `console.warn` per id per registry naming the kind, the id and the old/new labels
+  (`FounderKit: view id 'kpis' was registered twice; the earlier registration (was
+  "KPIs", now "KPIs 2") is replaced.`). Distinct ids are silent. `import.meta.env.DEV`
+  gates this: it is true in Vite dev and under vitest and replaced by `false` in the
+  production bundle, so nothing is logged there. `setDevWarnings(false)` in
+  `ui/registry.ts` is the test hook for the production path.
 
 The built-in what-if **Keep / Discard** (`ui/whatif.ts`) uses exactly this path, and
 `frontend/test/actions.test.ts` registers a throwaway "Goals" view with an action and a
@@ -174,8 +182,25 @@ core functions as `render`, or the two will drift. A brief that throws is treate
 
 ## Configuration precedence
 
-`?ui=briefing&density=compact` **>** `localStorage['founderkit.ui']` **>**
+`?ui=briefing&density=compact` **>** `localStorage['founderkit.ui.v2']` **>**
 `{ profile: 'classic', density: 'comfortable' }`.
+
+The storage key carries its schema version (`founderkit.ui.v2`; `UI_SCHEMA_VERSION`
+and `UI_STORAGE_KEY` in `ui/config.ts`). Builds before 2026-12-22 wrote the unversioned
+`founderkit.ui` key (schema v1). Reading a stored preference is deterministic across
+builds:
+
+- the current key is read as is;
+- an older key (`founderkit.ui`, `founderkit.ui.v1`, or any `founderkit.ui.v<n>` with
+  `n` below the current version) is read once, copied to the current key and removed;
+- a key from a newer or unknown version (`founderkit.ui.v3`, `founderkit.ui.vnext`) is
+  never read: the defaults are used and the status line says so, so an older build
+  cannot misread a newer preference shape.
+
+`resolveUiConfigState()` returns `{ config, source, notice? }` (`source` is `current`,
+`migrated`, `unsupported` or `default`); `resolveUiConfig()` returns just the config.
+`main.ts` shows `notice` in the status line (and announces it) on load. A future shape
+change bumps `UI_SCHEMA_VERSION` and the key name together.
 
 The URL value is a starting point, not a lock: choosing a layout or toggling Compact
 persists the choice and removes `ui` / `density` from the URL (`history.replaceState`,
@@ -374,8 +399,9 @@ All three were run on 2026-12-15 on the current build: `view-e2e` 14/14, the `--
 - A view that needs a brand-new workspace section still needs a server schema and a
   `fk_save_section` enum entry; actions can only save the existing sections.
 - Built-in row and form actions (`add-row`, `import-csv`, `add`, …) still live in
-  `main.ts` as reserved shell actions; moving them onto the registry is possible but
-  was not needed for third-party views.
+  `main.ts` as reserved shell actions. They close over module state (pending CSV
+  replace, OCF / financials / subscription previews, undo, focus targets) that
+  `ActionApi` does not expose, so moving them onto the registry is not a small change.
 - Keep saves the whole changed section. A save of that section made elsewhere between
   the what-if and Keep is no longer overwritten: Keep is refused (see
   [Staying in sync](#staying-in-sync-with-the-saved-workspace-uisyncts)).

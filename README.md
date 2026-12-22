@@ -372,8 +372,10 @@ seconds (combine with `?theme=dark`).
 The view is pluggable: layouts and views register themselves in `frontend/src/ui/`. Three layouts ship: **classic**
 (tabs), **briefing** (a summary first, the full view underneath) and **one-pager** (every section's summary on
 one printable page). Pick one from the layout menu in the header; `?ui=one-pager` and `?density=compact` force a
-layout for a link or screenshot. Your choice is remembered per device. See
-`docs/UI_LAYER.md` to add a view or a layout.
+layout for a link or screenshot. Your choice is remembered per device in `localStorage`
+under a versioned key (`founderkit.ui.v2`; the unversioned key from older builds is
+migrated on first load, and a key from a newer version is left unread with a notice).
+See `docs/UI_LAYER.md` to add a view or a layout.
 
 To exercise the view inside the local dev host (built on the official MCP Apps AppBridge), run `npm start -- --http` in one terminal and `npm run dev:host`
 in another, then open `http://127.0.0.1:3400/`. Add `?selftest` to run the scripted round-trip check (tool result,
