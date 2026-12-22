@@ -19,6 +19,7 @@
  */
 import {
   computeCapTable,
+  exitWaterfall,
   type AntiDilution,
   type AntiDilutionAdjustment,
   type CapRowKind,
@@ -26,6 +27,7 @@ import {
   type CapTableResult,
   type Holder,
   type NoteProtection,
+  type PayToPlayOutcome,
   type PricedRound,
 } from './captable';
 import { fmtMoney, fmtNum, fmtPct, fmtSharePrice } from './format';
@@ -89,6 +91,28 @@ export interface AntiDilutionRound {
   adjustments: AntiDilutionAdjustmentCompared[];
 }
 
+/** One holder's pay-to-play outcome, with the same round without the provision. */
+export interface PayToPlayHolderCompared extends PayToPlayOutcome {
+  /** The holder's ownership after the round without the pay-to-play provision. */
+  pctAfterWithout: number;
+  /** The holder's liquidation preference after the round without the provision. */
+  preferenceAfterWithout: number;
+}
+
+/** A round with a pay-to-play provision that converted or admitted at least one existing preferred holder. */
+export interface PayToPlayRound {
+  roundName: string;
+  /** Total liquidation preferences after the round, with and without the provision. */
+  totalPreference: number;
+  totalPreferenceWithout: number;
+  founderPctAfter: number;
+  founderPctAfterWithout: number;
+  /** Every holder on the table before the round, with what it buys in the round (not the new investors). */
+  existingPctAfter: number;
+  existingPctAfterWithout: number;
+  holders: PayToPlayHolderCompared[];
+}
+
 export interface RoundPath {
   /** Today, then one stage per priced round. Just today when no round is set. */
   stages: RoundStage[];
@@ -100,6 +124,10 @@ export interface RoundPath {
   finalRoundName: string | null;
   /** Later rounds where a note's anti-dilution applied (empty when none did). */
   antiDilution: AntiDilutionRound[];
+  /** Rounds (the priced round or a later one) where a pay-to-play provision converted or admitted a holder. */
+  payToPlay: PayToPlayRound[];
+  /** The cap table after the last round with no pay-to-play provision (null when no round has one). */
+  finalWithoutPayToPlay: CapTableResult | null;
   warnings: string[];
   insights: string[];
 }
@@ -123,6 +151,7 @@ function carryForward(prev: CapTableResult, prevInput: CapTableInput, roundNo: n
   const roundName = prev.roundName ?? `Round ${roundNo}`;
   const terms = round.liquidation ?? {};
   const takes = new Map(prev.proRata.map((t) => [t.id, t]));
+  const converted = new Map(prev.payToPlay.filter((o) => o.action === 'converted').map((o) => [o.id, o]));
   const protections: NoteProtection[] = !antiDilution
     ? []
     : prev.noteProtections.length
@@ -175,12 +204,15 @@ function carryForward(prev: CapTableResult, prevInput: CapTableInput, roundNo: n
       });
     } else {
       const h = original.get(row.id);
+      // Pay-to-play: a holder whose preferred converted keeps the converted terms (common, or the lesser series).
+      const conv = converted.get(row.id);
+      const preferred = conv ? conv.preferredAfter : h?.preferred;
       holders.push({
         id: row.id,
         name: row.name,
         kind: row.kind as Holder['kind'],
         shares: row.sharesAfter,
-        ...(h?.preferred ? { preferred: h.preferred } : {}),
+        ...(preferred ? { preferred } : {}),
         ...(h?.proRataPct ? { proRataPct: h.proRataPct } : {}),
         ...(h?.proRataGroup ? { proRataGroup: h.proRataGroup } : {}),
       });
@@ -208,11 +240,30 @@ const stageHolders = (r: CapTableResult, after: boolean, roundNo: number): Stage
       pct: after ? row.pctAfter : row.pctBefore,
     }));
 
-/** The priced round and its later rounds, with or without the notes' anti-dilution (the same path twice). */
-function runPath(raw: RoundPathInput, antiDilution: boolean): { first: CapTableResult; results: CapTableResult[]; stages: RoundStage[]; warnings: string[]; ignored: boolean } {
-  const later = laterRoundsOf(raw);
+/** The same input with every round's pay-to-play provision removed (the comparison path). */
+function withoutPayToPlay(input: RoundPathInput): RoundPathInput {
+  const clean = <T extends PricedRound>(r: T): T => {
+    if (!r || r.payToPlay === undefined) return r;
+    const { payToPlay: _drop, ...rest } = r;
+    return rest as T;
+  };
+  return {
+    ...input,
+    ...(input.round ? { round: clean(input.round) } : {}),
+    ...(input.laterRounds ? { laterRounds: input.laterRounds.map(clean) } : {}),
+  };
+}
+
+/** The priced round and its later rounds, with or without the notes' anti-dilution and the rounds' pay-to-play. */
+function runPath(
+  raw: RoundPathInput,
+  antiDilution: boolean,
+  payToPlay: boolean,
+): { first: CapTableResult; results: CapTableResult[]; stages: RoundStage[]; warnings: string[]; ignored: boolean } {
+  const source = payToPlay ? raw : withoutPayToPlay(raw);
+  const later = laterRoundsOf(source);
   const warnings: string[] = [];
-  const first = computeCapTable(raw);
+  const first = computeCapTable(source);
   const today: RoundStage = {
     label: 'Today',
     roundName: null,
@@ -244,9 +295,9 @@ function runPath(raw: RoundPathInput, antiDilution: boolean): { first: CapTableR
   });
 
   const results = [first];
-  const stages = [today, stageOf(first, 1, raw.round!.investment)];
+  const stages = [today, stageOf(first, 1, source.round!.investment)];
   let prev = first;
-  let prevInput: CapTableInput = raw;
+  let prevInput: CapTableInput = source;
   later.forEach((round, i) => {
     const roundNo = i + 2;
     const named = { ...round, name: round.name || `Round ${roundNo}` };
@@ -268,14 +319,17 @@ function runPath(raw: RoundPathInput, antiDilution: boolean): { first: CapTableR
 /** The priced round and every later round, in order. Throws as `computeCapTable` does, naming the round. */
 export function computeRoundPath(raw: RoundPathInput): RoundPath {
   const later = laterRoundsOf(raw);
-  const main = runPath(raw, true);
+  const main = runPath(raw, true, true);
   const { first, results, stages } = main;
   const warnings = [...main.warnings];
-  if (main.ignored) return { stages, results: [], final: first, finalRoundName: null, antiDilution: [], warnings, insights: [] };
+  if (main.ignored) return { stages, results: [], final: first, finalRoundName: null, antiDilution: [], payToPlay: [], finalWithoutPayToPlay: null, warnings, insights: [] };
 
-  // Without anti-dilution: the same path with the notes' protections left out, to show what each one changes.
+  // Without anti-dilution (notes' protections left out) and without pay-to-play: the same path again, to show
+  // what each one changes. Taken separately, so one comparison does not hide the other.
   const anyProtected = first.noteConversions.some((c) => c.antiDilution !== 'none' && c.shares > 0 && c.price !== null);
-  const plain = anyProtected ? runPath(raw, false) : null;
+  const anyPayToPlay = raw.round?.payToPlay !== undefined || later.some((r) => r.payToPlay !== undefined);
+  const plain = anyProtected ? runPath(raw, false, true) : null;
+  const plainP2P = anyPayToPlay ? runPath(raw, true, false) : null;
   const currency = raw.currency || 'USD';
   const insights: string[] = [];
   if (later.length && first.founderPctBefore > 0) {
@@ -319,8 +373,9 @@ export function computeRoundPath(raw: RoundPathInput): RoundPath {
       `${r.roundName}: ${fmtMoney(stages[i + 1]!.investment!, currency)} at ${fmtMoney(r.preMoney!, currency)} pre-money, ${fmtSharePrice(r.pricePerShare!, currency)} a share (${step >= 1 ? `${step.toFixed(2)}x` : `down ${fmtPct((1 - step) * 100)}`} on ${results[i - 1]!.roundName}).`,
     );
     if (step < 1) {
+      const p2pNote = later[i - 1]?.payToPlay !== undefined ? ' Pay-to-play is applied to existing preferred holders that do not participate.' : '';
       warnings.push(
-        `${r.roundName} is priced below ${results[i - 1]!.roundName} (a down round). ${adjusted.length ? 'Anti-dilution is applied to the convertible notes that have it; anti-dilution for the round’s other preferred shares is not modelled.' : 'Anti-dilution for preferred shares is not modelled.'}`,
+        `${r.roundName} is priced below ${results[i - 1]!.roundName} (a down round). ${adjusted.length ? 'Anti-dilution is applied to the convertible notes that have it; anti-dilution for the round’s other preferred shares is not modelled.' : 'Anti-dilution for preferred shares is not modelled.'}${p2pNote}`,
       );
       // Notes without protection: their shares do not change, and the founder should know why.
       for (const c of first.noteConversions) {
@@ -331,7 +386,52 @@ export function computeRoundPath(raw: RoundPathInput): RoundPath {
     }
   }
   for (const r of results.slice(1)) for (const w of r.warnings) if (!w.startsWith('No holder is marked as a founder')) warnings.push(`${r.roundName}: ${w}`);
-  return { stages, results, final: results[results.length - 1]!, finalRoundName: results[results.length - 1]!.roundName, antiDilution, warnings, insights };
+  // Pay-to-play: each round where a holder converted or participated, against the same round without it.
+  const payToPlay: PayToPlayRound[] = [];
+  const prefOf = (res: CapTableResult): number => exitWaterfall(res, 0, { breakpoints: false }).totalPreference;
+  // A holder's ownership in a result, with any pro-rata purchase of the round it participated in.
+  const pctAfterIn = (res: CapTableResult, o: PayToPlayOutcome): number => {
+    const row = res.rows.find((x) => x.id === o.id);
+    const bought = res.proRata.filter((t) => t.group === o.id).reduce((s, t) => s + t.shares, 0);
+    return res.totalAfter > 0 && row ? ((row.sharesAfter + bought) / res.totalAfter) * 100 : o.pctAfter;
+  };
+  const existingOf = (res: CapTableResult): number => res.rows.filter((row) => row.kind !== 'new-investor').reduce((s, row) => s + row.pctAfter, 0);
+  for (let i = 0; i < results.length; i++) {
+    const r = results[i]!;
+    const outcomes = r.payToPlay.filter((o) => o.action === 'converted' || o.action === 'participated');
+    if (!outcomes.length) continue;
+    const r0 = plainP2P?.results[i] ?? null;
+    const pr: PayToPlayRound = {
+      roundName: r.roundName ?? `Round ${i + 1}`,
+      totalPreference: prefOf(r),
+      totalPreferenceWithout: r0 ? prefOf(r0) : prefOf(r),
+      founderPctAfter: r.founderPctAfter,
+      founderPctAfterWithout: r0?.founderPctAfter ?? r.founderPctAfter,
+      existingPctAfter: existingOf(r),
+      existingPctAfterWithout: existingOf(r0 ?? r),
+      holders: outcomes.map((o) => ({
+        ...o,
+        // Without pay-to-play: no conversion and no participation purchase; the holder keeps its shares and preference.
+        pctAfterWithout: r0 ? pctAfterIn(r0, o) : o.pctAfter,
+        preferenceAfterWithout: o.preferenceBefore,
+      })),
+    };
+    payToPlay.push(pr);
+    const converted = pr.holders.filter((h) => h.action === 'converted');
+    const participated = pr.holders.filter((h) => h.action === 'participated');
+    if (converted.length) {
+      insights.push(
+        `${pr.roundName} pay-to-play: ${converted.map((h) => `${h.name} (${h.series ?? 'preferred'} preferred) does not participate and converts to ${h.convertedTo === 'lesser' ? `the lesser ${h.convertedName} series` : 'common stock'}, giving up ${fmtMoney(h.preferenceBefore, currency)}${h.preferenceAfter > 0 ? ` for ${fmtMoney(h.preferenceAfter, currency)}` : ''}; it owns ${fmtPct(h.pctAfter)} against ${fmtPct(h.pctAfterWithout)} without pay-to-play`).join('; ')}. Liquidation preferences ${fmtMoney(pr.totalPreference, currency)} against ${fmtMoney(pr.totalPreferenceWithout, currency)} without pay-to-play; founders ${fmtPct(pr.founderPctAfter)} against ${fmtPct(pr.founderPctAfterWithout)}.`,
+      );
+    }
+    if (participated.length) {
+      insights.push(
+        `${pr.roundName} pay-to-play: ${participated.map((h) => `${h.name} participates and buys its pro rata share, keeping its ${h.series ?? 'preferred'} preference and owning ${fmtPct(h.pctAfter)} against ${fmtPct(h.pctAfterWithout)} without pay-to-play`).join('; ')}. Founders ${fmtPct(pr.founderPctAfter)} against ${fmtPct(pr.founderPctAfterWithout)} without pay-to-play.`,
+      );
+    }
+  }
+  const finalWithoutPayToPlay = plainP2P ? plainP2P.results[plainP2P.results.length - 1] ?? null : null;
+  return { stages, results, final: results[results.length - 1]!, finalRoundName: results[results.length - 1]!.roundName, antiDilution, payToPlay, finalWithoutPayToPlay, warnings, insights };
 }
 
 /** Ownership by holder across the stages: one row per id, `pcts[i]` null where the holder is not yet on the table. */

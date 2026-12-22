@@ -171,6 +171,31 @@ const runwayShapeFor = (strict: boolean) => ({
   horizonMonths: z.number().int().min(1).max(120).optional().describe('Months to project. Default 36.'),
 });
 
+const payToPlayObj = (strict: boolean) =>
+  obj(
+    {
+      participating: z
+        .array(z.string().min(1).max(60))
+        .max(1000)
+        .optional()
+        .describe('Holder ids that participate: they keep their preferred and buy their full pro rata share of the round. Every other existing preferred holder in scope does not participate.'),
+      appliesTo: z.array(label).max(100).optional().describe('Series names the provision applies to (case-insensitive); omit for every existing preferred holder.'),
+      convertTo: z
+        .union([
+          z.literal('common'),
+          obj({ name: label.optional().describe('Lesser series name. Default "Shadow preferred".'), ...termsShape }, strict),
+        ])
+        .optional()
+        .describe("What a non-participating holder's preferred becomes: 'common' (default) or a lesser series with the given terms (e.g. { multiple: 0.5 }, or { multiple: 0, name: 'Shadow' } for no preference). Its preference is multiple x the holder's original money invested."),
+    },
+    strict,
+  );
+const payToPlayField = (strict: boolean) =>
+  payToPlayObj(strict)
+    .optional()
+    .describe(
+      "Pay-to-play provision in this round (a down-round term): an existing preferred holder that does not participate (is not in `participating`) and whose series is priced down (the round price is below its invested / shares) converts to common (or the lesser series in convertTo), keeping its shares but losing its liquidation preference. Participating holders keep their preferred and buy their full pro rata share of the round. Changes nothing on an up round.",
+    );
 const roundObj = (strict: boolean, what: string) =>
   obj(
     {
@@ -180,6 +205,7 @@ const roundObj = (strict: boolean, what: string) =>
       investment: posMoney,
       targetPoolPct: z.number().min(0).max(50).optional().describe('Unissued pool as a percent of the post-round cap table.'),
       liquidation: termsObj(strict).optional().describe(what),
+      payToPlay: payToPlayField(strict),
       proRataPct: proRataPct.describe("Pro rata right of this round's investors in the rounds after it (percent of their pro rata share)."),
     },
     strict,
@@ -205,6 +231,7 @@ const capTableShapeFor = (strict: boolean) => ({
       liquidation: termsObj(strict)
         .optional()
         .describe("Liquidation terms of the round's preferred; omitted means the standard 1x non-participating, so resend them with the round. SAFEs converting in the round get the same terms."),
+      payToPlay: payToPlayField(strict),
       closeDate: isoDate.optional().describe('YYYY-MM-DD the round closes: convertible notes accrue interest to this date.'),
       proRataPct: proRataPct.describe("Pro rata right of this round's investors in the later rounds (percent of their pro rata share)."),
     },

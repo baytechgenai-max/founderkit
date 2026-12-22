@@ -149,6 +149,40 @@ export interface ConvertibleNote {
   mfn?: boolean;
 }
 
+/**
+ * A lesser preferred series that a non-participating holder's shares convert to under pay-to-play. Its
+ * liquidation preference is `multiple x` the holder's original money invested (`invested`). Terms omitted
+ * take the standard defaults (1x non-participating, seniority 0); set e.g. `{ multiple: 0.5 }` for a
+ * 0.5x shadow series.
+ */
+export interface PayToPlayLesserSeries extends LiquidationTerms {
+  /** Series name shown in the tables and carried into later rounds. Default "Shadow preferred". */
+  name?: string;
+}
+
+/**
+ * Pay-to-play provision in a priced round (usual in a down round): an existing preferred holder that does not
+ * participate in the round (buy its pro rata share) loses its preference: its standalone preferred converts to
+ * common stock, or to a defined lesser series.
+ *
+ * - `participating`: holder ids that participate. They keep their preferred and buy their full pro rata share
+ *   of the round (the same rule as a holder's `proRataPct: 100`), out of the round's investment.
+ * - Every other existing preferred holder in scope that is priced down (the round price is below the holder's
+ *   own price per share, `invested / shares`) and is not listed as participating converts: same shares, so
+ *   ownership is unchanged, but its liquidation preference goes (to common) or shrinks (lesser series).
+ * - `appliesTo`: series names (case-insensitive). Omit for every existing preferred holder.
+ * - `convertTo`: `'common'` (default) or a lesser series.
+ *
+ * Conversion changes no share count: the round price and the new investors' shares are unaffected; only the
+ * exit waterfall (and later rounds' view of the holder's preference) changes. Decided in
+ * key_decisions/2026-12-22-pay-to-play.md.
+ */
+export interface PayToPlay {
+  participating?: string[];
+  appliesTo?: string[];
+  convertTo?: 'common' | PayToPlayLesserSeries;
+}
+
 export interface PricedRound {
   name?: string;
   investor?: string;
@@ -161,6 +195,8 @@ export interface PricedRound {
    * terms on their own purchase amount (YC post-money safe, "Safe Preferred Stock").
    */
   liquidation?: LiquidationTerms;
+  /** Pay-to-play provision in this round (see `PayToPlay`). */
+  payToPlay?: PayToPlay;
   /** YYYY-MM-DD the round closes: convertible notes accrue interest to this date. */
   closeDate?: string;
   /** Pro rata right of this round's new investors in the rounds after it (percent of their pro rata share). */
@@ -334,6 +370,29 @@ export interface ProRataTake {
   continues: boolean;
 }
 
+/** What a pay-to-play provision did to one existing preferred holder in a round. */
+export interface PayToPlayOutcome {
+  id: string;
+  name: string;
+  /** The holder's preferred series before the round (null when unnamed). */
+  series: string | null;
+  /** `participated`: listed in `participating`, keeps its preferred and buys its pro rata share. `converted`: did not participate in a down round, lost its preferred. `unchanged`: did not participate, but the round is not below its price per share. */
+  action: 'participated' | 'converted' | 'unchanged';
+  /** For a converted holder: 'common' or 'lesser' (a defined lesser series); null otherwise. */
+  convertedTo: 'common' | 'lesser' | null;
+  /** For a converted holder: the lesser series' name (null for common). */
+  convertedName: string | null;
+  /** The holder's shares (unchanged by pay-to-play). */
+  shares: number;
+  /** Ownership after the round. */
+  pctAfter: number;
+  /** Liquidation preference (multiple x money invested) of the holder's shares before and after the round. */
+  preferenceBefore: number;
+  preferenceAfter: number;
+  /** Preferred terms after the round: the original (participated/unchanged), the lesser series' (converted to it), or omitted (common). */
+  preferredAfter?: PreferredTerms;
+}
+
 export interface CapTableResult {
   rows: CapRow[];
   safeConversions: SafeConversion[];
@@ -342,6 +401,8 @@ export interface CapTableResult {
   antiDilution: AntiDilutionAdjustment[];
   /** Note protections carried out of this round, with their conversion prices after any adjustment. */
   noteProtections: NoteProtection[];
+  /** Existing preferred holders affected by this round's pay-to-play provision (empty when the round has none). */
+  payToPlay: PayToPlayOutcome[];
   /** Pro rata purchases in the round (empty without a round or rights). */
   proRata: ProRataTake[];
   hasRound: boolean;
@@ -410,6 +471,39 @@ export function normalizeTerms(t: LiquidationTerms | undefined | null): Terms {
     capMultiple: participating && cap > 0 ? Math.max(cap, multiple) : Infinity,
     seniority: Math.round(clamp(num(t?.seniority, 0), -100, 100)),
   };
+}
+
+const p2pIdList = (key: string, v: unknown): string[] => {
+  if (v === undefined || v === null) return [];
+  if (!Array.isArray(v) || v.some((s) => typeof s !== 'string' || !s.trim())) throw new Error(`payToPlay.${key} must be a list of names (holder ids or series names).`);
+  return [...new Set(v.map((s) => (s as string).trim()))];
+};
+
+/** Reads a round's `payToPlay` (refusing what the engine cannot read); null when there is none. */
+function normalizePayToPlay(v: unknown): { participating: string[]; appliesTo: string[]; convertTo: 'common' | ({ name: string } & PayToPlayLesserSeries) } | null {
+  if (v === undefined || v === null) return null;
+  if (typeof v !== 'object' || Array.isArray(v)) throw new Error('payToPlay must be an object.');
+  const p = v as Record<string, unknown>;
+  const participating = p2pIdList('participating', p.participating);
+  const appliesTo = p2pIdList('appliesTo', p.appliesTo);
+  let convertTo: 'common' | ({ name: string } & PayToPlayLesserSeries);
+  if (p.convertTo === undefined || p.convertTo === null || p.convertTo === 'common') convertTo = 'common';
+  else if (typeof p.convertTo === 'object' && !Array.isArray(p.convertTo)) {
+    const o = p.convertTo as Record<string, unknown>;
+    if (o.name !== undefined && typeof o.name !== 'string') throw new Error('payToPlay.convertTo.name must be text.');
+    if (o.multiple !== undefined && !(typeof o.multiple === 'number' && Number.isFinite(o.multiple) && o.multiple >= 0)) throw new Error('payToPlay.convertTo.multiple must be 0 or more.');
+    if (o.participating !== undefined && typeof o.participating !== 'boolean') throw new Error('payToPlay.convertTo.participating must be true or false.');
+    if (o.participationCap !== undefined && !(typeof o.participationCap === 'number' && Number.isFinite(o.participationCap) && o.participationCap >= 0)) throw new Error('payToPlay.convertTo.participationCap must be 0 or more.');
+    if (o.seniority !== undefined && !(typeof o.seniority === 'number' && Number.isFinite(o.seniority))) throw new Error('payToPlay.convertTo.seniority must be a whole number.');
+    convertTo = {
+      name: typeof o.name === 'string' && o.name.trim() ? o.name.trim().slice(0, 80) : 'Shadow preferred',
+      ...(o.multiple !== undefined ? { multiple: o.multiple as number } : {}),
+      ...(o.participating !== undefined ? { participating: o.participating as boolean } : {}),
+      ...(o.participationCap !== undefined ? { participationCap: o.participationCap as number } : {}),
+      ...(o.seniority !== undefined ? { seniority: Math.round(clamp(o.seniority as number, -100, 100)) } : {}),
+    };
+  } else throw new Error("payToPlay.convertTo must be 'common' or an object of lesser-series terms.");
+  return { participating, appliesTo, convertTo };
 }
 
 /**
@@ -545,6 +639,7 @@ function capTable(raw: CapTableInput, withCounterfactuals: boolean): CapTableRes
           investment: num(raw.round.investment),
           targetPool: clamp(num(raw.round.targetPoolPct), 0, 50) / 100,
           terms: normalizeTerms(raw.round.liquidation),
+          payToPlay: normalizePayToPlay(raw.round.payToPlay),
           closeDate: typeof raw.round.closeDate === 'string' ? raw.round.closeDate : undefined,
         }
       : null;
@@ -832,6 +927,53 @@ function capTable(raw: CapTableInput, withCounterfactuals: boolean): CapTableRes
   for (const a of antiDilution) a.pctAfter = pct(a.sharesAfter, totalAfter);
   const valueOf = (shares: number): number | null => (price === null ? null : shares * price);
 
+  // Pay-to-play (2026-12-22): in a round with the provision, an existing preferred holder (a holder with
+  // preferred terms on the table) that does not participate and whose series is priced down (the round price is
+  // below the holder's own price per share, invested / shares) has its preferred convert to common or to a lesser
+  // series: the shares stay, the preference goes (or shrinks). A holder listed in `participating` keeps its
+  // preferred and buys its full pro rata share of the round. No share count changes here, so the price solved
+  // above is unaffected.
+  type P2PDecision = { holderIndex: number; action: PayToPlayOutcome['action']; convertedTo: PayToPlayOutcome['convertedTo']; preferredAfter?: PreferredTerms };
+  const p2pDecisions: P2PDecision[] = [];
+  const p2pParticipating = new Set<number>();
+  if (round?.payToPlay && price !== null) {
+    const cfg = round.payToPlay;
+    const listed = new Set(cfg.participating);
+    const applies = cfg.appliesTo.map((s) => s.toLowerCase());
+    const matched = new Set<string>();
+    holders.forEach((h, i) => {
+      const pref = h.preferred;
+      if (!pref) return;
+      if (applies.length && !applies.includes((pref.series ?? '').trim().toLowerCase())) return;
+      if (listed.has(h.id)) matched.add(h.id);
+      const holderPrice = num(pref.invested) / h.shares;
+      const down = holderPrice > 0 && price < holderPrice * (1 - 1e-12);
+      if (listed.has(h.id)) {
+        p2pParticipating.add(i);
+        p2pDecisions.push({ holderIndex: i, action: 'participated', convertedTo: null, preferredAfter: pref });
+      } else if (down) {
+        if (cfg.convertTo === 'common') {
+          p2pDecisions.push({ holderIndex: i, action: 'converted', convertedTo: 'common' });
+        } else {
+          const lesser: PreferredTerms = {
+            invested: num(pref.invested),
+            series: cfg.convertTo.name,
+            ...(cfg.convertTo.multiple !== undefined ? { multiple: cfg.convertTo.multiple } : {}),
+            ...(cfg.convertTo.participating !== undefined ? { participating: cfg.convertTo.participating } : {}),
+            ...(cfg.convertTo.participationCap !== undefined ? { participationCap: cfg.convertTo.participationCap } : {}),
+            ...(cfg.convertTo.seniority !== undefined ? { seniority: cfg.convertTo.seniority } : {}),
+          };
+          p2pDecisions.push({ holderIndex: i, action: 'converted', convertedTo: 'lesser', preferredAfter: lesser });
+        }
+      } else {
+        p2pDecisions.push({ holderIndex: i, action: 'unchanged', convertedTo: null, preferredAfter: pref });
+      }
+    });
+    for (const id of listed) if (!matched.has(id)) warnings.push(`${round.name}: payToPlay.participating names "${id}", but no existing preferred holder in scope has that id.`);
+    if (p2pDecisions.length === 0) warnings.push(`${round.name}: pay-to-play is set, but no existing preferred holder is in scope, so it changes nothing.`);
+    else if (!p2pDecisions.some((d) => d.action === 'converted' || d.action === 'participated')) warnings.push(`${round.name}: pay-to-play is set, but the round is not priced below any in-scope holder's price per share, so no preferred converts.`);
+  }
+
   // Pro rata purchases (ProRataTake): a share of the round's money, not extra money; price and size unchanged.
   const proRata: ProRataTake[] = [];
   if (round && price) {
@@ -842,13 +984,15 @@ function capTable(raw: CapTableInput, withCounterfactuals: boolean): CapTableRes
     holders.forEach((h, i) => {
       const shares = adjustedHolderShares[i]!;
       const key = `holder\u0000${h.proRataGroup}`;
+      // A holder that participates in a pay-to-play round buys its full pro rata share of the round.
+      const takePct = p2pParticipating.has(i) ? 100 : h.proRataPct;
       const g = claims.get(key);
       if (g) {
         g.shares += shares;
         if (h.id === h.proRataGroup) g.name = h.name;
-        g.takePct = Math.max(g.takePct, h.proRataPct);
+        g.takePct = Math.max(g.takePct, takePct);
       } else {
-        claims.set(key, { group: h.proRataGroup, name: h.name, shares, takePct: h.proRataPct, continues: true });
+        claims.set(key, { group: h.proRataGroup, name: h.name, shares, takePct, continues: true });
       }
     });
     safes.forEach((s, i) => {
@@ -1038,6 +1182,46 @@ function capTable(raw: CapTableInput, withCounterfactuals: boolean): CapTableRes
       }
     }
   });
+  // Pay-to-play outcomes and what each one did (the round's provision, converted holders, participants).
+  const payToPlay: PayToPlayOutcome[] = p2pDecisions.map((d) => {
+    const h = holders[d.holderIndex]!;
+    const orig = h.preferred!;
+    const shares = adjustedHolderShares[d.holderIndex]!;
+    // A participant's ownership and preference include what it buys pro rata in the round (round terms).
+    const take = d.action === 'participated' ? proRata.find((t) => t.group === h.proRataGroup) : undefined;
+    return {
+      id: h.id,
+      name: h.name,
+      series: orig.series ?? null,
+      action: d.action,
+      convertedTo: d.convertedTo,
+      convertedName: d.convertedTo === 'lesser' ? d.preferredAfter?.series ?? 'Shadow preferred' : null,
+      shares,
+      pctAfter: pct(shares + (take?.shares ?? 0), totalAfter),
+      preferenceBefore: normalizeTerms(orig).multiple * num(orig.invested),
+      preferenceAfter: (d.preferredAfter ? normalizeTerms(d.preferredAfter).multiple * num(d.preferredAfter.invested) : 0) + (take ? round!.terms.multiple * take.amount : 0),
+      ...(d.preferredAfter ? { preferredAfter: d.preferredAfter } : {}),
+    };
+  });
+  if (round && payToPlay.length) {
+    for (const o of payToPlay) {
+      const label = o.series ?? 'preferred';
+      if (o.action === 'converted') {
+        const what = o.convertedTo === 'lesser' ? `the lesser ${o.convertedName} series` : 'common stock';
+        insights.push(
+          `${o.name} does not participate in ${round.name}'s pay-to-play: its ${label} preferred (${fmtNum(o.shares)} shares) converts to ${what}, giving up its ${fmtMoney(o.preferenceBefore, currency)} liquidation preference${o.preferenceAfter > 0 ? ` for ${fmtMoney(o.preferenceAfter, currency)}` : ''}. It owns ${fmtPct(o.pctAfter)} after the round.`,
+        );
+      } else if (o.action === 'participated') {
+        const h = holders.find((x) => x.id === o.id)!;
+        const take = proRata.find((t) => t.group === h.proRataGroup);
+        insights.push(
+          `${o.name} participates in ${round.name}'s pay-to-play: it keeps its ${label} preference (${fmtMoney(o.preferenceAfter, currency)}) and buys ${take ? `${fmtMoney(take.amount, currency)} (${fmtNum(take.shares)} shares)` : 'no shares'} of the round at ${fmtSharePrice(price!, currency)} a share; it owns ${fmtPct(o.pctAfter)} after the round.`,
+        );
+      } else {
+        insights.push(`${o.name} does not participate in ${round.name}'s pay-to-play, but the round is not priced below its ${label} price per share, so its preferred is unchanged.`);
+      }
+    }
+  }
   if (available + topUp > 0) {
     rows.push({
       id: 'option-pool',
@@ -1154,9 +1338,12 @@ function capTable(raw: CapTableInput, withCounterfactuals: boolean): CapTableRes
   for (const h of holders) if (h.preferred) termsNote(h.name, h.preferred);
   if (round) termsNote(round.name, raw.round?.liquidation);
   const exit: ExitClass[] = [];
+  const p2pByHolder = new Map(p2pDecisions.map((d) => [d.holderIndex, d]));
   holders.forEach((h, i) => {
     const shares = adjustedHolderShares[i]!;
-    const p = h.preferred;
+    // Pay-to-play: a converted holder's shares are common (or the lesser series) in the exit waterfall.
+    const d = p2pByHolder.get(i);
+    const p = d ? d.preferredAfter : h.preferred;
     if (p) {
       const terms = normalizeTerms(p);
       const invested = num(p.invested);
@@ -1261,6 +1448,7 @@ function capTable(raw: CapTableInput, withCounterfactuals: boolean): CapTableRes
     noteConversions,
     antiDilution,
     noteProtections: protections.map((pr, k) => ({ id: pr.id, amount: pr.amount, conversionPrice: protPrices[k]!, antiDilution: pr.antiDilution })),
+    payToPlay,
     proRata,
     hasRound: round !== null,
     roundName: round ? round.name : null,

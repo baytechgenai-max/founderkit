@@ -15,6 +15,7 @@ import type {
   Investor,
   LiquidationTerms,
   MetricsInput,
+  PayToPlay,
   PreferredTerms,
   PricedRound,
   RunwayInput,
@@ -402,6 +403,32 @@ function repairRunway(input: unknown, base: RunwayInput): RunwayInput {
   };
 }
 
+/**
+ * Pay-to-play (2026-12-22) as stored: kept only when present and an object, so older files repair to the same JSON
+ * and keep their revisions. An empty object means "every existing preferred holder in scope does not participate".
+ */
+function repairPayToPlay(input: unknown): PayToPlay | undefined {
+  if (input === null || typeof input !== 'object' || Array.isArray(input)) return undefined;
+  const p = dict(input);
+  const ids = (v: unknown): string[] =>
+    Array.isArray(v)
+      ? [...new Set(v.filter((x): x is string => typeof x === 'string' && x.trim() !== '').map((x) => x.trim().slice(0, 80)))].slice(0, 1000)
+      : [];
+  const out: PayToPlay = {};
+  const participating = ids(p.participating);
+  if (participating.length) out.participating = participating;
+  const appliesTo = ids(p.appliesTo);
+  if (appliesTo.length) out.appliesTo = appliesTo;
+  if (p.convertTo !== undefined && p.convertTo !== null && p.convertTo !== 'common' && typeof p.convertTo === 'object' && !Array.isArray(p.convertTo)) {
+    const o = dict(p.convertTo);
+    const name = strOr(o.name).trim().slice(0, 80);
+    const terms = repairTerms(o);
+    const lesser: NonNullable<Exclude<PayToPlay['convertTo'], 'common' | undefined>> = { ...(name ? { name } : {}), ...(terms ?? {}) };
+    if (Object.keys(lesser).length) out.convertTo = lesser;
+  }
+  return out;
+}
+
 /** A priced round as stored, or null without a positive pre-money and investment. */
 function repairRound(input: unknown): PricedRound | null {
   const round = dict(input);
@@ -416,6 +443,8 @@ function repairRound(input: unknown): PricedRound | null {
   const liquidation = repairTerms(round.liquidation);
   if (liquidation) out.liquidation = liquidation;
   Object.assign(out, proRata(round.proRataPct));
+  const payToPlay = repairPayToPlay(round.payToPlay);
+  if (payToPlay) out.payToPlay = payToPlay;
   return out;
 }
 
@@ -440,6 +469,8 @@ function repairCapTable(input: unknown, base: CapTableInput): CapTableInput {
   if (repairedRound && liquidation) repairedRound.liquidation = liquidation;
   // Close date and pro rata (2026-12-19): only stored when set, so older files keep their revisions.
   if (repairedRound) Object.assign(repairedRound, date('closeDate', round.closeDate), proRata(round.proRataPct));
+  const p2p = repairPayToPlay(round.payToPlay);
+  if (repairedRound && p2p) repairedRound.payToPlay = p2p;
   const notes = withRowIds(list(c.notes, repairNote), 'notes').slice(0, 100);
   // Later rounds (2026-12-17): only stored when there are some, so files without them keep their revisions.
   const laterRounds = (Array.isArray(c.laterRounds) ? c.laterRounds : [])
