@@ -507,7 +507,7 @@ describe('pay-to-play outcomes when the holder also sells shares at the close (Q
     // Seed fund has its own pro-rata right of 50%. With pay-to-play it buys 100% of its pro rata share:
     // 666,666.67 (1,500,000 shares); without, 50%: 333,333.33 (750,000 shares). Both include the 2M shares left
     // after the sale: 3.5M / 13.5M = 25.9259% with, 2.75M / 13.5M = 20.3704% without. Preferences: 2.6667M with
-    // (2M kept + 666,667 pro rata), 2M without (the 2M Seed preferred left after the sale; no conversion).
+    // (2M kept + 666,667 pro rata), 2.3333M without (the 2M Seed preferred left after the sale + 333,333 pro rata).
     const path = computeRoundPath(
       roundA({
         holders: [{ ...holders()[0]! }, { ...holders()[1]!, proRataPct: 50 }],
@@ -522,7 +522,7 @@ describe('pay-to-play outcomes when the holder also sells shares at the close (Q
     close(h.pctAfter, (100 * 3.5) / 13.5);
     close(h.pctAfterWithout, (100 * 2.75) / 13.5);
     close(h.preferenceAfter, 2_000_000 + 2_000_000 / 3);
-    close(h.preferenceAfterWithout, 2_000_000);
+    close(h.preferenceAfterWithout, 2_000_000 + 1_000_000 / 3);
     expect(path.insights.join('\n')).toContain('Series A pay-to-play: Seed fund participates and buys its pro rata share, keeping its Seed preference and owning 25.9% against 20.4% without pay-to-play.');
   });
 });

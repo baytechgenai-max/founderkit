@@ -237,6 +237,30 @@ describe('pay-to-play through the dilution path, hand-computed', () => {
     close(h.preferenceAfterWithout, 3_000_000);
   });
 
+  it('a converted holder with its own pro-rata right: ownership is unchanged (25% against 25%), not 25% against 29.2% (QA round 23)', () => {
+    // Founders 6M; Seed fund 3M preferred at 1.00 with a 50% pro-rata right. Seed round 6M pre / 2M: price 2/3.
+    // Seed fund's own pro-rata purchase: 3/9 x 2M x 50% = 333,333.33 at 2/3 = 500,000 shares; the new investors
+    // put in 1,666,666.67 for 2,500,000 shares; total 12M. Converting to common changes no shares: Seed fund owns
+    // 3M / 12M = 25% with and without pay-to-play (its 500,000 pro-rata shares are a separate row either way).
+    const p = computeRoundPath({
+      holders: [
+        { id: 'f', name: 'Founders', kind: 'founder', shares: 6_000_000 },
+        { id: 'seed', name: 'Seed fund', kind: 'investor', shares: 3_000_000, preferred: { invested: 3_000_000, series: 'Seed' }, proRataPct: 50 },
+      ],
+      round: { name: 'Seed', investor: 'New investors', preMoney: 6_000_000, investment: 2_000_000, payToPlay: {} },
+    });
+    const r = p.results[0]!;
+    close(r.totalAfter, 12_000_000);
+    close(r.proRata[0]!.shares, 500_000);
+    close(r.payToPlay[0]!.pctAfter, 25);
+    const h = p.payToPlay[0]!.holders[0]!;
+    close(h.pctAfter, 25);
+    close(h.pctAfterWithout, 25);
+    close(h.preferenceAfter, 0);
+    close(h.preferenceAfterWithout, 3_000_000);
+    expect(p.insights.join('\n')).toContain('it owns 25% against 25% without pay-to-play.');
+  });
+
   it('a converted holder stays common (or lesser) in later rounds', () => {
     const p = computeRoundPath({
       holders: [{ id: 'f', name: 'Founders', kind: 'founder', shares: 9_000_000 }],

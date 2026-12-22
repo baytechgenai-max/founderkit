@@ -399,16 +399,26 @@ export function computeRoundPath(raw: RoundPathInput): RoundPath {
   // Pay-to-play: each round where a holder converted or participated, against the same round without it.
   const payToPlay: PayToPlayRound[] = [];
   const prefOf = (res: CapTableResult): number => exitWaterfall(res, 0, { breakpoints: false }).totalPreference;
-  // A holder's ownership in a result, with any pro-rata purchase of the round it participated in.
+  // A holder's ownership in a result. A participant's includes its pro-rata purchase (as its outcome's pctAfter
+  // does); for a converted or unchanged holder its own pro-rata right, if any, is a separate pro-rata row in
+  // both results and is left out on both sides, so the comparison is like for like.
   const pctAfterIn = (res: CapTableResult, o: PayToPlayOutcome): number => {
     const row = res.rows.find((x) => x.id === o.id);
-    const bought = res.proRata.filter((t) => t.group === o.id).reduce((s, t) => s + t.shares, 0);
+    const bought = o.action === 'participated' ? res.proRata.filter((t) => t.group === o.id).reduce((s, t) => s + t.shares, 0) : 0;
     return res.totalAfter > 0 && row ? ((row.sharesAfter + bought) / res.totalAfter) * 100 : o.pctAfter;
   };
-  // A holder's liquidation preference in a result (its preferred terms on the shares it holds there; 0 for common).
+  // A holder's liquidation preference in a result: its preferred terms on the shares it holds there (0 for
+  // common), plus, for a participant, the preference of its pro-rata purchase (round terms).
   const prefIn = (res: CapTableResult | null, o: PayToPlayOutcome): number => {
-    const c = res?.exit.find((x) => x.id === o.id);
-    return c ? c.terms.multiple * c.invested : o.preferenceBefore;
+    if (!res) return o.preferenceBefore;
+    const c = res.exit.find((x) => x.id === o.id);
+    let p = c ? c.terms.multiple * c.invested : 0;
+    if (o.action === 'participated') {
+      const t = res.proRata.find((x) => x.group === o.id);
+      const pr = t ? res.exit.find((x) => x.id === t.id) : undefined;
+      if (pr) p += pr.terms.multiple * pr.invested;
+    }
+    return p;
   };
   const existingOf = (res: CapTableResult): number => res.rows.filter((row) => row.kind !== 'new-investor').reduce((s, row) => s + row.pctAfter, 0);
   for (let i = 0; i < results.length; i++) {

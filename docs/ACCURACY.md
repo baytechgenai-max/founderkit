@@ -231,8 +231,11 @@ single public standard to check against, so each rule below is FounderKit's stat
   its shares and losing its preference (or part of it); a participant keeps its preferred and buys its full pro
   rata share of the round. The conversion changes no share count, so the round price is unchanged. Not modelled:
   pay-to-play for unconverted SAFEs or notes, a participation amount other than the full pro rata share, and
-  other rights lost on conversion. A term-sheet offer carries the same provision (`offers[i].payToPlay`; see the
-  term-sheet comparison below). Decisions: `key_decisions/2026-12-22-pay-to-play.md`.
+  other rights lost on conversion. A holder that does not participate but has its own `proRataPct` still buys that
+  share: it is a separate pro-rata row, left out of the holder's outcome, and the dilution path's with/against
+  comparison leaves it out on both sides (ownership is unchanged by a conversion: 25% against 25%). A term-sheet
+  offer carries the same provision (`offers[i].payToPlay`; see the term-sheet comparison below). Decisions:
+  `key_decisions/2026-12-22-pay-to-play.md`.
 - **Later rounds start after the priced round.** With only SAFEs and no priced round, set the priced round first.
 - **Series names and terms**: each later round's terms apply to its own investors only. Holders entered by hand with
   preferred terms keep them.
