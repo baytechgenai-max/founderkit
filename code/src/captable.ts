@@ -1676,4 +1676,4 @@ function capTable(raw: CapTableInput, withCounterfactuals: boolean): CapTableRes
 }
 
 export { exitPayoutFn, exitPayouts, exitWaterfall, payingTerms } from './waterfall';
-export type { ExitPayout, ExitSeries, ExitTake, ExitWaterfall } from './waterfall';
+export type { ExitOptions, ExitPayout, ExitSeries, ExitTake, ExitWaterfall } from './waterfall';

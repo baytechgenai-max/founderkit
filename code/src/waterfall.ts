@@ -27,6 +27,12 @@
  * cap / Liquidity Capitalization, which counts only the securities taking the as-converted payout
  * and leaves out the unissued pool.
  *
+ * Dissolution Event (opts.dissolution): the company shuts down and distributes what is left.
+ * Before any priced round each SAFE takes its Purchase Amount (the Cash-Out Amount) and never
+ * converts (YC post-money safe, section 1(c) "Dissolution Event"; user guide Q&A A.5), on par with
+ * preferred stock and junior to notes as debt. Preferred stock, notes and common are split as in a
+ * sale. After a priced round the SAFEs are already Safe Preferred Stock, so the split is the same.
+ *
  * When the walk goes round in a circle (series whose choices depend on each other: seen only
  * with SAFEs outstanding next to preferred stock and no new priced round, because a post-money
  * safe owns a fixed fraction of whatever converts), every combination is tried for a stable one;
@@ -102,6 +108,18 @@ export interface ExitWaterfall {
    * and no new priced round). The split shown is then the convert-only walk; a lawyer's may differ.
    */
   stable: boolean;
+  /** True when split as a Dissolution Event (the company shuts down): SAFEs take their Purchase Amount only. */
+  dissolution: boolean;
+}
+
+/** Options for `exitWaterfall` and `exitPayouts`. */
+export interface ExitOptions {
+  breakpoints?: boolean;
+  /**
+   * true = a Dissolution Event (the company shuts down and distributes what is left): a SAFE before a
+   * priced round takes its Purchase Amount and never converts (YC post-money safe, section 1(c)).
+   */
+  dissolution?: boolean;
 }
 
 const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
@@ -157,7 +175,10 @@ class Model {
   /** Series evaluated so far (see BREAKPOINT_WORK). */
   work = 0;
 
-  constructor(readonly classes: ExitClass[]) {
+  constructor(
+    readonly classes: ExitClass[],
+    readonly dissolution = false,
+  ) {
     const byKey = new Map<string, Unit>();
     const units: Unit[] = [];
     let commonShares = 0;
@@ -192,7 +213,8 @@ class Model {
     for (const u of units) {
       if (!u.participating) u.capTotal = Infinity;
       const convertible = u.shares > 0 || (u.liquidity?.fraction ?? 0) > 0;
-      u.canConvert = convertible && (!u.participating || Number.isFinite(u.capTotal));
+      // In a Dissolution Event a SAFE takes its Purchase Amount only and never converts (YC safe 1(c)).
+      u.canConvert = convertible && !(this.dissolution && u.liquidity) && (!u.participating || Number.isFinite(u.capTotal));
       // Ordering only: a liquidity SAFE's shares scale with the same capitalization, so its
       // preference per "fraction" (the cap) orders it among other SAFEs.
       const perShare = u.liquidity ? u.preference / u.liquidity.fraction : u.shares > 0 ? (u.participating ? u.capTotal : u.preference) / u.shares : Infinity;
@@ -378,11 +400,12 @@ class Model {
  * The full waterfall at `exitValue`. `breakpoints: false` skips the conversion breakpoints
  * (a bisection per series), for callers that only need the payouts.
  */
-export function exitWaterfall(result: CapTableResult, exitValue: number, opts: { breakpoints?: boolean } = {}): ExitWaterfall {
+export function exitWaterfall(result: CapTableResult, exitValue: number, opts: ExitOptions = {}): ExitWaterfall {
   // NaN or Infinity (an emptied or overflowing input) pays nothing rather than NaN everywhere.
   const exit = Math.max(0, num(exitValue));
   const classes = result.exit;
-  const model = new Model(classes);
+  const dissolution = opts.dissolution === true;
+  const model = new Model(classes, dissolution);
   const { conv, ev, stable } = model.decide(exit);
   const unitOf = new Map<number, number>();
   model.units.forEach((u, ui) => u.members.forEach((m) => unitOf.set(m, ui)));
@@ -442,6 +465,7 @@ export function exitWaterfall(result: CapTableResult, exitValue: number, opts: {
     commonPricePerShare: ev.price,
     unallocated: ev.unallocated,
     stable,
+    dissolution,
   };
 }
 
@@ -474,6 +498,6 @@ export function exitPayoutFn(result: CapTableResult): (exitValue: number) => num
 }
 
 /** Each holder's payout at `exitValue` (the waterfall without the breakpoints). */
-export function exitPayouts(result: CapTableResult, exitValue: number): ExitPayout[] {
-  return exitWaterfall(result, exitValue, { breakpoints: false }).payouts;
+export function exitPayouts(result: CapTableResult, exitValue: number, opts: { dissolution?: boolean } = {}): ExitPayout[] {
+  return exitWaterfall(result, exitValue, { breakpoints: false, ...opts }).payouts;
 }
