@@ -298,3 +298,48 @@ describe('compareOffers: defaults unchanged', () => {
     expect(computeCapTable(base()).hasRound).toBe(false);
   });
 });
+
+describe('compareOffers: the saved later rounds\' own pay-to-play (QA round 23)', () => {
+  // Founders 6M; Seed fund 3M preferred at 1.00. The saved later round Series A (8M pre / 2M) has pay-to-play {}.
+  // Offer A (6M pre / 2M): price 2/3, 3M new shares, total 12M. Series A: price 8/12 = 2/3 (below Seed's 1.00),
+  // new shares 2M / (2/3) = 3M, total 15M; Seed converts to common: 3/15 = 20%; preferences 4M (A's 2M + the
+  // Series A's 2M) against 7M (Seed's 3M too); founders 6/15 = 40% either way.
+  // Offer B (5M pre / 2M): price 5/9, 3.6M new shares, total 12.6M. Series A: price 8/12.6 = 0.6349, new shares
+  // 2M / 0.6349 = 3.15M, total 15.75M; Seed 3/15.75 = 19.0476%; preferences 4M against 7M; founders 6/15.75 =
+  // 38.0952%.
+  const withLater = base({ laterRounds: [{ name: 'Series A', preMoney: 8e6, investment: 2e6, payToPlay: {} }] });
+  const offers: TermSheetOffer[] = [
+    { name: 'A', preMoney: 6e6, investment: 2e6 },
+    { name: 'B', preMoney: 5e6, investment: 2e6 },
+  ];
+
+  it('the saved later round\'s provision is applied to every offer and stated, with vs without', () => {
+    const cmp = compareOffers(withLater, offers, { exits: [10e6, 30e6], afterLaterRounds: true });
+    const [a, b] = cmp.offers;
+    expect(a!.payToPlay).toEqual([]);
+    expect(a!.laterPayToPlay).toHaveLength(1);
+    expect(a!.laterPayToPlay[0]).toMatchObject({ roundName: 'Series A', roundIndex: 1, totalPreference: 4e6, totalPreferenceWithout: 7e6, founderPctAfter: 40, founderPctAfterWithout: 40 });
+    const h = a!.laterPayToPlay[0]!.holders[0]!;
+    expect(h).toMatchObject({ id: 'seed', action: 'converted', convertedTo: 'common' });
+    close(h.pctAfter, 20);
+    close(h.pctAfterWithout, 20);
+    close(h.preferenceBefore, 3e6);
+    close(h.preferenceAfter, 0);
+    close(h.preferenceAfterWithout, 3e6);
+    close(a!.totalPreference, 4e6);
+    close(b!.totalPreference, 4e6);
+    close(a!.saleFocusPct, 40);
+    close(b!.saleFocusPct, (100 * 6) / 15.75);
+    close(b!.laterPayToPlay[0]!.holders[0]!.pctAfter, (100 * 3) / 15.75);
+    const text = cmp.insights.join('\n');
+    expect(text).toContain('Pay-to-play after Series A: under A, Seed fund (Seed) does not participate and converts to common, preference $3M → $0, ownership 20% against 20% without. Liquidation preferences $4M against $7M without it; founders 40% against 40%.');
+    expect(text).toContain('Pay-to-play after Series A: under B, Seed fund (Seed) does not participate and converts to common, preference $3M → $0, ownership 19% against 19% without. Liquidation preferences $4M against $7M without it; founders 38.1% against 38.1%.');
+  });
+
+  it('without afterLaterRounds the later round is not modelled and nothing is stated', () => {
+    const cmp = compareOffers(withLater, offers, { exits: [10e6, 30e6] });
+    expect(cmp.offers.every((o) => o.laterPayToPlay.length === 0)).toBe(true);
+    close(cmp.offers[0]!.totalPreference, 5e6);
+    expect(cmp.insights.join('\n')).not.toContain('Pay-to-play after');
+  });
+});

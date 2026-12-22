@@ -102,6 +102,8 @@ export interface PayToPlayHolderCompared extends PayToPlayOutcome {
 /** A round with a pay-to-play provision that converted or admitted at least one existing preferred holder. */
 export interface PayToPlayRound {
   roundName: string;
+  /** 0 for the priced round, 1 for the first later round, ... (index into `RoundPath.results`). */
+  roundIndex: number;
   /** Total liquidation preferences after the round, with and without the provision. */
   totalPreference: number;
   totalPreferenceWithout: number;
@@ -416,6 +418,7 @@ export function computeRoundPath(raw: RoundPathInput): RoundPath {
     const r0 = plainP2P?.results[i] ?? null;
     const pr: PayToPlayRound = {
       roundName: r.roundName ?? `Round ${i + 1}`,
+      roundIndex: i,
       totalPreference: prefOf(r),
       totalPreferenceWithout: r0 ? prefOf(r0) : prefOf(r),
       founderPctAfter: r.founderPctAfter,

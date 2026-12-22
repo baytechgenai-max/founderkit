@@ -45,7 +45,7 @@ import {
   type PricedRound,
 } from './captable';
 import { fmtMoney, fmtPct, fmtSharePrice } from './format';
-import { ANTI_DILUTION_LABELS, computeRoundPath, laterRoundsOf, type AntiDilutionRound } from './rounds';
+import { ANTI_DILUTION_LABELS, computeRoundPath, laterRoundsOf, type AntiDilutionRound, type PayToPlayRound } from './rounds';
 
 /** At most this many offers are compared. */
 export const MAX_OFFERS = 4;
@@ -142,6 +142,8 @@ export interface OfferOutcome {
   payToPlayText: string;
   /** Existing preferred holders affected by this offer's pay-to-play provision (empty when it has none). */
   payToPlay: PayToPlayOutcome[];
+  /** The saved later rounds' own pay-to-play provisions, where they converted or admitted a holder (empty unless the sale is after the later rounds). */
+  laterPayToPlay: PayToPlayRound[];
   /** Anti-dilution adjustments in the sale's later rounds (empty unless the sale is after the later rounds). */
   antiDilution: AntiDilutionRound[];
   result: CapTableResult;
@@ -391,6 +393,7 @@ function model(capTable: CapTableInput, offer: TermSheetOffer, index: number, fo
       termsText: offerTermsText(offer.liquidation),
       payToPlayText: payToPlayTermsText(offer.payToPlay),
       payToPlay: result.payToPlay,
+      laterPayToPlay: path ? path.payToPlay.filter((p) => p.roundIndex > 0) : [],
       antiDilution: path?.antiDilution ?? [],
       result,
       warnings: result.warnings.filter((x) => !x.startsWith('No holder is marked as a founder')),
@@ -817,6 +820,20 @@ function compareInsights(cmp: OfferComparison): string[] {
       } else if (p.action === 'participated') {
         out.push(`Pay-to-play: under ${o.name}, ${p.name}${series} participates: keeps its ${fmtMoney(p.preferenceAfter, c)} preference and buys its pro rata share of the round, ownership ${fmtPct(p.pctAfter)}.`);
       }
+    }
+    // The saved later rounds' own pay-to-play (applied to every offer when the sale is after them): state it.
+    for (const pr of o.laterPayToPlay) {
+      const parts = pr.holders.map((h) => {
+        const series = h.series ? ` (${h.series})` : '';
+        const what =
+          h.action === 'converted'
+            ? `does not participate and converts to ${h.convertedTo === 'common' ? 'common' : `the lesser series ${h.convertedName ?? 'Shadow preferred'}`}, preference ${fmtMoney(h.preferenceBefore, c)} → ${fmtMoney(h.preferenceAfter, c)}`
+            : `participates, keeping its ${fmtMoney(h.preferenceAfter, c)} preference and buying its pro rata share`;
+        return `${h.name}${series} ${what}, ownership ${fmtPct(h.pctAfter)} against ${fmtPct(h.pctAfterWithout)} without`;
+      });
+      out.push(
+        `Pay-to-play after ${pr.roundName}: under ${o.name}, ${parts.join('; ')}. Liquidation preferences ${fmtMoney(pr.totalPreference, c)} against ${fmtMoney(pr.totalPreferenceWithout, c)} without it; founders ${fmtPct(pr.founderPctAfter)} against ${fmtPct(pr.founderPctAfterWithout)}.`,
+      );
     }
     // A convertible note's MFN and annual compounding (round 21): both are the note's, applied to every offer.
     for (const n of o.result.noteConversions) {
