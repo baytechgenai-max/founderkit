@@ -583,6 +583,8 @@ export function exitPayoutFn(result: CapTableResult): (exitValue: number) => num
   const model = new Model(classes);
   const unitOf = new Map<number, number>();
   model.units.forEach((u, ui) => u.members.forEach((m) => unitOf.set(m, ui)));
+  const optionOf = new Map<number, number>();
+  model.options.forEach((o, oi) => optionOf.set(o.index, oi));
   const weights = classes.map((c, i) => {
     const ui = unitOf.get(i);
     if (ui === undefined) return 0;
@@ -594,7 +596,12 @@ export function exitPayoutFn(result: CapTableResult): (exitValue: number) => num
     const { ev } = model.decide(Math.max(0, num(exitValue)));
     return classes.map((c, i) => {
       const ui = unitOf.get(i);
-      return ui === undefined ? c.shares * Math.max(0, ev.price - (c.strike ?? 0)) : ev.pay[ui]! * weights[i]!;
+      if (ui !== undefined) return ev.pay[ui]! * weights[i]!;
+      // An option grant with a strike is paid its spread only when the split put it in the money (the same rule
+      // as exitWaterfall: a grant too large to exercise pays nothing, even where the price without it is above
+      // its strike); common stock and a strike-0 grant get the common price.
+      const oi = optionOf.get(i);
+      return oi === undefined ? c.shares * ev.price : ev.inMoney[oi]! ? c.shares * Math.max(0, ev.price - c.strike!) : 0;
     });
   };
 }
