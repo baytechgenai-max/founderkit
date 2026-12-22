@@ -1889,6 +1889,37 @@ describe('import_subscriptions over stdio (round 19: Paddle, Lemon Squeezy, Pola
     expect(open.content[0].text).toMatch(/^No export was passed, so nothing changed\. The Runway view is open at "Import from your billing system" with Recurly chosen/);
     expect(open.structuredContent).toMatchObject({ view: 'runway', open: 'subscriptions', source: 'recurly' });
   });
+
+  it('previews and saves a RevenueCat Transactions feed (worked by hand in code/test/subscriptions.revenuecat.test.ts); a missing effective_end_time or two versions of one transaction is refused and changes nothing', async () => {
+    await tool('reset_workspace', { mode: 'empty' });
+    await tool('saas_metrics_scorecard', { mrr: 300 });
+    const before = JSON.stringify(onDisk());
+    const noEnd = csv('revenuecat').split('\n').map((l, i) => (i === 1 ? l.replace('2026-02-01 00:00:00,app_store', ',app_store') : l)).join('\n');
+    const refused = await tool('import_subscriptions', { source: 'revenuecat', csv: noEnd, month: '2026-06', save: true });
+    expect(refused.isError).toBe(true);
+    expect(refused.content[0].text as string).toContain('effective_end_time');
+    expect(JSON.stringify(onDisk())).toBe(before);
+    const dup = csv('revenuecat').trimEnd() + '\n' + csv('revenuecat').split('\n')[1] + '\n';
+    const two = await tool('import_subscriptions', { source: 'revenuecat', csv: dup, month: '2026-06', save: true });
+    expect(two.isError).toBe(true);
+    expect(two.content[0].text as string).toContain('txn_a1#1');
+    expect(JSON.stringify(onDisk())).toBe(before);
+    const res = await tool('import_subscriptions', { source: 'revenuecat', csv: csv('revenuecat'), month: '2026-06' });
+    expect(res.isError).toBeFalsy();
+    const text = res.content[0].text as string;
+    expect(text).toContain('Preview, nothing saved yet. Read 28 subscriptions from the RevenueCat export (21 paying subscriptions)');
+    expect(text).toContain('Jun 2026: MRR $65.00 + new $21.67 + expansion $0.00 - contraction $0.00 - churned $0.00 = $86.67; 5 customers');
+    expect(text).toMatch(/Not imported: 1 subscription a free trial/);
+    expect(res.structuredContent.subscriptions).toMatchObject({ source: 'revenuecat', month: '2026-06' });
+    expect(JSON.stringify(onDisk())).toBe(before);
+    const saved = await tool('import_subscriptions', { source: 'revenuecat', csv: csv('revenuecat'), month: '2026-06', save: true });
+    expect(saved.isError).toBeFalsy();
+    expect(saved.content[0].text).toContain('Imported from the RevenueCat export.');
+    expect(onDisk().metrics).toMatchObject({ mrr: 86.67, newMrr: 21.67, expansionMrr: 0, churnedMrr: 0, contractionMrr: 0, customers: 5, newCustomers: 1 });
+    const open = await tool('import_subscriptions', { source: 'revenuecat' });
+    expect(open.content[0].text).toMatch(/^No export was passed, so nothing changed\. The Runway view is open at "Import from your billing system" with RevenueCat chosen/);
+    expect(open.structuredContent).toMatchObject({ view: 'runway', open: 'subscriptions', source: 'revenuecat' });
+  });
 });
 
 describe('export_ocf over stdio (round 12)', () => {

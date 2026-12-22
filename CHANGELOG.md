@@ -34,6 +34,12 @@ of it.
   Polar's open-source exporter) is read at its Net Amount, without tax and after the discount in force; Amount alone
   (tax included for tax-inclusive prices) and currencies without hundredths are refused, rows have no id and are named
   by line, a paused subscription stops at its current period end.
+- **SaaS metrics from RevenueCat** (`import_subscriptions` with `source: "revenuecat"`, the Runway view's billing import menu,
+  and the web demo's own-company mode): RevenueCat's documented Scheduled Data Exports Transactions feed (one row per
+  transaction, named `store_transaction_id` + `renewal_number`, price `price_in_purchased_currency` from `start_time` to
+  `effective_end_time`, normalised by `product_duration`); trials, one-time purchases, promotional, sandbox, family-shared,
+  invalid and free rows are left out; missing `product_duration` or `effective_end_time`, several currencies and two
+  versions of one transaction are refused.
 - **SaaS metrics from Recurly** (`import_subscriptions` with `source: "recurly"`, the Runway view's billing import menu,
   and the web demo's own-company mode): Recurly's Subscriptions export (Analytics > Exports, version 7; columns from the
   documented table and the official export schema workbook) is read at `total_recurring_amount` (unit_amount x quantity +

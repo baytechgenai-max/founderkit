@@ -66,6 +66,13 @@ describe('Subscriptions import preview', () => {
     expect(rt).toContain('before any coupon discount');
     expect(rt).toContain('current billing period');
     expect(rt).toContain('[import-subscriptions]');
+    const rc = readSubscriptionExport('revenuecat', csv('subscriptions.csv', 'revenuecat'), 'revenuecat.csv', { currentMonth: '2026-07', currency: 'USD' });
+    const rcblocks = subscriptionPreviewModel(rc, subscriptionPlan(rc, { metrics: { mrr: 500 } }), { source: 'revenuecat.csv', currency: 'USD' });
+    expect(rcblocks.some((b) => b.kind === 'p' && b.strong === 'RevenueCat subscriptions (revenuecat.csv)')).toBe(true);
+    const rct = flat(rcblocks);
+    expect(rct).toContain('MRR (end of month): $500.00 -> $86.67');
+    expect(rct).toContain('price_in_purchased_currency');
+    expect(rct).toContain('[import-subscriptions]');
   });
 
   it('a refused export shows the reasons and no save button', () => {
@@ -87,10 +94,10 @@ describe('Subscriptions import preview', () => {
     expect(html.slice(fin, stripe)).not.toContain('<h2>');
     expect(html).toContain("id='sub-file'");
     expect(html).toContain("id='sub-preview'");
-    // The menu offers the five sources, as option elements.
-    expect(html).toContain("<option value='stripe'>Stripe</option><option value='paddle'>Paddle</option><option value='lemonsqueezy'>Lemon Squeezy</option><option value='polar'>Polar</option><option value='recurly'>Recurly</option>");
-    expect(SUBSCRIPTION_SOURCES_MENU.map((o) => o.value)).toEqual(['stripe', 'paddle', 'lemonsqueezy', 'polar', 'recurly']);
-    expect(Object.keys(SUBSCRIPTION_HELP)).toEqual(['stripe', 'paddle', 'lemonsqueezy', 'polar', 'recurly']);
+    // The menu offers the six sources, as option elements.
+    expect(html).toContain("<option value='stripe'>Stripe</option><option value='paddle'>Paddle</option><option value='lemonsqueezy'>Lemon Squeezy</option><option value='polar'>Polar</option><option value='recurly'>Recurly</option><option value='revenuecat'>RevenueCat</option>");
+    expect(SUBSCRIPTION_SOURCES_MENU.map((o) => o.value)).toEqual(['stripe', 'paddle', 'lemonsqueezy', 'polar', 'recurly', 'revenuecat']);
+    expect(Object.keys(SUBSCRIPTION_HELP)).toEqual(['stripe', 'paddle', 'lemonsqueezy', 'polar', 'recurly', 'revenuecat']);
     expect(viewRegistry.get('metrics')!.render({ ...state, view: 'metrics' }, ctx)).toContain('Import from your billing system');
   });
 
