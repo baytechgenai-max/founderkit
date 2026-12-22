@@ -35,7 +35,7 @@ import { fmtMoney, fmtNum, fmtPct, fmtSharePrice } from './format';
 /** At most this many rounds after the priced round. */
 export const MAX_LATER_ROUNDS = 4;
 
-const ANTI_DILUTION_LABELS: Record<Exclude<AntiDilution, 'none'>, string> = {
+export const ANTI_DILUTION_LABELS: Record<Exclude<AntiDilution, 'none'>, string> = {
   'broad-based': 'Broad-based weighted average',
   'narrow-based': 'Narrow-based weighted average',
   'full-ratchet': 'Full ratchet',

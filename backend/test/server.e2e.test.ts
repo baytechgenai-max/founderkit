@@ -1460,6 +1460,42 @@ describe('compare_term_sheets over stdio (2026-12-20)', () => {
     const res = await tool('compare_term_sheets', {});
     expect(res.content[0].text).toContain('Term sheets compared for the founders');
   });
+
+  it('pay-to-play (round 22): two offers that differ only in the provision show it in ownership, waterfall and proceeds', async () => {
+    const preferred = [
+      { id: 'founders', name: 'Founders', kind: 'founder', shares: 6_000_000 },
+      { id: 'seed', name: 'Seed fund', kind: 'investor', shares: 3_000_000, preferred: { invested: 3_000_000, series: 'Seed' } },
+    ];
+    const p2pOffers = [
+      { name: 'Clean', preMoney: 6e6, investment: 2e6 },
+      { name: 'P2P', preMoney: 6e6, investment: 2e6, payToPlay: {} },
+      { name: 'Part', preMoney: 6e6, investment: 2e6, payToPlay: { participating: ['seed'] } },
+    ];
+    const res = await tool('compare_term_sheets', { holders: preferred, offers: p2pOffers, exits: [6e6, 10e6] });
+    expect(res.isError).toBeFalsy();
+    const text = res.content[0].text as string;
+    // code/test/offers.paytoplay.test.ts by hand: P2P converts Seed to common (preference $3M -> $0, 25% still);
+    // Part keeps Seed's preference and buys its pro rata share (33.3%, new investors 16.7%).
+    expect(text).toContain('P2P: $2M at $6M pre-money ($8M post, USD 0.6667 a share), 1x non-participating, pay-to-play (non-participants convert to common). Founders own 50% after it.');
+    expect(text).toContain('Pay-to-play: under P2P, Seed fund (Seed) converts to common: preference $3M → $0, ownership 25%.');
+    expect(text).toContain('Pay-to-play: under Part, Seed fund (Seed) participates: keeps its $3.67M preference and buys its pro rata share of the round, ownership 33.3%.');
+    expect(text).toContain('from $2M to $12M P2P pays the founders the most; above $12M every offer pays the founders the same.');
+    expect(text).toContain('- $6M: $1M / $2.67M / $1M (P2P best); new investors $2M / $2M / $1.33M.');
+    expect(text).toContain('- $10M: $4.67M / $5M / $4.67M (P2P best); new investors $2.33M / $2.5M / $1.56M.');
+    expect(text).toContain('pay-to-play none → non-participants convert to common: +$333K at a $10M sale.');
+    // Saved: the provision is on the offers (an empty one too), the round untouched.
+    const saved = onDisk().capTable;
+    expect(saved.offers.map((o: { name: string; payToPlay?: unknown }) => [o.name, o.payToPlay])).toEqual([
+      ['Clean', undefined],
+      ['P2P', {}],
+      ['Part', { participating: ['seed'] }],
+    ]);
+    expect(saved.round).toBeNull();
+    // A bad provision is refused with the field named.
+    const bad = await tool('compare_term_sheets', { offers: [p2pOffers[0], { ...p2pOffers[1], payToPlay: { convertTo: 'shadow' } }], save: false });
+    expect(bad.isError).toBe(true);
+    expect(bad.content[0].text).toContain('payToPlay.convertTo');
+  });
 });
 
 describe('investor_update over stdio (round 6)', () => {

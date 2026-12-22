@@ -146,7 +146,7 @@ export function compareLines(ws: Workspace, opts: { exits?: number[]; focus?: st
       if (cmp.crossovers.length) {
         lines.push(`- Crossovers: ${cmp.crossovers.slice(0, 6).map((x) => `at ${fmtMoney(x.exitValue, c)} ${names[x.above]} overtakes ${names[x.below]}`).join('; ')}.`);
       }
-      if (cmp.termSteps.some((t) => t.steps.length > 1)) lines.push('- The one-term-at-a-time steps are taken in a fixed order (valuation, amount, pool, preference, participation, seniority); another order can split the difference differently, but the steps always add up to the whole difference.');
+      if (cmp.termSteps.some((t) => t.steps.length > 1)) lines.push('- The one-term-at-a-time steps are taken in a fixed order (valuation, amount, pool, preference, participation, seniority, pay-to-play); another order can split the difference differently, but the steps always add up to the whole difference.');
     }
     if ((ws.capTable.laterRounds ?? []).length && !opts.afterLaterRounds) lines.push('- The sale is just after the offer\'s round; pass afterLaterRounds=true to compare after the saved later rounds.');
     for (const o of cmp.offers) for (const w of o.warnings) lines.push(`- ${o.name}: warning: ${w}`);

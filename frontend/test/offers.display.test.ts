@@ -88,6 +88,7 @@ describe('cap table view: compare term sheets', () => {
         investment: pick([1e6, 3e6]),
         targetPoolPct: pick([0, 10, 15]),
         liquidation: { multiple: pick([1, 2]), participating: r() < 0.4 },
+        ...(r() < 0.35 ? { payToPlay: pick([{}, { convertTo: { name: 'Shadow', multiple: 0.5 } }]) } : {}),
       }));
       const ws = wsOf({ ...base, offers });
       const text = compareLines(ws).join('\n');
@@ -101,8 +102,8 @@ describe('cap table view: compare term sheets', () => {
         expect(cells.join(' / '), `case ${n} at ${exit}`).toBe(values);
       }
       // Every insight sentence in the text is on screen.
-      for (const line of text.split('\n').filter((l) => /^- (In a sale|At every exit)/.test(l))) {
-        expect(html.replace(/&#39;/g, "'").replace(/&#8594;/g, '→'), `case ${n}`).toContain(line.slice(2));
+      for (const line of text.split('\n').filter((l) => /^- (In a sale|At every exit|Pay-to-play)/.test(l))) {
+        expect(html.replace(/&#39;/g, "'").replace(/&#34;/g, '"').replace(/&#8594;/g, '→'), `case ${n}`).toContain(line.slice(2));
       }
     }
     expect(checked).toBeGreaterThanOrEqual(50);
@@ -150,6 +151,66 @@ describe('cap table view: compare term sheets', () => {
     expect(nextOffer(withRound)).toEqual({ name: 'Lead', preMoney: 9e6, investment: 1e6, targetPoolPct: 10, liquidation: { multiple: 1.5 } });
     expect(nextOffer(wsOf(hand))).toMatchObject({ name: 'Offer C', preMoney: 16e6 });
     expect(nextOffer(wsOf({ ...hand, offers: [] }))).toEqual({ name: 'Offer A', preMoney: 10e6, investment: 2e6, targetPoolPct: 10 });
+    // The pay-to-play provision is copied (lists and lesser terms too, not shared) and a copy is a new object.
+    const p2pRound = wsOf({ ...hand, offers: [], round: { name: 'Seed', investor: 'Lead', preMoney: 9e6, investment: 1e6, targetPoolPct: 10, payToPlay: { participating: ['seed'], convertTo: { name: 'Shadow', multiple: 0.5 } } } });
+    const a = nextOffer(p2pRound);
+    expect(a).toMatchObject({ name: 'Lead', payToPlay: { participating: ['seed'], convertTo: { name: 'Shadow', multiple: 0.5 } } });
+    expect(a.payToPlay).not.toBe(p2pRound.capTable.round!.payToPlay);
+    expect(a.payToPlay!.participating).not.toBe(p2pRound.capTable.round!.payToPlay!.participating);
+    const lastP2p = wsOf({ ...hand, offers: [hand.offers[1], { ...hand.offers[0], payToPlay: {} }] });
+    expect(nextOffer(lastP2p)).toMatchObject({ name: 'Offer C', payToPlay: {} });
+  });
+
+  it('pay-to-play: the row, the editor, the term step and the insights on screen, and the text agrees with the assistant', () => {
+    const p2p = {
+      holders: [
+        { id: 'founders', name: 'Founders', kind: 'founder', shares: 6_000_000 },
+        { id: 'seed', name: 'Seed fund', kind: 'investor', shares: 3_000_000, preferred: { invested: 3_000_000, series: 'Seed' } },
+      ],
+      optionsGranted: 0,
+      optionPoolAvailable: 0,
+      safes: [],
+      round: null,
+      offers: [
+        { name: 'Clean', preMoney: 6e6, investment: 2e6 },
+        { name: 'P2P', preMoney: 6e6, investment: 2e6, payToPlay: {} },
+        { name: 'Part', preMoney: 6e6, investment: 2e6, payToPlay: { participating: ['seed'] } },
+      ],
+    };
+    const ws = wsOf(p2p);
+    const html = offersSection(ws, ctx());
+    const side = table(html, 'Term sheets side by side');
+    expect(side.get('Term')).toEqual(['Clean', 'P2P', 'Part']);
+    expect(side.get('Pay-to-play')).toEqual(['none', 'non-participants convert to common', 'non-participants convert to common; participants: seed']);
+    expect(side.get('Preferences after the round')).toEqual(['$5M', '$2M', '$5M']);
+    expect(side.get('Founders own after')).toEqual(['50%', '50%', '50%']);
+    expect(side.get('New investors own')).toEqual(['25%', '25%', '16.7%']);
+    // The editor offers the provision and the participating ids for each term sheet.
+    for (const i of [0, 1, 2]) {
+      expect(html).toContain(`data-s='offer' data-i='${i}' data-k='payToPlay'`);
+      expect(html).toContain(`data-s='offer' data-i='${i}' data-k='payToPlayParticipating'`);
+    }
+    expect(html).toContain("<option value='common' selected>Yes: non-participants convert to common</option>");
+    expect(html).toContain("data-k='payToPlayParticipating' value='seed'");
+    // What each term costs: the pay-to-play step, with its payout difference at the tabled sales.
+    expect(html).toContain('Pay-to-play <span class=\'muted\'>none → non-participants convert to common</span>');
+    // The insights are on screen as the assistant writes them.
+    const text = compareLines(ws).join('\n');
+    const clean = html.replace(/&#39;/g, "'").replace(/&#34;/g, '"').replace(/&#8594;/g, '→');
+    for (const line of text.split('\n').filter((l) => /^- (Pay-to-play|In a sale)/.test(l))) expect(clean).toContain(line.slice(2));
+    expect(text).toContain('Pay-to-play: under P2P, Seed fund (Seed) converts to common: preference $3M → $0, ownership 25%.');
+    expect(text).toContain('Pay-to-play: under Part, Seed fund (Seed) participates: keeps its $3.67M preference and buys its pro rata share of the round, ownership 33.3%.');
+    // Default sales: 0.5x to 10x the $8M post-money: $4M, $8M, $16M, $32M, $80M.
+    expect(text).toContain('- $4M: $0 / $1.33M / $0 (P2P best)');
+    expect(text).toContain('- $8M: $3M / $4M / $3M (P2P best)');
+    expect(text).toContain('- $16M: $8M / $8M / $8M (same)');
+    // The payout rows in the text are the view's table.
+    const pay = table(html, 'Payout to Founders by sale price');
+    expect(pay.get('$4M')).toEqual(['$0', '$1.33M best', '$0']);
+    expect(pay.get('$8M')).toEqual(['$3M', '$4M best', '$3M']);
+    // A lesser series (exact terms from the assistant) is shown in words.
+    const shadow = offersSection(wsOf({ ...p2p, offers: [p2p.offers[0], { name: 'Shadow', preMoney: 6e6, investment: 2e6, payToPlay: { convertTo: { name: 'Shadow', multiple: 0.5 } } }] }), ctx());
+    expect(table(shadow, 'Term sheets side by side').get('Pay-to-play')).toEqual(['none', 'non-participants convert to a lesser series &#34;Shadow&#34; (0.5x non-participating)']);
   });
 
   it('escapes names (a term sheet called <script> is text)', () => {

@@ -506,6 +506,8 @@ function repairOffer(input: unknown, i: number): NonNullable<CapTableInput['offe
   };
   const liquidation = repairTerms(o.liquidation);
   if (liquidation) out.liquidation = liquidation;
+  const p2p = repairPayToPlay(o.payToPlay);
+  if (p2p) out.payToPlay = p2p;
   return out;
 }
 

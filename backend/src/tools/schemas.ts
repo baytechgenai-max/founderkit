@@ -262,6 +262,7 @@ const offerRow = (strict: boolean) =>
         investment: z.number().gt(0, 'investment must be more than 0').max(1e12).describe('Money this offer puts in.'),
         targetPoolPct: z.number().min(0).max(50).optional().describe('Unissued option pool after the round, in percent of the post-round fully diluted cap table (e.g. 10). Default 0.'),
         liquidation: termsObj(true).optional().describe('Liquidation terms; omitted means 1x non-participating, pari passu.'),
+        payToPlay: payToPlayField(true).describe("Pay-to-play provision in this offer's round (a down-round term); omitted means none. Non-participants priced down convert to common (or convertTo), participants keep their preferred and buy their pro rata share."),
       }).superRefine((o, ctx) => {
         if (o.preMoney === undefined && o.postMoney === undefined) ctx.addIssue({ code: 'custom', message: 'Give preMoney or postMoney.', path: ['preMoney'] });
         if (o.preMoney !== undefined && o.postMoney !== undefined && Math.abs(o.preMoney + o.investment - o.postMoney) > 1e-6 * o.postMoney) {
@@ -271,7 +272,7 @@ const offerRow = (strict: boolean) =>
           ctx.addIssue({ code: 'custom', message: 'postMoney must be more than investment.', path: ['postMoney'] });
         }
       })
-    : z.object({ name: label, preMoney: posMoney, investment: posMoney, targetPoolPct: z.number().min(0).max(50).optional(), liquidation: termsObj(false).optional() });
+    : z.object({ name: label, preMoney: posMoney, investment: posMoney, targetPoolPct: z.number().min(0).max(50).optional(), liquidation: termsObj(false).optional(), payToPlay: payToPlayField(false) });
 
 /** Term sheets being compared: 2 to 4 for the model; the view may hold fewer while they are being entered. */
 export const offersField = (strict: boolean) =>

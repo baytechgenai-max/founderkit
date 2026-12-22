@@ -542,8 +542,10 @@ function offerAction(el: HTMLElement): void {
       investment: o.investment,
       targetPoolPct: o.targetPoolPct ?? 0,
       ...(o.liquidation ? { liquidation: { ...o.liquidation } } : {}),
+      ...(o.payToPlay !== undefined ? { payToPlay: o.payToPlay } : {}),
     };
     if (!o.liquidation) delete round.liquidation;
+    if (o.payToPlay === undefined) delete round.payToPlay;
     ws.capTable.round = round;
     forceFocus = { selector: `[data-act='use-offer'][data-i='${index}']` };
     requestRender();
@@ -1648,7 +1650,7 @@ root.addEventListener('change', (ev) => {
   }
   // A note's anti-dilution and MFN selects, and a round's pay-to-play select and ids, are words, not numbers.
   const isNoteSelect = section === 'notes' && el instanceof HTMLSelectElement;
-  const isP2PField = (section === 'round' || section === 'later') && (key === 'payToPlay' || key === 'payToPlayParticipating');
+  const isP2PField = (section === 'round' || section === 'later' || section === 'offer') && (key === 'payToPlay' || key === 'payToPlayParticipating');
   if (!isNoteSelect && !isP2PField && !(el instanceof HTMLInputElement && (el.type === 'text' || isDate))) {
     const n = numberFrom(el);
     if (n === null && section === 'metrics' && isEmptied(el)) {
@@ -1713,6 +1715,12 @@ root.addEventListener('change', (ev) => {
       else if (term === 'participationCap' && value === 0) delete terms.participationCap;
       else terms[term] = value;
       offers[index] = { ...current, liquidation: terms };
+    } else if (key === 'payToPlay' || key === 'payToPlayParticipating') {
+      const p2p = patchPayToPlay(current.payToPlay, key, String(value));
+      const next = { ...current };
+      if (p2p) next.payToPlay = p2p;
+      else delete next.payToPlay;
+      offers[index] = next;
     } else {
       offers[index] = { ...current, [key]: key === 'name' ? String(value).trim().slice(0, 80) : value };
     }

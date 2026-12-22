@@ -77,7 +77,7 @@ export function registerCapTableTools(server: McpServer, deps: ToolDeps): void {
     {
       title: 'Term sheet comparison',
       description:
-        'Compare two to four term sheets for the next priced round on the founder\'s own cap table (SAFEs, notes, option pool and pro rata rights included): ownership and price per share under each, the effective pre-money once the option pool top-up comes out of it, what the founders (or any holder: focus) get in a sale at several prices through each offer\'s liquidation preference, the exact sale prices where one offer starts to pay more than another, and what each term (valuation, amount, pool, preference multiple, participation, seniority) costs, one term at a time, and a counter-offer: the pre-money at which a weaker offer would match the best one at a likely sale price (matchAt). Use it when a founder has several offers, is negotiating one ("what if they drop participation?"), or asks "which term sheet is better". Opens the cap table view at the comparison. offers replace the saved list (save=false: compare without saving). Pass holders, safes or notes the founder mentioned; omitted fields keep their saved values.',
+        'Compare two to four term sheets for the next priced round on the founder\'s own cap table (SAFEs, notes, option pool and pro rata rights included): ownership and price per share under each, the effective pre-money once the option pool top-up comes out of it, what the founders (or any holder: focus) get in a sale at several prices through each offer\'s liquidation preference, the exact sale prices where one offer starts to pay more than another, and what each term (valuation, amount, pool, preference multiple, participation, seniority, pay-to-play) costs, one term at a time, and a counter-offer: the pre-money at which a weaker offer would match the best one at a likely sale price (matchAt). Use it when a founder has several offers, is negotiating one ("what if they drop participation?"), or asks "which term sheet is better". Opens the cap table view at the comparison. offers replace the saved list (save=false: compare without saving). Pass holders, safes or notes the founder mentioned; omitted fields keep their saved values.',
       inputSchema: modelInput({
         offers: offersField(true).optional(),
         exits: z.array(z.number().min(0).max(1e15)).max(8).optional().describe('Sale prices to table (up to 8). Default: 0.5x, 1x, 2x, 4x and 10x the largest post-money. Not saved.'),
@@ -104,6 +104,7 @@ export function registerCapTableTools(server: McpServer, deps: ToolDeps): void {
           investment: o.investment,
           ...(o.targetPoolPct !== undefined ? { targetPoolPct: o.targetPoolPct } : {}),
           ...(o.liquidation ? { liquidation: o.liquidation } : {}),
+          ...(o.payToPlay !== undefined ? { payToPlay: o.payToPlay } : {}),
         }));
       }
       const opts = defined({ exits, focus, matchAt, afterLaterRounds });

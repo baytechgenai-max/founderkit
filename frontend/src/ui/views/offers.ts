@@ -14,6 +14,15 @@ const DASH_WORDS = ['solid', 'dashed', 'dotted', 'dash-dot'] as const;
 const offerField = (i: number, key: string, label: string, value: unknown, suffix: string, aria: string, min: string, max = ''): string =>
   `<label class='f'><span>${esc(label)}</span><input type='number' step='any' min='${min}'${max ? ` max='${max}'` : ''} data-s='offer' data-i='${i}' data-k='${esc(key)}' value='${Number(value) || 0}' aria-label='${esc(aria)}'><em>${esc(suffix)}</em></label>`;
 
+/** The offer's pay-to-play provision: none, non-participants convert to common, or to a 0.5x shadow series. */
+function payToPlayFields(o: TermSheetOffer, i: number): string {
+  const p = o.payToPlay;
+  const mode = p === undefined ? '' : typeof p.convertTo === 'object' && p.convertTo !== null ? 'lesser' : 'common';
+  const who = `term sheet ${i + 1}`;
+  return `<label class='f'><span>Pay-to-play</span><select data-s='offer' data-i='${i}' data-k='payToPlay' aria-label='Pay-to-play provision, ${who}'><option value=''${mode === '' ? ' selected' : ''}>No</option><option value='common'${mode === 'common' ? ' selected' : ''}>Yes: non-participants convert to common</option><option value='lesser'${mode === 'lesser' ? ' selected' : ''}>Yes: to a 0.5x shadow series</option></select></label>
+    <label class='f'><span>Participating holder ids</span><input type='text' data-s='offer' data-i='${i}' data-k='payToPlayParticipating' value='${esc((p?.participating ?? []).join(', '))}' placeholder='comma separated' aria-label='Pay-to-play participating shareholder ids, ${who}'></label>`;
+}
+
 function editor(offers: TermSheetOffer[], c: string): string {
   const rows = offers
     .map((o, i) => {
@@ -29,6 +38,7 @@ function editor(offers: TermSheetOffer[], c: string): string {
         <label class='f'><span>Participation</span><select data-s='offer' data-i='${i}' data-k='liquidation.participating' aria-label='Participation, ${who}'><option value='0'${part ? '' : ' selected'}>Non-participating</option><option value='1'${part ? ' selected' : ''}>Participating</option></select></label>
         ${part ? offerField(i, 'liquidation.participationCap', 'Cap', t.participationCap ?? 0, 'x, 0 = none', `Participation cap, ${who}`, '0', '20') : ''}
         ${offerField(i, 'liquidation.seniority', 'Seniority', t.seniority ?? 0, 'higher first', `Seniority, ${who}`, '0', '20')}
+        ${payToPlayFields(o, i)}
         <button data-act='use-offer' data-i='${i}' aria-label='Use ${esc(o.name)} as the priced round'>Use as the round</button>
         <button data-act='del-offer' data-i='${i}' aria-label='Remove term sheet ${esc(o.name)}'>×</button>
       </div>`;
@@ -113,6 +123,7 @@ function sideBySide(cmp: OfferComparison): string {
     ${row('Pool after the round', cmp.offers.map((o) => esc(fmtPct(o.targetPoolPct))))}
     ${row('Effective pre-money', cmp.offers.map((o) => `<b>${esc(fmtMoney(o.effectivePreMoney, c))}</b>`), 'less the pool top-up')}
     ${row('Liquidation terms', cmp.offers.map((o) => esc(o.termsText)))}
+    ${row('Pay-to-play', cmp.offers.map((o) => esc(o.payToPlayText)))}
     ${row('Preferences after the round', money((o) => o.totalPreference))}
     ${row(`${who} own after`, cmp.offers.map((o) => `<b>${esc(fmtStakePct(o.focusPct))}</b>`))}
     ${cmp.offers[0]?.saleAfter ? row(`${who} own after ${cmp.offers[0].saleAfter}`, cmp.offers.map((o) => esc(fmtStakePct(o.saleFocusPct)))) : ''}
@@ -164,7 +175,7 @@ export function offersSection(ws: Workspace, ctx: UiContext): string {
   const c = ws.company.currency;
   const offers = (ws.capTable.offers ?? []) as TermSheetOffer[];
   const intro = `<h2 id='compare-term-sheets'>Compare term sheets</h2>
-    <p class='muted'>Two to four offers for the next priced round, each on this cap table (SAFEs, notes, pool and pro rata included): ownership, the effective pre-money once the pool top-up comes out of it, and what a sale pays under each offer's liquidation preference. Saved with the workspace, never put in a read-only link. A planning model, not legal advice.</p>`;
+    <p class='muted'>Two to four offers for the next priced round, each on this cap table (SAFEs, notes, pool and pro rata included): ownership, the effective pre-money once the pool top-up comes out of it, and what a sale pays under each offer's liquidation preference and pay-to-play provision (convertible notes' anti-dilution, MFN and annual compounding are the cap table's, applied to every offer). Saved with the workspace, never put in a read-only link. A planning model, not legal advice.</p>`;
   if (offers.length < 2) {
     return `${intro}<p class='muted'>${offers.length ? 'Add a second term sheet to compare.' : ctx.canAsk === false ? 'Add the offers you have: the amount, pre-money, option pool and liquidation preference of each.' : 'Add the offers you have, or ask the assistant: “compare $5M at $20M pre with 2x participating against $5M at $16M pre, 1x”.'}</p>${editor(offers, c)}`;
   }
@@ -201,7 +212,7 @@ export function offersSection(ws: Workspace, ctx: UiContext): string {
   const matchField = `<label class='f'><span>Counter-offer at a sale of</span><input type='number' min='0' step='any' data-s='compare' data-k='matchAt' value='${Number(matchAt) || 0}' aria-label='Sale price the counter-offer is worked out at (${esc(c)})'><em>${esc(c)}, not saved</em></label>`;
   return `${intro}
     <div class='fields'>${focusMenu}${matchField}${afterField}</div>
-    ${list([...cmp.insights.filter((i) => /^(In a sale|At every exit|Counter-offer|Or, at its|Lowering)/.test(i)), ...errors, ...cmp.warnings.map((w) => `Warning: ${w}`)])}
+    ${list([...cmp.insights.filter((i) => /^(In a sale|At every exit|Counter-offer|Or, at its|Lowering|Pay-to-play|MFN|Anti-dilution|Annual compounding)/.test(i)), ...errors, ...cmp.warnings.map((w) => `Warning: ${w}`)])}
     ${enough ? sideBySide(cmp) : ''}
     ${chartHtml}
     ${enough ? `<h2>Payout by sale price${cmp.offers[0]?.saleAfter ? ` after ${esc(cmp.offers[0].saleAfter)}` : ''}</h2>${payoutTable(cmp)}` : ''}
@@ -210,15 +221,31 @@ export function offersSection(ws: Workspace, ctx: UiContext): string {
     ${editor(offers, c)}`;
 }
 
+/** A copy of a pay-to-play provision (the new term sheet must not share lists or terms with the old one). */
+function copyPayToPlay(p: NonNullable<TermSheetOffer['payToPlay']>): NonNullable<TermSheetOffer['payToPlay']> {
+  return {
+    ...(p.participating ? { participating: [...p.participating] } : {}),
+    ...(p.appliesTo ? { appliesTo: [...p.appliesTo] } : {}),
+    ...(p.convertTo !== undefined ? { convertTo: typeof p.convertTo === 'object' ? { ...p.convertTo } : p.convertTo } : {}),
+  };
+}
+
 /** A term sheet to add: the priced round's terms (first), else a copy of the last one to edit. */
 export function nextOffer(ws: Workspace): TermSheetOffer {
   const offers = (ws.capTable.offers ?? []) as TermSheetOffer[];
   const letter = String.fromCharCode(65 + offers.length);
   const last = offers[offers.length - 1];
-  if (last) return { ...last, name: `Offer ${letter}`, liquidation: { ...(last.liquidation ?? {}) } };
+  if (last) return { ...last, name: `Offer ${letter}`, liquidation: { ...(last.liquidation ?? {}) }, ...(last.payToPlay !== undefined ? { payToPlay: copyPayToPlay(last.payToPlay) } : {}) };
   const r = ws.capTable.round;
   if (r && r.preMoney > 0 && r.investment > 0) {
-    return { name: r.investor || 'Offer A', preMoney: r.preMoney, investment: r.investment, targetPoolPct: r.targetPoolPct ?? 0, ...(r.liquidation ? { liquidation: { ...r.liquidation } } : {}) };
+    return {
+      name: r.investor || 'Offer A',
+      preMoney: r.preMoney,
+      investment: r.investment,
+      targetPoolPct: r.targetPoolPct ?? 0,
+      ...(r.liquidation ? { liquidation: { ...r.liquidation } } : {}),
+      ...(r.payToPlay !== undefined ? { payToPlay: copyPayToPlay(r.payToPlay) } : {}),
+    };
   }
   return { name: 'Offer A', preMoney: 10_000_000, investment: 2_000_000, targetPoolPct: 10 };
 }

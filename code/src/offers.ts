@@ -12,8 +12,16 @@
  * - the exit values where one offer starts to pay the focus holder (the founders, by default) more than another
  *   ("crossovers"), and which offer pays the most between them;
  * - what each term costs: from the first offer to each other one, changing one term at a time, in a fixed order
- *   (pre-money, amount, pool, preference multiple, participation, seniority). The steps add up to the whole
- *   difference; with another order the split between the steps can differ (said in the text).
+ *   (pre-money, amount, pool, preference multiple, participation, seniority, pay-to-play). The steps add up to the
+ *   whole difference; with another order the split between the steps can differ (said in the text).
+ *
+ * Round 21 terms: an offer may carry a pay-to-play provision (`TermSheetOffer.payToPlay`), modelled by the cap
+ * table's own pay-to-play (existing preferred holders priced down who do not participate convert to common or a
+ * lesser series; participants keep their preference and buy their pro rata share). Convertible notes' anti-dilution,
+ * MFN and annual compounding are the cap table's, and apply to every offer as its price triggers them: the offer's
+ * round is the note's conversion round, and its later rounds (afterLaterRounds) are where a converted note's
+ * anti-dilution applies. The outcome carries the pay-to-play outcomes and any anti-dilution adjustments, and the
+ * insights state them.
  *
  * How crossovers are found: every payout is a continuous, piecewise-linear function of the exit value (preferences
  * are paid, then series convert or reach caps at fixed exit values). The difference of two offers' payouts is split
@@ -24,9 +32,20 @@
  *
  * Planning model, not legal or tax advice. Decided in key_decisions/2026-12-20-term-sheet-comparison.md.
  */
-import { computeCapTable, exitPayoutFn, exitWaterfall, normalizeTerms, type CapTableInput, type CapTableResult, type LiquidationTerms, type PricedRound } from './captable';
+import {
+  computeCapTable,
+  exitPayoutFn,
+  exitWaterfall,
+  normalizeTerms,
+  type CapTableInput,
+  type CapTableResult,
+  type LiquidationTerms,
+  type PayToPlay,
+  type PayToPlayOutcome,
+  type PricedRound,
+} from './captable';
 import { fmtMoney, fmtPct, fmtSharePrice } from './format';
-import { computeRoundPath, laterRoundsOf } from './rounds';
+import { ANTI_DILUTION_LABELS, computeRoundPath, laterRoundsOf, type AntiDilutionRound } from './rounds';
 
 /** At most this many offers are compared. */
 export const MAX_OFFERS = 4;
@@ -44,6 +63,12 @@ export interface TermSheetOffer {
   targetPoolPct?: number;
   /** Liquidation terms of the round's preferred (default 1x non-participating, pari passu). */
   liquidation?: LiquidationTerms;
+  /**
+   * Pay-to-play provision of the round (see `PayToPlay`): omitted = none. In a down round, existing preferred
+   * holders not in `participating` convert to common (or the lesser series in `convertTo`) and lose their
+   * preference; participants keep theirs and buy their full pro rata share.
+   */
+  payToPlay?: PayToPlay;
 }
 
 export interface OfferCompareOptions {
@@ -113,6 +138,12 @@ export interface OfferOutcome {
   saleFocusPct: number;
   /** "1x non-participating", "2x participating, capped at 3x", ... */
   termsText: string;
+  /** The offer's pay-to-play term in words: "none", "non-participants convert to common", ... */
+  payToPlayText: string;
+  /** Existing preferred holders affected by this offer's pay-to-play provision (empty when it has none). */
+  payToPlay: PayToPlayOutcome[];
+  /** Anti-dilution adjustments in the sale's later rounds (empty unless the sale is after the later rounds). */
+  antiDilution: AntiDilutionRound[];
   result: CapTableResult;
   warnings: string[];
 }
@@ -146,7 +177,7 @@ export interface BestRange {
   nothing?: boolean;
 }
 
-export type TermKey = 'preMoney' | 'investment' | 'pool' | 'multiple' | 'participation' | 'seniority';
+export type TermKey = 'preMoney' | 'investment' | 'pool' | 'multiple' | 'participation' | 'seniority' | 'payToPlay';
 
 export interface TermStep {
   key: TermKey;
@@ -178,6 +209,8 @@ export interface OfferComparison {
   counters: CounterOffer[];
   /** Each compared offer's liquidation terms, as given (index as in `offers`). */
   offerTerms: Array<LiquidationTerms | undefined>;
+  /** Each compared offer's pay-to-play provision, as given (index as in `offers`). */
+  offerPayToPlay: Array<PayToPlay | undefined>;
   insights: string[];
   warnings: string[];
   currency: string;
@@ -202,6 +235,16 @@ export function offerTermsText(t: LiquidationTerms | undefined): string {
   return `${head}${cap}${sen}`;
 }
 
+/** A pay-to-play provision in words: "none", "non-participants convert to common", "non-participants convert to a lesser series \"Shadow\" (0.5x non-participating); participants: seed", ... */
+export function payToPlayTermsText(p: PayToPlay | undefined): string {
+  if (p === undefined) return 'none';
+  const to = p.convertTo === undefined || p.convertTo === 'common' ? 'common' : `a lesser series${p.convertTo.name ? ` "${p.convertTo.name}"` : ''} (${offerTermsText(p.convertTo)})`;
+  const bits = [`non-participants convert to ${to}`];
+  if (p.appliesTo?.length) bits.push(`applies to ${p.appliesTo.join(', ')}`);
+  if (p.participating?.length) bits.push(`participants: ${p.participating.join(', ')}`);
+  return bits.join('; ');
+}
+
 /** The priced round an offer stands for, on top of the saved round's close date (notes accrue interest to it). */
 export function offerRound(offer: TermSheetOffer, base: PricedRound | null | undefined): PricedRound {
   return {
@@ -211,6 +254,7 @@ export function offerRound(offer: TermSheetOffer, base: PricedRound | null | und
     investment: num(offer.investment),
     targetPoolPct: num(offer.targetPoolPct),
     ...(offer.liquidation ? { liquidation: offer.liquidation } : {}),
+    ...(offer.payToPlay !== undefined ? { payToPlay: offer.payToPlay } : {}),
     ...(base?.closeDate ? { closeDate: base.closeDate } : {}),
   };
 }
@@ -344,6 +388,9 @@ function model(capTable: CapTableInput, offer: TermSheetOffer, index: number, fo
       salePostMoney: sale.postMoney ?? result.postMoney,
       saleFocusPct: sum(sale.rows.filter((r) => saleIds.has(r.id)).map((r) => r.pctAfter)),
       termsText: offerTermsText(offer.liquidation),
+      payToPlayText: payToPlayTermsText(offer.payToPlay),
+      payToPlay: result.payToPlay,
+      antiDilution: path?.antiDilution ?? [],
       result,
       warnings: result.warnings.filter((x) => !x.startsWith('No holder is marked as a founder')),
     },
@@ -577,6 +624,7 @@ export function compareOffers(table: CapTableInput, offers: TermSheetOffer[], op
     termSteps,
     counters,
     offerTerms: outcomes.map((o) => offers[o.index]!.liquidation),
+    offerPayToPlay: outcomes.map((o) => offers[o.index]!.payToPlay),
     insights: [],
     warnings,
     currency,
@@ -666,6 +714,7 @@ const TERM_LABELS: Record<TermKey, string> = {
   multiple: 'Liquidation preference',
   participation: 'Participation',
   seniority: 'Seniority',
+  payToPlay: 'Pay-to-play',
 };
 
 function participationText(t: LiquidationTerms | undefined): string {
@@ -703,6 +752,21 @@ function stepsBetween(capTable: CapTableInput, base: TermSheetOffer, target: Ter
   if (bt.seniority !== tt.seniority) {
     changes.push({ key: 'seniority', from: String(bt.seniority), to: String(tt.seniority), apply: (o) => ({ ...o, liquidation: { ...liq(o), seniority: tt.seniority } }) });
   }
+  const bp = base.payToPlay;
+  const tp = target.payToPlay;
+  if (JSON.stringify(bp ?? null) !== JSON.stringify(tp ?? null)) {
+    changes.push({
+      key: 'payToPlay',
+      from: payToPlayTermsText(bp),
+      to: payToPlayTermsText(tp),
+      apply: (o) => {
+        const next = { ...o };
+        if (tp === undefined) delete next.payToPlay;
+        else next.payToPlay = tp;
+        return next;
+      },
+    });
+  }
   const evalOffer = (o: TermSheetOffer) => {
     const m = model(capTable, o, 0, focus, currency, false);
     return { pct: m.outcome.focusPct, pay: exitValues.map((x) => m.focusAt(x)) };
@@ -738,9 +802,37 @@ function compareInsights(cmp: OfferComparison): string[] {
   const sale = after ? ` sale after ${after}` : ' sale';
   for (const o of cmp.offers) {
     const shuffle = o.poolTopUp > 0 ? `; the pool top-up (${fmtMoney(o.poolTopUpValue, c)} at the round price) comes out of the pre-money, so it is ${fmtMoney(o.effectivePreMoney, c)} effective` : '';
+    const p2p = o.payToPlayText === 'none' ? '' : `, pay-to-play (${o.payToPlayText})`;
     out.push(
-      `${o.name}: ${fmtMoney(o.investment, c)} at ${fmtMoney(o.preMoney, c)} pre-money (${fmtMoney(o.postMoney, c)} post, ${fmtSharePrice(o.pricePerShare, c)} a share), ${o.termsText}${shuffle}. ${cmp.focusLabel} own ${fmtPct(o.focusPct)} after it${o.saleAfter ? ` and ${fmtPct(o.saleFocusPct)} after ${o.saleAfter}` : ''}.`,
+      `${o.name}: ${fmtMoney(o.investment, c)} at ${fmtMoney(o.preMoney, c)} pre-money (${fmtMoney(o.postMoney, c)} post, ${fmtSharePrice(o.pricePerShare, c)} a share), ${o.termsText}${p2p}${shuffle}. ${cmp.focusLabel} own ${fmtPct(o.focusPct)} after it${o.saleAfter ? ` and ${fmtPct(o.saleFocusPct)} after ${o.saleAfter}` : ''}.`,
     );
+  }
+  for (const o of cmp.offers) {
+    for (const p of o.payToPlay) {
+      const series = p.series ? ` (${p.series})` : '';
+      if (p.action === 'converted') {
+        const to = p.convertedTo === 'common' ? 'common' : `the lesser series ${p.convertedName ?? 'Shadow preferred'}`;
+        out.push(`Pay-to-play: under ${o.name}, ${p.name}${series} converts to ${to}: preference ${fmtMoney(p.preferenceBefore, c)} → ${fmtMoney(p.preferenceAfter, c)}, ownership ${fmtPct(p.pctAfter)}.`);
+      } else if (p.action === 'participated') {
+        out.push(`Pay-to-play: under ${o.name}, ${p.name}${series} participates: keeps its ${fmtMoney(p.preferenceAfter, c)} preference and buys its pro rata share of the round, ownership ${fmtPct(p.pctAfter)}.`);
+      }
+    }
+    // A convertible note's MFN and annual compounding (round 21): both are the note's, applied to every offer.
+    for (const n of o.result.noteConversions) {
+      if (n.mfnApplied && n.price !== null) {
+        const from = n.mfnFrom.map((id) => o.result.noteConversions.find((x) => x.id === id)?.investor ?? id).join(', ') || 'a later note';
+        out.push(`MFN: under ${o.name}, ${n.investor}'s note converts at ${fmtSharePrice(n.price, c)} a share, on the better terms of ${from}: ${fmtPct(n.pctAfter)} after the round.`);
+      }
+      if (n.compounding === 'annual' && n.interest > 0) out.push(`Annual compounding: under ${o.name}, ${n.investor}'s note accrues ${fmtMoney(n.interest, c)} of interest to the round's close, so ${fmtMoney(n.amount, c)} converts (${fmtPct(n.pctAfter)} after the round).`);
+    }
+    // A converted note's anti-dilution in the later rounds (round 20/21), when the sale is after them.
+    for (const ar of o.antiDilution) {
+      for (const a of ar.adjustments) {
+        out.push(
+          `Anti-dilution: under ${o.name}, ${ar.roundName} is priced below ${a.name}'s conversion price (${fmtSharePrice(a.conversionPriceBefore, c)} a share): ${ANTI_DILUTION_LABELS[a.type]} lowers it to ${fmtSharePrice(a.conversionPriceAfter, c)}, ${fmtPct(a.pctAfter)} of the company against ${fmtPct(a.pctAfterWithout)} without it (founders ${fmtPct(ar.founderPctAfter)} against ${fmtPct(ar.founderPctAfterWithout)}).`,
+        );
+      }
+    }
   }
   if (cmp.offers.length >= 2) {
     const ranges = cmp.bestRanges.map((r) => {
