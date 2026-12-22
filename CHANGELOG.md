@@ -12,6 +12,16 @@ of it.
   `founderkit.ui.v2`; the unversioned key from older builds is migrated on first load and a key from a newer
   or unknown version is left unread with a notice in the status line. Registering a view, profile, toolbar
   item or non-reserved action id twice logs one dev-only warning naming the id and the replaced entry.
+- **Anti-dilution and MFN on convertible notes** (`cap_table_modeler`, the cap table view and the web demo's note
+  editor): a note can carry `antiDilution`: `none` (default), `broad-based` or `narrow-based` weighted average, or
+  `full-ratchet`; if a later priced round prices below the note's conversion price, the conversion price falls by
+  the industry formula (broad-based A = fully diluted pre-round capitalization including the option pool and all
+  outstanding convertibles; narrow-based A = issued shares only) and the extra shares dilute existing holders, not
+  the new investor. The dilution path, the view and the assistant's text show the new conversion price and
+  shares, the difference against no anti-dilution, and founders' and existing holders' ownership with and without.
+  `mfn: true` makes a note convert at the lowest price of any later note in the list (the lowest cap, the highest
+  discount), and says when it changes nothing. OCF import/export carry a note's MFN flag; anti-dilution is listed
+  as not carried. Defaults leave every existing number unchanged.
 - **SaaS metrics from Polar** (`import_subscriptions` with `source: "polar"`, the Runway view's billing import menu, and
   the web demo's own-company mode): Polar's dashboard subscriptions export (Sales, Subscriptions, Export CSV; layout from
   Polar's open-source exporter) is read at its Net Amount, without tax and after the discount in force; Amount alone

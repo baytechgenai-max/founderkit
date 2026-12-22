@@ -1,6 +1,7 @@
 # FounderKit — status
 
 **2026-12-22, round 20, branch `r20/ui-registry`: versioned `founderkit.ui` key and dev replacement warnings.** Layout/density preferences now live under `founderkit.ui.v2` (`UI_SCHEMA_VERSION` in `ui/config.ts`): the unversioned `founderkit.ui` key and `founderkit.ui.v1` from older builds are read once, copied to the new key and removed; a newer or unknown version key (`founderkit.ui.v3`, `founderkit.ui.vnext`) is never read and the status line says so. Registering a view, profile, toolbar item or non-reserved action id twice now logs one dev-only warning per id (gated on `import.meta.env.DEV`, absent from the production bundle) naming the id and the replaced entry. Built-in row/form actions stay in `main.ts` (not a small change; see log). Tests: 18 new (9 versioned key, 9 warnings). Gates: `npm run verify` exit 0, 69 files, 1057 pass, 1 skip; `npm run demo:check` 71 passed, 0 failed. Log: `logs/2026-12-22-r20-ui-registry.md`. Not merged or pushed.
+**2026-12-22, round 20, branch `r20/convert-terms`: anti-dilution and MFN on convertible notes.** A note now takes `antiDilution`: `none` (default), `broad-based` or `narrow-based` weighted average, or `full-ratchet`; a later priced round (`laterRounds`) below the note's conversion price lowers it by the industry formula (broad-based A = the fully diluted pre-round capitalization: holders, granted options, the unissued pool after its top-up and all converting SAFEs and notes; narrow-based A = issued shares only), adds the note's extra shares before the new money (diluting existing holders, not the new investor) and solves the round price again with them. `mfn: true` converts at the lowest cap / highest discount of any later note in the list and says when it changes nothing. The dilution path, the view (an Anti-dilution section and a column) and the assistant's text show the new conversion price and shares, the same round without anti-dilution, and founders' and existing holders' ownership with vs without. Store, schemas, e2e, OCF (`conversion_mfn`) and view covered; defaults leave every existing number and the demo unchanged. Tests: 28 new (15 core hand-computed, all failing on the old code; 2 store; 3 schema; 3 e2e; 4 view; 1 OCF). Gate: `npm run verify` **exit 0, 70 files, 1067 passed, 1 skipped (1068)**; `npm run demo:check` **71/71 passed, 0 failed** (via `lockf -t 600 /tmp/headless-browser.lock`, `heavy.sh founder`). Log: `logs/2026-12-22-r20-anti-dilution-mfn.md`; record: `key_decisions/2026-12-22-convertible-anti-dilution-mfn.md`. Not merged or pushed.
 
 **2026-12-22, round 19, branch `r19/fk-polar`: Polar subscriptions export.** `import_subscriptions` takes `source: "polar"` (Runway billing import menu and the web demo too): Polar's documented dashboard export (Sales, Subscriptions, Export CSV; columns from its open-source exporter at d9e4dc7) is read at Net Amount (without tax, after discounts); Amount alone, several or zero-decimal currencies, ended or paused rows without their dates and identical rows are refused; no token or API call. Tests: 15 new (hand-worked months, UTC+8 copy, 200-export roll-forward property), e2e, preview, demo check. Log: `logs/2026-12-22-r19-polar.md`. Not merged or pushed.
 
@@ -277,6 +278,24 @@ no telemetry. MIT.
   390 px checks pass with a note on screen; `mcp-app-check --render --allow-destructive` **38 passed, 1 warning** (unchanged; without the flag 16 passed,
   9 skipped);
   browser harness **45/45**. Not modelled: compounding, other day counts, exit multiples, maturity terms, MFN.
+- **Anti-dilution and MFN on convertible notes** (2026-12-22, round 20, branch `r20/convert-terms`, not merged or
+  deployed). [record](key_decisions/2026-12-22-convertible-anti-dilution-mfn.md) (pending owner review),
+  [log](logs/2026-12-22-r20-anti-dilution-mfn.md), rules in `docs/ACCURACY.md`. Anti-dilution bites at a later
+  priced round (`laterRounds`) priced below the note's conversion price (the conversion round converts at the lowest
+  of cap, discount and round price, so it never triggers it): `none` (default), broad-based weighted average
+  (A = fully diluted pre-round capitalization, the pool after its top-up and converting SAFEs and notes in it),
+  narrow-based weighted average (A = issued shares only), full ratchet (CP' = round price); CP' = CP x (A + B) /
+  (A + C), B = investment / CP, C = investment / round price; the extra shares sit in the pre-money and the round
+  price is solved again with them; the note's preference stays on principal + interest. `RoundPath.antiDilution`
+  and the view show the conversion price and shares before → after, note ownership with vs without, and founders'
+  and existing holders' ownership with vs without; the text says the same in one insight per adjustment; a note
+  with `antiDilution: 'none'` says its shares do not change. MFN (`mfn: true`): the lowest cap and highest discount
+  of any later note in the list (by `issueDate`; list order without dates), `mfnApplied` / `mfnFrom`, an insight
+  against the note's own terms (solved with MFN off), a warning when it changes nothing. Store keeps only
+  non-default values; OCF imports a note's `conversion_mfn` as `mfn: true` and exports it, anti-dilution listed as
+  not carried. Not modelled: anti-dilution for a round's other preferred shares or SAFEs, pay-to-play. Tests: 15
+  hand-computed core (all fail on the old code), 2 store, 3 schema, 3 e2e, 4 view, 1 OCF. Gate: `npm run verify`
+  exit 0, 70 files, **1067 passed, 1 skipped**; demo check **71/71** (0 failed).
 - **Import from the Open Cap Table Format** (2026-12-17, branch `hexagon3/ocf-import`, not merged, not deployed).
   [record](key_decisions/2026-12-17-ocf-import.md), [log](logs/2026-12-17-ocf-import.md), mapping and limits in
   `docs/ACCURACY.md`. The cap table view reads an OCF package (`.ocf.zip` or its JSON files), replays its transaction
@@ -989,7 +1008,7 @@ Details: `logs/2026-12-11-engine-stream.md`, `logs/2026-12-11-ui-stream.md`.
 ## Verify it
 
 ```bash
-npm run verify     # typecheck, all 1057 tests (1 skipped), both builds, the web demo build
+npm run verify     # typecheck, all 1085 tests (1 skipped), both builds, the web demo build
 npm test           # tests only
 npm run dev        # HTTP server from source on http://127.0.0.1:3333/mcp
 ```

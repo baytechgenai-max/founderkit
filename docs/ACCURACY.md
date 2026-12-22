@@ -5,7 +5,7 @@ compare it with something written independently of the code, and what it leaves 
 read for this page; "not checked" means the formula is a common convention that was not compared with a primary
 source. Nothing here is legal, tax or investment advice.
 
-Last reviewed: 2026-12-21 (a participation cap at or below the preference pays as non-participating, in the split and in a SAFE's Liquidity Capitalization; 2026-12-20: the term sheet comparison added; 2026-12-19: convertible notes and pro rata rights; earlier: later rounds, the second-engine check and the OCF import on 2026-12-17). Code: `code/src/` (pure functions, no dependencies).
+Last reviewed: 2026-12-22 (MFN and anti-dilution on convertible notes; 2026-12-21: a participation cap at or below the preference pays as non-participating, in the split and in a SAFE's Liquidity Capitalization; 2026-12-20: the term sheet comparison added; 2026-12-19: convertible notes and pro rata rights; earlier: later rounds, the second-engine check and the OCF import on 2026-12-17). Code: `code/src/` (pure functions, no dependencies).
 
 ## Sources read for this page
 
@@ -108,6 +108,8 @@ single public standard to check against, so each rule below is FounderKit's stat
 | What converts | Principal + interest | Convention | Own convention |
 | Cap price | `cap / (S + pool increase for the round)`: a pre-money cap with the same denominator as a YC pre-money safe; other SAFEs and notes are not in it | Same rule as the pre-money safe row above (YC user guide) | Checked for the safe; **applying it to notes is FounderKit's choice**. A note whose "fully diluted capitalization" leaves out the pool increase gives fewer shares |
 | Discount price, which price | `round price x (1 - discount)`; the lowest of cap, discount and round price | As for a SAFE | As for a SAFE |
+| MFN (`mfn: true`) | The lowest conversion price of any LATER note in the list: the lowest cap and the highest discount among notes issued after it (by `issueDate`; when either date is missing, notes listed after it), then the same lowest-of rule (cap, discount, round price). A warning says when it changes nothing (no later note, or no later note with a lower cap or higher discount) | Common note term ("most-favoured-nation"); no single standard form was read | **FounderKit's reading**: only notes in the same list, only the price terms (cap, discount), not pro rata or other terms; notes in the list are taken as issued before the next priced round |
+| Anti-dilution (`antiDilution`) | At a LATER priced round (`laterRounds`) priced below the note's conversion price: `none` (default) leaves the shares; `broad-based` / `narrow-based` weighted average: `CP' = CP x (A + B) / (A + C)`; `full-ratchet`: `CP' = the round price`. **Broad-based A** = the fully diluted pre-round capitalization: every holder's shares, granted options, the unissued pool after its top-up, and every SAFE and note converting in that round. **Narrow-based A** = issued shares only (every holder's shares; no granted options, no unissued pool, no top-up, no convertibles). **B** = round investment / CP; **C** = round investment / round price. Shares become `amount / CP'`; the extra shares sit in the round's pre-money, so they dilute existing holders, not the new investor, and the round price is solved again with them; the note's preference stays on principal + interest | Industry formulas (broad-based and narrow-based weighted average, full ratchet), as commonly written in preferred stock charters and note forms; no primary form was re-read for this page (the web was not reachable from this machine) | **FounderKit's reading, not checked against a primary source.** The conversion round itself can never price below the note's conversion price: the note converts at the lowest of cap, discount and round price, so a down round at conversion is already captured. Anti-dilution for a round's other preferred shares and for SAFEs is not modelled |
 | Next to SAFEs | A post-money SAFE's Company Capitalization includes the notes' conversion shares | YC post-money safe, "Converting Securities" ("convertible promissory notes and other convertible debt instruments") | Checked |
 | Round price | `pre-money / (S + SAFE shares + note shares + pool increase)`: notes dilute existing holders, not the new investor | As for SAFEs (YC user guide examples) | Checked for SAFEs; same rule |
 | After the round | The round's preferred on principal + interest, at the note's own price | As for Safe Preferred Stock | Own convention for notes |
@@ -129,12 +131,27 @@ single public standard to check against, so each rule below is FounderKit's stat
   price, the pool increase and the totals. This checks the conversion and the interaction with SAFEs and the pool,
   not the interest convention itself (the hand cases do). The generator reproduces the file byte for byte.
 - 12 of the 13 tests in that file fail on the code before 2026-12-19 (the 13th checks the fixture's coverage).
+- **Anti-dilution and MFN** (`code/test/captable.antidilution.test.ts`, arithmetic in the comments): the base case
+  (founders 9M, options 1M, pool 1M, note 500,000 at a 0.50 cap over 11M shares = 1,000,000 shares; Seed 12M/3M at
+  1.00; Series A 3M/1M, below 0.50): full ratchet CP 5/28 = 0.1786, 2,800,000 shares (+1,800,000), total 22.4M,
+  founders 40.2% against 45%, existing holders 62.5% against 70%; broad-based A = 15,000,000, CP 25/59 = 0.4237,
+  1,180,000 shares (+180,000), total 20.24M, founders 44.5% against 45%, existing 69.2% against 70%; narrow-based
+  A = 13,000,000, CP 22/53 = 0.4151, 1,204,545.45 shares, total 20,272,727.27; an up round leaves all four types
+  equal; a second down round above the adjusted price does not adjust again. MFN: a later note's lower cap (10M to
+  4.5M: 450,000 to 1,000,000 shares) and higher discount (25%: 415,385 to 562,500 shares), the "changes nothing"
+  cases, list order without dates, and no effect without the flag. Validation: unknown type, non-boolean mfn, bad
+  protections. All 15 fail on the code before 2026-12-22.
 
 ### Limits
 
 - Compounding interest, 30/360 or Actual/360 day counts, several rates over time, a rate with an end date, exit
-  multiples, MFN notes, a note's own maturity conversion terms, notes issued between priced rounds. Interest paid in
-  cash is imported from OCF as 0% (the note converts its principal), with a note.
+  multiples, a note's own maturity conversion terms, notes issued between priced rounds. Interest paid in cash is
+  imported from OCF as 0% (the note converts its principal), with a note.
+- Anti-dilution is modelled for notes only, at later priced rounds, on the conversion price of the note's shares.
+  A round's other preferred shares, SAFEs, and the note's own conversion round are not adjusted. One adjustment per
+  round per note; the adjusted price carries into the next round. MFN reads the notes in the list only (not SAFEs
+  or later priced rounds' terms) and price terms only. OCF imports a note's `conversion_mfn` as `mfn: true`;
+  anti-dilution has no OCF field and is not imported.
 - Interest added once per period (OCF `interest_accrual_period` MONTHLY, QUARTERLY, SEMI_ANNUAL, ANNUAL) is not
   imported from OCF: FounderKit accrues daily, which matches only when the round closes on a whole period, and the
   close date is not known at import. A note whose interest converts and whose terms leave out the compounding type,
@@ -172,7 +189,8 @@ single public standard to check against, so each rule below is FounderKit's stat
 | Starting point | Every holder keeps its shares; the SAFEs that converted and the round's investors become preferred holders (money invested, the round's liquidation terms, series named after the round); granted options stay granted; the unissued pool after the round is the next round's starting pool | Standard carry-forward of a closed round; @1984vc/cap-table's README ("use its final shares as the opening snapshot for a later round") | Checked against that engine |
 | Price, pool top-up, new shares | As in the priced round with no SAFEs: `price = pre-money / (shares before + pool increase)`, pool increase so the unissued pool is the target % after the round | Same as the priced round (YC user guide examples) | Checked: closed form and the second engine |
 | Exit after the last round | The waterfall over every series: each earlier round keeps its own preference and price per share, so a SAFE that converted at its cap is its own series | Same waterfall rules | Hand-computed for one path |
-| Down round | Priced below the round before: said in a warning | Definition | Definition |
+| Anti-dilution | A converted note with `antiDilution` set: if a later round prices below its conversion price, its conversion price falls (broad-based or narrow-based weighted average, or full ratchet; section above) and its extra shares are added before the new money, with the round price solved again. The dilution path shows each adjustment, the same round without it, and founders' and existing holders' ownership with and without | Industry formulas (above) | Hand-computed (`code/test/captable.antidilution.test.ts`); not against a second engine |
+| Down round | Priced below the round before: said in a warning (notes with anti-dilution are adjusted; notes without say their shares do not change) | Definition | Definition |
 
 ### Independent checks
 
@@ -191,9 +209,9 @@ single public standard to check against, so each rule below is FounderKit's stat
 
 ### Limits
 
-- **No anti-dilution adjustments, secondary sales or new SAFEs or notes between rounds.** Pro rata rights are
-  modelled (section above). A down round gets a warning; earlier investors' extra shares from anti-dilution are not
-  added.
+- **Anti-dilution is modelled for convertible notes that have it only** (see the convertible notes section). A
+  down round still warns that the round's other preferred shares are not adjusted. Secondary sales and new SAFEs
+  or notes between rounds are not modelled. Pro rata rights are modelled (section above).
 - **Later rounds start after the priced round.** With only SAFEs and no priced round, set the priced round first.
 - **Series names and terms**: each later round's terms apply to its own investors only. Holders entered by hand with
   preferred terms keep them.
@@ -244,8 +262,8 @@ its name and close date). Everything per offer is the cap table and the waterfal
 - **The sale is just after the offer's round, or after the saved later rounds** (`afterLaterRounds`); the later
   rounds are the same for every offer (as saved), and the offer's investors have no pro rata in them.
 - **The terms modelled are the money terms**: pre-money, amount, pool, preference multiple, participation and its
-  cap, seniority. Board seats, protective provisions, anti-dilution, redemption, dividends, pay-to-play, drag-along
-  and the investors' own pro rata in later rounds are not compared.
+  cap, seniority. Board seats, protective provisions, the new preferred's anti-dilution, redemption, dividends,
+  pay-to-play, drag-along and the investors' own pro rata in later rounds are not compared.
 - **The cost of each term depends on the order** of the steps (fixed, stated); the total does not.
 - **Counter-offers move one term at a time**: the pre-money, or the preference multiple. A pool size or a
   participation cap that would match is not solved for (dropping participation or matching the other offer's pool
@@ -531,7 +549,7 @@ rather than guesses when the records do not fit together.
 | `TX_EQUITY_COMPENSATION_ISSUANCE` OPTION / OPTION_ISO / OPTION_NSO / RSU, net | `optionsGranted` | RSUs are counted with options (both fully diluted), with a note |
 | Stock plans | `optionPoolAvailable` = reserve (the last pool adjustment replaces it) - grants and plan stock issued, once per security - explicit `TX_STOCK_PLAN_RETURN_TO_POOL` | OCF-Tools' rule. A plan over its reserve counts 0, with a note; grants naming a plan the package lacks leave the pool unknown (saved as 0) |
 | `TX_CONVERTIBLE_ISSUANCE` with `convertible_type` SAFE and a SAFE conversion mechanism | A SAFE: outstanding amount, `conversion_valuation_cap`, `conversion_discount` (0.2 = 20%), `conversion_timing` PRE_MONEY / POST_MONEY | No timing: post-money, with a note. Triggers that disagree on the terms refuse the import. MFN: imported with its own terms, with a note |
-| `TX_CONVERTIBLE_ISSUANCE` with `convertible_type` NOTE and a CONVERTIBLE_NOTE_CONVERSION mechanism (2026-12-19) | A note: outstanding amount as principal, the one `interest_rates` entry's `rate` and `accrual_start_date` (as the issue date), `conversion_valuation_cap`, `conversion_discount` | Imported only when interest is SIMPLE on ACTUAL_365 with one rate and no `accrual_end_date`; otherwise listed as not imported with the reason. `interest_payout` CASH: 0% interest (converts on principal), with a note. A stated `capitalization_definition`, an `exit_multiple`, MFN and `pro_rata` are said in notes, not used. **OCF 1.2.1 has no maturity date field**: imported notes have none, and a note says so. Tested on the seed-to-a package and five variants of its note |
+| `TX_CONVERTIBLE_ISSUANCE` with `convertible_type` NOTE and a CONVERTIBLE_NOTE_CONVERSION mechanism (2026-12-19) | A note: outstanding amount as principal, the one `interest_rates` entry's `rate` and `accrual_start_date` (as the issue date), `conversion_valuation_cap`, `conversion_discount` | Imported only when interest is SIMPLE on ACTUAL_365 with one rate and no `accrual_end_date`; otherwise listed as not imported with the reason. `interest_payout` CASH: 0% interest (converts on principal), with a note. A stated `capitalization_definition`, an `exit_multiple` and `pro_rata` are said in notes, not used; `conversion_mfn: true` is imported as `mfn: true` (a note says so). **OCF 1.2.1 has no maturity date field**: imported notes have none, and a note says so. Tested on the seed-to-a package and five variants of its note |
 | Stakeholder `current_relationships` | Kind: FOUNDER first, then INVESTOR, employee types, advisor types, else other | |
 
 **Listed as not imported, with their size** (never dropped silently): warrants, convertible notes whose
@@ -574,7 +592,7 @@ the workspace's), a preferred conversion that is not a share ratio, bounds of th
   not read (an anti-dilution formula, a valuation-based conversion) is refused or noted, not interpreted.
 - OCF cannot say "participating without a cap"; such stock imports as non-participating (said in a note), and the
   export lists it as not carried. Fix it in the cap table after the import.
-- Option split adjustments, vesting, exercise prices and MFN side letters are not modelled. OCF's `pro_rata` on a convertible is read and not used (its unit is not defined); set pro rata % by hand.
+- Option split adjustments, vesting, exercise prices and SAFE MFN side letters are not modelled (a note's MFN is imported as `mfn: true`; anti-dilution has no OCF field and is not imported). OCF's `pro_rata` on a convertible is read and not used (its unit is not defined); set pro rata % by hand.
 - Manifest checksums are not verified (the official samples carry placeholder values).
 
 ## Export to the Open Cap Table Format (`code/src/ocf-export.ts`, 2026-12-21)
@@ -593,12 +611,13 @@ cap table as it stands is written as issuances on the as-of date (today, local t
 | Money paid for preferred | `quantity` x `share_price`, exact | One issuance at invested / shares when that price has at most 10 decimals; otherwise the last share is its own certificate at the price that makes the total exact (said in the notes). The importer then reads the same money to the cent |
 | Options granted, unissued pool | One stock plan reserving granted + pool; one OPTION grant of the total to a placeholder stakeholder "Option holders (all grants)", `exercise_price` 0, no expiration | FounderKit records the total, not the grants: said in the notes. OCF-Tools' pool rule gives back the same pool |
 | SAFE | `TX_CONVERTIBLE_ISSUANCE` SAFE, SAFE_CONVERSION: cap, discount (20% = 0.2), PRE_MONEY / POST_MONEY, MFN false | |
-| Convertible note | `TX_CONVERTIBLE_ISSUANCE` NOTE, CONVERTIBLE_NOTE_CONVERSION: one `interest_rates` entry from the issue date, SIMPLE, ACTUAL_365, DAILY accrual, DEFERRED payout, cap, discount; dated the issue date | A rate with no issue date (FounderKit counts no interest) is not written, and said |
+| Convertible note | `TX_CONVERTIBLE_ISSUANCE` NOTE, CONVERTIBLE_NOTE_CONVERSION: one `interest_rates` entry from the issue date, SIMPLE, ACTUAL_365, DAILY accrual, DEFERRED payout, cap, discount, `conversion_mfn: true` when `mfn` is set; dated the issue date | A rate with no issue date (FounderKit counts no interest) is not written, and said. Anti-dilution has no OCF field: listed as not carried and only in the note's comments |
 | Company | Issuer `legal_name`, `formation_date`, `country_of_formation` | Both required by OCF, not recorded by FounderKit: given to the tool or the view's two optional fields, or written as the as-of date and US and said |
 
 **Not carried** (listed in the export, in the tool's reply and in the manifest's `comments`; some also in the
 record's own `comments`): pro rata rights (stock has no field; a convertible's `pro_rata` has no defined unit), rows
-grouped as one holder for pro rata, a note's maturity date (OCF 1.2.1 has none), participation without a cap, the
+grouped as one holder for pro rata, a note's maturity date (OCF 1.2.1 has none), a note's anti-dilution terms (no
+OCF field), participation without a cap, the
 modelled priced round, later rounds and term sheets (plans, not issued stock), valuations (FounderKit records no
 409A), and seniority numbers other than 0, 1, 2... (OCF keeps the order; every import, FounderKit's included, numbers
 them again from 0, so a modelled round's seniority compared with them is flagged).
