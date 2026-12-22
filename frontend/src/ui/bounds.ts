@@ -50,6 +50,9 @@ const BOUNDS: Record<string, Bound> = {
   'capTable.optionPoolAvailable': SHARES,
   'secondary.shares': SHARES,
   'secondary.pricePerShare': POSITIVE,
+  'grant.shares': SHARES,
+  'grant.strikePrice': POSITIVE,
+  'grant.exercised': SHARES,
 };
 
 export function boundFor(section: string, key: string): Bound {

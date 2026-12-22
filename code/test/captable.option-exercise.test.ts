@@ -12,7 +12,7 @@
  * All numbers below are worked by hand (in the comments); none is copied from the engine.
  */
 import { describe, expect, it } from 'vitest';
-import { computeCapTable, computeRoundPath, exitWaterfall, type CapTableInput } from '../src/index';
+import { computeCapTable, computeRoundPath, describeOcfExport, exitWaterfall, exportOcf, type CapTableInput } from '../src/index';
 
 const close = (a: number, b: number, digits = 6) => expect(a).toBeCloseTo(b, digits);
 
@@ -448,6 +448,38 @@ describe('option grants and exercise: seeded sweep', () => {
     expect(inTheMoney).toBeGreaterThan(50);
     expect(outOfMoney).toBeGreaterThan(50);
     expect(sameSet).toBeGreaterThan(50);
+  });
+});
+
+describe('option grants in the OCF export', () => {
+  it('writes one OPTION grant per holder at its strike and exercised shares as common stock issued at the strike, with notes', () => {
+    const e = exportOcf(
+      {
+        company: { name: 'Co', currency: 'USD' },
+        capTable: { holders: founders, optionPoolAvailable: 1_000_000, optionGrants: [{ id: 'g1', holder: 'Alice', shares: 1_000_000, strikePrice: 0.1, exercised: 400_000 }] },
+      },
+      { asOf: '2026-12-23', generatedAt: '2026-12-23T01:00:00Z' },
+    );
+    const items = (name: string) => (e.files.find((f) => f.name === name)!.json as { items: Array<Record<string, any>> }).items;
+    const tx = items('Transactions.ocf.json');
+    // Unexercised 600,000 options as an OPTION grant at the $0.10 strike; the 400,000 exercised shares as common
+    // stock issued at the same price.
+    const opt = tx.find((t) => t.object_type === 'TX_EQUITY_COMPENSATION_ISSUANCE')!;
+    expect(opt).toMatchObject({ compensation_type: 'OPTION', quantity: '600000', stock_class_id: 'common', exercise_price: { amount: '0.1', currency: 'USD' } });
+    const exercised = tx.find((t) => t.object_type === 'TX_STOCK_ISSUANCE' && t.share_price?.amount === '0.1')!;
+    expect(exercised).toMatchObject({ stock_class_id: 'common', quantity: '400000' });
+    expect(exercised.stakeholder_id).toBe(opt.stakeholder_id);
+    expect(items('Stakeholders.ocf.json').some((s) => s.name.legal_name === 'Alice')).toBe(true);
+    // The stock plan reserves granted + pool = 2,000,000; common is authorized for issued + granted + pool = 10,000,000.
+    const plan = items('StockPlans.ocf.json')[0]!;
+    expect(plan.initial_shares_reserved).toBe('2000000');
+    expect(items('StockClasses.ocf.json').find((c) => c.id === 'common')!.initial_shares_authorized).toBe('10000000');
+    expect(e.counts.optionGrants).toBe(1);
+    // The notes say what was assumed and what OCF cannot hold.
+    expect(e.assumed.join('\n')).toMatch(/Option grants: one OPTION grant per holder at the strike entered, unexercised options only/);
+    expect(e.assumed.join('\n')).toMatch(/the 400,000 exercised shares are written as common stock issued at the strike price, dated 2026-12-23/);
+    expect(e.notCarried.join('\n')).toMatch(/The option exercise dates \(400,000 exercised shares\): FounderKit does not record them/);
+    expect(describeOcfExport(e)).toContain('one option grant');
   });
 });
 

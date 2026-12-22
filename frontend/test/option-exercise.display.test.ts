@@ -1,0 +1,130 @@
+/**
+ * Option grants and exercise in the cap table view (2026-12-23): the Option grants table (holder, options, strike,
+ * exercised, unexercised, cash to the company, shares after, at round price), the exercised holder's row and the
+ * Options granted row in the ownership table, the exit waterfall (options take their spread; out of the money pays
+ * nothing; the strike cash is stated), the editor, and the same figures as the assistant's text.
+ */
+import { describe, expect, it } from 'vitest';
+import { summarize } from '../../backend/src/summaries';
+import type { State, UiContext, Workspace } from '../src/ui/types';
+import captable from '../src/ui/views/captable';
+
+const wsOf = (capTable: unknown): Workspace =>
+  ({
+    isSample: false,
+    company: { name: 'Co', currency: 'USD' },
+    runway: { cash: 0, monthlyRevenue: 0, revenueGrowthPct: 0, grossMarginPct: 80, monthlyPayroll: 0, monthlyOpex: 0, hires: [], raises: [], oneOffs: [], horizonMonths: 36 },
+    capTable,
+    metrics: { mrr: 0 },
+    pipeline: { target: null, investors: [] },
+  }) as unknown as Workspace;
+
+const render = (ws: Workspace, exitValue = 10_000_000): string =>
+  captable.render({ view: 'captable', today: '2026-12-23', month: '2026-12', workspace: ws, draft: false } as State, {
+    config: { profile: 'classic', density: 'comfortable' },
+    exitValue,
+    demo: false,
+  } as UiContext);
+
+const text = (html: string): string => html.replace(/<[^>]+>/g, ' ').replace(/&#39;/g, "'").replace(/&gt;/g, '>').replace(/\s+/g, ' ');
+
+// code/test/captable.option-exercise.test.ts, case 1: Founders 8M common, pool 1M; Alice 1M options at $0.10,
+// 400,000 exercised. Fully diluted 10M: Founders 80%, Alice 4%, options 600,000 = 6%, pool 10%.
+// Exit at $10M: p = 10/9 = 1.1111; Founders 8,888,888.89; Alice common 444,444.44; Alice options 606,666.67;
+// strike cash 600,000 x 0.10 = $60,000.
+const base = {
+  holders: [{ id: 'f', name: 'Founders', kind: 'founder', shares: 8_000_000 }],
+  optionPoolAvailable: 1_000_000,
+  optionGrants: [{ id: 'g1', holder: 'Alice', shares: 1_000_000, strikePrice: 0.1, exercised: 400_000 }],
+};
+
+describe('cap table view: option grants and exercise', () => {
+  it('shows the grant, the exercised common row, the options left, the spread at an exit and the same figures as the text', () => {
+    const ws = wsOf(base);
+    const html = render(ws);
+    const t = text(html);
+    expect(html).toContain("aria-label='Option grants, scrollable'");
+    expect(t).toContain('Option grants Holder Options Strike Exercised Unexercised Cash to company Shares after At round price');
+    expect(t).toContain('Alice employee 1,000,000 USD 0.1000 400,000 600,000 $40K 4% –');
+    expect(t).toContain('Total 1,000,000 400,000 600,000 $40K');
+    expect(t).toContain('fully diluted ownership does not change, issued shares rise (8,000,000 → 8,400,000, +400,000 exercised)');
+    // Ownership: the exercised shares are Alice's common row; Options granted falls from 1M to 600,000.
+    expect(t).toContain('Founders founder 80% 80%');
+    expect(t).toContain('Alice employee – 4%');
+    expect(t).toContain('Options granted options 10% 6%');
+    expect(t).toContain('Option pool (unissued) pool 10% 10%');
+    // Exit at 10M: Founders 8,888,888.89 (88.9%); Alice common 444,444.44 (4.4%); Alice options 606,666.67 (6.7%).
+    expect(t).toContain('Founders 88.9% Common $8.89M');
+    expect(t).toContain('Alice 4.4% Common $444K');
+    expect(t).toContain('Alice (options) 6.7% Options $607K');
+    expect(t).toContain('Total 100% $9.94M');
+    expect(t).toContain('Options with a strike are paid their spread (common price less strike) when in the money and nothing when out of the money; the strike is cash to the company on exercise ($60K at this exit, not in the payouts).');
+    // The assistant's text agrees.
+    const summary = summarize('captable', ws, '2026-12-23', 'w.json');
+    expect(summary).toContain('Option exercise: Alice exercised 400,000 options at USD 0.1000 a share: $40K to the company and 400,000 new common shares.');
+    expect(summary).toContain('Cap table: Founders 80%, Option pool (unissued) 10%, Options granted 6%, Alice 4%.');
+  });
+
+  it('out of the money: the option pays nothing, common gets it all, and the note says so', () => {
+    // Founders 8M, Bob 1M options at $2.00, none exercised; exit $10M: 10M / 8M = $1.25 < $2.00 -> out of the money.
+    const ws = wsOf({ holders: base.holders, optionGrants: [{ id: 'g2', holder: 'Bob', shares: 1_000_000, strikePrice: 2 }] });
+    const html = render(ws, 10_000_000);
+    const t = text(html);
+    expect(t).toContain('Bob employee 1,000,000 USD 2.0000 0 1,000,000 $0 – –');
+    expect(t).toContain('Bob (options) 11.1% Options $0');
+    expect(t).toContain('Founders 88.9% Common $10M');
+    expect(t).toContain('nothing when out of the money; the strike is cash to the company on exercise. Taxes, other debt and deal costs are ignored.');
+    // In the money at $25M: 25M / 9M = $2.7778; Bob 1M x 0.7778 = $777,778; strike cash $2M.
+    const hi = text(render(ws, 25_000_000));
+    expect(hi).toContain('Bob (options) 11.1% Options $778K');
+    expect(hi).toContain('($2M at this exit, not in the payouts)');
+    // Zero exercise: no cash, no new row, Options granted stays 1M.
+    const zero = text(render(wsOf({ holders: base.holders, optionGrants: [{ id: 'g2', holder: 'Bob', shares: 1_000_000, strikePrice: 2 }] })));
+    expect(zero).toContain('Bob employee 1,000,000 USD 2.0000 0 1,000,000 $0 – –');
+    expect(zero).not.toContain('Bob employee –');
+  });
+
+  it('with a priced round: in the money at the round price, the gain over the strike, and the round ownership', () => {
+    // code/test/captable.option-exercise.test.ts, case 5: Seed $2M at $8M pre, 10% pool: price 7/9 = 0.7778;
+    // total 12,857,142.86; Founders 62.2%, Alice 3.1%, options 4.7%, Seed fund 20%, pool 10%.
+    // Exercised 400,000 worth 400,000 x 7/9 = $311,111.11: gain $271,111.11 over $40,000.
+    const ws = wsOf({ ...base, round: { name: 'Seed', investor: 'Seed fund', preMoney: 8_000_000, investment: 2_000_000, targetPoolPct: 10 } });
+    const html = render(ws, 20_000_000);
+    const t = text(html);
+    expect(t).toContain('Alice employee 1,000,000 USD 0.1000 400,000 600,000 $40K 3.1% $311K gain $271K');
+    expect(t).toContain('Founders founder 80% 62.2%');
+    expect(t).toContain('Alice employee – 3.1%');
+    expect(t).toContain('Options granted options 10% 4.7%');
+    expect(t).toContain('Seed fund (Seed) new-investor – 20%');
+    // Exit at 20M after Seed: p = 140/81 = 1.7284; Founders 13.83M; Alice common 691K; options 977K; Seed fund 4.44M.
+    // The exit table's ownership is as converted without the unissued pool: 8.4M + 0.6M + 2.5714M = 11.5714M shares.
+    expect(t).toContain('Founders 69.1% Common $13.8M');
+    expect(t).toContain('Alice 3.5% Common $691K');
+    expect(t).toContain('Alice (options) 5.2% Options $977K');
+    expect(t).toContain('Seed fund (Seed) 22.2% Converts $4.44M');
+    expect(t).toContain('($60K at this exit, not in the payouts)');
+    expect(t).toContain('At the Seed price of USD 0.7778 a share they are worth $311K, a gain of $271K over the strike.');
+  });
+
+  it('shows the editor rows; with grants the plain options granted total is the sum; without grants the old footer stays', () => {
+    const html = render(wsOf(base));
+    expect(html).toContain("data-s='grant' data-i='0' data-k='holder' value='Alice'");
+    expect(html).toContain("data-s='grant' data-i='0' data-k='shares' value='1000000'");
+    expect(html).toContain("data-s='grant' data-i='0' data-k='strikePrice' value='0.1'");
+    expect(html).toContain("data-s='grant' data-i='0' data-k='exercised' value='400000'");
+    expect(html).toContain("data-s='grant' data-i='0' data-k='kind'");
+    expect(html).toContain("<option value='employee' selected>Employee</option>");
+    expect(html).toContain("data-act='add-grant'");
+    expect(html).toContain("data-act='del-grant' data-i='0'");
+    // With grants, the plain "Options already granted" input is replaced by the sum of the grants.
+    expect(html).toContain('Options granted: 1,000,000 shares (the sum of the option grants below).');
+    expect(html).not.toContain("data-k='optionsGranted'");
+    // Without grants: no Option grants table, the plain total input is shown, and the old footer sentence stays.
+    const plain = render(wsOf({ holders: base.holders, optionsGranted: 1_000_000 }));
+    const pt = text(plain);
+    expect(plain).not.toContain("aria-label='Option grants, scrollable'");
+    expect(plain).toContain("data-k='optionsGranted'");
+    expect(pt).toContain('Ignores option strike prices, taxes, debt and deal costs. A planning model, not legal or tax advice.');
+    expect(pt).toContain('Options granted options 11.1% 11.1%');
+  });
+});

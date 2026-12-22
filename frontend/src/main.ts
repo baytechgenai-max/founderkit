@@ -32,6 +32,7 @@ import {
   sampleSentUpdate,
   simulateRunway,
   type Investor,
+  type OptionGrant,
   type PricedRound,
   type SampleLastUpdate,
   type SecondarySale,
@@ -659,6 +660,46 @@ function addOrDeleteSecondary(el: HTMLElement): void {
   ws.capTable.secondaries = sales;
   requestRender();
   save('capTable', { secondaries: sales }, note, null, base);
+}
+
+/** Adds an option grant (a default to edit) or removes one; the grants are saved as one list, like notes. */
+function addOrDeleteGrant(el: HTMLElement): void {
+  if (!state) return;
+  if (state.draft) {
+    setStatus('What-if scenario: changes are not saved.', 'warn');
+    return;
+  }
+  const ws = state.workspace;
+  const grants = [...(ws.capTable.optionGrants ?? [])];
+  const extra: Record<string, unknown> = {};
+  let note: string;
+  let focus: string;
+  if (el.dataset.act === 'add-grant') {
+    if (grants.length >= 200) {
+      setStatus('Up to 200 option grants.', 'warn');
+      return;
+    }
+    // The first grant replaces the plain total: when grants are listed they are the granted options.
+    if (grants.length === 0 && (ws.capTable.optionsGranted ?? 0) > 0) {
+      extra.optionsGranted = 0;
+      note = 'Added an option grant: the plain options granted total is now 0 (grants are the granted options)';
+    } else note = 'Added an option grant: enter the holder, options, strike and any exercised shares';
+    grants.push({ id: `grant-${Math.random().toString(36).slice(2, 10)}`, holder: 'Option holder', shares: 0, strikePrice: 0 });
+    focus = `[data-s='grant'][data-i='${grants.length - 1}'][data-k='shares']`;
+  } else {
+    const index = Number(el.dataset.i);
+    const [gone] = grants.splice(index, 1);
+    if (!gone) return;
+    note = `Removed the option grant for ${gone.holder || 'an option holder'}`;
+    focus = grants.length ? `[data-act='del-grant'][data-i='${Math.min(index, grants.length - 1)}']` : `[data-act='add-grant']`;
+  }
+  const base = fieldBases(ws.capTable, { optionGrants: true, ...extra });
+  dropFieldMessages(`[data-s='grant']`);
+  forceFocus = { selector: focus, select: el.dataset.act === 'add-grant' };
+  ws.capTable.optionGrants = grants;
+  if (extra.optionsGranted !== undefined) ws.capTable.optionsGranted = 0;
+  requestRender();
+  save('capTable', { optionGrants: grants, ...extra }, note, null, base);
 }
 
 function selectorOf(el: HTMLElement): string | null {
@@ -1438,6 +1479,7 @@ root.addEventListener('click', (ev) => {
   if (act === 'add-later' || act === 'del-later') return addOrDeleteLaterRound(el);
   if (act === 'add-note' || act === 'del-note') return addOrDeleteNote(el);
   if (act === 'add-secondary' || act === 'del-secondary') return addOrDeleteSecondary(el);
+  if (act === 'add-grant' || act === 'del-grant') return addOrDeleteGrant(el);
   if (act === 'add-offer' || act === 'del-offer' || act === 'use-offer') return offerAction(el);
   if (act === 'share' || act === 'share-copy' || act === 'share-close') return shareAction(act);
   if (act === 'add') return addInvestor();
@@ -1710,7 +1752,8 @@ root.addEventListener('change', (ev) => {
   const isNoteSelect = section === 'notes' && el instanceof HTMLSelectElement;
   const isP2PField = (section === 'round' || section === 'later' || section === 'offer') && (key === 'payToPlay' || key === 'payToPlayParticipating');
   const isSecondaryText = section === 'secondary' && (key === 'seller' || key === 'atRoundPrice' || key === 'buyerName' || key === 'buyerKind');
-  if (!isNoteSelect && !isP2PField && !isSecondaryText && !(el instanceof HTMLInputElement && (el.type === 'text' || isDate))) {
+  const isGrantText = section === 'grant' && (key === 'holder' || key === 'kind');
+  if (!isNoteSelect && !isP2PField && !isSecondaryText && !isGrantText && !(el instanceof HTMLInputElement && (el.type === 'text' || isDate))) {
     const n = numberFrom(el);
     if (n === null && section === 'metrics' && isEmptied(el)) {
       // An optional metric input emptied: back to "Not entered" (not refused, not 0).
@@ -1769,6 +1812,16 @@ root.addEventListener('change', (ev) => {
     ws.capTable.secondaries = sales;
     requestRender();
     save('capTable', { secondaries: sales }, note, sel, base);
+  } else if (section === 'grant') {
+    // The option grants are saved as one list; its base is the whole list before this edit.
+    const index = Number(el.dataset.i);
+    const grants = [...(ws.capTable.optionGrants ?? [])];
+    if (!grants[index]) return;
+    const base = fieldBases(ws.capTable, { optionGrants: true });
+    grants[index] = patchGrant(grants[index]!, key, value);
+    ws.capTable.optionGrants = grants;
+    requestRender();
+    save('capTable', { optionGrants: grants }, note, sel, base);
   } else if (section === 'offer') {
     // The term sheets are saved as one list; its base is the whole list before this edit.
     const index = Number(el.dataset.i);
@@ -1998,6 +2051,20 @@ function patchSecondary(cur: SecondarySale, key: string, value: string | number)
   } else if (key === 'buyerKind') {
     next.buyer = { ...(next.buyer ?? {}), kind: String(value) as NonNullable<SecondarySale['buyer']>['kind'] };
   }
+  return next;
+}
+
+/** Edits one option grant from the view: holder, options, strike, exercised shares and the kind of the exercised shares. */
+function patchGrant(cur: OptionGrant, key: string, value: string | number): OptionGrant {
+  const next: OptionGrant = { ...cur };
+  if (key === 'holder') next.holder = String(value).trim().slice(0, 80);
+  else if (key === 'shares') next.shares = Number(value) || 0;
+  else if (key === 'strikePrice') next.strikePrice = Number(value) || 0;
+  else if (key === 'exercised') {
+    const n = Number(value) || 0;
+    if (n > 0) next.exercised = n;
+    else delete next.exercised;
+  } else if (key === 'kind') next.kind = String(value) as NonNullable<OptionGrant['kind']>;
   return next;
 }
 

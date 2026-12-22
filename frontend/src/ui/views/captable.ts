@@ -11,7 +11,7 @@ const BASIS_LABELS: Record<SafeBasis, string> = {
   unconverted: 'Not converted',
 };
 
-const TAKES = { common: 'Common', preference: 'Preference', converted: 'Converts', participating: 'Preference + share' } as const;
+const TAKES = { common: 'Common', preference: 'Preference', converted: 'Converts', participating: 'Preference + share', options: 'Options' } as const;
 
 /** "1x non-participating", "2x participating capped at 3x, seniority 1" (as in the assistant's summary). */
 const termsText = (s: { multiple: number; participating: boolean; capMultiple: number | null; seniority: number }): string =>
@@ -322,6 +322,58 @@ function secondariesEditor(ws: Workspace, c: string): string {
     </div>`;
 }
 
+/**
+ * Option grants: granted options with a strike price, any shares exercised, the cash to the company, and the
+ * unexercised options' value at the round price. Fully diluted ownership does not change on exercise (the shares
+ * were already counted as granted options); issued shares rise, so the other holders' share of the issued stock falls.
+ */
+function optionGrantsTable(r: ReturnType<typeof computeCapTable>, c: string): string {
+  if (r.optionGrants.length === 0) return '';
+  const rows = r.optionGrants
+    .map((g) => {
+      const at =
+        g.inTheMoney === null
+          ? '–'
+          : g.exercised > 0
+            ? `${fmtMoney(g.valueAtRoundPrice!, c)} <span class='muted'>gain ${fmtMoney(g.gainAtRoundPrice!, c)}</span>`
+            : g.inTheMoney
+              ? `<span class='muted'>in the money</span>`
+              : `<span class='muted'>out of the money</span>`;
+      return `<tr><th scope='row'>${esc(g.holder)} <span class='muted'>${esc(kindLabel(g.kind))}</span></th><td>${fmtNum(g.shares)}</td>
+        <td>${esc(fmtSharePrice(g.strikePrice, c))}</td><td>${fmtNum(g.exercised)}</td><td>${fmtNum(g.unexercised)}</td>
+        <td>${fmtMoney(g.cashPaid, c)}</td><td>${g.holderId ? stakePct(g.pctAfter) : '–'}</td><td>${at}</td></tr>`;
+    })
+    .join('');
+  const total = totalRow(['', fmtNum(sum(r.optionGrants.map((g) => g.shares))), '', fmtNum(r.optionsExercised), fmtNum(r.optionsOutstanding), fmtMoney(r.optionCash, c), '', '']);
+  return `<h2>Option grants</h2>
+    <p class='muted'>Each grant is options to buy common stock at its strike price. Granted options count as fully diluted from the start, so exercising moves the exercised shares from Options granted to a new common row for the holder: fully diluted ownership does not change, issued shares rise (${fmtNum(r.issuedSharesBefore)} → ${fmtNum(r.issuedSharesAfterExercise)}${r.optionsExercised > 0 ? `, +${fmtNum(r.optionsExercised)} exercised` : ''}) and the other holders' share of the issued stock falls; the company receives the strike (exercised × strike) in cash. In the exit waterfall an unexercised option is paid its spread (common price less strike) when in the money and nothing when out of the money. At round price: the exercised shares at the round price and the gain over the cash paid.</p>
+    <div class='scroll' tabindex='0' role='region' aria-label='Option grants, scrollable'><table><caption class='sr-only'>Option grants</caption><tr><th scope='col'>Holder</th><th scope='col'>Options</th><th scope='col'>Strike</th><th scope='col'>Exercised</th><th scope='col'>Unexercised</th><th scope='col'>Cash to company</th><th scope='col'>Shares after</th><th scope='col'>At round price</th></tr>${rows}${total}</table></div>`;
+}
+
+/** Option grants editor: holder, options, strike price, shares exercised and the kind of the exercised shares. */
+function optionGrantsEditor(ws: Workspace, c: string): string {
+  const grants = ws.capTable.optionGrants ?? [];
+  const rows =
+    grants
+      .map(
+        (g, i) => `<div class='grantrow' role='group' aria-label='Option grant ${i + 1}: ${esc(g.holder)}'>
+          <label class='f'><span>Holder</span><input type='text' maxlength='80' data-s='grant' data-i='${i}' data-k='holder' value='${esc(g.holder)}' placeholder='Option holder' aria-label='Holder, option grant ${i + 1}'></label>
+          <label class='f'><span>Options</span><input type='number' min='0' step='1' data-s='grant' data-i='${i}' data-k='shares' value='${Number(g.shares) || 0}' aria-label='Options granted, option grant ${i + 1}'></label>
+          <label class='f'><span>Strike (${esc(c)})</span><input type='number' min='0' step='any' data-s='grant' data-i='${i}' data-k='strikePrice' value='${Number(g.strikePrice) || 0}' aria-label='Strike price (${esc(c)}), option grant ${i + 1}'></label>
+          <label class='f'><span>Exercised</span><input type='number' min='0' step='1' data-s='grant' data-i='${i}' data-k='exercised' value='${Number(g.exercised) || 0}' aria-label='Shares exercised, option grant ${i + 1}'></label>
+          <label class='f'><span>Kind</span><select data-s='grant' data-i='${i}' data-k='kind' aria-label='Kind of the exercised shares, option grant ${i + 1}'>${HOLDER_KINDS.map((k) => `<option value='${k}'${(g.kind ?? 'employee') === k ? ' selected' : ''}>${titleCase(k)}</option>`).join('')}</select></label>
+          <button data-act='del-grant' data-i='${i}' aria-label='Remove option grant ${i + 1}'>×</button>
+        </div>`,
+      )
+      .join('') || `<div class='row empty'>No option grants.</div>`;
+  return `<h2>Option grants</h2>
+    <p class='muted'>A grant is options to buy common stock at a strike price. When grants are listed they are the granted options (the total granted is their sum). Exercised shares become a common row for the holder and the company receives exercised × strike in cash; a grant of 0 options is ignored while you fill the row in.</p>
+    <div class='list cap' role='region' aria-label='Option grants editor'>
+      ${rows}
+      <button data-act='add-grant'>+ Add option grant</button>
+    </div>`;
+}
+
 /** Pay-to-play outcomes in the priced round and the later rounds, with the same round without the provision ("vs"). */
 function payToPlayTable(path: RoundPath, c: string): string {
   if (path.payToPlay.length === 0) return '';
@@ -406,7 +458,7 @@ function laterRoundsSection(ws: Workspace, c: string, roundLabel: string, path: 
     table = list(path.warnings.map((w) => `Warning: ${w}`));
   }
   return `<h2>Later rounds</h2>
-    <p class='muted'>Rounds after ${esc(roundLabel)}, in order: how much each holder owns after each one. Each round starts from the cap table the round before it leaves: SAFEs, notes and earlier investors keep their shares and liquidation preferences, and the pool is topped up again. Holders with a pro rata % (and a round's investors, by its pro rata %) buy their share of each later round out of it. Anti-dilution is modelled for convertible notes that have it (broad-based or narrow-based weighted average, full ratchet) and pay-to-play can be set on the priced round or a later round; secondary sales are modelled at the priced round's close (see Secondary sales). Anti-dilution for the round's other preferred shares and secondary sales between later rounds are not modelled.</p>
+    <p class='muted'>Rounds after ${esc(roundLabel)}, in order: how much each holder owns after each one. Each round starts from the cap table the round before it leaves: SAFEs, notes and earlier investors keep their shares and liquidation preferences, and the pool is topped up again. Holders with a pro rata % (and a round's investors, by its pro rata %) buy their share of each later round out of it. Anti-dilution is modelled for convertible notes that have it (broad-based or narrow-based weighted average, full ratchet) and pay-to-play can be set on the priced round or a later round; secondary sales are modelled at the priced round's close (see Secondary sales); option grants carry their strikes into the later rounds (exercised shares are common stock). Anti-dilution for the round's other preferred shares, secondary sales and option grants between later rounds are not modelled.</p>
     ${table}
     <div class='list cap' tabindex='0' role='region' aria-label='Later rounds editor, scrollable'>
       ${editor}
@@ -453,14 +505,19 @@ const captable: ViewDefinition = {
       </div>
       ${roundComplete ? `${liquidationFields(round?.liquidation, c)}${payToPlayFields(round?.payToPlay)}` : `<p class='muted'>Both a pre-money valuation and an investment are needed before the round is modelled; until then, only capped SAFEs convert.</p>`}`;
     // Keep the editor available even when the table is empty or the current numbers cannot be priced.
-    const editors = `<details class='detail' data-keep='cap-editors'${noHolders ? ' open' : ''}><summary>Edit shareholders, option pool, SAFEs, notes and secondary sales</summary>
+    const grantList = ws.capTable.optionGrants ?? [];
+    const grantedShown = grantList.length
+      ? `<p class='muted'>Options granted: ${fmtNum(grantList.reduce((t, g) => t + (Number(g.shares) || 0), 0))} shares (the sum of the option grants below).</p>`
+      : field('capTable', 'optionsGranted', 'Options already granted', ws.capTable.optionsGranted ?? 0, 'shares');
+    const editors = `<details class='detail' data-keep='cap-editors'${noHolders ? ' open' : ''}><summary>Edit shareholders, option pool, SAFEs, notes, secondary sales and option grants</summary>
       ${holdersEditor(ws)}
       <h2>Option pool</h2>
       <p class='muted'>Granted options count as fully diluted shares today. The unissued pool is reserved for future hires; a priced round can top it up to the target percentage, and that top-up dilutes existing holders and post-money SAFEs (pre-money SAFEs count it in their cap price, so it does not dilute them).</p>
       <div class='fields'>
-        ${field('capTable', 'optionsGranted', 'Options already granted', ws.capTable.optionsGranted ?? 0, 'shares')}
+        ${grantedShown}
         ${field('capTable', 'optionPoolAvailable', 'Unissued option pool', ws.capTable.optionPoolAvailable ?? 0, 'shares')}
       </div>
+      ${optionGrantsEditor(ws, c)}
       ${safesEditor(ws, c)}
       ${notesEditor(ws, c)}
       ${secondariesEditor(ws, c)}
@@ -533,6 +590,8 @@ const captable: ViewDefinition = {
     // SAFEs before any priced round (no shares yet: an uncapped or discount-only SAFE has no `liquidity`):
     // paid their Purchase Amount back in a dissolution.
     const preRoundSafe = new Set(exitTable.exit.filter((x) => x.kind === 'safe' && x.shares === 0).map((x) => x.id));
+    // Option grants with a strike: paid their spread when in the money, nothing when out of the money.
+    const struck = exitTable.exit.some((x) => (x.strike ?? 0) > 0);
     const takesLabel = (p: (typeof exit)[number]): string => (dissolution && preRoundSafe.has(p.id) ? 'Purchase Amount back' : TAKES[p.takes]);
     // With pay-to-play in any round: the same exit without the provision, as "vs".
     const withoutExit = path?.finalWithoutPayToPlay && path.payToPlay.length ? exitWaterfall(path.finalWithoutPayToPlay, ctx.exitValue, { breakpoints: false, dissolution }) : null;
@@ -579,6 +638,7 @@ const captable: ViewDefinition = {
     ${notesTable(r, c, afterById)}
     ${r.hasRound ? allocationTable(r, c, roundLabel) : ''}
     ${secondaryTable(r, c)}
+    ${optionGrantsTable(r, c)}
     ${path ? payToPlayTable(path, c) : ''}
     ${roundFields}
     ${later}
@@ -589,7 +649,7 @@ const captable: ViewDefinition = {
     <div class='fields'>${field('exit', 'value', dissolution ? 'Amount left to distribute (planning figure, not saved)' : 'Exit value (planning figure, not saved)', ctx.exitValue, c)}<label class='f'><span>Event</span><select data-s='exit' data-k='mode' aria-label='Sale or dissolution'><option value='sale'${dissolution ? '' : ' selected'}>Sale (Liquidity Event)</option><option value='dissolution'${dissolution ? ' selected' : ''}>Dissolution (wind-down)</option></select></label></div>
     <p class='muted'>${esc(exitNote)}</p>
     <div class='scroll' tabindex='0' role='region' aria-label='Exit payouts, scrollable'><table><caption class='sr-only'>Exit payouts</caption><tr><th scope='col'>Holder</th><th scope='col'>Ownership</th><th scope='col'>Takes</th><th scope='col'>Payout</th></tr>${payouts}</table></div>
-    <p class='muted'>Ownership is as converted, without the unissued pool.${withoutPayout ? ' The second payout ("vs") is the same exit with no pay-to-play provision.' : ''} ${dissolution ? 'In a dissolution each SAFE holder is paid its Purchase Amount only (YC post-money safe, Dissolution Event), not the as-converted amount a sale can pay. ' : ''}${exitTable.exit.some((x) => x.kind === 'note' && x.shares === 0) ? 'The convertible notes are debt here: repaid their principal first, without interest. Ignores option strike prices, taxes, other debt and deal costs.' : 'Ignores option strike prices, taxes, debt and deal costs.'} A planning model, not legal or tax advice.</p>`;
+    <p class='muted'>Ownership is as converted, without the unissued pool.${withoutPayout ? ' The second payout ("vs") is the same exit with no pay-to-play provision.' : ''} ${dissolution ? 'In a dissolution each SAFE holder is paid its Purchase Amount only (YC post-money safe, Dissolution Event), not the as-converted amount a sale can pay. ' : ''}${struck ? `Options with a strike are paid their spread (common price less strike) when in the money and nothing when out of the money; the strike is cash to the company on exercise${w.strikeCash > 0 ? ` (${fmtMoney(w.strikeCash, c)} at this exit, not in the payouts)` : ''}. ${exitTable.exit.some((x) => x.kind === 'note' && x.shares === 0) ? 'The convertible notes are debt here: repaid their principal first, without interest. ' : ''}Taxes, other debt and deal costs are ignored.` : exitTable.exit.some((x) => x.kind === 'note' && x.shares === 0) ? 'The convertible notes are debt here: repaid their principal first, without interest. Ignores option strike prices, taxes, other debt and deal costs.' : 'Ignores option strike prices, taxes, debt and deal costs.'} A planning model, not legal or tax advice.</p>`;
   },
   brief(s: State): Brief | null {
     const ws = s.workspace;
