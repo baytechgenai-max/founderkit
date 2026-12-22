@@ -382,9 +382,9 @@ Carta-class tooling keep the official records.
 - **Not modelled**: SAFE anti-dilution and MFN, anti-dilution for a round's other preferred shares, pay-to-play
   for unconverted SAFEs or notes, compounding other than annual (each full 365 days) and day counts other than
   Actual/365, exit multiples, a note's own maturity terms, new SAFEs or notes between priced rounds, secondary sales between
-  later rounds or in term-sheet comparison, option vesting, expiry or tax on exercise, options granted after a round's
-  close out of the post-round pool, and option grants in term-sheet comparison (they apply to every offer as
-  entered).
+  later rounds or in term-sheet comparison, option vesting, expiry or tax on exercise, options granted after a
+  round's close out of the post-round pool (including out of a term sheet's pool top-up; saved grants apply to
+  every offer as entered).
 - **Share precision**: the cap-table solver stops when a step is under one part in 10^12 of the capitalization,
   with an error bound. Terms that cannot be priced at all (SAFEs that would need more than the round gives them)
   are refused with a sentence saying what to change, not priced wrong. Shares are shown as whole shares and the
