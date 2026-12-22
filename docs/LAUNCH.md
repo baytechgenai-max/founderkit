@@ -163,8 +163,8 @@ Title: `Show HN: FounderKit – compare term sheets on your own cap table, insid
 >
 > It is a planning model, not legal advice; board seats, protective provisions and anti-dilution are not compared.
 
-First comment: the honest limits (one priced round at a time, exit payouts ignore option strike prices and taxes,
-benchmarks are rules of thumb), plus a short explanation of how post-money SAFEs are modeled.
+First comment: the honest limits (one priced round at a time, exit payouts ignore taxes and option vesting, benchmarks
+are rules of thumb), plus a short explanation of how post-money SAFEs are modeled.
 
 ## X thread
 
