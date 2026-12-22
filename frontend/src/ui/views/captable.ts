@@ -508,6 +508,9 @@ const captable: ViewDefinition = {
     // Each figure is rounded on its own, as in the text the model reads (call 12): a column
     // rounded as a whole showed figures the model never saw, and equal stakes as unequal.
     const afterById = new Map(r.rows.map((row) => [row.id, row.pctAfter]));
+    // The discount-only SAFE warning is about a sale before a round (it can take up to amount / discount rate);
+    // in a dissolution the safe gets its Purchase Amount back by its own terms, so the warning does not apply.
+    const warnings = ctx.exitMode === 'dissolution' ? r.warnings.filter((x) => !/discount-only SAFE can take more/.test(x)) : r.warnings;
     const rows = r.rows
       .map(
         (row) => `<tr><th scope='row'>${esc(row.name)} <span class='muted'>${esc(kindLabel(row.kind))}</span></th>
@@ -522,35 +525,46 @@ const captable: ViewDefinition = {
       '',
       '',
     ]);
-    const w = exitWaterfall(exitTable, ctx.exitValue);
+    // A sale (a Liquidity Event) or a Dissolution Event (the company shuts down): in a dissolution a SAFE
+    // before a priced round takes its Purchase Amount back and never converts (YC post-money safe, 1(c)).
+    const dissolution = ctx.exitMode === 'dissolution';
+    const w = exitWaterfall(exitTable, ctx.exitValue, { dissolution });
     const exit = w.payouts;
+    // SAFEs before any priced round (no shares yet: an uncapped or discount-only SAFE has no `liquidity`):
+    // paid their Purchase Amount back in a dissolution.
+    const preRoundSafe = new Set(exitTable.exit.filter((x) => x.kind === 'safe' && x.shares === 0).map((x) => x.id));
+    const takesLabel = (p: (typeof exit)[number]): string => (dissolution && preRoundSafe.has(p.id) ? 'Purchase Amount back' : TAKES[p.takes]);
     // With pay-to-play in any round: the same exit without the provision, as "vs".
-    const withoutExit = path?.finalWithoutPayToPlay && path.payToPlay.length ? exitWaterfall(path.finalWithoutPayToPlay, ctx.exitValue, { breakpoints: false }) : null;
+    const withoutExit = path?.finalWithoutPayToPlay && path.payToPlay.length ? exitWaterfall(path.finalWithoutPayToPlay, ctx.exitValue, { breakpoints: false, dissolution }) : null;
     const withoutPayout = withoutExit ? new Map(withoutExit.payouts.map((p) => [p.id, p.payout])) : null;
     const payouts =
       exit
-        .map((p) => `<tr><th scope='row'>${esc(p.name)}</th><td>${stakePct(p.pct)}</td><td>${TAKES[p.takes]}</td><td>${fmtMoney(p.payout, c)}${withoutPayout ? ` <span class='muted'>vs ${fmtMoney(withoutPayout.get(p.id) ?? 0, c)}</span>` : ''}</td></tr>`)
+        .map((p) => `<tr><th scope='row'>${esc(p.name)}</th><td>${stakePct(p.pct)}</td><td>${takesLabel(p)}</td><td>${fmtMoney(p.payout, c)}${withoutPayout ? ` <span class='muted'>vs ${fmtMoney(withoutPayout.get(p.id) ?? 0, c)}</span>` : ''}</td></tr>`)
         .join('') +
       (exit.length > 0 ? totalRow([esc(fmtPct(sum(exit.map((p) => p.pct)))), '', fmtMoney(sum(exit.map((p) => p.payout)), c)]) : '');
     const prefSeries = w.series.filter((x) => x.preference > 0);
     const breaks = prefSeries
       .filter((x) => x.breakpoint !== null)
       .map((x) => `${joinWords(x.names.slice(0, 3))}${x.names.length > 3 ? ' and others' : ''} converts above ${fmtMoney(x.breakpoint!, c)}`);
+    const dissolutionNote = dissolution
+      ? `Dissolution Event: the company shuts down and distributes what is left (creditors and debt first).${preRoundSafe.size ? ' Each SAFE holder is paid its Purchase Amount back and never converts (YC post-money safe, Dissolution Event).' : ''} `
+      : '';
     const exitNote =
-      prefSeries.length === 0
+      dissolutionNote +
+      (prefSeries.length === 0
         ? 'No liquidation preferences: everyone is paid by ownership.'
         : `Liquidation preferences total ${fmtMoney(w.totalPreference, c)} (${joinWords([...new Set(prefSeries.map(termsText))])}). Preferred is paid first, by seniority; each series then takes the greater of its preference or its as-converted share.${breaks.length ? ` ${breaks.join('; ')}.` : ''}${
             w.stable
               ? ''
               : ' At this exit no choice is stable for every series (SAFEs next to earlier preferred stock, before a new round): the split shown converts each series that gains by converting, in order. A lawyer’s waterfall may differ.'
-          }`;
+          }`);
     return `<div class='tiles'>
       ${tile('Founders', fmtStakePct(r.founderPctAfter), `from ${fmtStakePct(r.founderPctBefore)}`, r.founderPctAfter < 50 && r.hasRound ? 'g-ok' : '')}
       ${tile('Founder dilution', fmtPct(r.founderDilutionPct), r.hasRound ? `through ${roundLabel}` : 'from SAFEs')}
       ${tile('SAFEs convert to', fmtPct(r.safePctAfter), `${r.safeConversions.length} outstanding`)}
       ${tile('Post-money', r.postMoney === null ? '–' : fmtMoney(r.postMoney, c), r.pricePerShare === null ? 'no priced round' : `${fmtSharePrice(r.pricePerShare, c)} per share`)}
     </div>
-    ${list([...r.insights, ...r.warnings.map((w) => `Warning: ${w}`)])}
+    ${list([...r.insights, ...warnings.map((w) => `Warning: ${w}`)])}
     <h2>Ownership${r.hasRound ? ` after ${esc(roundLabel)}` : ''}</h2>
     <p class='muted'>${afterNote}</p>
     <div class='scroll' tabindex='0' role='region' aria-label='Ownership table, scrollable'><table><caption class='sr-only'>Ownership before and after</caption><tr><th scope='col'>Holder</th><th scope='col'>Before</th><th scope='col'>After</th><th scope='col'><span class='sr-only'>Bar</span></th><th scope='col'>Value</th></tr>${rows}${ownershipTotal}</table></div>
@@ -566,10 +580,10 @@ const captable: ViewDefinition = {
     ${editors}
     ${ocfExportBlock()}
     <h2>Exit waterfall${exitAfter ? ` after ${esc(exitAfter)}` : ''}</h2>
-    <div class='fields'>${field('exit', 'value', 'Exit value (planning figure, not saved)', ctx.exitValue, c)}</div>
+    <div class='fields'>${field('exit', 'value', dissolution ? 'Amount left to distribute (planning figure, not saved)' : 'Exit value (planning figure, not saved)', ctx.exitValue, c)}<label class='f'><span>Event</span><select data-s='exit' data-k='mode' aria-label='Sale or dissolution'><option value='sale'${dissolution ? '' : ' selected'}>Sale (Liquidity Event)</option><option value='dissolution'${dissolution ? ' selected' : ''}>Dissolution (wind-down)</option></select></label></div>
     <p class='muted'>${esc(exitNote)}</p>
     <div class='scroll' tabindex='0' role='region' aria-label='Exit payouts, scrollable'><table><caption class='sr-only'>Exit payouts</caption><tr><th scope='col'>Holder</th><th scope='col'>Ownership</th><th scope='col'>Takes</th><th scope='col'>Payout</th></tr>${payouts}</table></div>
-    <p class='muted'>Ownership is as converted, without the unissued pool.${withoutPayout ? ' The second payout ("vs") is the same exit with no pay-to-play provision.' : ''} ${exitTable.exit.some((x) => x.kind === 'note' && x.shares === 0) ? 'The convertible notes are debt here: repaid their principal first, without interest. Ignores option strike prices, taxes, other debt and deal costs.' : 'Ignores option strike prices, taxes, debt and deal costs.'} A planning model, not legal or tax advice.</p>`;
+    <p class='muted'>Ownership is as converted, without the unissued pool.${withoutPayout ? ' The second payout ("vs") is the same exit with no pay-to-play provision.' : ''} ${dissolution ? 'In a dissolution each SAFE holder is paid its Purchase Amount only (YC post-money safe, Dissolution Event), not the as-converted amount a sale can pay. ' : ''}${exitTable.exit.some((x) => x.kind === 'note' && x.shares === 0) ? 'The convertible notes are debt here: repaid their principal first, without interest. Ignores option strike prices, taxes, other debt and deal costs.' : 'Ignores option strike prices, taxes, debt and deal costs.'} A planning model, not legal or tax advice.</p>`;
   },
   brief(s: State): Brief | null {
     const ws = s.workspace;

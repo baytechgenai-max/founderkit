@@ -54,6 +54,12 @@ export interface UiContext {
   config: UiConfig;
   /** Exit value entered on the cap table view; kept outside the workspace on purpose. */
   exitValue: number;
+  /**
+   * How the exit value is split: a sale (a Liquidity Event, default) or a Dissolution Event (the company shuts
+   * down; each SAFE before a priced round is paid its Purchase Amount back and never converts). View-only, like
+   * exitValue; kept outside the workspace.
+   */
+  exitMode?: 'sale' | 'dissolution';
   demo: boolean;
   /**
    * False when the host said it cannot take a message from the view (its capabilities have no `message`):

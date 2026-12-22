@@ -87,6 +87,8 @@ let state: State | null = null;
 let status = '';
 let statusTone: StatusTone = 'info';
 let exitValue = 100_000_000;
+/** How the exit value is split: a sale (default) or a Dissolution Event (cap_table_modeler's dissolution). */
+let exitMode: 'sale' | 'dissolution' = 'sale';
 /** Term sheet comparison: whose payout ('' = the founders) and the sale prices to table (the assistant's last ask). */
 let compareFocus = '';
 let compareExits: number[] | undefined;
@@ -296,6 +298,9 @@ function accept(payload: unknown, fromView = false): string | null {
   // The model asked about one sale price (cap_table_modeler's exitValue): show the same one.
   const asked = (p as { exitValue?: unknown }).exitValue;
   if (!fromView && typeof asked === 'number' && Number.isFinite(asked) && asked >= 0) exitValue = asked;
+  // A dissolution question (cap_table_modeler's dissolution: true) splits the exit as a Dissolution Event; any
+  // other result from the model goes back to a sale.
+  if (!fromView) exitMode = (p as { dissolution?: unknown }).dissolution === true ? 'dissolution' : 'sale';
   // compare_term_sheets: show the comparison for the same holder and sale prices the assistant used.
   const compare = (p as { compare?: { focus?: unknown; exits?: unknown; matchAt?: unknown; afterLaterRounds?: unknown } }).compare;
   if (!fromView && compare && typeof compare === 'object') {
@@ -682,7 +687,7 @@ function hostCanAsk(): boolean | undefined {
 }
 
 function uiContext(): UiContext {
-  return { config: uiConfig, exitValue, demo, canAsk: hostCanAsk(), undoLabel: undo?.label, shareLink: shareLink ?? undefined, compareFocus: compareFocus || undefined, compareExits, compareMatchAt, compareAfterLater };
+  return { config: uiConfig, exitValue, exitMode, demo, canAsk: hostCanAsk(), undoLabel: undo?.label, shareLink: shareLink ?? undefined, compareFocus: compareFocus || undefined, compareExits, compareMatchAt, compareAfterLater };
 }
 
 /** Where read-only links open: the public web demo, which reads the numbers from the link in the reader's browser. */
@@ -1672,6 +1677,12 @@ root.addEventListener('change', (ev) => {
     return;
   }
   if (!section || !key) return;
+  if (section === 'exit' && key === 'mode') {
+    // View-only, like the exit value: a sale or a Dissolution Event (the company shuts down).
+    exitMode = el.value === 'dissolution' ? 'dissolution' : 'sale';
+    requestRender();
+    return;
+  }
   if (section === 'compare') {
     // View-only, like the exit value: whose payout the comparison shows, and the counter-offer's sale price.
     if (key === 'matchAt') {
