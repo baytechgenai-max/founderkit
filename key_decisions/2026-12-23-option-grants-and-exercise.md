@@ -118,8 +118,8 @@ unissued pool`; YC's Company Capitalization counts them too). An exercise theref
 diluted ownership and the exit spread; zero exercise; all exercised; strike above the exit price; strike above
 the round price; in the money at the round price with the round numbers unchanged; later rounds; next to
 preferred stock and in a dissolution; grants replacing `optionsGranted` and a strike-0 grant; refusals; founder
-kind; a seeded sweep of 60 cap tables x 5 exits checking payouts + strike cash = exit, the spread rule and that
-an exercise changes no one's net payout when in the money) plus the OCF export test; all 13 fail on the code
+kind; plus a seeded sweep of 60 cap tables x 5 exits checking payouts + strike cash = exit, the spread rule and
+that an exercise changes no one's net payout when in the money; and the OCF export test); all 13 fail on the code
 before this change. Plus schema/store tests (`backend/test/option-exercise.test.ts`), e2e through
 `cap_table_modeler` and `fk_save_section` (`backend/test/server.e2e.test.ts`), view tests
-(`frontend/test/option-exercise.display.test.ts`) and one demo check.
+(`frontend/test/option-exercise.display.test.ts`) and two demo checks.
