@@ -375,6 +375,8 @@ class Model {
         price = p;
         inMoney = split.inMoney;
         strikeCash = split.strikeCash;
+        // With no common stock or units and only out-of-the-money options, no one can claim the money left.
+        if (p === 0 && active.length === 0 && this.commonShares === 0) break;
         left = 0;
         break;
       }
