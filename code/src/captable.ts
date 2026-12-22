@@ -562,7 +562,8 @@ export function normalizeTerms(t: LiquidationTerms | undefined | null): Terms {
 
 const p2pIdList = (key: string, v: unknown): string[] => {
   if (v === undefined || v === null) return [];
-  if (!Array.isArray(v) || v.some((s) => typeof s !== 'string' || !s.trim())) throw new Error(`payToPlay.${key} must be a list of names (holder ids or series names).`);
+  const what = key === 'participating' ? 'holder ids' : 'series names';
+  if (!Array.isArray(v) || v.some((s) => typeof s !== 'string' || !s.trim())) throw new Error(`payToPlay.${key} must be a list of names (${what}).`);
   return [...new Set(v.map((s) => (s as string).trim()))];
 };
 

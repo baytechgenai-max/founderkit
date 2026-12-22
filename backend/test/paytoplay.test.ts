@@ -19,6 +19,12 @@ describe('pay-to-play in the tool schemas', () => {
     }
   });
 
+  it('the tool schema describes the notes\' compounding (simple or annual) and pay-to-play on the round', () => {
+    const shape = modelInput(capTableShape).shape;
+    expect(shape.notes.description).toContain('simple by default, or compounded once per full 365 days with compounding: "annual"');
+    expect(shape.round.description).toContain('Pass null to remove it');
+  });
+
   it('refuses an unknown convertTo and a non-object provision, naming the field', () => {
     const bad = model.safeParse({ round: { ...base, payToPlay: { convertTo: 'shadow' } } });
     expect(bad.success).toBe(false);
@@ -82,6 +88,12 @@ describe('pay-to-play on a term sheet (2026-12-23, round 22)', () => {
     }
     // Omitted means none, as before.
     expect(model.safeParse({ offers: [offer, { ...offer, name: 'B' }] }).success).toBe(true);
+  });
+
+  it('the tool schema describes the notes\' compounding (simple or annual) and pay-to-play on the round', () => {
+    const shape = modelInput(capTableShape).shape;
+    expect(shape.notes.description).toContain('simple by default, or compounded once per full 365 days with compounding: "annual"');
+    expect(shape.round.description).toContain('Pass null to remove it');
   });
 
   it('refuses an unknown convertTo and a non-object provision, naming the field', () => {

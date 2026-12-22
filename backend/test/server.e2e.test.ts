@@ -158,6 +158,9 @@ describe('founderkit server over stdio', () => {
     expect(byName.get('cap_table_modeler').inputSchema.additionalProperties).toBe(false);
     expect(byName.get('cap_table_modeler').inputSchema.properties.safes.items.additionalProperties).toBe(false);
     expect(byName.get('cap_table_modeler').description).toContain('replace the saved list');
+    // QA round 23: the description names pay-to-play and that secondaries replace the saved list.
+    expect(byName.get('cap_table_modeler').description).toContain('pay-to-play');
+    expect(byName.get('cap_table_modeler').description).toContain('secondaries each replace the saved list');
     expect(byName.get('runway_simulator').description).toContain('replace the saved list');
   });
 

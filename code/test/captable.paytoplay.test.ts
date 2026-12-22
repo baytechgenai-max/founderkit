@@ -150,7 +150,8 @@ describe('pay-to-play in a priced round, hand-computed', () => {
   it('refuses what it cannot read', () => {
     const bad = (payToPlay: unknown) => () => computeCapTable(roundA(payToPlay as PricedRound['payToPlay']));
     expect(bad('yes')).toThrow('payToPlay must be an object.');
-    expect(bad({ participating: 'seed' })).toThrow('payToPlay.participating must be a list of names');
+    expect(bad({ participating: 'seed' })).toThrow('payToPlay.participating must be a list of names (holder ids).');
+    expect(bad({ appliesTo: 'Seed' })).toThrow('payToPlay.appliesTo must be a list of names (series names).');
     expect(bad({ convertTo: 'shadow' })).toThrow("payToPlay.convertTo must be 'common' or an object of lesser-series terms.");
     expect(bad({ convertTo: { multiple: -1 } })).toThrow('payToPlay.convertTo.multiple must be 0 or more.');
     expect(bad({ convertTo: { participating: 'yes' } })).toThrow('payToPlay.convertTo.participating must be true or false.');

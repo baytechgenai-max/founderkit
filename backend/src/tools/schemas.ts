@@ -260,7 +260,7 @@ const capTableShapeFor = (strict: boolean) => ({
     .array(noteRow(strict))
     .max(100)
     .optional()
-    .describe('Outstanding convertible notes. They convert in the priced round on principal plus simple interest to its closeDate, at the lowest of the pre-money cap price, the discount price and the round price. A note may have an MFN clause (the lowest price of any later note in the list) and anti-dilution (if a later priced round prices below its conversion price: broad-based or narrow-based weighted average, or full ratchet). Pass [] to remove them.'),
+    .describe('Outstanding convertible notes. They convert in the priced round on principal plus interest to its closeDate (simple by default, or compounded once per full 365 days with compounding: "annual"), at the lowest of the pre-money cap price, the discount price and the round price. A note may have an MFN clause (the lowest price of any later note in the list) and anti-dilution (if a later priced round prices below its conversion price: broad-based or narrow-based weighted average, or full ratchet). Pass [] to remove them.'),
   secondaries: z
     .array(secondaryRow(strict))
     .max(MAX_SECONDARIES)
