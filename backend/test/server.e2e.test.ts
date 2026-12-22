@@ -161,6 +161,9 @@ describe('founderkit server over stdio', () => {
     // QA round 23: the description names pay-to-play and that secondaries replace the saved list.
     expect(byName.get('cap_table_modeler').description).toContain('pay-to-play');
     expect(byName.get('cap_table_modeler').description).toContain('secondaries each replace the saved list');
+    // QA round 25: the dissolution wording is qualified for before a priced round (after it the split is a sale's).
+    expect(byName.get('cap_table_modeler').description).toContain('before a priced round each SAFE holder is paid its Purchase Amount back');
+    expect(byName.get('cap_table_modeler').description).toContain("the split is the same as a sale's");
     expect(byName.get('runway_simulator').description).toContain('replace the saved list');
   });
 
