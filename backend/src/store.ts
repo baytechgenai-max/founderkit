@@ -15,6 +15,7 @@ import type {
   Investor,
   LiquidationTerms,
   MetricsInput,
+  OptionGrant,
   PayToPlay,
   PreferredTerms,
   PricedRound,
@@ -28,7 +29,7 @@ import type {
   UpdateFigures,
   UpdateNarrative,
 } from '@founderkit/core';
-import { ANTI_DILUTION_TYPES, dayNumber, FOLLOW_UP_STATUSES, sampleSentUpdate, type AntiDilution, type SampleLastUpdate, isStage, MAX_LATER_ROUNDS, MAX_OFFERS, MAX_SECONDARIES, plausibleDate } from '@founderkit/core';
+import { ANTI_DILUTION_TYPES, dayNumber, FOLLOW_UP_STATUSES, sampleSentUpdate, type AntiDilution, type SampleLastUpdate, isStage, MAX_LATER_ROUNDS, MAX_OFFERS, MAX_OPTION_GRANTS, MAX_SECONDARIES, plausibleDate } from '@founderkit/core';
 import sample from '../../data/sample-workspace.json';
 
 export interface Workspace {
@@ -190,8 +191,9 @@ export const ROW_LISTS = {
 export type RowList = keyof typeof ROW_LISTS;
 export const ROW_LIST_NAMES = Object.keys(ROW_LISTS) as RowList[];
 
-const ID_PREFIX: Record<RowList | 'investors' | 'notes', string> = {
+const ID_PREFIX: Record<RowList | 'investors' | 'notes' | 'grants', string> = {
   notes: 'note',
+  grants: 'grant',
   holders: 'holder',
   safes: 'safe',
   hires: 'hire',
@@ -344,7 +346,7 @@ export function repairRow(list: RowList, input: unknown): Record<string, unknown
  * them, and the section revisions must not move between loads), until the next save
  * writes them to the file.
  */
-export function withRowIds<T extends { id?: string }>(rows: T[], list: RowList | 'investors' | 'notes'): T[] {
+export function withRowIds<T extends { id?: string }>(rows: T[], list: RowList | 'investors' | 'notes' | 'grants'): T[] {
   const seen = new Set<string>();
   const fresh: number[] = [];
   const out = rows.map((row, index) => {
@@ -378,6 +380,9 @@ export function assignRowIds(ws: Workspace): void {
   // Notes (2026-12-19) are kept only when there are some, as the repair does.
   if (ws.capTable.notes?.length) ws.capTable.notes = withRowIds(ws.capTable.notes, 'notes');
   else delete ws.capTable.notes;
+  // Option grants (2026-12-23) are kept only when there are some, as the repair does.
+  if (ws.capTable.optionGrants?.length) ws.capTable.optionGrants = withRowIds(ws.capTable.optionGrants, 'grants');
+  else delete ws.capTable.optionGrants;
   ws.runway.hires = withRowIds(ws.runway.hires ?? [], 'hires');
   ws.runway.raises = withRowIds(ws.runway.raises ?? [], 'raises');
   ws.runway.oneOffs = withRowIds(ws.runway.oneOffs ?? [], 'oneOffs');
@@ -428,6 +433,26 @@ function repairPayToPlay(input: unknown): PayToPlay | undefined {
     if (Object.keys(lesser).length) out.convertTo = lesser;
   }
   return out;
+}
+
+/** An option grant (2026-12-23) as stored: holder, whole shares, strike price (0 or more), exercised when above 0,
+ *  kind when given. Kept only when non-empty, so older files repair to the same JSON and keep their revisions.
+ *  A row with 0 shares is kept (the view holds it while it is being filled in); the engine ignores it. */
+function repairGrant(input: unknown): OptionGrant | null {
+  const g = dict(input);
+  if (Object.keys(g).length === 0) return null;
+  const id = strOr(g.id).trim().slice(0, 60);
+  const holder = strOr(g.holder).trim().slice(0, 80);
+  const exercised = shareCount(g.exercised);
+  const kind = HOLDER_KINDS.includes(strOr(g.kind) as HolderKind) ? (strOr(g.kind) as HolderKind) : undefined;
+  return {
+    ...(id ? { id } : {}),
+    holder,
+    shares: shareCount(g.shares),
+    strikePrice: clamp(numOr(g.strikePrice), 0, 1e12),
+    ...(exercised > 0 ? { exercised } : {}),
+    ...(kind ? { kind } : {}),
+  };
 }
 
 /**
@@ -513,6 +538,8 @@ function repairCapTable(input: unknown, base: CapTableInput): CapTableInput {
     .map(repairSecondary)
     .filter((s): s is SecondarySale => s !== null)
     .slice(0, MAX_SECONDARIES);
+  // Option grants (2026-12-23): only stored when there are some.
+  const optionGrants = withRowIds(list(c.optionGrants, repairGrant), 'grants').slice(0, MAX_OPTION_GRANTS);
   return {
     holders,
     optionsGranted: shareCount(c.optionsGranted, base.optionsGranted ?? 0),
@@ -521,6 +548,7 @@ function repairCapTable(input: unknown, base: CapTableInput): CapTableInput {
     ...(notes.length ? { notes } : {}),
     round: repairedRound,
     ...(secondaries.length ? { secondaries } : {}),
+    ...(optionGrants.length ? { optionGrants } : {}),
     ...(laterRounds.length ? { laterRounds } : {}),
     ...(offers.length ? { offers } : {}),
   };

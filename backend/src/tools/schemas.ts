@@ -8,7 +8,7 @@
  * a field added there must not break saving.
  */
 import { z } from 'zod';
-import { DATE_MAX, DATE_MIN, MAX_SECONDARIES, STAGES, dayNumber, plausibleDate } from '@founderkit/core';
+import { DATE_MAX, DATE_MIN, MAX_OPTION_GRANTS, MAX_SECONDARIES, STAGES, dayNumber, plausibleDate } from '@founderkit/core';
 
 type Shape = Record<string, z.ZodType>;
 
@@ -236,6 +236,29 @@ const secondaryRow = (strict: boolean) => {
       path: ['pricePerShare'],
     });
 };
+/**
+ * An option grant: options to buy common stock at a strike price, and shares exercised so far. Strict for the model
+ * (a holder, whole shares above 0, a strike of 0 or more, exercised at most shares); lenient for the view, which
+ * holds a row while it is being filled in (0 shares is ignored by the engine).
+ */
+const grantRow = (strict: boolean) => {
+  const row = obj(
+    {
+      id: rowId,
+      holder: strict ? z.string().min(1, 'An option holder is needed.').max(80) : label,
+      shares: strict
+        ? z.number().int('Use a whole number of shares.').gt(0, 'shares must be more than 0; to remove a grant, leave it out of the list').max(1e13)
+        : shareCount,
+      strikePrice: strict ? z.number().min(0, 'strikePrice must be 0 or more.').max(1e12) : posMoney,
+      exercised: strict ? z.number().int('Use a whole number of shares.').min(0, 'exercised must be 0 or more.').max(1e13).optional() : shareCount.optional(),
+      kind: z.enum(['founder', 'investor', 'employee', 'advisor', 'other']).optional().describe("Kind of the common row an exercise creates. Default 'employee'."),
+    },
+    strict,
+  );
+  if (!strict) return row;
+  return row.refine((g) => (g.exercised ?? 0) <= g.shares, { message: 'exercised cannot be more than shares', path: ['exercised'] });
+};
+
 const roundObj = (strict: boolean, what: string) =>
   obj(
     {
@@ -267,6 +290,13 @@ const capTableShapeFor = (strict: boolean) => ({
     .optional()
     .describe(
       'Secondary sales: existing holders sell shares to a buyer at a price per share (pricePerShare, or atRoundPrice: true for the round\'s price). A sale is modelled when the priced round closes (or today without a round): the money goes to the seller and none to the company; total shares, the round price, SAFE and note conversions and pro rata do not change; the buyer is a new row holding the seller\'s class (common, or the same preferred series with the money invested moved in proportion). Pro rata rights stay with the seller. Pass [] to remove them.',
+    ),
+  optionGrants: z
+    .array(grantRow(strict))
+    .max(MAX_OPTION_GRANTS)
+    .optional()
+    .describe(
+      'Option grants with a strike price: holder, shares, strikePrice and exercised (shares exercised so far; default 0). When listed these are the granted options (optionsGranted is ignored). Exercising moves shares from Options granted to a new common row for the holder and pays exercised x strikePrice cash to the company: issued shares rise (the other holders\' share of the issued stock falls), fully diluted ownership does not change (granted options were already counted), and the holder is paid as common in the exit. Unexercised options are paid their spread (common price less strike) when in the money and nothing when out of the money; the strike is cash to the company on exercise. Pass [] to remove them.',
     ),
   round: obj(
     {

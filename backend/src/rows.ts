@@ -193,6 +193,8 @@ const FIELD_LABELS: Record<string, string> = {
   'capTable.holders': 'list of shareholders',
   'capTable.safes': 'list of SAFEs',
   'capTable.notes': 'list of convertible notes',
+  'capTable.secondaries': 'list of secondary sales',
+  'capTable.optionGrants': 'list of option grants',
   'capTable.optionsGranted': 'options granted',
   'capTable.optionPoolAvailable': 'unissued option pool',
   'capTable.round': 'priced round',

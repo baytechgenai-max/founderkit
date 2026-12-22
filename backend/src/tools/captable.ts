@@ -8,11 +8,12 @@ import { OVERWRITE } from './annotations';
 import { capTableShape, defined, modelInput, offersField } from './schemas';
 import { compareLines, exitLines } from '../summaries';
 
-/** `laterRounds: []` or `notes: []` removes the key, so the file is the same as one that never had them. */
-function withPatch<T extends { laterRounds?: unknown[]; notes?: unknown[] }>(saved: T, patch: Record<string, unknown>): T {
+/** `laterRounds: []`, `notes: []` or `optionGrants: []` removes the key, so the file is the same as one that never had them. */
+function withPatch<T extends { laterRounds?: unknown[]; notes?: unknown[]; optionGrants?: unknown[] }>(saved: T, patch: Record<string, unknown>): T {
   const next = { ...saved, ...patch } as T;
   if (Array.isArray(next.laterRounds) && next.laterRounds.length === 0) delete next.laterRounds;
   if (Array.isArray(next.notes) && next.notes.length === 0) delete next.notes;
+  if (Array.isArray(next.optionGrants) && next.optionGrants.length === 0) delete next.optionGrants;
   return next;
 }
 
@@ -25,7 +26,7 @@ export function registerCapTableTools(server: McpServer, deps: ToolDeps): void {
     {
       title: 'Cap table and dilution modeler',
       description:
-        'Show an interactive cap table: current ownership, SAFE conversion (post-money and pre-money, caps and discounts), convertible notes (simple or annually compounded interest to the round\'s closeDate, pre-money cap, discount, maturity, MFN: the lowest price of a later note, anti-dilution in later down rounds: broad-based or narrow-based weighted average or full ratchet), a priced round with option pool top-up and pay-to-play (participating preferred holders keep their preferred and buy their full pro rata share; non-participants priced down convert to common or a lesser series), pro rata rights (proRataPct on holders, SAFEs, notes and rounds), secondary sales (secondaries: an existing holder sells shares to a buyer at a price per share, or at the round price: proceeds to the seller, the cap table after, and the buyer carried into later rounds), founder dilution and exit payouts through the liquidation waterfall (preferences, participation, seniority). Pass exitValue to answer "what do we each get if we sell for X", and exitValue with dissolution: true to answer "if we shut down with $X left, who gets what": a Dissolution Event, where before a priced round each SAFE holder is paid its Purchase Amount back and never converts (YC post-money safe, Dissolution Event) and notes are repaid their principal as debt; after a priced round the SAFEs are Safe Preferred Stock and the notes have converted, so the split is the same as a sale\'s. Preferred takes its preference or converts if that pays more, and common is paid last. Pass holders, SAFEs, notes or round terms the founder mentioned; omitted fields keep their saved values. holders, safes, notes and secondaries each replace the saved list, so include the entries that should stay. Set save=false for a hypothetical term sheet.',
+        'Show an interactive cap table: current ownership, SAFE conversion (post-money and pre-money, caps and discounts), convertible notes (simple or annually compounded interest to the round\'s closeDate, pre-money cap, discount, maturity, MFN: the lowest price of a later note, anti-dilution in later down rounds: broad-based or narrow-based weighted average or full ratchet), a priced round with option pool top-up and pay-to-play (participating preferred holders keep their preferred and buy their full pro rata share; non-participants priced down convert to common or a lesser series), pro rata rights (proRataPct on holders, SAFEs, notes and rounds), secondary sales (secondaries: an existing holder sells shares to a buyer at a price per share, or at the round price: proceeds to the seller, the cap table after, and the buyer carried into later rounds), option grants and exercise (optionGrants: holder, shares, strikePrice and exercised: exercised shares become a common row for the holder and pay exercised x strikePrice cash to the company; issued shares rise, fully diluted ownership does not change; unexercised options are paid their spread in the exit when in the money and nothing when out of the money), founder dilution and exit payouts through the liquidation waterfall (preferences, participation, seniority). Pass exitValue to answer "what do we each get if we sell for X", and exitValue with dissolution: true to answer "if we shut down with $X left, who gets what": a Dissolution Event, where before a priced round each SAFE holder is paid its Purchase Amount back and never converts (YC post-money safe, Dissolution Event) and notes are repaid their principal as debt; after a priced round the SAFEs are Safe Preferred Stock and the notes have converted, so the split is the same as a sale\'s. Preferred takes its preference or converts if that pays more, and common is paid last. Pass holders, SAFEs, notes or round terms the founder mentioned; omitted fields keep their saved values. holders, safes, notes and secondaries each replace the saved list, so include the entries that should stay; optionGrants replaces the saved grants too. Set save=false for a hypothetical term sheet.',
       inputSchema: modelInput({
         ...capTableShape,
         save: z.boolean().optional().describe('Default true. false = what-if only, nothing is saved.'),
@@ -80,7 +81,7 @@ export function registerCapTableTools(server: McpServer, deps: ToolDeps): void {
   );
 
   // The cap table fields a founder may give in the same breath as the offers ("we have two founders and a SAFE").
-  const { holders, optionsGranted, optionPoolAvailable, safes, notes } = capTableShape;
+  const { holders, optionsGranted, optionPoolAvailable, optionGrants, safes, notes } = capTableShape;
   registerAppTool(
     server,
     'compare_term_sheets',
@@ -96,6 +97,7 @@ export function registerCapTableTools(server: McpServer, deps: ToolDeps): void {
         holders,
         optionsGranted,
         optionPoolAvailable,
+        optionGrants,
         safes,
         notes,
         afterLaterRounds: z.boolean().optional().describe('true = the sale is after the saved later rounds (each offer followed by them, e.g. "which seed offer is better once we raise the A"). Default false: just after the offer\'s round. Not saved.'),

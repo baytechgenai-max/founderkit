@@ -164,6 +164,9 @@ describe('founderkit server over stdio', () => {
     // QA round 25: the dissolution wording is qualified for before a priced round (after it the split is a sale's).
     expect(byName.get('cap_table_modeler').description).toContain('before a priced round each SAFE holder is paid its Purchase Amount back');
     expect(byName.get('cap_table_modeler').description).toContain("the split is the same as a sale's");
+    // Round 25: option grants and exercise are named, and optionGrants replaces the saved grants.
+    expect(byName.get('cap_table_modeler').description).toContain('option grants and exercise');
+    expect(byName.get('cap_table_modeler').description).toContain('optionGrants replaces the saved grants');
     expect(byName.get('runway_simulator').description).toContain('replace the saved list');
   });
 
@@ -2215,5 +2218,87 @@ describe('Dissolution Event through cap_table_modeler (2026-12-23)', () => {
     // Negative and beyond 1e15 are refused by the schema.
     expect((await tool('cap_table_modeler', { exitValue: -1, dissolution: true })).isError).toBe(true);
     expect((await tool('cap_table_modeler', { exitValue: 1e16, dissolution: true })).isError).toBe(true);
+  });
+});
+
+describe('option grants and exercise through cap_table_modeler (2026-12-23)', () => {
+  beforeAll(async () => {
+    await tool('set_company_profile', { currency: 'USD' });
+  });
+  // code/test/captable.option-exercise.test.ts, the base case: Founders 8M common, pool 1M; Alice 1M options at
+  // $0.10, 400,000 exercised: $40,000 cash to the company, 400,000 new common shares, 600,000 options left.
+  const setup = (extra: Record<string, unknown> = {}) =>
+    tool('cap_table_modeler', {
+      holders: [{ id: 'f', name: 'Founders', kind: 'founder', shares: 8_000_000 }],
+      optionsGranted: 0,
+      optionPoolAvailable: 1_000_000,
+      optionGrants: [{ id: 'g1', holder: 'Alice', shares: 1_000_000, strikePrice: 0.1, exercised: 400_000 }],
+      safes: [],
+      notes: [],
+      laterRounds: [],
+      secondaries: [],
+      round: null,
+      ...extra,
+    });
+
+  it('models a grant and its exercise, shows the spread at an exit, and saves the grant', async () => {
+    const res = await setup();
+    expect(res.isError).toBeFalsy();
+    const body = res.content[0].text as string;
+    expect(body).toContain('Option exercise: Alice exercised 400,000 options at USD 0.1000 a share: $40K to the company and 400,000 new common shares.');
+    expect(body).toContain("Issued shares go from 8,000,000 to 8,400,000 (the other holders' share of the issued stock falls from 100% to 95.2%)");
+    expect(body).toContain('Cap table: Founders 80%, Option pool (unissued) 10%, Options granted 6%, Alice 4%.');
+    expect(onDisk().capTable.optionGrants).toEqual([{ id: 'g1', holder: 'Alice', shares: 1_000_000, strikePrice: 0.1, exercised: 400_000 }]);
+    expect(onDisk().capTable.optionsGranted).toBe(0);
+    // Exit at $10M: p = 10M / 9M; Founders 8,888,888.89; Alice options 600,000 x 1.0111111 = 606,666.67;
+    // Alice common 400,000 x 1.1111111 = 444,444.44; strike cash 600,000 x 0.10 = $60,000 (not in the payouts).
+    const r = await tool('cap_table_modeler', { exitValue: 10_000_000 });
+    expect(r.content[0].text).toContain('Exit at $10M through the liquidation waterfall: Founders $8.89M (common), Alice (options) $607K (options), Alice $444K (common).');
+    expect(r.content[0].text).toContain('Options with a strike are paid their spread (common price less strike) when in the money and nothing when out of the money; the strike is cash to the company on exercise ($60K at this exit, not part of the payouts).');
+    // The exit question saved nothing.
+    expect(onDisk().capTable.optionGrants).toEqual([{ id: 'g1', holder: 'Alice', shares: 1_000_000, strikePrice: 0.1, exercised: 400_000 }]);
+  });
+
+  it('refuses exercising more than granted and a negative strike; a 0-share row is ignored', async () => {
+    // The model's schema refuses too many exercised shares at once (a tool error naming the field)...
+    const bad = await tool('cap_table_modeler', { optionGrants: [{ holder: 'Alice', shares: 100, strikePrice: 0.1, exercised: 101 }], save: false });
+    expect(bad.isError).toBe(true);
+    expect(bad.content[0].text).toContain('exercised cannot be more than shares');
+    // ...and the view's lenient save holds the row while it is typed; the engine then says what is wrong in words.
+    await tool('fk_save_section', { section: 'capTable', data: { optionGrants: [{ id: 'g1', holder: 'Alice', shares: 100, strikePrice: 0.1, exercised: 101 }] } });
+    const engine = await tool('cap_table_modeler', {});
+    expect(engine.isError).toBeFalsy();
+    expect(engine.content[0].text).toContain('Cap table: cannot be computed (Option grant 1 (Alice): cannot exercise 101 options; the grant is for 100 shares.)');
+    const bad2 = await tool('cap_table_modeler', { optionGrants: [{ holder: 'Alice', shares: 100, strikePrice: -1 }], save: false });
+    expect(bad2.isError).toBe(true);
+    expect(bad2.content[0].text).toContain('strikePrice must be 0 or more');
+    // A 0-share row (a grant being filled in) is ignored by the engine: no options, no cash.
+    await tool('fk_save_section', { section: 'capTable', data: { optionGrants: [{ id: 'g1', holder: 'Alice', shares: 0, strikePrice: 0.1 }] } });
+    const empty = await tool('cap_table_modeler', {});
+    expect(empty.isError).toBeFalsy();
+    expect(empty.content[0].text).toContain('Cap table: Founders 88.9%, Option pool (unissued) 11.1%.');
+    // optionGrants: [] removes the grants, as notes: [] removes the notes.
+    const cleared = await tool('cap_table_modeler', { optionGrants: [] });
+    expect(cleared.isError).toBeFalsy();
+    expect(onDisk().capTable.optionGrants).toBeUndefined();
+  });
+
+  it('the view saves an option grant list, including a row being filled in', async () => {
+    const res = await tool('fk_save_section', {
+      section: 'capTable',
+      data: {
+        optionGrants: [
+          { holder: '', shares: 0, strikePrice: 0 },
+          { id: 'g-view', holder: 'Bob', shares: 500_000, strikePrice: 0.5, exercised: 100_000, kind: 'advisor' },
+        ],
+      },
+      view: 'captable',
+    });
+    expect(res.isError).toBeFalsy();
+    const saved = onDisk().capTable.optionGrants!;
+    expect(saved).toHaveLength(2);
+    expect(saved[0]).toMatchObject({ holder: '', shares: 0, strikePrice: 0 });
+    expect(saved[0]!.id).toMatch(/^grant-/);
+    expect(saved[1]).toEqual({ id: 'g-view', holder: 'Bob', shares: 500_000, strikePrice: 0.5, exercised: 100_000, kind: 'advisor' });
   });
 });

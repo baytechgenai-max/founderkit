@@ -108,7 +108,7 @@ export function exitLines(ws: Workspace, exitValue: number, opts: { dissolution?
     const path = computeRoundPath({ ...ws.capTable, currency: c });
     const r = path.final;
     const w = exitWaterfall(r, exitValue, { dissolution });
-    const how = { common: 'common', preference: 'preference', converted: 'converts', participating: 'preference + share' } as const;
+    const how = { common: 'common', preference: 'preference', converted: 'converts', participating: 'preference + share', options: 'options' } as const;
     // A SAFE before any priced round (no shares yet: an uncapped or discount-only SAFE has no `liquidity`):
     // in a dissolution it takes its Purchase Amount only (Cash-Out Amount).
     const preRoundSafe = new Set(r.exit.filter((x) => x.kind === 'safe' && x.shares === 0).map((x) => x.id));
@@ -132,6 +132,13 @@ export function exitLines(ws: Workspace, exitValue: number, opts: { dissolution?
     }
     const waiting = w.series.filter((s) => !s.converts && s.breakpoint !== null).slice(0, 4);
     if (waiting.length) lines.push(`- ${waiting.map((s) => `${seriesName(s)} converts above ${fmtMoney(s.breakpoint!, c)}`).join('; ')}.`);
+    const optionPayouts = w.payouts.filter((p) => p.takes === 'options');
+    if (optionPayouts.length) {
+      const outOfMoney = optionPayouts.filter((p) => !p.inTheMoney).length;
+      lines.push(
+        `- Options with a strike are paid their spread (common price less strike) when in the money and nothing when out of the money${outOfMoney ? ` (${outOfMoney} out of the money here)` : ''}; the strike is cash to the company on exercise${w.strikeCash > 0 ? ` (${fmtMoney(w.strikeCash, c)} at this exit, not part of the payouts)` : ''}. Exercised shares are common stock.`,
+      );
+    }
     if (!w.stable) {
       lines.push('- No conversion choice is stable for every series at this exit (SAFEs next to earlier preferred, before a new round); shown: each series converts if it gains, in order. Say a lawyer may split it differently.');
     }
