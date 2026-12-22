@@ -175,7 +175,7 @@ export function offersSection(ws: Workspace, ctx: UiContext): string {
   const c = ws.company.currency;
   const offers = (ws.capTable.offers ?? []) as TermSheetOffer[];
   const intro = `<h2 id='compare-term-sheets'>Compare term sheets</h2>
-    <p class='muted'>Two to four offers for the next priced round, each on this cap table (SAFEs, notes, pool and pro rata included): ownership, the effective pre-money once the pool top-up comes out of it, and what a sale pays under each offer's liquidation preference and pay-to-play provision (convertible notes' anti-dilution, MFN and annual compounding are the cap table's, applied to every offer). Saved with the workspace, never put in a read-only link. A planning model, not legal advice.</p>`;
+    <p class='muted'>Two to four offers for the next priced round, each on this cap table (SAFEs, notes, pool and pro rata included): ownership, the effective pre-money once the pool top-up comes out of it, and what a sale pays under each offer's liquidation preference and pay-to-play provision (convertible notes convert on this cap table, so their terms apply to every offer). Saved with the workspace, never put in a read-only link. A planning model, not legal advice.</p>`;
   if (offers.length < 2) {
     return `${intro}<p class='muted'>${offers.length ? 'Add a second term sheet to compare.' : ctx.canAsk === false ? 'Add the offers you have: the amount, pre-money, option pool and liquidation preference of each.' : 'Add the offers you have, or ask the assistant: “compare $5M at $20M pre with 2x participating against $5M at $16M pre, 1x”.'}</p>${editor(offers, c)}`;
   }
