@@ -766,8 +766,8 @@ function render(): void {
   const subHelp = root.querySelector<HTMLElement>('#sub-help');
   if (subHelp) subHelp.textContent = SUBSCRIPTION_HELP[subSource];
   // The options that mean something for the chosen source only: Amount per unit is a Stripe question; Paddle's and
-  // Polar's amounts are already net of discounts, so they have no coupon choice. Recurly has no coupon column at all,
-  // so it keeps the coupon choice (list prices must be chosen before it imports).
+  // Polar's amounts are already net of discounts and RevenueCat's feed has no discount column, so they have no coupon
+  // choice. Recurly has no coupon column at all, so it keeps the coupon choice (list prices must be chosen before it imports).
   const subAmountSelect = root.querySelector<HTMLSelectElement>('#sub-amount');
   if (subAmountSelect) {
     subAmountSelect.value = subAmount;
@@ -776,7 +776,7 @@ function render(): void {
   const subCouponSelect = root.querySelector<HTMLSelectElement>('#sub-coupons');
   if (subCouponSelect) {
     subCouponSelect.value = subCoupons;
-    (subCouponSelect.closest('label') as HTMLElement | null)?.toggleAttribute('hidden', NET_OF_DISCOUNTS.includes(subSource));
+    (subCouponSelect.closest('label') as HTMLElement | null)?.toggleAttribute('hidden', NO_COUPON_CHOICE.includes(subSource));
   }
   const finSelect = root.querySelector<HTMLSelectElement>('#fin-decimal');
   if (finSelect) finSelect.value = finDecimal;
@@ -1136,14 +1136,14 @@ async function readSubscriptionFile(file: File): Promise<void> {
   previewSubscriptions(await file.text(), file.name);
 }
 
-/** Sources whose amounts are already after discounts: no coupon choice. */
-const NET_OF_DISCOUNTS: readonly SubscriptionSource[] = ['paddle', 'polar'];
+/** Sources with no coupon choice: Paddle's and Polar's amounts are already after discounts; RevenueCat's feed has no discount column. */
+const NO_COUPON_CHOICE: readonly SubscriptionSource[] = ['paddle', 'polar', 'revenuecat'];
 
 /** The options the chosen source takes (amountIs is Stripe's; Paddle's and Polar's amounts are already net of discounts; Recurly needs coupons set to count at list prices). */
 function subOptions(kind: SubscriptionSource = subSource): { amountIs?: 'per-unit' | 'total'; coupons?: 'list-price' } {
   return {
     ...(kind === 'stripe' && subAmount ? { amountIs: subAmount } : {}),
-    ...(!NET_OF_DISCOUNTS.includes(kind) && subCoupons ? { coupons: subCoupons } : {}),
+    ...(!NO_COUPON_CHOICE.includes(kind) && subCoupons ? { coupons: subCoupons } : {}),
   };
 }
 
