@@ -1258,10 +1258,11 @@ function capTable(raw: CapTableInput, withCounterfactuals: boolean): CapTableRes
   });
   // Option exercises (2026-12-23): exercised shares become a common row for the holder (paid for at the strike, cash
   // to the company). They were already counted as granted options, so the totals and fully diluted ownership do not
-  // change; the new rows hold issued common stock. A holder of the same name stays a separate row (said in a warning).
+  // change; the new rows hold issued common stock. A holder of the same name stays a separate row (said in a warning);
+  // two grants to one holder are two rows of that holder's, not a clash with a shareholder, so they are not warned.
   const optionHolderIds: Array<string | null> = grants.map((g) => {
     if (!(g.exercised > 0)) return null;
-    if (eff.some((e) => e.name.trim().toLowerCase() === g.holder.toLowerCase())) {
+    if (holders.some((h) => h.name.trim().toLowerCase() === g.holder.toLowerCase())) {
       warnings.push(`Option grant (${g.holder}): the exercised shares are a separate common row from the holder already on the table with that name; the two are not merged.`);
     }
     const id = uniqueId('option', `exercise:${g.id}`);

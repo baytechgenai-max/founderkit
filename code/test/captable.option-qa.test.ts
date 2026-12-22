@@ -7,6 +7,8 @@
  * `exitPayoutFn` (the term-sheet comparison's payout curve) paid a grant its spread whenever the common price was
  * above its strike, even when the waterfall's rule left the grant out of the split (a grant too large to exercise:
  * including it would push the price below its strike). It now uses the same in-the-money set as `exitWaterfall`.
+ * And the same-name-holder warning fired on the second grant of one holder ("a separate common row from the holder
+ * already on the table with that name"); it now compares with the shareholders only.
  *
  * Plus regressions for the edges round 25 left untested: the unallocated guard (only out-of-the-money options can
  * claim nothing; the guard had no test), a strike exactly at the common price, an exercise next to a SAFE,
@@ -379,5 +381,50 @@ describe('option QA: grant and exercise row ids', () => {
     expect(payOf(w, 'grant:g1')).toMatchObject({ takes: 'options', inTheMoney: true, strike: 0.1 });
     close(w.strikeCash, 60_000, 6);
     close(payoutsTotal(w), 50_000_000, 2);
+  });
+
+  it('two grants to one holder are two rows of that holder\'s, not a clash with a shareholder: no same-name warning', () => {
+    // Alice: 1M at $0.10 (400,000 exercised: $40,000 cash, 600,000 left) and 500,000 at $0.50 (100,000 exercised:
+    // $50,000 cash, 400,000 left). Cash $90,000; options outstanding 1,000,000; fully diluted 8M + 1.5M = 9.5M.
+    // (Before the fix the second grant warned that it was "a separate common row from the holder already on the
+    // table with that name": it was comparing with Alice's first exercise row, not with a shareholder.)
+    const r = computeCapTable({
+      holders: founders,
+      optionGrants: [
+        { id: 'g1', holder: 'Alice', shares: 1_000_000, strikePrice: 0.1, exercised: 400_000 },
+        { id: 'g2', holder: 'Alice', shares: 500_000, strikePrice: 0.5, exercised: 100_000 },
+      ],
+    });
+    expect(r.optionGrants.map((g) => [g.id, g.holderId, g.cashPaid, g.unexercised])).toEqual([
+      ['g1', 'exercise:g1', 40_000, 600_000],
+      ['g2', 'exercise:g2', 50_000, 400_000],
+    ]);
+    expect(r.rows.filter((x) => x.name === 'Alice').map((x) => [x.id, x.sharesAfter])).toEqual([
+      ['exercise:g1', 400_000],
+      ['exercise:g2', 100_000],
+    ]);
+    expect(r.optionCash).toBe(90_000);
+    expect(r.optionsOutstanding).toBe(1_000_000);
+    expect(r.warnings.join('\n')).not.toContain('separate common row');
+    // Exit $10M: p = 10M / 9.5M = 20/19 = 1.05263 > 0.50 -> both grants in the money.
+    // Founders 8M x 20/19 = 8,421,052.63; Alice common 0.5M x 20/19 = 526,315.79;
+    // g1 0.6M x (20/19 - 0.1) = 571,578.95; g2 0.4M x (20/19 - 0.5) = 221,052.63;
+    // strike cash 0.6M x 0.10 + 0.4M x 0.50 = 60,000 + 200,000 = $260,000.
+    // 8,421,052.63 + 526,315.79 + 571,578.95 + 221,052.63 + 260,000 = $10M.
+    const w = exitWaterfall(r, 10_000_000);
+    close(w.commonPricePerShare, 20 / 19, 10);
+    close(payOf(w, 'f').payout, (8_000_000 * 20) / 19, 4);
+    close(payOf(w, 'exercise:g1').payout, (400_000 * 20) / 19, 4);
+    close(payOf(w, 'exercise:g2').payout, (100_000 * 20) / 19, 4);
+    close(payOf(w, 'g1').payout, 600_000 * (20 / 19 - 0.1), 4);
+    close(payOf(w, 'g2').payout, 400_000 * (20 / 19 - 0.5), 4);
+    close(w.strikeCash, 260_000, 6);
+    close(payoutsTotal(w), 10_000_000, 4);
+    // A shareholder of that name still gets the warning (round 25's rule).
+    const clash = computeCapTable({
+      holders: [...founders, { id: 'al', name: 'Alice', kind: 'advisor' as const, shares: 100_000 }],
+      optionGrants: [{ id: 'g1', holder: 'Alice', shares: 1_000_000, strikePrice: 0.1, exercised: 400_000 }],
+    });
+    expect(clash.warnings.join('\n')).toContain('the exercised shares are a separate common row from the holder already on the table with that name');
   });
 });
