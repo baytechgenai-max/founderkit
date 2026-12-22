@@ -17,6 +17,16 @@ of it.
   them. The saved round's own provision is replaced by the offer's, as its liquidation terms are (omitted = none).
   A convertible note's anti-dilution (after the later rounds), MFN and annual compounding already applied to every
   offer through the cap table; the comparison now states each in its insights. Defaults leave every existing
+- **Secondary sales** (`cap_table_modeler`, the cap table view and the assistant's text): the cap table can list
+  `secondaries`: an existing holder sells shares to a buyer at a price per share (`pricePerShare`, or
+  `atRoundPrice: true` for the round's price). The sale is modelled when the priced round closes (or today
+  without a round): the money goes to the seller and none to the company; total shares, the round price, SAFE
+  and note conversions, pool top-up, pro rata, anti-dilution and pay-to-play do not change. The buyer is a new
+  holder row holding the seller's class: common stock, or the same preferred series with the money invested
+  moved in proportion (total preferences unchanged). The view shows a Secondary sales table (seller, buyer,
+  class, shares, price, proceeds, seller before -> after, buyer after), the buyer's row in ownership and the
+  exit waterfall, and an editor; the assistant's text gives the proceeds and the seller's ownership before and
+  after; the buyer and the seller's remaining shares carry into later rounds. Defaults leave every existing
   number unchanged.
 - **Annual compounding on convertible notes** (`cap_table_modeler`, the cap table view and the web demo's note
   editor): `compounding: "simple"` (default) or `"annual"`. Annual compounds once for each full 365 days

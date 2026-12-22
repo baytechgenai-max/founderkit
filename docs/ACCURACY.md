@@ -220,8 +220,9 @@ single public standard to check against, so each rule below is FounderKit's stat
 ### Limits
 
 - **Anti-dilution is modelled for convertible notes that have it only** (see the convertible notes section). A
-  down round still warns that the round's other preferred shares are not adjusted. Secondary sales and new SAFEs
-  or notes between rounds are not modelled. Pro rata rights are modelled (section above).
+  down round still warns that the round's other preferred shares are not adjusted. Secondary sales are modelled
+  at the priced round's close (next section); secondary sales between later rounds and new SAFEs or notes between
+  rounds are not modelled. Pro rata rights are modelled (section above).
 - **Pay-to-play** (`PricedRound.payToPlay`, on the priced round or a later round) is modelled per existing
   preferred holder: a holder not in `participating` whose series is priced below its own price per share
   (`invested / shares`) converts to common stock, or to a lesser series on the terms given (`convertTo`), keeping
@@ -233,6 +234,41 @@ single public standard to check against, so each rule below is FounderKit's stat
 - **Later rounds start after the priced round.** With only SAFEs and no priced round, set the priced round first.
 - **Series names and terms**: each later round's terms apply to its own investors only. Holders entered by hand with
   preferred terms keep them.
+
+## Secondary sales (`CapTableInput.secondaries`)
+
+"Founders sell 1,000,000 shares to a new investor at the Series A price: what do they get, and who owns what
+after?" A secondary sale moves existing shares from a holder to a buyer at a price per share. It is modelled when
+the priced round closes, or today when no round is modelled.
+
+| Rule | In FounderKit | Source | Status |
+|---|---|---|---|
+| What moves | `shares` of the seller's holding go to a new buyer row (id = the sale's id). No new shares are issued and the company receives none of the money: the round price, SAFE and note conversions, pool top-up, pro rata, anti-dilution, pay-to-play and the totals are unchanged from the same cap table without the sale | A transfer of existing shares; standard secondary sale | Definition; hand-computed (`code/test/captable.secondary.test.ts`) |
+| Price | `pricePerShare` the buyer pays, or `atRoundPrice: true` for the modelled round's price per share; proceeds = `shares x price` to the seller | Agreed price | Definition |
+| Class and preference | The buyer holds the seller's class: common stock; or preferred of the same series and terms with `invested x shares sold / shares held` moved to the buyer and the rest kept by the seller, so total preference (`multiple x invested`) is unchanged. Pro rata rights do not transfer | Technical reading: a direct secondary transfers the shares; transfer restrictions and rights of first refusal are not modelled | FounderKit's reading; hand-computed |
+| Timing | At the priced round's close (or today). The seller's pro rata in that round is on the shares it held entering it; later rounds start from the post-sale table, with the buyer and the seller's remaining shares and preference carried forward | Same transfer of existing shares | Hand-computed for one path |
+| Founder ownership | `founderPctAfter` (and `founderDilutionPct`) counts the founder's shares after the sale; a founder that sells or buys moves the founder stake | Definition | Hand-computed |
+
+### Independent checks
+
+- **By hand** (`code/test/captable.secondary.test.ts`, 13 tests): Founders 6M common, Seed 3M preferred (3M
+  invested, 1.00), Series A 4M pre / 2M at 4/9 (total 13.5M). Founders sell 1M at the round price: 1M x 4/9 =
+  444,444.44; Founders 5M (37.037%), buyer 1M (7.4074%); total preferences 5M unchanged; at a 20M exit Founders
+  7.41M and the buyer 1.48M. A fixed-price sale with no round (Founders 8M at $2.00 for 1M -> $2M; 80% -> 70%,
+  buyer 10%; at an 8M exit Founders 5.25M, buyer 0.75M, Seed 2M). Seed sells 1M preferred at $0.50: buyer gets
+  invested 1M of the Seed series, Seed keeps 2M invested 2M; at a 6M exit Seed fund 2M, buyer 1M, Series A 2M,
+  Founders 1M. Pro rata on the pre-sale shares; a pay-to-play conversion leaves the buyer common; a buyer sold
+  on; a buyer and a scaled preference carried into a Series B (9M pre / 3M: Founders 27.78%, buyer 5.56%; at a
+  15M exit Seed fund 2M, buyer 1M, Founders 4.8M, A 3.6M, B 3.6M).
+- **Round numbers unchanged**: the same cap table with SAFEs and a pool top-up gives the same price, total,
+  pool top-up, SAFE shares and new investor shares with and without the sale (`captable.secondary.test.ts`).
+
+### Limits
+
+- **Not modelled**: transfer restrictions and rights of first refusal, merging a buyer into an existing holder's
+  row (the buyer is always its own row), capital gains and other tax, sales between later rounds (only at the
+  priced round's close or today), and secondary sales in term-sheet comparison (`offers.ts` leaves them out).
+  Decisions: `key_decisions/2026-12-23-secondary-sale.md`.
 
 ## Term sheet comparison (`code/src/offers.ts`)
 

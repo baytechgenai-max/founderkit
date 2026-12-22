@@ -329,6 +329,15 @@ Carta-class tooling keep the official records.
   round price, out of the round's investment: the round's price and size do not change, the new investors buy the
   rest. A SAFE's or note's right is in the round it converts in only; a round's investors can have one in the
   rounds after it.
+- **Secondary sales** (`secondaries`): an existing holder sells shares to a buyer at a price per share
+  (`pricePerShare`, or `atRoundPrice: true` for the round's price). The sale is modelled when the priced round
+  closes (or today without a round): the money goes to the seller and none to the company; total shares, the
+  round price, SAFE and note conversions, pro rata, anti-dilution and pay-to-play do not change. The buyer is a
+  new holder row holding the seller's class: common stock, or the same preferred series with the money invested
+  moved in proportion (`invested x shares sold / shares held`, so total preferences are unchanged). Pro rata
+  rights stay with the seller. The view and the assistant show each sale's shares, price, proceeds, the
+  seller's ownership before and after, and the buyer's stake; the buyer and the seller's remaining shares are
+  carried into later rounds. (record: [secondary sales](key_decisions/2026-12-23-secondary-sale.md)).
 - **The priced round, then up to four later rounds.** Each later round starts from the cap table the round before it
   left: SAFEs and earlier investors keep their shares and preferences, and the pool is topped up again. An exit is
   split after the last round. Anti-dilution is modelled for convertible notes that have it; anti-dilution for a
@@ -353,7 +362,8 @@ Carta-class tooling keep the official records.
   converts. Option strike prices, taxes and debt are ignored. Rules and sources: [docs/ACCURACY.md](docs/ACCURACY.md).
 - **Not modelled**: SAFE anti-dilution and MFN, anti-dilution for a round's other preferred shares, pay-to-play
   for unconverted SAFEs or notes, compounding other than annual (each full 365 days) and day counts other than
-  Actual/365, exit multiples, a note's own maturity terms, new SAFEs or notes between priced rounds.
+  Actual/365, exit multiples, a note's own maturity terms, new SAFEs or notes between priced rounds, secondary sales between
+  later rounds or in term-sheet comparison.
 - **Share precision**: the cap-table solver stops when a step is under one part in 10^12 of the capitalization,
   with an error bound. Terms that cannot be priced at all (SAFEs that would need more than the round gives them)
   are refused with a sentence saying what to change, not priced wrong. Shares are shown as whole shares and the
