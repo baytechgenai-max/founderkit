@@ -196,3 +196,29 @@ describe('cap table view: anti-dilution and MFN (2026-12-22)', () => {
     expect(text(nothing)).toContain('Solo: the note has an MFN clause, but no later note is in the list, so MFN changes nothing.');
   });
 });
+
+describe('cap table view: annual compounding on notes (round 21)', () => {
+  const base = {
+    holders: [{ id: 'f', name: 'Founders', kind: 'founder', shares: 9_000_000 }],
+    optionsGranted: 0,
+    optionPoolAvailable: 0,
+    safes: [],
+    round: { name: 'Seed', preMoney: 10_000_000, investment: 2_000_000, closeDate: '2027-01-01' },
+  };
+  const note = { id: 'n', investor: 'Angel note', principal: 500_000, interestRatePct: 8, issueDate: '2025-01-01' };
+
+  it('shows annual compounding in the table, the editor and the assistant text', () => {
+    const html = render(wsOf({ ...base, notes: [{ ...note, compounding: 'annual' }] }));
+    const t = text(html);
+    expect(t).toContain('Angel note annual compounding $500K $83.2K 730 days $583K 557,387');
+    expect(t).toContain('Angel note: interest compounds annually: $83.2K against $80K simple over 730 days, so it converts on $583K instead of $580K.');
+    expect(html).toContain("data-s='notes' data-i='0' data-k='compounding'");
+    expect(html).toContain("<option value='annual' selected>Annual</option>");
+    expect(summarize('captable', wsOf({ ...base, notes: [{ ...note, compounding: 'annual' }] }), '2026-12-19', 'w.json')).toContain('compounds annually');
+    // Simple notes keep the old table and editor.
+    const simple = render(wsOf({ ...base, notes: [note] }));
+    expect(text(simple)).toContain('Angel note $500K $80K 730 days $580K');
+    expect(text(simple)).not.toContain('annual compounding');
+    expect(simple).toContain("<option value='simple' selected>Simple</option>");
+  });
+});

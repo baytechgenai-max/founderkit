@@ -168,7 +168,8 @@ function notesEditor(ws: Workspace, c: string): string {
         (n, i) => `<div class='noterow' role='group' aria-label='Note ${i + 1}: ${esc(n.investor)}'>
           <label class='f wide'><span>Investor</span><input type='text' maxlength='80' data-s='notes' data-i='${i}' data-k='investor' value='${esc(n.investor)}' aria-label='Investor, note ${i + 1}'></label>
           ${num(i, 'principal', `Principal (${esc(c)})`, n.principal, "min='0'", `Principal (${esc(c)})`)}
-          ${num(i, 'interestRatePct', 'Interest %/yr', n.interestRatePct, "min='0' max='100'", 'Simple interest % per year')}
+          ${num(i, 'interestRatePct', 'Interest %/yr', n.interestRatePct, "min='0' max='100'", 'Interest % per year')}
+          <label class='f'><span>Compounding</span><select data-s='notes' data-i='${i}' data-k='compounding' aria-label='Interest compounding, note ${i + 1}'><option value='simple'${(n.compounding ?? 'simple') === 'simple' ? ' selected' : ''}>Simple</option><option value='annual'${n.compounding === 'annual' ? ' selected' : ''}>Annual</option></select></label>
           ${day(i, 'issueDate', 'Issued', n.issueDate)}
           ${day(i, 'maturityDate', 'Matures', n.maturityDate)}
           ${num(i, 'cap', `Pre-money cap (${esc(c)})`, n.cap, "min='0'", `Pre-money cap (${esc(c)})`)}
@@ -192,7 +193,7 @@ function notesTable(r: ReturnType<typeof computeCapTable>, c: string, after: Map
   if (r.noteConversions.length === 0) return '';
   const rows = r.noteConversions
     .map(
-      (n) => `<tr><th scope='row'>${esc(n.investor)}${n.pastMaturity ? ` <span class='muted'>past maturity</span>` : ''}${n.mfnApplied ? ` <span class='muted'>MFN</span>` : n.mfn ? ` <span class='muted'>MFN, no change</span>` : ''}</th><td>${fmtMoney(n.principal, c)}</td>
+      (n) => `<tr><th scope='row'>${esc(n.investor)}${n.pastMaturity ? ` <span class='muted'>past maturity</span>` : ''}${n.mfnApplied ? ` <span class='muted'>MFN</span>` : n.mfn ? ` <span class='muted'>MFN, no change</span>` : ''}${n.compounding === 'annual' ? ` <span class='muted'>annual compounding</span>` : ''}</th><td>${fmtMoney(n.principal, c)}</td>
         <td>${n.days === null ? '–' : `${fmtMoney(n.interest, c)} <span class='muted'>${fmtNum(n.days)} days</span>`}</td><td>${fmtMoney(n.amount, c)}</td>
         <td>${n.shares > 0 ? (n.shares < 0.5 ? esc('<1') : fmtNum(n.shares)) : '–'}</td>
         <td>${n.price === null ? '–' : esc(fmtSharePrice(n.price, c))}</td>
@@ -201,7 +202,7 @@ function notesTable(r: ReturnType<typeof computeCapTable>, c: string, after: Map
     .join('');
   const noRound = r.hasRound ? '' : ' Without a priced round notes do not convert; in a sale they are repaid their principal ahead of all stock.';
   return `<h2>Convertible notes</h2>
-    <p class='muted'>Each note converts its principal plus simple interest to the round's close date (Actual/365) at the lowest of its pre-money cap price, its discount price and the round price. A note with MFN takes the lowest price of any later note in the list; a note with anti-dilution is repriced if a later priced round falls below its conversion price (see Anti-dilution under Later rounds).${noRound}</p>
+    <p class='muted'>Each note converts its principal plus interest to the round's close date (Actual/365; simple, or compounded once per full 365 days when set to annual) at the lowest of its pre-money cap price, its discount price and the round price. A note with MFN takes the lowest price of any later note in the list; a note with anti-dilution is repriced if a later priced round falls below its conversion price (see Anti-dilution under Later rounds).${noRound}</p>
     <div class='scroll' tabindex='0' role='region' aria-label='Note conversions, scrollable'><table><caption class='sr-only'>Convertible note conversions</caption><tr><th scope='col'>Investor</th><th scope='col'>Principal</th><th scope='col'>Interest</th><th scope='col'>Converts</th>
       <th scope='col'>Shares</th><th scope='col'>Price</th><th scope='col'>Converts at</th><th scope='col'>Ownership</th><th scope='col'>Anti-dilution</th></tr>${rows}</table></div>`;
 }

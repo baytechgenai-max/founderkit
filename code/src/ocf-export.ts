@@ -424,8 +424,8 @@ export function exportOcf(source: OcfExportSource, options: OcfExportOptions = {
       interest_rates: rate > 0 && issued ? [{ rate: fraction(rate), accrual_start_date: issued }] : [],
       day_count_convention: 'ACTUAL_365',
       interest_payout: 'DEFERRED',
-      interest_accrual_period: 'DAILY',
-      compounding_type: 'SIMPLE',
+      interest_accrual_period: n.compounding === 'annual' ? 'ANNUAL' : 'DAILY',
+      compounding_type: n.compounding === 'annual' ? 'COMPOUNDING' : 'SIMPLE',
     };
     if (num(n.cap) > 0) mech.conversion_valuation_cap = money(num(n.cap));
     if (num(n.discountPct) > 0) mech.conversion_discount = fraction(Math.min(90, num(n.discountPct)));
@@ -467,7 +467,7 @@ export function exportOcf(source: OcfExportSource, options: OcfExportOptions = {
       ...(comments.length ? { comments } : {}),
     });
   }
-  if (noteCount) assumed.push('Convertible notes: simple interest on the Actual/365 day count, accrued daily and paid on conversion (FounderKit\'s model), converting in the next equity financing; the valuation cap is pre-money.');
+  if (noteCount) assumed.push('Convertible notes: interest on the Actual/365 day count, accrued daily and paid on conversion (simple, or compounded once per full 365 days where set: OCF COMPOUNDING with an ANNUAL accrual period), converting in the next equity financing; the valuation cap is pre-money.');
   if (maturities.length) notCarried.push(`Maturity dates of convertible notes (${listNames(maturities)}): OCF 1.2.1 has no field for one, so ${maturities.length === 1 ? 'it is' : 'they are'} only in the note's comments.`);
   if (ratesWithoutDate.length) notCarried.push(`Interest rates of notes with no issue date (${listNames(ratesWithoutDate)}): FounderKit counts no interest without one, and OCF needs the date the interest starts, so the rate is not written. Add the issue date and export again.`);
   if (proRataLines.length) notCarried.push(`Pro rata rights (${listNames(proRataLines)}): OCF 1.2.1 has no field with FounderKit's meaning (a convertible's pro_rata has no defined unit, and stock has none), so they are only in comments. Set them in the receiving system.`);

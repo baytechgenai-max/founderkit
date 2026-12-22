@@ -14,7 +14,7 @@
  *   discount and pre- or post-money timing.
  * - Convertible notes (a CONVERTIBLE_NOTE_CONVERSION mechanism) -> `notes`, when the interest is one simple
  *   Actual/365 rate: principal (the amount outstanding), rate, accrual start date, cap, discount. OCF 1.2.1 has
- *   no maturity date field; compounding or other day counts, several rates and rates with an end date are not
+ *   no maturity date field; daily or non-annual compounding, other day counts, several rates and rates with an end date are not
  *   imported (each listed with its reason).
  *
  * Cancellations, repurchases, transfers, retractions, reissuances (splits included, when every
@@ -406,7 +406,7 @@ function safeTerms(raw: Dict, ctx: Ctx, where: string): { kind: 'post-money' | '
  * required in OCF): one that leaves any of them out is listed too, not read as FounderKit's own convention (QA
  * 2026-12-19, B3; key_decisions/2026-12-19-qa-fixes.md).
  */
-function noteTerms(raw: Dict, ctx: Ctx, where: string): { ratePct: number; start: string | null; cap: bigint | null; discount: number | null; cashInterest: boolean; mfn: boolean; said: string[] } | { not: string } {
+function noteTerms(raw: Dict, ctx: Ctx, where: string): { ratePct: number; start: string | null; cap: bigint | null; discount: number | null; cashInterest: boolean; mfn: boolean; compounding: 'simple' | 'annual'; said: string[] } | { not: string } {
   const triggers = Array.isArray(raw.conversion_triggers) ? raw.conversion_triggers.filter(isDict) : [];
   const mechs = triggers
     .map((t) => (isDict(t.conversion_right) && isDict(t.conversion_right.conversion_mechanism) ? t.conversion_right.conversion_mechanism : null))
@@ -416,8 +416,8 @@ function noteTerms(raw: Dict, ctx: Ctx, where: string): { ratePct: number; start
   const same = mechs.every((m) => JSON.stringify(m) === JSON.stringify(mechs[0]));
   if (!same) return { not: 'its conversion triggers give different note terms, so FounderKit cannot tell which apply' };
   const m = mechs[0]!;
-  const compounding = str(m.compounding_type);
-  if (compounding && compounding !== 'SIMPLE') return { not: `its interest compounds (${compounding}); FounderKit models simple interest` };
+  const compoundingRaw = str(m.compounding_type);
+  if (compoundingRaw && compoundingRaw !== 'SIMPLE' && compoundingRaw !== 'COMPOUNDING') return { not: `its compounding type is ${compoundingRaw}; FounderKit models simple or annual (COMPOUNDING with an ANNUAL accrual period) interest` };
   const dayCount = str(m.day_count_convention);
   if (dayCount && dayCount !== 'ACTUAL_365') return { not: `its day count is ${dayCount}; FounderKit counts Actual/365` };
   const rates = Array.isArray(m.interest_rates) ? m.interest_rates.filter(isDict) : [];
@@ -439,6 +439,7 @@ function noteTerms(raw: Dict, ctx: Ctx, where: string): { ratePct: number; start
     discount = toNum(d) * 100;
   }
   const said: string[] = [];
+  let compounding: 'simple' | 'annual' = 'simple';
   const cashInterest = str(m.interest_payout) === 'CASH';
   // How interest accrues matters only when interest converts (a rate above 0, not paid in cash).
   if (ratePct > 0 && !cashInterest) {
@@ -447,7 +448,11 @@ function noteTerms(raw: Dict, ctx: Ctx, where: string): { ratePct: number; start
       return { not: `its terms leave out ${missing.join(', ')} (required in OCF), so FounderKit cannot tell whether its interest is simple, Actual/365 and daily as it counts it` };
     }
     const period = str(m.interest_accrual_period);
-    if (period !== 'DAILY') {
+    if (compoundingRaw === 'COMPOUNDING') {
+      // FounderKit compounds once per full 365 days: OCF's COMPOUNDING with an ANNUAL accrual period.
+      if (period !== 'ANNUAL') return { not: `its interest compounds (COMPOUNDING) with a ${period} accrual period; FounderKit models annual compounding (each full 365 days) only` };
+      compounding = 'annual';
+    } else if (period !== 'DAILY') {
       return { not: `its interest accrues ${period} (added once per period); FounderKit accrues it daily, which gives a different amount unless the round closes on a whole period` };
     }
     if (start !== null && !plausibleDate(start)) return { not: `its interest start date ${start} is outside ${DATE_MIN} to ${DATE_MAX}` };
@@ -458,7 +463,7 @@ function noteTerms(raw: Dict, ctx: Ctx, where: string): { ratePct: number; start
   const mfn = m.conversion_mfn === true;
   if (mfn) said.push('it is an MFN note; imported with mfn: true (the lowest conversion price of any later note in the list)');
   if (r0 && start === null) said.push('its interest start date is not a date, so no interest is counted');
-  return { ratePct: cashInterest ? 0 : ratePct, start, cap, discount, cashInterest, mfn, said };
+  return { ratePct: cashInterest ? 0 : ratePct, start, cap, discount, cashInterest, mfn, compounding, said };
 }
 
 /** Removal-type transactions by family; everything else is handled by name below. */
@@ -1173,6 +1178,7 @@ export function importOcf(files: OcfFileInput[]): OcfImport {
       if (terms.cap !== null && terms.cap > ZERO) note.cap = toNum(terms.cap);
       if (terms.discount !== null && terms.discount > 0) note.discountPct = Math.round(terms.discount * 1e6) / 1e6;
       if (terms.mfn) note.mfn = true;
+      if (terms.compounding === 'annual') note.compounding = 'annual';
       if (note.discountPct !== undefined && note.discountPct > 90) ctx.error(`The ${what}: a discount of ${note.discountPct}% is above the 90% FounderKit accepts.`);
       for (const line of terms.said) ctx.note(`The ${what}: ${line}.`);
       if (s.raw.pro_rata !== undefined) ctx.note(`The ${what} has a pro_rata value; read and not used (set the note's pro rata % by hand).`);

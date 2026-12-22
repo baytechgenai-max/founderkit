@@ -8,6 +8,13 @@ First published release. Not tagged or dated yet: it is published once the GitHu
 are settled (launch checklist in `docs/LAUNCH.md`). Everything that was listed as Unreleased on 2026-12-11 is part
 of it.
 
+- **Annual compounding on convertible notes** (`cap_table_modeler`, the cap table view and the web demo's note
+  editor): `compounding: "simple"` (default) or `"annual"`. Annual compounds once for each full 365 days
+  (Actual/365) and adds simple interest for the days left over: `principal x (1 + rate)^years x (1 + rate x rest /
+  365)`. The view, the assistant's text and an insight state what compounding adds over simple interest; the note's
+  preference is on the larger amount. OCF import reads `COMPOUNDING` with an `ANNUAL` accrual period as annual
+  compounding (other periods are still listed as not imported), and export writes it back. Defaults leave every
+  existing number unchanged.
 - **Versioned UI preference key and dev replacement warnings**: layout and density are stored under
   `founderkit.ui.v2`; the unversioned key from older builds is migrated on first load and a key from a newer
   or unknown version is left unread with a notice in the status line. Registering a view, profile, toolbar

@@ -318,6 +318,7 @@ export function repairNote(input: unknown): ConvertibleNote | null {
     // An unknown anti-dilution type is dropped (none, the default), not kept as a value the engine refuses.
     ...(n.antiDilution !== 'none' && ANTI_DILUTION_TYPES.includes(n.antiDilution as AntiDilution) ? { antiDilution: n.antiDilution as AntiDilution } : {}),
     ...(n.mfn === true ? { mfn: true } : {}),
+    ...(n.compounding === 'annual' ? { compounding: 'annual' as const } : {}),
   };
 }
 

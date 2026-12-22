@@ -1939,3 +1939,21 @@ describe('export_ocf over stdio (round 12)', () => {
     expect(res.content[0].text).toMatch(/formation date \(written as the as-of date/);
   });
 });
+
+describe('note annual compounding through the tool (round 21)', () => {
+  const holders = [{ name: 'Founders', kind: 'founder', shares: 9_000_000 }];
+  const round = { name: 'Seed', preMoney: 10_000_000, investment: 2_000_000, closeDate: '2027-01-01' };
+  const note = { investor: 'Angel note', principal: 500_000, interestRatePct: 8, issueDate: '2025-01-01', compounding: 'annual' };
+
+  it('converts on compounded interest, saves compounding: annual, and refuses an unknown value', async () => {
+    const r = await tool('cap_table_modeler', { holders, optionsGranted: 0, optionPoolAvailable: 0, safes: [], notes: [note], laterRounds: [], round });
+    expect(r.isError).toBeFalsy();
+    const text = r.content[0].text as string;
+    expect(text).toContain('Angel note: interest compounds annually: €83.2K against €80K simple');
+    const saved = onDisk().capTable.notes[0]!;
+    expect(saved).toMatchObject({ investor: 'Angel note', compounding: 'annual' });
+    const bad = await tool('cap_table_modeler', { notes: [{ ...note, compounding: 'monthly' }], save: false });
+    expect(bad.isError).toBe(true);
+    expect(bad.content[0].text).toContain('compounding');
+  });
+});

@@ -118,8 +118,13 @@ export interface ConvertibleNote {
   investor: string;
   /** Money lent. */
   principal: number;
-  /** Simple interest per year, in percent (6 means 6%). */
+  /** Interest per year, in percent (6 means 6%). */
   interestRatePct?: number;
+  /**
+   * How interest accrues (default 'simple'): 'simple' is `principal x rate x days / 365`; 'annual' compounds
+   * once for each full 365 days (`principal x (1 + rate)^years x (1 + rate x daysLeft / 365)`), Actual/365.
+   */
+  compounding?: NoteCompounding;
   /** YYYY-MM-DD: interest accrues from this date. */
   issueDate?: string;
   /** YYYY-MM-DD: the note is due. A round that closes later gets a warning. */
@@ -200,6 +205,9 @@ export type SafeBasis = 'cap' | 'discount' | 'round' | 'unconverted';
  * applies at `laterRounds` (see `NoteProtection` and `rounds.ts`).
  */
 export type AntiDilution = 'none' | 'broad-based' | 'narrow-based' | 'full-ratchet';
+/** Note interest: simple (default) or compounded once per full 365 days. */
+export type NoteCompounding = 'simple' | 'annual';
+export const NOTE_COMPOUNDING_TYPES: readonly NoteCompounding[] = ['simple', 'annual'];
 export const ANTI_DILUTION_TYPES: readonly AntiDilution[] = ['none', 'broad-based', 'narrow-based', 'full-ratchet'];
 
 /**
@@ -275,8 +283,10 @@ export interface NoteConversion {
   id: string;
   investor: string;
   principal: number;
-  /** Simple interest accrued to the round's close date (0 without the dates). */
+  /** Interest accrued to the round's close date (0 without the dates): simple unless `compounding` is 'annual'. */
   interest: number;
+  /** How the note's interest accrues ('simple' by default). */
+  compounding: NoteCompounding;
   /** Days of interest (Actual/365 Fixed), or null when the dates needed are not set. */
   days: number | null;
   /** What converts: principal + interest. */
@@ -454,12 +464,27 @@ export function dayNumber(date: string | undefined | null): number | null {
  * `principal x ratePct / 100 x days / 365`. `days` is null when a date is missing or not a real date;
  * a `to` before `from` accrues nothing (days 0).
  */
-export function noteInterest(principal: number, ratePct: number, from: string | undefined, to: string | undefined): { days: number | null; interest: number } {
+export function noteInterest(
+  principal: number,
+  ratePct: number,
+  from: string | undefined,
+  to: string | undefined,
+  compounding: NoteCompounding = 'simple',
+): { days: number | null; interest: number } {
   const a = dayNumber(from);
   const b = dayNumber(to);
   if (a === null || b === null) return { days: null, interest: 0 };
   const days = Math.max(0, b - a);
   const rate = Math.max(0, num(ratePct));
+  if (compounding === 'annual') {
+    // Each full 365 days (Actual/365) compounds once; the days left over add simple interest: the same as
+    // simple interest up to a year, more after it.
+    const years = Math.floor(days / NOTE_DAY_COUNT);
+    const rest = days - years * NOTE_DAY_COUNT;
+    const r = rate / 100;
+    const amount = principal * (1 + r) ** years * (1 + (r * rest) / NOTE_DAY_COUNT);
+    return { days, interest: amount - principal };
+  }
   return { days, interest: (principal * rate * days) / (100 * NOTE_DAY_COUNT) };
 }
 
@@ -546,6 +571,9 @@ function capTable(raw: CapTableInput, withCounterfactuals: boolean): CapTableRes
     if (n.mfn !== undefined && typeof n.mfn !== 'boolean') {
       throw new Error(`${who}: mfn must be true or false.`);
     }
+    if (n.compounding !== undefined && !NOTE_COMPOUNDING_TYPES.includes(n.compounding)) {
+      throw new Error(`${who}: compounding must be simple or annual (got "${String(n.compounding)}").`);
+    }
   }
   const notes = (raw.notes ?? [])
     .map((n, rawIndex) => ({ n, rawIndex }))
@@ -553,7 +581,8 @@ function capTable(raw: CapTableInput, withCounterfactuals: boolean): CapTableRes
     .map(({ n, rawIndex }, i) => {
       const principal = num(n.principal);
       const rate = clamp(num(n.interestRatePct), 0, 100);
-      const accrued = round ? noteInterest(principal, rate, n.issueDate, round.closeDate) : { days: null, interest: 0 };
+      const compounding = (n.compounding ?? 'simple') as NoteCompounding;
+      const accrued = round ? noteInterest(principal, rate, n.issueDate, round.closeDate, compounding) : { days: null, interest: 0 };
       const maturity = dayNumber(n.maturityDate);
       const close = round ? dayNumber(round.closeDate) : null;
       return {
@@ -568,6 +597,7 @@ function capTable(raw: CapTableInput, withCounterfactuals: boolean): CapTableRes
         proRataPct: clamp(num(n.proRataPct), 0, 100),
         antiDilution: (n.antiDilution ?? 'none') as AntiDilution,
         mfn: n.mfn === true,
+        compounding,
         rawIndex,
         days: accrued.days,
         interest: accrued.interest,
@@ -945,6 +975,7 @@ function capTable(raw: CapTableInput, withCounterfactuals: boolean): CapTableRes
       investor: n.investor,
       principal: n.principal,
       interest: n.interest,
+      compounding: n.compounding,
       days: n.days,
       amount: n.amount,
       shares,
@@ -977,6 +1008,14 @@ function capTable(raw: CapTableInput, withCounterfactuals: boolean): CapTableRes
       warnings.push(
         `${n.investor}: the round closes after this note's maturity date (${n.maturityDate}). What a note does at maturity (repayment, conversion at a set price, an extension) is in its own terms and is not modelled; it is shown converting in this round, with interest to the close date, as if extended.`,
       );
+    }
+    if (n.compounding === 'annual' && n.rate > 0 && n.days !== null && n.days > 0) {
+      const simple = noteInterest(n.principal, n.rate, n.issueDate, round.closeDate, 'simple').interest;
+      if (n.interest > simple + 1e-9) {
+        insights.push(
+          `${n.investor}: interest compounds annually: ${fmtMoney(n.interest, currency)} against ${fmtMoney(simple, currency)} simple over ${fmtNum(n.days)} days, so it converts on ${fmtMoney(n.amount, currency)} instead of ${fmtMoney(n.principal + simple, currency)}.`,
+        );
+      }
     }
     if (n.mfn) {
       const hasLater = notes.some((_, j) => isLaterNote(i, j));

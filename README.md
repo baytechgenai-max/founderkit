@@ -53,7 +53,7 @@ real host yet. [MP4](docs/screenshots/demo-clip.mp4); remake it with `infra/web-
 |---|---|
 | **Investor update** | This month's update to your investors: the key numbers from your workspace, each with the change since the last update you recorded as sent (the cash-out month investors track, not just months of runway), what investors will notice (a cash-out that moved earlier or appeared, MRR that fell, under six months of runway, a long gap since the last update), what became of the goals and asks of the update you last sent (done, partly, not done, dropped; answered or not, with your note), your highlights, lowlights, goals for next month and asks (written by your assistant from the conversation, editable), the email text to copy, and every update you sent with its numbers and text |
 | **Runway** | Months of cash, cash-out date, default alive or dead, breakeven, hiring and fundraising what-ifs, four scenarios side by side |
-| **Cap table** | Ownership before and after, post-money and pre-money SAFE conversion (caps and discounts), convertible notes (simple interest to the round's close date, pre-money cap, discount, a maturity warning, **MFN** and **anti-dilution**: broad-based or narrow-based weighted average, or full ratchet, when a later round prices below the note's conversion price), pro rata rights in each round, a priced round with option pool top-up, later rounds ("how much will we own after the seed and the Series A?"), founder dilution, exit payouts. **Import a whole cap table in one step from an Open Cap Table Format export** (`.ocf.zip` or its JSON files): shareholders with preferred terms, options, the pool, SAFEs and simple-interest convertible notes, with a preview of what comes in and what is left out (warrants, notes with compounding interest) before anything is replaced. CSV import (comma, semicolon or tab) for a plain list of holders |
+| **Cap table** | Ownership before and after, post-money and pre-money SAFE conversion (caps and discounts), convertible notes (simple or annually compounded interest to the round's close date, pre-money cap, discount, a maturity warning, **MFN** and **anti-dilution**: broad-based or narrow-based weighted average, or full ratchet, when a later round prices below the note's conversion price), pro rata rights in each round, a priced round with option pool top-up, later rounds ("how much will we own after the seed and the Series A?"), founder dilution, exit payouts. **Import a whole cap table in one step from an Open Cap Table Format export** (`.ocf.zip` or its JSON files): shareholders with preferred terms, options, the pool, SAFEs and convertible notes (simple or annually compounded interest), with a preview of what comes in and what is left out (warrants, notes with other compounding or day counts) before anything is replaced. CSV import (comma, semicolon or tab) for a plain list of holders |
 | **Compare term sheets** | Two to four offers for your next round, each on your own cap table (SAFEs, notes, pool and pro rata included): ownership and price per share, the **effective pre-money** once the option pool top-up comes out of it, what you get in a sale at several prices under each offer's liquidation preference, the **exact sale price where one offer overtakes another**, what each term costs you one term at a time, and a **counter-offer**: the pre-money, or the lower preference multiple, at which the weaker offer would pay you as much at the sale you think likely. The sale can be just after the round or after the later rounds you modelled ("which seed offer is better once we raise the A?"). A higher headline valuation with a 2x participating preference can pay you less than a lower clean one at every sale below hundreds of millions; this shows where, by how much, and what to ask for |
 | **Metrics** | A graded SaaS scorecard: MoM growth, burn multiple, LTV:CAC, CAC payback, quick ratio, churn, net revenue retention, magic number. A metric whose inputs were left blank shows "No data", never a grade; emptying an entered input sets it back to blank |
 | **Pipeline** | Investor board from target to committed, committed versus target, weighted coverage, follow-up nudges for stale conversations and overdue next steps |
@@ -302,8 +302,12 @@ Carta-class tooling keep the official records.
 - **A SAFE converts** at the lowest of its cap price, its discount price and the round price.
 - **The pre-money valuation covers** converted SAFEs and the pool top-up, so both dilute existing holders and
   not the new investor.
-- **Convertible notes** convert in the priced round on principal plus simple interest (Actual/365, from the issue
-  date to the round's close date), at the lowest of the cap price, the discount price and the round price. The cap
+- **Convertible notes** convert in the priced round on principal plus interest (Actual/365, from the issue
+  date to the round's close date), at the lowest of the cap price, the discount price and the round price.
+  Interest is simple by default (`principal x rate x days / 365`); with **annual compounding**
+  (`compounding: "annual"`) it compounds once for each full 365 days and the days left over add simple interest:
+  `principal x (1 + rate)^years x (1 + rate x rest / 365)`. The view and the assistant say what compounding adds
+  over simple interest. The cap
   is read as a **pre-money cap** with the same denominator as a pre-money SAFE (shares before the round plus the
   round's pool top-up), so notes do not dilute each other or pre-money SAFEs; post-money SAFEs count the notes'
   shares, as YC's form says. A round after the maturity date gets a warning and the note is still shown converting,
@@ -315,7 +319,7 @@ Carta-class tooling keep the official records.
   weighted average counts the fully diluted pre-round capitalization (issued shares, granted options, the
   unissued pool after its top-up, and all outstanding convertibles) as A; narrow-based counts issued shares only;
   full ratchet sets the price to the round price. The extra shares dilute existing holders, not the new investor,
-  and the view and the assistant show the difference against no anti-dilution. Compounding interest and other day
+  and the view and the assistant show the difference against no anti-dilution. Other compounding (daily, monthly) and other day
   counts are not modelled. Note forms vary: check yours against these rules
   ([record](key_decisions/2026-12-19-convertible-notes-pro-rata.md),
   [anti-dilution and MFN](key_decisions/2026-12-22-convertible-anti-dilution-mfn.md)).
@@ -336,8 +340,8 @@ Carta-class tooling keep the official records.
   1x non-participating, pari passu. The view and the assistant give the exit value above which each series
   converts. Option strike prices, taxes and debt are ignored. Rules and sources: [docs/ACCURACY.md](docs/ACCURACY.md).
 - **Not modelled**: SAFE anti-dilution and MFN, anti-dilution for a round's other preferred shares, pay-to-play,
-  compounding interest and other day counts, exit multiples, a note's own maturity terms, new SAFEs or notes
-  between priced rounds.
+  compounding other than annual (each full 365 days) and day counts other than Actual/365, exit multiples, a
+  note's own maturity terms, new SAFEs or notes between priced rounds.
 - **Share precision**: the cap-table solver stops when a step is under one part in 10^12 of the capitalization,
   with an error bound. Terms that cannot be priced at all (SAFEs that would need more than the round gives them)
   are refused with a sentence saying what to change, not priced wrong. Shares are shown as whole shares and the

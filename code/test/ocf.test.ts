@@ -700,8 +700,8 @@ describe('convertible notes in OCF: imported only on the terms FounderKit models
   };
   const excludedNote = (r: ReturnType<typeof importOcf>): string => r.excluded.find((e) => e.kind === 'note')?.text ?? '';
 
-  it('lists compounding interest, other day counts, several rates and an end date as not imported, with the reason', () => {
-    expect(excludedNote(variant((m) => (m.compounding_type = 'COMPOUNDING')))).toContain('its interest compounds (COMPOUNDING); FounderKit models simple interest, so it is not imported.');
+  it('lists daily or non-annual compounding, other day counts, several rates and an end date as not imported, with the reason', () => {
+    expect(excludedNote(variant((m) => (m.compounding_type = 'COMPOUNDING')))).toContain('its interest compounds (COMPOUNDING) with a DAILY accrual period; FounderKit models annual compounding (each full 365 days) only, so it is not imported.');
     expect(excludedNote(variant((m) => (m.day_count_convention = '30_360')))).toContain('its day count is 30_360; FounderKit counts Actual/365');
     expect(excludedNote(variant((m) => (m.interest_rates = [{ rate: '0.06', accrual_start_date: '2025-08-01' }, { rate: '0.08', accrual_start_date: '2026-08-01' }])))).toContain('it has 2 interest rates over time');
     expect(excludedNote(variant((m) => ((m.interest_rates as Array<Record<string, string>>)[0]!.accrual_end_date = '2026-01-31')))).toContain('its interest stops accruing on 2026-01-31');
@@ -709,6 +709,26 @@ describe('convertible notes in OCF: imported only on the terms FounderKit models
       expect(r.ok).toBe(true);
       expect(r.capTable!.notes).toEqual([]);
       expect(r.excluded.find((e) => e.kind === 'note')!.amount).toBe(150_000);
+    }
+  });
+
+  it('reads COMPOUNDING with an ANNUAL accrual period as annual compounding (round 21)', () => {
+    const r = variant((m) => {
+      m.compounding_type = 'COMPOUNDING';
+      m.interest_accrual_period = 'ANNUAL';
+    });
+    expect(r.ok).toBe(true);
+    expect(r.capTable!.notes).toEqual([{ investor: 'Note Lender', principal: 150_000, interestRatePct: 6, issueDate: '2025-08-01', compounding: 'annual' }]);
+    // Simple with an ANNUAL period is still refused: a simple note that adds its interest once a year is not daily.
+    const simpleAnnual = variant((m) => (m.interest_accrual_period = 'ANNUAL'));
+    expect(simpleAnnual.capTable!.notes).toEqual([]);
+    // COMPOUNDING with any other period is refused with the compounding message, not the accrual one.
+    for (const period of ['MONTHLY', 'QUARTERLY', 'SEMI_ANNUAL']) {
+      const x = variant((m) => {
+        m.compounding_type = 'COMPOUNDING';
+        m.interest_accrual_period = period;
+      });
+      expect(excludedNote(x)).toContain(`its interest compounds (COMPOUNDING) with a ${period} accrual period`);
     }
   });
 

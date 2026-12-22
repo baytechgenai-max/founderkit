@@ -37,3 +37,18 @@ describe('anti-dilution and MFN in the tool schemas', () => {
     ).toThrow('N: antiDilution must be one of none, broad-based, narrow-based, full-ratchet (got "ratchet").');
   });
 });
+
+describe('notes: compounding schema (round 21)', () => {
+  const model = modelInput(capTableShape);
+  const note = { investor: 'N', principal: 100_000 };
+  it('accepts simple and annual and refuses anything else naming the field', () => {
+    for (const compounding of ['simple', 'annual']) {
+      expect(model.safeParse({ notes: [{ ...note, compounding }] }).success, compounding).toBe(true);
+    }
+    expect(sectionSchemas.capTable.safeParse({ notes: [{ ...note, compounding: 'annual' }] }).success).toBe(true);
+    const bad = model.safeParse({ notes: [{ ...note, compounding: 'monthly' }] });
+    expect(bad.success).toBe(false);
+    expect(describeIssue(bad.error!.issues[0])).toContain('notes.0.compounding');
+    expect(() => computeCapTable({ holders: [{ name: 'F', kind: 'founder', shares: 1_000_000 }], notes: [{ investor: 'N', principal: 1, compounding: 'monthly' as never }] })).toThrow('N: compounding must be simple or annual (got "monthly").');
+  });
+});

@@ -1689,6 +1689,9 @@ root.addEventListener('change', (ev) => {
     } else if (key === 'mfn') {
       if (value === '1') next.mfn = true;
       else delete next.mfn;
+    } else if (key === 'compounding') {
+      if (value === 'annual') next.compounding = 'annual';
+      else delete next.compounding;
     } else if (isDate && value === '') delete next[key];
     notes[index] = next as unknown as (typeof notes)[number];
     ws.capTable.notes = notes;

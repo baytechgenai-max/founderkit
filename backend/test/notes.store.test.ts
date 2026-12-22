@@ -4,7 +4,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import { computeCapTable } from '@founderkit/core';
-import { canonicalField, repairRow, repairWorkspace } from '../src/store';
+import { canonicalField, repairNote, repairRow, repairWorkspace } from '../src/store';
 
 describe('notes and pro rata in the store', () => {
   it('keeps real dates and drops ones that are not on the calendar', () => {
@@ -128,5 +128,13 @@ describe('anti-dilution and MFN in the store (2026-12-22)', () => {
     const r = computeCapTable(ws.capTable);
     expect(r.noteConversions[0]).toMatchObject({ antiDilution: 'full-ratchet', mfn: true, mfnApplied: false });
     expect(r.warnings.some((w) => w.includes('no later note is in the list, so MFN changes nothing'))).toBe(true);
+  });
+});
+
+describe('notes: compounding (round 21)', () => {
+  it('stores compounding only when annual; simple and invalid are not stored', () => {
+    expect(repairNote({ investor: 'N', principal: 1, compounding: 'simple' })).not.toHaveProperty('compounding');
+    expect(repairNote({ investor: 'N', principal: 1, compounding: 'monthly' })).not.toHaveProperty('compounding');
+    expect(repairNote({ investor: 'N', principal: 1, compounding: 'annual' }).compounding).toBe('annual');
   });
 });

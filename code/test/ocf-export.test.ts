@@ -448,3 +448,39 @@ describe('note anti-dilution and MFN in the OCF package (2026-12-22)', () => {
     expect(r.notes.join('\n')).toContain('it is an MFN note; imported with mfn: true');
   });
 });
+
+describe('note annual compounding in the OCF package (round 21)', () => {
+  const ws: OcfExportSource = {
+    company: { name: 'Co', currency: 'USD' },
+    capTable: {
+      holders: [{ name: 'Founders', kind: 'founder', shares: 9_000_000 }],
+      optionsGranted: 0,
+      optionPoolAvailable: 0,
+      safes: [],
+      notes: [
+        { investor: 'Annual', principal: 500_000, interestRatePct: 8, issueDate: '2025-01-01', compounding: 'annual' },
+        { investor: 'Simple', principal: 100_000, interestRatePct: 6, issueDate: '2025-01-01' },
+      ],
+      round: null,
+    },
+  };
+
+  it('writes COMPOUNDING with an ANNUAL accrual period and reads it back as compounding: annual', () => {
+    const e = exportOcf(ws, AT);
+    expect(validate(e)).toEqual(allValid(e));
+    const tx = (e.files.find((f) => f.name === 'Transactions.ocf.json')!.json as any).items;
+    const mechs = tx
+      .filter((t: any) => t.convertible_type === 'NOTE')
+      .map((t: any) => t.conversion_triggers[0].conversion_right.conversion_mechanism);
+    expect(mechs[0].compounding_type).toBe('COMPOUNDING');
+    expect(mechs[0].interest_accrual_period).toBe('ANNUAL');
+    expect(mechs[1].compounding_type).toBe('SIMPLE');
+    expect(mechs[1].interest_accrual_period).toBe('DAILY');
+    const r = reimport(e);
+    expect(r.errors).toEqual([]);
+    expect(r.capTable!.notes).toEqual([
+      { investor: 'Annual', principal: 500_000, interestRatePct: 8, issueDate: '2025-01-01', compounding: 'annual' },
+      { investor: 'Simple', principal: 100_000, interestRatePct: 6, issueDate: '2025-01-01' },
+    ]);
+  });
+});
