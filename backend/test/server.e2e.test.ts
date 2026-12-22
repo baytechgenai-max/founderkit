@@ -2070,6 +2070,9 @@ describe('pay-to-play through cap_table_modeler (2026-12-22)', () => {
 });
 
 describe('secondary sales through cap_table_modeler (2026-12-23)', () => {
+  beforeAll(async () => {
+    await tool('set_company_profile', { currency: 'USD' });
+  });
   // Base case of code/test/captable.secondary.test.ts: Founders 6M common; Seed fund 3M preferred (3M invested,
   // 1.00 a share); Series A 4M pre / 2M invested at 4/9 (total 13.5M). Founders sell 1M common at the round price.
   const holders = [
