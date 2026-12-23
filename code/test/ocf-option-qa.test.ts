@@ -150,3 +150,32 @@ describe('option grants in the OCF export: QA round trip and counts', () => {
     expect(at10.map((p) => Math.round(p.payout * 100) / 100)).toEqual([762_105.26, 276_315.79]);
   });
 });
+
+describe('a grant made after the round closes in the OCF export (QA round 29)', () => {
+  it('is written like any grant, and the notes say OCF has no field for its effective date', () => {
+    // Founders 8M, pool 1M, Seed $1M at $9M pre; Alice 200,000 options at $0.10 granted after Seed closed. OCF
+    // 1.2.1 cannot say the grant came out of the post-round pool, so it is written as an ordinary grant and a
+    // re-import would count its 200,000 shares in the round's pre-money: the notes say so.
+    const capTable: CapTableInput = {
+      holders: founders,
+      optionPoolAvailable: 1_000_000,
+      round: { name: 'Seed', preMoney: 9_000_000, investment: 1_000_000 },
+      optionGrants: [{ id: 'g1', holder: 'Alice', shares: 200_000, strikePrice: 0.1, afterRound: true }],
+    };
+    const e = exportOcf({ company: { name: 'Co', currency: 'USD' }, capTable }, AT);
+    expect(validate(e).map(([name, errors]) => [name, errors])).toEqual(e.files.map((f) => [f.name, []]));
+    expect(e.notCarried.join('\n')).toContain(
+      'Grants made after the priced round\'s close ("Alice"): OCF 1.2.1 has no field for the grant\'s effective date, so it is written as granted before the round (imported back into FounderKit, the shares count in the pre-money).',
+    );
+    expect(describeOcfExport(e)).toContain('Grants made after the priced round\'s close');
+    // The same grant before the round carries no such note; the two exports write the same grant.
+    const plain = exportOcf(
+      { company: { name: 'Co', currency: 'USD' }, capTable: { ...capTable, optionGrants: [{ id: 'g1', holder: 'Alice', shares: 200_000, strikePrice: 0.1 }] } },
+      AT,
+    );
+    expect(plain.notCarried.join('\n')).not.toContain('after the priced round');
+    expect(itemsOf(plain, 'Transactions.ocf.json').filter((t) => t.object_type === 'TX_EQUITY_COMPENSATION_ISSUANCE')).toEqual(
+      itemsOf(e, 'Transactions.ocf.json').filter((t) => t.object_type === 'TX_EQUITY_COMPENSATION_ISSUANCE'),
+    );
+  });
+});

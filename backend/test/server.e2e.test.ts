@@ -171,6 +171,11 @@ describe('founderkit server over stdio', () => {
     expect(byName.get('cap_table_modeler').description).toContain('option grants and exercise');
     expect(byName.get('cap_table_modeler').description).toContain('optionGrants replaces the saved grants');
     expect(byName.get('runway_simulator').description).toContain('replace the saved list');
+    // QA round 29: the descriptions name afterRound and the exercise cash carried into the runway and the exit.
+    expect(byName.get('cap_table_modeler').description).toContain('afterRound: true');
+    expect(byName.get('cap_table_modeler').description).toContain("into the exit's company proceeds");
+    expect(byName.get('cap_table_modeler').description).toContain('in a dissolution the exercise cash already received is part of the amount left to distribute');
+    expect(byName.get('runway_simulator').description).toContain('includes the cash the company received from option exercises');
   });
 
   it('serves the UI resource with the MCP Apps mime type', async () => {

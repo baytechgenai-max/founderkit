@@ -16,7 +16,7 @@ export function registerRunwayTools(server: McpServer, deps: ToolDeps): void {
     {
       title: 'Runway simulator',
       description:
-        'Show an interactive runway and burn simulator: months of cash left, cash-out date, default alive or dead, hiring and fundraising what-ifs. Pass any numbers the founder mentioned; omitted fields keep their saved values. hires, raises and oneOffs each replace the saved list, so include the entries that should stay. Set save=false for a hypothetical that must not overwrite saved numbers.',
+        'Show an interactive runway and burn simulator: months of cash left, cash-out date, default alive or dead, hiring and fundraising what-ifs. The cash in the bank includes the cash the company received from option exercises (exercised x strikePrice) on the cap table, so the runway, cash-out month and the raise needed are computed from it. Pass any numbers the founder mentioned; omitted fields keep their saved values. hires, raises and oneOffs each replace the saved list, so include the entries that should stay. Set save=false for a hypothetical that must not overwrite saved numbers.',
       inputSchema: modelInput({
         ...runwayShape,
         save: z.boolean().optional().describe('Default true. false = what-if only, nothing is saved.'),

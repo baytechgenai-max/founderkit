@@ -253,7 +253,7 @@ export function exportOcf(source: OcfExportSource, options: OcfExportOptions = {
     .map(({ g, i, name }) => {
       const shares = Math.round(num(g.shares));
       const exercised = Math.min(shares, Math.max(0, Math.round(num(g.exercised))));
-      return { i, name, kind: HOLDER_KINDS.includes(g.kind as (typeof HOLDER_KINDS)[number]) ? g.kind! : 'employee', shares, strikePrice: Math.max(0, num(g.strikePrice)), exercised, unexercised: shares - exercised };
+      return { i, name, kind: HOLDER_KINDS.includes(g.kind as (typeof HOLDER_KINDS)[number]) ? g.kind! : 'employee', shares, strikePrice: Math.max(0, num(g.strikePrice)), exercised, unexercised: shares - exercised, afterRound: g.afterRound === true };
     });
   const granted = grants.length ? grants.reduce((a, g) => a + g.shares, 0) : Math.max(0, Math.round(num(cap.optionsGranted)));
   const pool = Math.max(0, Math.round(num(cap.optionPoolAvailable)));
@@ -423,6 +423,11 @@ export function exportOcf(source: OcfExportSource, options: OcfExportOptions = {
     }
     assumed.push(`Option grants: one OPTION grant per grant entered, for the whole grant at its strike (vesting and expiry are not recorded)${grantExercised > 0 ? `; the ${grantExercised.toLocaleString('en-US')} exercised share${grantExercised === 1 ? '' : 's'} ${grantExercised === 1 ? 'is' : 'are'} written as an exercise of ${grantExercised === 1 ? 'that grant' : 'their grants'} resulting in common stock issued from the plan at the strike price, dated ${asOf}` : ''}.`);
     if (grantExercised > 0) notCarried.push(`The option exercise dates (${grantExercised.toLocaleString('en-US')} exercised share${grantExercised === 1 ? '' : 's'}): FounderKit does not record them, so the exercised shares are dated ${asOf} and the options as granted on the same date.`);
+    // A grant made after the round's close (afterRound) comes out of the post-round pool; OCF has no field for that
+    // effective date, so it is written like any other grant and a re-import reads it as granted before the round
+    // (QA round 29).
+    const afterRoundNames = grants.filter((g) => g.afterRound).map((g) => `"${g.name}"`);
+    if (afterRoundNames.length) notCarried.push(`Grants made after the priced round's close (${listNames(afterRoundNames)}): OCF 1.2.1 has no field for the grant's effective date, so ${afterRoundNames.length === 1 ? 'it is' : 'they are'} written as granted before the round (imported back into FounderKit, the shares count in the pre-money).`);
   } else if (granted > 0) {
     const sh = addStakeholder('Option holders (all grants)', 'INDIVIDUAL', 'EMPLOYEE', ['FounderKit records the total of options granted, not each grant: replace this with the real grants.']);
     optionGrantsWritten += 1;
