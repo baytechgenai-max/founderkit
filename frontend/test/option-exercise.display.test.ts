@@ -176,7 +176,7 @@ describe('cap table view: option grants and exercise', () => {
     expect(t).toContain('All option grants with a strike price are fully exercised, so no unexercised options remain to be paid a spread: the exercised shares are common stock, paid the common price having paid the strike. Taxes, other debt and deal costs are ignored.');
     // An unexercised grant with a strike still gets the spread sentence; a strike-0 grant never mentions strikes.
     const left = text(render(wsOf({ holders: base.holders, optionGrants: [{ id: 'g1', holder: 'Alice', shares: 1_000_000, strikePrice: 0.1, exercised: 400_000 }] })));
-    expect(left).toContain('Options with a strike are paid their spread');
+    expect(left).toContain('Vested unexercised options with a strike are paid their spread');
     expect(left).not.toContain('All option grants with a strike have been exercised');
     const free = text(render(wsOf({ holders: base.holders, optionGrants: [{ id: 'g1', holder: 'Alice', shares: 1_000_000, strikePrice: 0, exercised: 1_000_000 }] })));
     expect(free).toContain('Ignores option strike prices, taxes, debt and deal costs.');
