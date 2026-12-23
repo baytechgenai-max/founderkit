@@ -185,6 +185,21 @@ export interface PayToPlay {
   convertTo?: 'common' | PayToPlayLesserSeries;
 }
 
+/**
+ * Option pool top-up made before a priced round closes: the new unallocated option shares are issued pre-money, so
+ * existing holders (founders and earlier investors) bear the dilution; the new investors' ownership and the price
+ * per share are what the round's pre-money and investment give. Give one form:
+ * - `shares`: that many new unallocated option shares are created immediately before the round closes;
+ * - `percentOfPost`: the pool is sized so the unissued pool after the round is this percent (0 to 50) of the
+ *   post-money fully diluted cap table (the same rule as `targetPoolPct`, which stays for older files).
+ */
+export interface PoolTopUp {
+  /** New unallocated option shares created before the round closes (0 or more). */
+  shares?: number;
+  /** Size the new pool so the unissued pool after the round is this percent of post-money fully diluted (0 to 50). */
+  percentOfPost?: number;
+}
+
 export interface PricedRound {
   name?: string;
   investor?: string;
@@ -192,6 +207,8 @@ export interface PricedRound {
   investment: number;
   /** Unissued option pool as a percent of the post-round fully diluted cap table. */
   targetPoolPct?: number;
+  /** Option pool top-up before the round: `{ shares }` or `{ percentOfPost }` (see `PoolTopUp`). */
+  poolTopUp?: PoolTopUp;
   /**
    * Liquidation terms of the round's preferred. The SAFEs that convert in the round get the same
    * terms on their own purchase amount (YC post-money safe, "Safe Preferred Stock").
@@ -772,6 +789,34 @@ const sum = (xs: number[]): number => xs.reduce((a, b) => a + b, 0);
 const clamp = (v: number, lo: number, hi: number): number => Math.min(hi, Math.max(lo, v));
 const pct = (part: number, whole: number): number => (whole > 0 ? (part / whole) * 100 : 0);
 
+/** The largest `poolTopUp.percentOfPost` accepted (percent of post-money fully diluted). */
+export const MAX_POOL_TOP_UP_PCT = 50;
+
+/**
+ * Read `round.poolTopUp`: `{ shares }` or `{ percentOfPost }`, never both and never neither, non-negative, percent
+ * at most 50. Absent (undefined or null) is null. Refused with a sentence otherwise.
+ */
+function normalizePoolTopUp(input: unknown, targetPoolPct: unknown): { shares: number | null; percent: number | null } {
+  if (input === undefined || input === null) return { shares: null, percent: null };
+  if (typeof input !== 'object' || Array.isArray(input)) throw new Error('poolTopUp must be an object with shares or percentOfPost.');
+  const p = input as Record<string, unknown>;
+  const hasShares = p.shares !== undefined && p.shares !== null;
+  const hasPct = p.percentOfPost !== undefined && p.percentOfPost !== null;
+  if (hasShares && hasPct) throw new Error('poolTopUp: give shares or percentOfPost, not both.');
+  if (!hasShares && !hasPct) throw new Error('poolTopUp needs shares or percentOfPost.');
+  if (hasShares) {
+    if (typeof p.shares !== 'number' || !Number.isFinite(p.shares)) throw new Error('poolTopUp.shares must be a number.');
+    if (p.shares < 0) throw new Error('poolTopUp.shares cannot be negative.');
+    if (num(targetPoolPct) > 0) throw new Error('Give either poolTopUp or targetPoolPct, not both.');
+    return { shares: p.shares, percent: null };
+  }
+  if (typeof p.percentOfPost !== 'number' || !Number.isFinite(p.percentOfPost)) throw new Error('poolTopUp.percentOfPost must be a number.');
+  if (p.percentOfPost < 0) throw new Error('poolTopUp.percentOfPost cannot be negative.');
+  if (p.percentOfPost > MAX_POOL_TOP_UP_PCT) throw new Error(`poolTopUp.percentOfPost cannot be more than ${MAX_POOL_TOP_UP_PCT}.`);
+  if (num(targetPoolPct) > 0) throw new Error('Give either poolTopUp or targetPoolPct, not both.');
+  return { shares: null, percent: p.percentOfPost };
+}
+
 /** Above this share of the company (after conversion), SAFE terms get a warning, never a refusal. */
 export const SAFE_MAJORITY_PCT = 50;
 
@@ -1035,6 +1080,7 @@ function capTable(raw: CapTableInput, withCounterfactuals: boolean): CapTableRes
   if (grants.length && grantedPlain > 0 && Math.abs(grantedPlain - granted) > 1e-9) {
     warnings.push(`Option grants total ${fmtNum(granted)} shares; optionsGranted (${fmtNum(grantedPlain)}) is ignored while grants are listed.`);
   }
+  const poolTopUp = raw.round && num(raw.round.preMoney) > 0 && num(raw.round.investment) > 0 ? normalizePoolTopUp(raw.round.poolTopUp, raw.round.targetPoolPct) : { shares: null, percent: null };
   const round =
     raw.round && num(raw.round.preMoney) > 0 && num(raw.round.investment) > 0
       ? {
@@ -1042,7 +1088,10 @@ function capTable(raw: CapTableInput, withCounterfactuals: boolean): CapTableRes
           investor: raw.round.investor || 'New investors',
           preMoney: num(raw.round.preMoney),
           investment: num(raw.round.investment),
-          targetPool: clamp(num(raw.round.targetPoolPct), 0, 50) / 100,
+          // Pool top-up before the round: `poolTopUp.shares` (fixed), `poolTopUp.percentOfPost` or the older
+          // `targetPoolPct` (both size the unissued pool to a percent of post-money fully diluted).
+          targetPool: (poolTopUp.percent !== null ? poolTopUp.percent : clamp(num(raw.round.targetPoolPct), 0, MAX_POOL_TOP_UP_PCT)) / 100,
+          poolTopUpShares: poolTopUp.shares,
           terms: normalizeTerms(raw.round.liquidation),
           payToPlay: normalizePayToPlay(raw.round.payToPlay),
           closeDate: typeof raw.round.closeDate === 'string' ? raw.round.closeDate : undefined,
@@ -1232,7 +1281,8 @@ function capTable(raw: CapTableInput, withCounterfactuals: boolean): CapTableRes
   // noise). Without a solution the shares grow without bound; stop as soon as that is certain.
   let safeShares = safes.map(() => 0);
   let noteShares = notes.map(() => 0);
-  let topUp = 0;
+  // A fixed poolTopUp.shares is known before the solve; a percent target is solved with SAFE and note shares.
+  let topUp = round && round.poolTopUpShares !== null ? round.poolTopUpShares : 0;
   const basis: SafeBasis[] = safes.map(() => 'unconverted');
   const noteBasis: SafeBasis[] = notes.map(() => 'unconverted');
   // Anti-dilution: each protected note's shares at its conversion price entering this round. The extra shares
@@ -1251,7 +1301,12 @@ function capTable(raw: CapTableInput, withCounterfactuals: boolean): CapTableRes
     const preFD = companyCap + topUp;
     const p = round ? round.preMoney / preFD : NaN;
     const postFD = round ? preFD + round.investment / p : preFD;
-    const nextTopUp = round && round.targetPool > 0 ? Math.max(0, round.targetPool * postFD - available) : 0;
+    const nextTopUp =
+      round && round.poolTopUpShares !== null
+        ? round.poolTopUpShares
+        : round && round.targetPool > 0
+          ? Math.max(0, round.targetPool * postFD - available)
+          : 0;
     const nextShares = safes.map((s, i) => {
       let best = Infinity;
       let why: SafeBasis = 'unconverted';
@@ -1988,8 +2043,14 @@ function capTable(raw: CapTableInput, withCounterfactuals: boolean): CapTableRes
       );
     }
     if (topUp > 0) {
+      // The new poolTopUp form says how the pool was sized and what the unissued pool is after the round; the older
+      // targetPoolPct wording is kept as it was.
+      const sized =
+        raw.round?.poolTopUp !== undefined && raw.round?.poolTopUp !== null
+          ? ` The new pool shares total ${fmtNum(topUp)}; the unissued option pool after the round is ${fmtNum(poolAfter)} shares (${fmtPct(pct(poolAfter, totalAfter))} of the post-round fully diluted cap table, from ${fmtNum(available)} before).`
+          : '';
       insights.push(
-        `The option pool top-up adds ${fmtPct(pct(topUp, totalAfter))} of dilution that lands on existing holders, not the new investor.`,
+        `The option pool top-up adds ${fmtPct(pct(topUp, totalAfter))} of dilution that lands on existing holders, not the new investor.${sized}`,
       );
     }
   }

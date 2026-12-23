@@ -17,6 +17,7 @@ import type {
   MetricsInput,
   OptionGrant,
   PayToPlay,
+  PoolTopUp,
   PreferredTerms,
   PricedRound,
   RunwayInput,
@@ -490,6 +491,21 @@ function repairSecondary(input: unknown): SecondarySale | null {
   return out;
 }
 
+/**
+ * A round's pool top-up (2026-12-23, round 30) as stored: `{ shares }` (whole shares, 0 or more) or
+ * `{ percentOfPost }` (0 to 50), never both; kept only when present and usable, so older files repair to the same
+ * JSON and keep their revisions.
+ */
+function repairPoolTopUp(input: unknown): PoolTopUp | undefined {
+  if (input === null || typeof input !== 'object' || Array.isArray(input)) return undefined;
+  const p = dict(input);
+  const shares = typeof p.shares === 'number' && Number.isFinite(p.shares) ? p.shares : null;
+  const pct = typeof p.percentOfPost === 'number' && Number.isFinite(p.percentOfPost) ? p.percentOfPost : null;
+  if (shares !== null) return { shares: shareCount(shares) };
+  if (pct !== null) return { percentOfPost: clamp(pct, 0, 50) };
+  return undefined;
+}
+
 /** A priced round as stored, or null without a positive pre-money and investment. */
 function repairRound(input: unknown): PricedRound | null {
   const round = dict(input);
@@ -501,6 +517,11 @@ function repairRound(input: unknown): PricedRound | null {
     investment: numOr(round.investment),
     targetPoolPct: clamp(numOr(round.targetPoolPct), 0, 50),
   };
+  const poolTopUp = repairPoolTopUp(round.poolTopUp);
+  if (poolTopUp) {
+    out.poolTopUp = poolTopUp;
+    out.targetPoolPct = 0;
+  }
   const liquidation = repairTerms(round.liquidation);
   if (liquidation) out.liquidation = liquidation;
   Object.assign(out, proRata(round.proRataPct));
@@ -528,8 +549,13 @@ function repairCapTable(input: unknown, base: CapTableInput): CapTableInput {
       : null;
   const liquidation = repairTerms(round.liquidation);
   if (repairedRound && liquidation) repairedRound.liquidation = liquidation;
-  // Close date and pro rata (2026-12-19): only stored when set, so older files keep their revisions.
+  // Close date, pro rata, pool top-up and pay-to-play: only stored when set, so older files keep their revisions.
   if (repairedRound) Object.assign(repairedRound, date('closeDate', round.closeDate), proRata(round.proRataPct));
+  const roundPoolTopUp = repairPoolTopUp(round.poolTopUp);
+  if (repairedRound && roundPoolTopUp) {
+    repairedRound.poolTopUp = roundPoolTopUp;
+    repairedRound.targetPoolPct = 0;
+  }
   const p2p = repairPayToPlay(round.payToPlay);
   if (repairedRound && p2p) repairedRound.payToPlay = p2p;
   const notes = withRowIds(list(c.notes, repairNote), 'notes').slice(0, 100);

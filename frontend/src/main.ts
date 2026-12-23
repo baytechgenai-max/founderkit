@@ -1874,6 +1874,17 @@ root.addEventListener('change', (ev) => {
       rounds[index] = { ...rounds[index]! };
       if (p2p) rounds[index]!.payToPlay = p2p;
       else delete rounds[index]!.payToPlay;
+    } else if (key === 'poolTopUp.shares' || key === 'poolTopUp.percentOfPost') {
+      const next = { ...rounds[index]! };
+      const n = Number(value);
+      if (n > 0) next.poolTopUp = key === 'poolTopUp.shares' ? { shares: n } : { percentOfPost: n };
+      else delete next.poolTopUp;
+      delete next.targetPoolPct;
+      rounds[index] = next;
+    } else if (key === 'targetPoolPct') {
+      const next = { ...rounds[index]!, targetPoolPct: value as number };
+      delete next.poolTopUp;
+      rounds[index] = next;
     } else rounds[index] = { ...rounds[index]!, [key]: value };
     ws.capTable.laterRounds = rounds;
     requestRender();
@@ -1888,6 +1899,15 @@ root.addEventListener('change', (ev) => {
       round = { ...current };
       if (p2p) round.payToPlay = p2p;
       else delete round.payToPlay;
+    } else if (key === 'poolTopUp.shares' || key === 'poolTopUp.percentOfPost') {
+      round = { ...current };
+      const n = Number(value);
+      if (n > 0) round.poolTopUp = key === 'poolTopUp.shares' ? { shares: n } : { percentOfPost: n };
+      else delete round.poolTopUp;
+      delete round.targetPoolPct;
+    } else if (key === 'targetPoolPct') {
+      round = { ...current, targetPoolPct: value as number };
+      delete round.poolTopUp;
     } else if (key.startsWith('liquidation.')) {
       // Liquidation terms live in round.liquidation; a 0 cap is "no cap", so it is not stored.
       const term = key.slice('liquidation.'.length);

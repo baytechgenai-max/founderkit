@@ -273,20 +273,60 @@ const grantRow = (strict: boolean) => {
     .refine((g) => g.cliffMonths === undefined || (g.totalMonths ?? 0) === 0 || g.cliffMonths <= g.totalMonths!, { message: 'cliffMonths cannot be more than totalMonths.', path: ['cliffMonths'] });
 };
 
-const roundObj = (strict: boolean, what: string) =>
-  obj(
+/** Pool top-up before a priced round: new unallocated option shares, `{ shares }` or `{ percentOfPost }`, not both. */
+const poolTopUpField = (strict: boolean) => {
+  const base = obj(
+    {
+      shares: shareCount
+        .optional()
+        .describe(
+          'New unallocated option shares created immediately before the round closes (0 or more). Issued pre-money, so existing holders (founders and earlier investors) bear the dilution; the new investors\' ownership and the price per share are unchanged.',
+        ),
+      percentOfPost: z
+        .number()
+        .min(0, 'percentOfPost must be 0 or more.')
+        .max(50, 'percentOfPost cannot be more than 50.')
+        .optional()
+        .describe('Size the new pool so the unissued option pool after the round is this percent (0 to 50) of the post-money fully diluted cap table.'),
+    },
+    strict,
+  );
+  if (!strict) return base;
+  return base.superRefine((p, ctx) => {
+    const hasShares = p.shares !== undefined;
+    const hasPct = p.percentOfPost !== undefined;
+    if (hasShares && hasPct) ctx.addIssue({ code: 'custom', message: 'Give poolTopUp shares or percentOfPost, not both.', path: ['percentOfPost'] });
+    else if (!hasShares && !hasPct) ctx.addIssue({ code: 'custom', message: 'poolTopUp needs shares or percentOfPost.', path: ['shares'] });
+  });
+};
+
+const poolTopUpFieldDesc =
+  'Option pool top-up before the round closes: give either shares (new unallocated option shares created immediately before the round closes) or percentOfPost (size the new pool so the unissued pool is that percent, 0 to 50, of the post-money fully diluted cap table). The new shares are issued pre-money, so existing holders (founders and earlier investors) bear the dilution; the new investors\' ownership and the price per share are unchanged. The pool appears as the unissued option pool row and counts fully diluted. Omit for no top-up.';
+
+const notBothPoolFields = <T extends { targetPoolPct?: number; poolTopUp?: unknown }>(r: T): boolean =>
+  !(r.poolTopUp !== undefined && r.targetPoolPct !== undefined && r.targetPoolPct > 0);
+
+const roundObj = (strict: boolean, what: string) => {
+  const base = obj(
     {
       name: label.optional(),
       investor: label.optional(),
       preMoney: posMoney,
       investment: posMoney,
       targetPoolPct: z.number().min(0).max(50).optional().describe('Unissued pool as a percent of the post-round cap table.'),
+      poolTopUp: poolTopUpField(strict).optional().describe(poolTopUpFieldDesc),
       liquidation: termsObj(strict).optional().describe(what),
       payToPlay: payToPlayField(strict),
       proRataPct: proRataPct.describe("Pro rata right of this round's investors in the rounds after it (percent of their pro rata share)."),
     },
     strict,
   );
+  return strict
+    ? base.superRefine((r, ctx) => {
+        if (!notBothPoolFields(r)) ctx.addIssue({ code: 'custom', message: 'Give either poolTopUp or targetPoolPct, not both.', path: ['poolTopUp'] });
+      })
+    : base;
+};
 
 const capTableShapeFor = (strict: boolean) => ({
   holders: z.array(holderRow(strict)).max(1000).optional().describe('Current shareholders with issued shares.'),
@@ -319,6 +359,7 @@ const capTableShapeFor = (strict: boolean) => ({
       preMoney: posMoney,
       investment: posMoney,
       targetPoolPct: z.number().min(0).max(50).optional().describe('Unissued pool as a percent of the post-round cap table.'),
+      poolTopUp: poolTopUpField(strict).optional().describe(poolTopUpFieldDesc),
       liquidation: termsObj(strict)
         .optional()
         .describe("Liquidation terms of the round's preferred; omitted means the standard 1x non-participating, so resend them with the round. SAFEs converting in the round get the same terms."),
@@ -328,6 +369,9 @@ const capTableShapeFor = (strict: boolean) => ({
     },
     strict,
   )
+    .superRefine((r, ctx) => {
+      if (strict && !notBothPoolFields(r)) ctx.addIssue({ code: 'custom', message: 'Give either poolTopUp or targetPoolPct, not both.', path: ['poolTopUp'] });
+    })
     .nullable()
     .optional()
     .describe('A priced round to model. Pass null to remove it.'),

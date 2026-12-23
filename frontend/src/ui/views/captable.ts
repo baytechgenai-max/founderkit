@@ -437,6 +437,8 @@ function laterRoundsSection(ws: Workspace, c: string, roundLabel: string, path: 
           <label class='f'><span>Pre-money (${esc(c)})</span><input type='number' min='1' step='any' data-s='later' data-i='${i}' data-k='preMoney' value='${Number(r.preMoney) || 0}' aria-label='Pre-money valuation (${esc(c)}), later round ${i + 1}'></label>
           <label class='f'><span>Investment (${esc(c)})</span><input type='number' min='1' step='any' data-s='later' data-i='${i}' data-k='investment' value='${Number(r.investment) || 0}' aria-label='New investment (${esc(c)}), later round ${i + 1}'></label>
           <label class='f'><span>Pool after, %</span><input type='number' min='0' max='50' step='any' data-s='later' data-i='${i}' data-k='targetPoolPct' value='${Number(r.targetPoolPct) || 0}' aria-label='Post-round option pool %, later round ${i + 1}'></label>
+          <label class='f'><span>Top-up shares</span><input type='number' min='0' step='1' data-s='later' data-i='${i}' data-k='poolTopUp.shares' value='${Number(r.poolTopUp?.shares) || 0}' aria-label='Pool top-up shares, later round ${i + 1}'></label>
+          <label class='f'><span>Top-up % of post</span><input type='number' min='0' max='50' step='any' data-s='later' data-i='${i}' data-k='poolTopUp.percentOfPost' value='${Number(r.poolTopUp?.percentOfPost) || 0}' aria-label='Pool top-up percent of post-money, later round ${i + 1}'></label>
           <label class='f'><span>Its pro rata %</span><input type='number' min='0' max='100' step='any' data-s='later' data-i='${i}' data-k='proRataPct' value='${Number(r.proRataPct) || 0}' aria-label='Pro rata take-up % of its investors in later rounds, later round ${i + 1}'></label>
           <label class='f'><span>Pay-to-play</span><select data-s='later' data-i='${i}' data-k='payToPlay' aria-label='Pay-to-play provision, later round ${i + 1}'>${[['', 'No'], ['common', 'Yes: non-participants convert to common'], ['lesser', 'Yes: to a 0.5x shadow series']].map(([v, l]) => `<option value='${v}'${(r.payToPlay === undefined ? '' : typeof r.payToPlay.convertTo === 'object' && r.payToPlay.convertTo !== null ? 'lesser' : 'common') === v ? ' selected' : ''}>${l}</option>`).join('')}</select></label>
           <label class='f'><span>Participating holder ids</span><input type='text' data-s='later' data-i='${i}' data-k='payToPlayParticipating' value='${esc((r.payToPlay?.participating ?? []).join(', '))}' placeholder='comma separated' aria-label='Pay-to-play participating shareholder ids, later round ${i + 1}'></label>
@@ -511,6 +513,11 @@ const captable: ViewDefinition = {
         ${field('round', 'investment', 'New investment', round?.investment, c)}
         ${field('round', 'targetPoolPct', 'Post-round option pool', round?.targetPoolPct, '% unissued')}
       </div>
+      <div class='fields'>
+        ${field('round', 'poolTopUp.shares', 'Pool top-up shares', round?.poolTopUp?.shares, 'new shares')}
+        ${field('round', 'poolTopUp.percentOfPost', 'or pool top-up', round?.poolTopUp?.percentOfPost, '% of post-money')}
+      </div>
+      <p class='muted'>Pool top-up before the round closes: new unallocated option shares (whole shares), or a percent (0 to 50) that sizes the pool to that share of post-money fully diluted. Entering either replaces the post-round option pool target above. The new shares are issued pre-money, so existing holders bear the dilution; the new investors' ownership and price per share are unchanged.</p>
       <div class='fields'>
         <label class='f'><span>Close date</span><input type='date' min='${DATE_MIN}' max='${DATE_MAX}' data-s='round' data-k='closeDate' value='${esc(round?.closeDate ?? '')}'><em>notes accrue interest to it</em></label>
         ${field('round', 'proRataPct', "Its investors' pro rata", round?.proRataPct, '% in later rounds')}

@@ -4,6 +4,16 @@ All notable changes are listed here. Versions follow semantic versioning.
 
 ## 0.1.0 (unreleased)
 
+- **Option pool top-up before a priced round** (`cap_table_modeler`, the cap table view, the store): the priced
+  round (and each later round) takes `poolTopUp`: `{ shares: N }` (N new unallocated option shares created
+  immediately before the round closes) or `{ percentOfPost: P }` (size the new pool so the unissued pool after
+  the round is P%, 0 to 50, of post-money fully diluted; the older `targetPoolPct` is the same percent rule).
+  The new pool shares are issued pre-money, so existing holders (founders and earlier investors) bear the
+  dilution; the new investors' ownership and the price per share are unchanged. The pool shows as the unissued
+  option pool row (shares before and after, % of post-round fully diluted), in the summary text (fully diluted,
+  pool %) and the view, and in the exit waterfall it is the same unissued pool as before (not a payable class).
+  Validation: non-negative, one form only, percent at most 50, not together with a non-zero `targetPoolPct`;
+  absent or zero leaves every number unchanged.
 - **Exit scenarios across sale prices** (new read-only tool `exit_scenarios`; `exitScenarios` in `@founderkit/core`):
   takes `exitPrices` (1 to 20 positive finite numbers) and splits the saved cap table at each price through the same
   liquidation waterfall as `cap_table_modeler` — preferred/common split, participation and seniority, SAFEs before or
