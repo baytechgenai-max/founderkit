@@ -166,6 +166,7 @@ describe('founderkit server over stdio', () => {
     expect(byName.get('cap_table_modeler').description).toContain("the split is the same as a sale's");
     // Round 27: before a priced round a note is repaid its principal plus interest accrued to exitDate.
     expect(byName.get('cap_table_modeler').description).toContain('plus interest accrued to exitDate when given');
+    expect(byName.get('cap_table_modeler').description).toContain('Pass exitDate (YYYY-MM-DD, the date the exit closes) with exitValue');
     // Round 25: option grants and exercise are named, and optionGrants replaces the saved grants.
     expect(byName.get('cap_table_modeler').description).toContain('option grants and exercise');
     expect(byName.get('cap_table_modeler').description).toContain('optionGrants replaces the saved grants');
@@ -2245,20 +2246,20 @@ describe('Dissolution Event through cap_table_modeler (2026-12-23)', () => {
     const diss = await tool('cap_table_modeler', { exitValue: 8_000_000, dissolution: true, exitDate: '2026-01-01' });
     expect(diss.isError).toBeFalsy();
     const body = diss.content[0].text as string;
-    expect(body).toContain('Dissolution at $8M through the liquidation waterfall: Founders $6.9M (common), Note holder $1.1M (preference).');
+    expect(body).toContain('Dissolution at $8M through the liquidation waterfall: Founders $6.9M (common), Note holder $1.1M (debt).');
     expect(body).toContain('Convertible notes are repaid their principal plus interest accrued to 2026-01-01 as debt');
     expect(body).toContain('repays its principal plus interest accrued to 2026-01-01 ahead of all stock');
     expect(diss.structuredContent.exitDate).toBe('2026-01-01');
     expect(diss.structuredContent.dissolution).toBe(true);
     // A sale before a priced round: the same debt, said in its own line.
     const sale = await tool('cap_table_modeler', { exitValue: 8_000_000, exitDate: '2026-01-01' });
-    expect(sale.content[0].text).toContain('Exit at $8M through the liquidation waterfall: Founders $6.9M (common), Note holder $1.1M (preference).');
+    expect(sale.content[0].text).toContain('Exit at $8M through the liquidation waterfall: Founders $6.9M (common), Note holder $1.1M (debt).');
     expect(sale.content[0].text).toContain('A sale before a priced round: convertible notes are repaid their principal plus interest accrued to 2026-01-01 as debt ahead of every SAFE and share.');
     expect(sale.structuredContent.dissolution).toBeUndefined();
     expect(sale.structuredContent.exitDate).toBe('2026-01-01');
     // Without an exit date the debt is the principal only.
     const plain = await tool('cap_table_modeler', { exitValue: 8_000_000, dissolution: true });
-    expect(plain.content[0].text).toContain('Founders $7M (common), Note holder $1M (preference)');
+    expect(plain.content[0].text).toContain('Founders $7M (common), Note holder $1M (debt)');
     expect(plain.content[0].text).toContain('interest is not counted without an exit date');
     expect(plain.structuredContent.exitDate).toBeUndefined();
     // The exit question saved nothing: no exitDate on the workspace.

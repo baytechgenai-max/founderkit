@@ -120,9 +120,12 @@ export function exitLines(ws: Workspace, exitValue: number, opts: { dissolution?
     const preRoundSafe = new Set(r.exit.filter((x) => x.kind === 'safe' && x.shares === 0).map((x) => x.id));
     // An unconverted note before a priced round: debt, repaid its principal plus interest accrued to the exit
     // date (principal only without one).
-    const preRoundNotes = r.exit.some((x) => x.kind === 'note' && x.shares === 0);
+    const preRoundNoteIds = new Set(r.exit.filter((x) => x.kind === 'note' && x.shares === 0).map((x) => x.id));
+    const preRoundNotes = preRoundNoteIds.size > 0;
     const noteDebt = exitDate ? `their principal plus interest accrued to ${exitDate} as debt` : 'their principal as debt (interest is not counted without an exit date)';
-    const takes = (p: (typeof w.payouts)[number]) => (dissolution && preRoundSafe.has(p.id) ? 'Purchase Amount back' : how[p.takes]);
+    // A pre-round note is a loan, not preferred stock: its take reads "debt", not "preference".
+    const takes = (p: (typeof w.payouts)[number]) =>
+      dissolution && preRoundSafe.has(p.id) ? 'Purchase Amount back' : preRoundNoteIds.has(p.id) ? 'debt' : how[p.takes];
     const sorted = [...w.payouts].sort((a, b) => b.payout - a.payout);
     const shown = sorted.slice(0, 8).map((p) => `${p.name} ${fmtMoney(p.payout, c)} (${takes(p)})`);
     const rest = sorted.slice(8);

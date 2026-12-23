@@ -79,7 +79,7 @@ describe('exitLines: a sale and a dissolution at the same value', () => {
     // first and the founders get $200,000.
     const w = ws({ holders: [{ id: 'f', name: 'Founders', kind: 'founder', shares: 1_000_000 }], notes: [{ id: 'n', investor: 'Note holder', principal: 300_000 }] });
     const diss = exitLines(w, 500_000, { dissolution: true });
-    expect(diss[0]).toBe('Dissolution at $500K through the liquidation waterfall: Note holder $300K (preference), Founders $200K (common).');
+    expect(diss[0]).toBe('Dissolution at $500K through the liquidation waterfall: Note holder $300K (debt), Founders $200K (common).');
     expect(diss[1]).toBe('- Dissolution Event: the company shuts down and distributes what is left (creditors and debt first). Convertible notes are repaid their principal as debt (interest is not counted without an exit date); preferred stock takes its preference, or converts if that pays more; common last.');
   });
 
@@ -91,14 +91,20 @@ describe('exitLines: a sale and a dissolution at the same value', () => {
       notes: [{ id: 'n', investor: 'Note holder', principal: 300_000, interestRatePct: 10, issueDate: '2025-01-01' }],
     });
     const diss = exitLines(w, 500_000, { dissolution: true, exitDate: '2026-01-01' });
-    expect(diss[0]).toBe('Dissolution at $500K through the liquidation waterfall: Note holder $330K (preference), Founders $170K (common).');
+    expect(diss[0]).toBe('Dissolution at $500K through the liquidation waterfall: Note holder $330K (debt), Founders $170K (common).');
     expect(diss[1]).toBe('- Dissolution Event: the company shuts down and distributes what is left (creditors and debt first). Convertible notes are repaid their principal plus interest accrued to 2026-01-01 as debt; preferred stock takes its preference, or converts if that pays more; common last.');
     // A sale before a priced round: the same debt, said in one line.
     const sale = exitLines(w, 500_000, { exitDate: '2026-01-01' });
-    expect(sale[0]).toBe('Exit at $500K through the liquidation waterfall: Note holder $330K (preference), Founders $170K (common).');
+    expect(sale[0]).toBe('Exit at $500K through the liquidation waterfall: Note holder $330K (debt), Founders $170K (common).');
     expect(sale[1]).toBe('- A sale before a priced round: convertible notes are repaid their principal plus interest accrued to 2026-01-01 as debt ahead of every SAFE and share.');
     // Without an exit date the sale line says interest is not counted.
     expect(exitLines(w, 500_000)[1]).toBe('- A sale before a priced round: convertible notes are repaid their principal as debt (interest is not counted without an exit date) ahead of every SAFE and share.');
+    // The cap table summary a text-only host reads carries the accrued figures (round 28 QA: it named the exit date
+    // but no interest or debt amount for simple interest).
+    const summary = summarize('captable', w, '2026-12-23', 'w.json', 'no', { exitDate: '2026-01-01' });
+    expect(summary).toContain('Note holder: interest accrued to 2026-01-01 is $30K over 365 days, so the debt repaid ahead of all stock is $330K.');
+    expect(summary).toContain('Liquidation preferences $330K (1x non-participating, seniority 1)');
+    expect(summarize('captable', w, '2026-12-23', 'w.json', 'no')).not.toContain('interest accrued to');
   });
 
   it('with a SAFE and a note, an exitDate puts the accrued interest in the note debt paid first', () => {
@@ -113,7 +119,7 @@ describe('exitLines: a sale and a dissolution at the same value', () => {
       notes: [{ id: 'n', investor: 'Note holder', principal: 300_000, interestRatePct: 10, issueDate: '2025-01-01' }],
     });
     const diss = exitLines(w, 15_000_000, { dissolution: true, exitDate: '2026-01-01' });
-    expect(diss[0]).toContain('Note holder $330K (preference)');
+    expect(diss[0]).toContain('Note holder $330K (debt)');
     expect(diss[1]).toContain('convertible notes are repaid their principal plus interest accrued to 2026-01-01 as debt;');
     // After a priced round the notes have converted: the exit date changes nothing.
     const after = ws({
