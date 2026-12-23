@@ -21,6 +21,7 @@ import {
   computeRoundPath,
   exitWaterfall,
   optionExerciseCash,
+  runwayScenarios,
   runwayWithOptionCash,
   simulateRunway,
   type CapTableInput,
@@ -92,6 +93,24 @@ describe('runway: option exercise cash is part of the cash in the bank', () => {
     const r = simulateRunway(runwayWithOptionCash(raw, { optionGrants: [grant({ exercised: 400_000 })] }));
     expect(r.months[0]!.cashEnd).toBe(940_000);
     expect(r.endCash).toBe(40_000 - 100_000 * 26);
+  });
+
+  it('the four scenarios count the exercise cash once: the base case is the plan itself (QA round 29)', () => {
+    // Plan with revenue so the scenarios differ: $1M + $40,000 = $1.04M in the bank, $100K payroll, $10K MRR
+    // growing 5%/month. The base scenario must equal simulateRunway(plan), not the cash with $40,000 added twice.
+    const raw = { ...plan, monthlyRevenue: 10_000, revenueGrowthPct: 5 };
+    const withEx = runwayWithOptionCash(raw, { optionGrants: [grant({ exercised: 400_000 })] });
+    const direct = simulateRunway(withEx);
+    const [base, optimistic, pessimistic, lean] = runwayScenarios(withEx).map((s) => s.result);
+    expect(direct.input.cash).toBe(1_040_000);
+    for (const sc of [base!, optimistic!, pessimistic!, lean!]) expect(sc.input.cash).toBe(1_040_000);
+    expect(base!.runwayMonths).toBe(direct.runwayMonths);
+    expect(base!.minCash).toBe(direct.minCash);
+    expect(base!.endCash).toBe(direct.endCash);
+    // Without exercise cash the scenarios are the plan as entered, as before.
+    const plain = runwayScenarios(raw);
+    expect(plain[0]!.result.input.cash).toBe(1_000_000);
+    expect(plain[0]!.result.runwayMonths).toBe(simulateRunway(raw).runwayMonths);
   });
 });
 

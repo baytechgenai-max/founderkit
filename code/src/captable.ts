@@ -775,9 +775,9 @@ export function noteInterest(
 
 /**
  * The cash the company receives from option exercises: sum of `exercised x strikePrice` over the valid grants
- * (`CapTableResult.optionCash`). Lenient like `computeCapTable` (a 0-share row is ignored, exercised is capped at
- * shares, the strike at 1e12); a grant with an invalid strike or exercised is left out rather than throwing, so the
- * runway can add the exercise cash without pricing the whole cap table.
+ * (`CapTableResult.optionCash`). Lenient (a 0-share row is ignored, exercised is capped at shares, the strike at
+ * 1e12): a grant with an invalid strike or exercised is left out rather than throwing as `computeCapTable` does,
+ * so the runway can add the exercise cash without pricing the whole cap table.
  */
 export function optionExerciseCash(input: Pick<CapTableInput, 'optionGrants'> | null | undefined): number {
   const grants = Array.isArray(input?.optionGrants) ? input.optionGrants : [];

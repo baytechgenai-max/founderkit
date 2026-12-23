@@ -344,7 +344,10 @@ export interface RunwayScenario {
 
 /** Base case plus three quick what-ifs, for side-by-side comparison. */
 export function runwayScenarios(raw: RunwayInput): RunwayScenario[] {
-  const base = normalizeRunwayInput(raw);
+  const normalized = normalizeRunwayInput(raw);
+  // simulateRunway normalizes its input, and normalizeRunwayInput adds cashFromExercises to the cash in the bank:
+  // give it the entered cash only, so the option exercise cash is counted once (QA round 29).
+  const base = { ...normalized, cash: normalized.cash - normalized.cashFromExercises };
   const g = base.revenueGrowthPct;
   const optimistic = g > 0 ? Math.min(500, g * 1.5) : g * 0.5;
   const pessimistic = g > 0 ? g * 0.5 : Math.max(-100, g * 1.5);
