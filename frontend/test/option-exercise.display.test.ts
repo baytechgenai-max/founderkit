@@ -216,7 +216,7 @@ describe('cap table view: option grants and exercise', () => {
     });
     const html = render(ws, 20_000_000);
     const t = text(html);
-    expect(t).toContain('Alice employee, after the round 200,000 USD 0.1000 0 200,000 $0 – in the money');
+    expect(t).toContain('Alice employee, after the round 200,000 USD 0.1000 200,000 0 0 200,000 $0 – in the money');
     expect(t).toContain('Founders founder 88.9% 80% $8M');
     expect(t).toContain('Options granted options – 2% $200K');
     expect(t).toContain('Option pool (unissued) pool 11.1% 8% $800K');
