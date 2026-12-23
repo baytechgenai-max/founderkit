@@ -160,6 +160,37 @@ describe('exit: the company receives exercise cash and the strike on in-the-mone
     // Without the path's cash the exit would only show the $60,000 withheld at the exit.
     expect(exitWaterfall(path.final, 50_000_000).companyProceeds).toBe(60_000);
   });
+
+  it('in a dissolution the exercise cash already received is part of the amount left to distribute, not exit proceeds (QA round 29)', () => {
+    // Founders 8M, pool 1M, Alice 1M at $0.10, 400,000 exercised ($40,000 already paid to the company). $1M left
+    // to distribute: p = 1M / 9M = 1/9, options in the money: strike cash 600,000 x 0.10 = $60,000 withheld from
+    // their spread; payouts = 1M - 60,000 = $940,000. The $40,000 is in the company's cash (the pot) if unspent:
+    // counting it again as proceeds of the wind-down would double count it.
+    const r = computeCapTable(base({ optionGrants: [grant({ exercised: 400_000 })] }));
+    const w = exitWaterfall(r, 1_000_000, { dissolution: true });
+    expect(w.dissolution).toBe(true);
+    close(w.strikeCash, 60_000, 6);
+    expect(w.optionCash).toBe(40_000);
+    expect(w.companyProceeds).toBe(60_000); // the strike withheld at the wind-down only
+    close(w.payouts.reduce((s, p) => s + p.payout, 0) + w.strikeCash, 1_000_000, 4);
+    // The sale at the same value is unchanged: $40,000 already paid + $60,000 withheld = $100,000.
+    const s = exitWaterfall(r, 1_000_000);
+    expect(s.companyProceeds).toBe(100_000);
+    // Short pot: Seed fund 2M preferred bought for $2M takes its $1.5M preference, nothing for the options
+    // (out of the money): no strike cash and no company proceeds at the wind-down; the $40,000 is still reported.
+    const short = computeCapTable({
+      holders: [
+        { id: 'f', name: 'Founders', kind: 'founder', shares: 8_000_000 },
+        { id: 's', name: 'Seed fund', kind: 'investor', shares: 2_000_000, preferred: { invested: 2_000_000, series: 'Seed' } },
+      ],
+      optionGrants: [grant({ exercised: 400_000 })],
+    });
+    const ws = exitWaterfall(short, 1_500_000, { dissolution: true });
+    expect(ws.strikeCash).toBe(0);
+    expect(ws.optionCash).toBe(40_000);
+    expect(ws.companyProceeds).toBe(0);
+    close(ws.payouts.reduce((s, p) => s + p.payout, 0), 1_500_000, 4);
+  });
 });
 
 describe('option grants after a round closes (afterRound)', () => {

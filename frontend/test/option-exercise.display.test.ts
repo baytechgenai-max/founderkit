@@ -181,4 +181,65 @@ describe('cap table view: option grants and exercise', () => {
     const free = text(render(wsOf({ holders: base.holders, optionGrants: [{ id: 'g1', holder: 'Alice', shares: 1_000_000, strikePrice: 0, exercised: 1_000_000 }] })));
     expect(free).toContain('Ignores option strike prices, taxes, debt and deal costs.');
   });
+  it('the exit note names the company proceeds from options in a sale; in a dissolution the exercise cash is in the pot (QA round 29)', () => {
+    // code/test/captable.exercise-cash.test.ts: Founders 8M, pool 1M, Alice 1M at $0.10, 400,000 exercised.
+    // Sale at $10M: $40K already paid at exercise + $60K withheld = $100K the company receives, not in the payouts.
+    const ws = wsOf(base);
+    const sale = text(render(ws, 10_000_000));
+    expect(sale).toContain('Cash the company receives from options by this exit: $100K ($40K already paid at exercise plus $60K withheld at this exit), not in the payouts; the exercise cash is added to the cash in the bank on the Runway view.');
+    // Dissolution at $1M left to distribute: p = 1/9, strike cash $60K withheld from the options' spread, payouts
+    // $940K. The $40K from the exercises is part of the company's cash in that pot, so it is not counted again as
+    // proceeds of the exit (before the fix the note said "$100K ... not in the payouts").
+    const diss = text(
+      captable.render({ view: 'captable', today: '2026-12-23', month: '2026-12', workspace: ws, draft: false } as State, {
+        config: { profile: 'classic', density: 'comfortable' },
+        exitValue: 1_000_000,
+        exitMode: 'dissolution',
+        demo: false,
+      } as UiContext),
+    );
+    expect(diss).toContain('Dissolution Event: the company shuts down and distributes what is left');
+    expect(diss).toContain("Option exercises already paid $40K to the company; in a wind-down that cash is part of the company's cash (the amount left to distribute, if not spent), not extra proceeds of the exit.");
+    expect(diss).not.toContain('Cash the company receives from options by this exit');
+    expect(diss).toContain('the strike is cash to the company on exercise ($60K at this exit, not in the payouts)');
+  });
+
+  it('a grant made after the round closes (afterRound): out of the post-round pool, marked in the table; the editor select remembers it', () => {
+    // code/test/captable.exercise-cash.test.ts: Founders 8M, pool 1M, Seed $1M at $9M pre: price $1.00, total
+    // 10,000,000, Founders 80%. Alice's 200,000 options were granted after Seed closed: the unissued pool falls
+    // from 1,000,000 to 800,000 and the options are 2% fully diluted (a before-round grant: price 9/9.2, 78.26%).
+    const ws = wsOf({
+      holders: base.holders,
+      optionPoolAvailable: 1_000_000,
+      round: { name: 'Seed', investor: 'Seed fund', preMoney: 9_000_000, investment: 1_000_000 },
+      optionGrants: [{ id: 'g1', holder: 'Alice', shares: 200_000, strikePrice: 0.1, afterRound: true }],
+    });
+    const html = render(ws, 20_000_000);
+    const t = text(html);
+    expect(t).toContain('Alice employee, after the round 200,000 USD 0.1000 0 200,000 $0 – in the money');
+    expect(t).toContain('Founders founder 88.9% 80% $8M');
+    expect(t).toContain('Options granted options – 2% $200K');
+    expect(t).toContain('Option pool (unissued) pool 11.1% 8% $800K');
+    expect(t).toContain('Seed fund (Seed) new-investor – 10% $1M');
+    expect(t).toContain('Total 100% 100%');
+    expect(t).toContain('Granted after Seed closed, out of the post-round pool: the shares are not in the round\'s pre-money, so the round price, SAFE and note conversions and pool top-up are unchanged; the unissued pool falls by 200,000 to 800,000');
+    // The editor's After round select shows the stored choice.
+    expect(html).toContain("<select data-s='grant' data-i='0' data-k='afterRound' aria-label='Granted after the priced round closes, option grant 1'><option value=''>Before the round</option><option value='true' selected>After the round closes</option></select>");
+    // At the $20M exit the unexercised options are in the money: $20K strike withheld, nothing paid at exercise.
+    expect(t).toContain('Cash the company receives from options by this exit: $20K ($0 already paid at exercise plus $20K withheld at this exit), not in the payouts; the exercise cash is added to the cash in the bank on the Runway view.');
+  });
+
+  it('a grant without afterRound is not marked after the round and the editor defaults to Before the round', () => {
+    const ws = wsOf({
+      holders: base.holders,
+      optionPoolAvailable: 1_000_000,
+      round: { name: 'Seed', investor: 'Seed fund', preMoney: 9_000_000, investment: 1_000_000 },
+      optionGrants: [{ id: 'g1', holder: 'Alice', shares: 200_000, strikePrice: 0.1 }],
+    });
+    const html = render(ws, 20_000_000);
+    expect(text(html)).not.toContain('after the round 200,000');
+    expect(html).toContain("<option value='' selected>Before the round</option><option value='true'>After the round closes</option>");
+    // A before-round grant is in the pre-money: price 9/9.2, total 10,222,222, Founders 78.26%.
+    expect(text(html)).toContain('Founders founder 87% 78.3%');
+  });
 });

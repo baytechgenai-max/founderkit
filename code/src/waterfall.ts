@@ -113,9 +113,9 @@ export interface ExitWaterfall {
   commonPricePerShare: number;
   /** Exercise price the company receives from in-the-money option grants at this exit (`shares x strike`); not part of the payouts. */
   strikeCash: number;
-  /** Cash the company already received from option exercises before this exit (`CapTableResult.optionCash`, or `ExitOptions.optionCash`). Not part of the payouts. */
+  /** Cash the company already received from option exercises before this exit (`CapTableResult.optionCash`, or `ExitOptions.optionCash`). In a sale it is part of `companyProceeds`; in a dissolution it is part of the company's cash being distributed (the amount left to distribute, if not spent) and is not counted again. */
   optionCash: number;
-  /** The exit proceeds the company receives from options: `optionCash` already paid at exercise plus `strikeCash` withheld at this exit. Not part of the payouts; payouts plus `strikeCash` equal the exit value. */
+  /** The exit proceeds the company receives from options: `optionCash` already paid at exercise plus `strikeCash` withheld at this exit. In a dissolution the exercise cash already received is part of the amount left to distribute, so it is `strikeCash` only. Not part of the payouts; payouts plus `strikeCash` equal the exit value. */
   companyProceeds: number;
   /** Money nobody can claim (only when no one holds as-converted shares; should not happen). */
   unallocated: number;
@@ -576,7 +576,10 @@ export function exitWaterfall(result: CapTableResult, exitValue: number, opts: E
     commonPricePerShare: ev.price,
     strikeCash: ev.strikeCash,
     optionCash,
-    companyProceeds: ev.strikeCash + optionCash,
+    // A sale: the exercise cash already paid plus the strike withheld at this exit. A dissolution: the company is
+    // distributing its cash, so the exercise cash already received is part of the amount left to distribute (if
+    // not spent) and is not counted again; only the strike withheld at this exit is new (QA round 29).
+    companyProceeds: ev.strikeCash + (dissolution ? 0 : optionCash),
     unallocated: ev.unallocated,
     stable,
     dissolution,

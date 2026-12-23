@@ -372,14 +372,21 @@ The exercise payments are carried into the company's cash and the exit proceeds:
   month, breakeven, the raise needed and the investor update's cash and runway are computed from it. An insight
   says how much of the cash came from exercises. The Runway view's "Cash in bank today" field stays the founder's
   number and a note shows the exercise part added to it. Without exercised options the plan is unchanged.
+  `runwayScenarios` (the scenarios table) normalizes the plan once: its Base case is the plan itself, the exercise
+  cash counted once (QA round 29 fixed it being added twice, which showed $1.08M for $1M + $40,000).
 - **Exit** (`code/src/waterfall.ts`): `ExitWaterfall.optionCash` is the cash the company already received from
   exercises before the exit, and `ExitWaterfall.companyProceeds = optionCash + strikeCash` is **the exit proceeds
-  the company receives from options** (the strike on in-the-money options withheld at the exit plus what the
-  exercises already paid). In the money, `companyProceeds` is the same exercised or not: the strike is paid once,
-  at the exercise or at the exit. After later rounds `RoundPath.optionCash` sums the path's exercise cash and is
-  passed to `exitWaterfall(..., { optionCash })` (the final result's own `optionCash` is 0: no new exercise in the
-  later rounds). `companyProceeds` is not part of the payouts; payouts plus `strikeCash` still equal the exit
-  value. The text and the view's exit note name the company proceeds and its two parts.
+  the company receives from options** in a sale (the strike on in-the-money options withheld at the exit plus what
+  the exercises already paid). In the money, `companyProceeds` is the same exercised or not: the strike is paid
+  once, at the exercise or at the exit. After later rounds `RoundPath.optionCash` sums the path's exercise cash
+  and is passed to `exitWaterfall(..., { optionCash })` (the final result's own `optionCash` is 0: no new
+  exercise in the later rounds). `companyProceeds` is not part of the payouts; payouts plus `strikeCash` still
+  equal the exit value. The text and the view's exit note name the company proceeds and its two parts.
+  **In a dissolution** the company is distributing its cash (the amount left to distribute is the exit value):
+  the exercise cash already received is in that pot if not spent, so counting it again as proceeds would double
+  count it. `companyProceeds` is then `strikeCash` only, and the text and view say the option exercises already
+  paid $X to the company (part of the company's cash, the amount left to distribute, if not spent), not extra
+  proceeds of the exit (QA round 29; before the fix the text called $40,000 paid earlier "not in the payouts").
 - **Hand-computed** (`code/test/captable.exercise-cash.test.ts`): Founders 8M, pool 1M, Alice 1M at $0.10, 400,000
   exercised: $40,000 cash, 10.0 -> 10.4 months on $1M cash and $100K/month burn (cash-out month 11); $10M exit
   `optionCash` $40,000 + `strikeCash` $60,000 = `companyProceeds` $100,000, the same as with no exercise ($0 +
@@ -389,9 +396,14 @@ The exercise payments are carried into the company's cash and the exit proceeds:
   before-round grant gives price 9/9.2, total 10.2M, Founders 78.26%), 200,000 options 2% fully diluted, at a
   $20M exit spread $414,782.61 and strike cash $20,000; exercised 100,000 of 200,000 at $0.50: $50,000 cash,
   issued 8.1M, fully diluted unchanged; refused above the post-round pool; a non-boolean `afterRound` refused;
-  no round: unchanged; carried into Series A's pre-money (total 10M, price $2.00). `backend/test/exercise-cash.test.ts`:
-  schema, store repair, the exit text's company proceeds line, the runway summary (10.4 vs 10.0 months) and the
-  investor update numbers.
+  no round: unchanged; carried into Series A's pre-money (total 10M, price $2.00). QA round 29: the same $40,000
+  example in a dissolution with $1M left to distribute (p = 1/9, strike cash $60,000 withheld, payouts $940,000)
+  has `optionCash` $40,000 and `companyProceeds` $60,000 (the sale at the same value: $100,000); with $1.5M left
+  and a $2M Seed preference the options are out of the money: strike cash 0, `companyProceeds` 0. The scenarios
+  need $1M + $40,000 at $100K payroll and $10K MRR growing 5% at an 80% margin: 11.6 months and -$1.79M lowest
+  cash in the Base row, the same as the tiles (11.2 months and -$1.83M without the exercise cash).
+  `backend/test/exercise-cash.test.ts`: schema, store repair, the exit text's company proceeds lines (sale and
+  dissolution), the runway summary (10.4 vs 10.0 months) and the investor update numbers.
 
 ### Limits
 
@@ -400,7 +412,10 @@ The exercise payments are carried into the company's cash and the exit proceeds:
 - **The company's cash from exercises is carried into the runway's cash today and the exit's company proceeds,
   and no further**: it is not added to the exit value pot (payouts plus `strikeCash` still equal the exit value),
   not to a later round's pre-money, and not netted out of the runway (if the founder's "cash in bank today"
-  already includes the exercise receipts, the exercise cash is counted twice: enter the cash without it).
+  already includes the exercise receipts, the exercise cash is counted twice: enter the cash without it). In a
+  dissolution the exercise cash is part of the company's cash being distributed (the amount left to distribute),
+  so it is not counted again as exit proceeds; the strike withheld at the wind-down is withheld from the option
+  holders' spread, not distributed.
 - **The exit value is the price paid for the equity**: the strike on in-the-money options is withheld from the
   option holder's share and paid to the company, so payouts plus `strikeCash` equal the exit value. If a buyer
   pays an enterprise value including the company's cash, the numbers differ by that cash.

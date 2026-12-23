@@ -12,10 +12,16 @@ All notable changes are listed here. Versions follow semantic versioning.
   - The exit waterfall reports the company's option proceeds: `optionCash` already paid at exercise plus
     `strikeCash` withheld from in-the-money options at the exit = `companyProceeds` (the same exercised or not when
     in the money; after later rounds the exercise cash from the priced round is still included). Payouts plus
-    `strikeCash` still equal the exit value.
+    `strikeCash` still equal the exit value. In a dissolution the exercise cash already received is part of the
+    amount left to distribute (if not spent), so `companyProceeds` is the strike withheld at the wind-down only
+    (QA round 29).
   - Option grants take `afterRound: true`: granted after the priced round's close out of the post-round pool — not
     in the round's pre-money (price, SAFE/note conversions, pool top-up unchanged), the unissued pool falls by the
     grant, the fully diluted total after the round is unchanged; refused when the grant exceeds the pool.
+  - QA round 29 fixes: the Runway view's scenarios table counted the exercise cash twice (its Base case showed
+    $1.08M for $1M + $40,000); the option grant editor's "After round" select was refused as a non-number; the
+    tool descriptions name `afterRound` and the exercise cash, and the OCF export says an after-round grant is
+    written as granted before the round.
 - **Convertible note debt before a priced round: accrued interest** (`cap_table_modeler` with `exitValue` and
   `exitDate`; the cap table view's Exit date field): before a priced round a note is debt, now repaid its principal
   plus interest accrued to the exit date (Actual/365 Fixed, simple or the note's annual compounding), ahead of every

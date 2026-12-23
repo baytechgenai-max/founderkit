@@ -643,6 +643,17 @@ const captable: ViewDefinition = {
     // A pre-round note is debt, not preferred stock: the total that includes it says so ("Note debt" when there is
     // no preferred stock or SAFE beside it).
     const prefHeading = preRoundNote ? (prefSeries.some((x) => !x.key.startsWith('debt:')) ? 'Debt and liquidation preferences' : 'Note debt') : 'Liquidation preferences';
+    // A sale: the exercise cash already paid plus the strike withheld at this exit, not in the payouts. A
+    // dissolution: the company is distributing its cash, so exercise cash already received is part of the amount
+    // left to distribute (if not spent), not extra proceeds of the exit; the strike withheld is named in the
+    // options note (QA round 29).
+    const companyNote = dissolution
+      ? w.optionCash > 0
+        ? ` Option exercises already paid ${fmtMoney(w.optionCash, c)} to the company; in a wind-down that cash is part of the company's cash (the amount left to distribute, if not spent), not extra proceeds of the exit.`
+        : ''
+      : w.companyProceeds > 0
+        ? ` Cash the company receives from options by this exit: ${fmtMoney(w.companyProceeds, c)} (${fmtMoney(w.optionCash, c)} already paid at exercise${w.strikeCash > 0 ? ` plus ${fmtMoney(w.strikeCash, c)} withheld at this exit` : ''}), not in the payouts; the exercise cash is added to the cash in the bank on the Runway view.`
+        : '';
     const exitNote =
       dissolutionNote +
       (prefSeries.length === 0
@@ -678,7 +689,7 @@ const captable: ViewDefinition = {
     <div class='fields'>${field('exit', 'value', dissolution ? 'Amount left to distribute (planning figure, not saved)' : 'Exit value (planning figure, not saved)', ctx.exitValue, c)}<label class='f'><span>Event</span><select data-s='exit' data-k='mode' aria-label='Sale or dissolution'><option value='sale'${dissolution ? '' : ' selected'}>Sale (Liquidity Event)</option><option value='dissolution'${dissolution ? ' selected' : ''}>Dissolution (wind-down)</option></select></label><label class='f'><span>Exit date</span><input type='date' min='${DATE_MIN}' max='${DATE_MAX}' data-s='exit' data-k='date' value='${esc(ctx.exitDate ?? '')}'><em>notes accrue interest to it, before a priced round</em></label></div>
     <p class='muted'>${esc(exitNote)}</p>
     <div class='scroll' tabindex='0' role='region' aria-label='Exit payouts, scrollable'><table><caption class='sr-only'>Exit payouts</caption><tr><th scope='col'>Holder</th><th scope='col'>Ownership</th><th scope='col'>Takes</th><th scope='col'>Payout</th></tr>${payouts}</table></div>
-    <p class='muted'>Ownership is as converted, without the unissued pool.${withoutPayout ? ' The second payout ("vs") is the same exit with no pay-to-play provision.' : ''} ${dissolution ? 'In a dissolution each SAFE holder is paid its Purchase Amount only (YC post-money safe, Dissolution Event), not the as-converted amount a sale can pay. ' : ''}${optionsNote}${w.companyProceeds > 0 ? ` Cash the company receives from options by this exit: ${fmtMoney(w.companyProceeds, c)} (${fmtMoney(w.optionCash, c)} already paid at exercise${w.strikeCash > 0 ? ` plus ${fmtMoney(w.strikeCash, c)} withheld at this exit` : ''}), not in the payouts; the exercise cash is added to the cash in the bank on the Runway view.` : ''} A planning model, not legal or tax advice.</p>`;
+    <p class='muted'>Ownership is as converted, without the unissued pool.${withoutPayout ? ' The second payout ("vs") is the same exit with no pay-to-play provision.' : ''} ${dissolution ? 'In a dissolution each SAFE holder is paid its Purchase Amount only (YC post-money safe, Dissolution Event), not the as-converted amount a sale can pay. ' : ''}${optionsNote}${companyNote} A planning model, not legal or tax advice.</p>`;
   },
   brief(s: State): Brief | null {
     const ws = s.workspace;

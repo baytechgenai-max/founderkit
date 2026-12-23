@@ -73,6 +73,19 @@ describe('the assistant text and the investor update carry the exercise cash', (
     expect(without).not.toContain('from option exercises');
   });
 
+  it('exitLines in a dissolution: exercise cash already paid is part of the amount left to distribute, not proceeds of the exit (QA round 29)', () => {
+    const lines = exitLines(ws(granted), 1_000_000, { dissolution: true });
+    const text = lines.join('\n');
+    expect(text).toContain('Dissolution at $1M through the liquidation waterfall');
+    expect(text).toContain('the strike is cash to the company on exercise ($60K at this exit, not part of the payouts)');
+    expect(text).toContain(
+      "- Option exercises already paid $40K to the company; in a wind-down that cash is part of the company's cash (the amount left to distribute, if not spent), not extra proceeds of the exit.",
+    );
+    expect(text).not.toContain('Cash the company receives from options by this exit');
+    // The sale at the same value still reports the company proceeds: $40,000 paid + $60,000 withheld = $100,000.
+    expect(exitLines(ws(granted), 1_000_000).join('\n')).toContain('Cash the company receives from options by this exit: $100K');
+  });
+
   it('the investor update numbers use the same cash', () => {
     const f = updateFigures(
       {

@@ -152,7 +152,14 @@ export function exitLines(ws: Workspace, exitValue: number, opts: { dissolution?
         `- Options with a strike are paid their spread (common price less strike) when in the money and nothing when out of the money${outOfMoney ? ` (${outOfMoney} out of the money here)` : ''}; the strike is cash to the company on exercise${w.strikeCash > 0 ? ` (${fmtMoney(w.strikeCash, c)} at this exit, not part of the payouts)` : ''}. Exercised shares are common stock.`,
       );
     }
-    if (w.companyProceeds > 0) {
+    if (dissolution) {
+      // The company is winding down and distributing its cash: the exercise cash already received is part of the
+      // amount left to distribute (if not spent), not extra proceeds of the exit (QA round 29). The strike withheld
+      // at the wind-down is already named in the options line above.
+      if (w.optionCash > 0) {
+        lines.push(`- Option exercises already paid ${fmtMoney(w.optionCash, c)} to the company; in a wind-down that cash is part of the company's cash (the amount left to distribute, if not spent), not extra proceeds of the exit.`);
+      }
+    } else if (w.companyProceeds > 0) {
       const parts = [`${fmtMoney(w.optionCash, c)} from option exercises already paid${w.strikeCash > 0 ? `, ${fmtMoney(w.strikeCash, c)} withheld from the in-the-money options at this exit` : ''}`];
       lines.push(`- Cash the company receives from options by this exit: ${fmtMoney(w.companyProceeds, c)} (${parts.join('')}); exercise payments add to the company's cash in the Runway view.`);
     }
