@@ -76,7 +76,28 @@ describe('cap table view: convertible notes', () => {
 
   it('before a round says notes do not convert and are repaid first in a sale', () => {
     const t = text(render(wsOf({ ...ws.capTable, round: null })));
-    expect(t).toContain('Without a priced round notes do not convert; in a sale they are repaid their principal ahead of all stock.');
+    expect(t).toContain('Without a priced round notes do not convert; in a sale or dissolution they are repaid their principal ahead of all stock (no interest is counted without an exit date).');
+  });
+
+  it('with an exit date, before a round, shows the interest accrued to it and the debt repaid', () => {
+    // $500,000 at 8% from 2025-01-01 to 2026-01-01 (365 days): $40,000 interest, debt $540,000.
+    const debt = wsOf({ ...ws.capTable, round: null, notes: [{ id: 'n', investor: 'Angel note', principal: 500_000, interestRatePct: 8, issueDate: '2025-01-01' }] });
+    const html = captable.render({ view: 'captable', today: '2026-12-19', month: '2026-12', workspace: debt, draft: false } as State, {
+      config: { profile: 'classic', density: 'comfortable' },
+      exitValue: 10_000_000,
+      exitDate: '2026-01-01',
+      demo: false,
+    } as UiContext);
+    const t = text(html);
+    expect(t).toContain('Angel note $500K $40K 365 days $540K');
+    expect(t).toContain('in a sale or dissolution they are repaid their principal plus interest accrued to 2026-01-01 ahead of all stock.');
+    expect(t).toContain('The convertible notes are debt here: repaid their principal plus interest accrued to 2026-01-01 first.');
+    expect(html).toContain("data-s='exit' data-k='date' value='2026-01-01'");
+    // Exit payouts: the note takes $540,000 and the founders $9.46M of a $10M sale (and of a dissolution).
+    expect(t).toContain('Angel note 0% Preference $540K');
+    expect(t).toContain('Founders 100% Common $9.46M');
+    // The assistant's text agrees.
+    expect(summarize('captable', debt, '2026-12-19', 'w.json', 'no', { exitDate: '2026-01-01' })).toContain('repays its principal plus interest accrued to 2026-01-01 ahead of all stock');
   });
 });
 
@@ -111,7 +132,7 @@ describe('cap table view: the exit note says what it does with debt (QA 2026-12-
 
   it('with notes and no round, the notes are repaid as debt, so it no longer says "ignores debt"', () => {
     const t = text(render(wsOf({ ...base, notes: [{ id: 'n', investor: 'Note', principal: 1_000_000 }], round: null })));
-    expect(t).toContain('The convertible notes are debt here: repaid their principal first, without interest. Ignores option strike prices, taxes, other debt and deal costs.');
+    expect(t).toContain('The convertible notes are debt here: repaid their principal first, without interest (set an exit date to include interest accrued to it). Ignores option strike prices, taxes, other debt and deal costs.');
     expect(t).not.toContain('taxes, debt and deal costs');
   });
 

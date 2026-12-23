@@ -133,7 +133,7 @@ describe('cap table view: dissolution event', () => {
     ]);
     expect(diss).toContain('Debt is repaid first, then preferences by seniority; preferred stock takes the greater of its preference or its as-converted share.');
     expect(diss).not.toContain('each SAFE before a round takes its Purchase Amount only');
-    expect(diss).toContain('The convertible notes are debt here: repaid their principal first, without interest.');
+    expect(diss).toContain('The convertible notes are debt here: repaid their principal first, without interest (set an exit date to include interest accrued to it).');
   });
 });
 

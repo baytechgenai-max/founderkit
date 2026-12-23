@@ -24,6 +24,7 @@ import {
   looksLikeZip,
   MAX_OFFERS,
   parseHoldersCsv,
+  plausibleDate,
   unzipJsonFiles,
   type OcfImport,
   type OcfExport,
@@ -90,6 +91,8 @@ let statusTone: StatusTone = 'info';
 let exitValue = 100_000_000;
 /** How the exit value is split: a sale (default) or a Dissolution Event (cap_table_modeler's dissolution). */
 let exitMode: 'sale' | 'dissolution' = 'sale';
+/** YYYY-MM-DD the exit closes (view-only): before a priced round, notes accrue interest to it. */
+let exitDate = '';
 /** Term sheet comparison: whose payout ('' = the founders) and the sale prices to table (the assistant's last ask). */
 let compareFocus = '';
 let compareExits: number[] | undefined;
@@ -302,6 +305,9 @@ function accept(payload: unknown, fromView = false): string | null {
   // A dissolution question (cap_table_modeler's dissolution: true) splits the exit as a Dissolution Event; any
   // other result from the model goes back to a sale.
   if (!fromView) exitMode = (p as { dissolution?: unknown }).dissolution === true ? 'dissolution' : 'sale';
+  // An exit date question (cap_table_modeler's exitDate): show the same date; any other model result clears it.
+  const askedDate = (p as { exitDate?: unknown }).exitDate;
+  if (!fromView) exitDate = typeof askedDate === 'string' && plausibleDate(askedDate) ? askedDate.trim() : '';
   // compare_term_sheets: show the comparison for the same holder and sale prices the assistant used.
   const compare = (p as { compare?: { focus?: unknown; exits?: unknown; matchAt?: unknown; afterLaterRounds?: unknown } }).compare;
   if (!fromView && compare && typeof compare === 'object') {
@@ -728,7 +734,7 @@ function hostCanAsk(): boolean | undefined {
 }
 
 function uiContext(): UiContext {
-  return { config: uiConfig, exitValue, exitMode, demo, canAsk: hostCanAsk(), undoLabel: undo?.label, shareLink: shareLink ?? undefined, compareFocus: compareFocus || undefined, compareExits, compareMatchAt, compareAfterLater };
+  return { config: uiConfig, exitValue, exitMode, exitDate: exitDate || undefined, demo, canAsk: hostCanAsk(), undoLabel: undo?.label, shareLink: shareLink ?? undefined, compareFocus: compareFocus || undefined, compareExits, compareMatchAt, compareAfterLater };
 }
 
 /** Where read-only links open: the public web demo, which reads the numbers from the link in the reader's browser. */
@@ -1722,6 +1728,12 @@ root.addEventListener('change', (ev) => {
   if (section === 'exit' && key === 'mode') {
     // View-only, like the exit value: a sale or a Dissolution Event (the company shuts down).
     exitMode = el.value === 'dissolution' ? 'dissolution' : 'sale';
+    requestRender();
+    return;
+  }
+  if (section === 'exit' && key === 'date') {
+    // View-only: the date the exit closes; before a priced round, notes accrue interest to it.
+    exitDate = el.value && plausibleDate(el.value) ? el.value : '';
     requestRender();
     return;
   }

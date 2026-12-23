@@ -60,6 +60,11 @@ export interface UiContext {
    * exitValue; kept outside the workspace.
    */
   exitMode?: 'sale' | 'dissolution';
+  /**
+   * YYYY-MM-DD the exit closes (view-only, like exitValue): before a priced round a convertible note is debt
+   * repaid its principal plus interest accrued to this date. Empty: no interest is counted.
+   */
+  exitDate?: string;
   demo: boolean;
   /**
    * False when the host said it cannot take a message from the view (its capabilities have no `message`):

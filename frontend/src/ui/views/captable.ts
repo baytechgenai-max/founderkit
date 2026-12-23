@@ -1,4 +1,4 @@
-import { computeCapTable, computeRoundPath, DATE_MAX, DATE_MIN, exitWaterfall, fmtMoney, fmtNum, fmtPct, fmtSharePrice, fmtStakePct, MAX_LATER_ROUNDS, pathRows, type RoundPath, type SafeBasis } from '@founderkit/core';
+import { computeCapTable, computeRoundPath, DATE_MAX, DATE_MIN, exitWaterfall, fmtMoney, fmtNum, fmtPct, fmtSharePrice, fmtStakePct, MAX_LATER_ROUNDS, pathRows, plausibleDate, type RoundPath, type SafeBasis } from '@founderkit/core';
 import { esc, field, list, tile } from '../components';
 import type { Brief, State, UiContext, ViewDefinition } from '../types';
 import type { Workspace } from '../types';
@@ -189,7 +189,7 @@ function notesEditor(ws: Workspace, c: string): string {
     </div>`;
 }
 
-function notesTable(r: ReturnType<typeof computeCapTable>, c: string, after: Map<string, number>): string {
+function notesTable(r: ReturnType<typeof computeCapTable>, c: string, after: Map<string, number>, exitDate = ''): string {
   if (r.noteConversions.length === 0) return '';
   const rows = r.noteConversions
     .map(
@@ -200,7 +200,9 @@ function notesTable(r: ReturnType<typeof computeCapTable>, c: string, after: Map
         <td>${BASIS_LABELS[n.basis]}</td><td>${n.shares > 0 ? stakePct(after.get(n.id) ?? n.pctAfter) : '–'}</td><td>${esc(antiDilutionLabel(n.antiDilution))}</td></tr>`,
     )
     .join('');
-  const noRound = r.hasRound ? '' : ' Without a priced round notes do not convert; in a sale they are repaid their principal ahead of all stock.';
+  const noRound = r.hasRound
+    ? ''
+    : ` Without a priced round notes do not convert; in a sale or dissolution they are repaid their principal${exitDate ? ` plus interest accrued to ${exitDate}` : ''} ahead of all stock${exitDate ? '' : ' (no interest is counted without an exit date)'}.`;
   return `<h2>Convertible notes</h2>
     <p class='muted'>Each note converts its principal plus interest to the round's close date (Actual/365; simple, or compounded once per full 365 days when set to annual) at the lowest of its pre-money cap price, its discount price and the round price. A note with MFN takes the lowest price of any later note in the list; a note with anti-dilution is repriced if a later priced round falls below its conversion price (see Anti-dilution under Later rounds).${noRound}</p>
     <div class='scroll' tabindex='0' role='region' aria-label='Note conversions, scrollable'><table><caption class='sr-only'>Convertible note conversions</caption><tr><th scope='col'>Investor</th><th scope='col'>Principal</th><th scope='col'>Interest</th><th scope='col'>Converts</th>
@@ -544,7 +546,10 @@ const captable: ViewDefinition = {
         pathError = err instanceof Error ? err.message : String(err);
       }
     }
-    const exitTable = path?.final ?? r;
+    let exitTable = path?.final ?? r;
+    // Before a priced round, a note is debt: interest accrues to the exit date (view-only, like the exit value).
+    const exitDate = !r.hasRound && ctx.exitDate && plausibleDate(ctx.exitDate) ? ctx.exitDate.trim() : '';
+    if (exitDate) exitTable = computeCapTable({ ...ws.capTable, currency: c, exitDate });
     const exitAfter = path && path.results.length > 1 ? path.finalRoundName : null;
     const later = r.hasRound
       ? laterRoundsSection(ws, c, roundLabel, path, pathError)
@@ -592,6 +597,12 @@ const captable: ViewDefinition = {
     // SAFEs before any priced round (no shares yet: an uncapped or discount-only SAFE has no `liquidity`):
     // paid their Purchase Amount back in a dissolution.
     const preRoundSafe = new Set(exitTable.exit.filter((x) => x.kind === 'safe' && x.shares === 0).map((x) => x.id));
+    // A note before a priced round: debt repaid its principal plus interest accrued to the exit date (principal
+    // only without one), ahead of every SAFE and share.
+    const preRoundNote = exitTable.exit.some((x) => x.kind === 'note' && x.shares === 0);
+    const debtSentence = preRoundNote
+      ? `The convertible notes are debt here: repaid their principal ${exitDate ? `plus interest accrued to ${exitDate} first` : 'first, without interest (set an exit date to include interest accrued to it)'}. `
+      : '';
     // Option grants with a strike: paid their spread when in the money, nothing when out of the money.
     const struck = exitTable.exit.some((x) => (x.strike ?? 0) > 0);
     const takesLabel = (p: (typeof exit)[number]): string => (dissolution && preRoundSafe.has(p.id) ? 'Purchase Amount back' : TAKES[p.takes]);
@@ -637,7 +648,7 @@ const captable: ViewDefinition = {
     <div class='scroll' tabindex='0' role='region' aria-label='Ownership table, scrollable'><table><caption class='sr-only'>Ownership before and after</caption><tr><th scope='col'>Holder</th><th scope='col'>Before</th><th scope='col'>After</th><th scope='col'><span class='sr-only'>Bar</span></th><th scope='col'>Value</th></tr>${rows}${ownershipTotal}</table></div>
     <p class='muted'>Each figure is rounded on its own, as in the assistant's summary, so the rows can add up to 99.9% or 100.1%; the Total row is the exact sum.</p>
     ${safeTable(r, c, afterById)}
-    ${notesTable(r, c, afterById)}
+    ${notesTable(exitDate ? exitTable : r, c, afterById, exitDate)}
     ${r.hasRound ? allocationTable(r, c, roundLabel) : ''}
     ${secondaryTable(r, c)}
     ${optionGrantsTable(r, c)}
@@ -648,10 +659,10 @@ const captable: ViewDefinition = {
     ${editors}
     ${ocfExportBlock()}
     <h2>Exit waterfall${exitAfter ? ` after ${esc(exitAfter)}` : ''}</h2>
-    <div class='fields'>${field('exit', 'value', dissolution ? 'Amount left to distribute (planning figure, not saved)' : 'Exit value (planning figure, not saved)', ctx.exitValue, c)}<label class='f'><span>Event</span><select data-s='exit' data-k='mode' aria-label='Sale or dissolution'><option value='sale'${dissolution ? '' : ' selected'}>Sale (Liquidity Event)</option><option value='dissolution'${dissolution ? ' selected' : ''}>Dissolution (wind-down)</option></select></label></div>
+    <div class='fields'>${field('exit', 'value', dissolution ? 'Amount left to distribute (planning figure, not saved)' : 'Exit value (planning figure, not saved)', ctx.exitValue, c)}<label class='f'><span>Event</span><select data-s='exit' data-k='mode' aria-label='Sale or dissolution'><option value='sale'${dissolution ? '' : ' selected'}>Sale (Liquidity Event)</option><option value='dissolution'${dissolution ? ' selected' : ''}>Dissolution (wind-down)</option></select></label><label class='f'><span>Exit date</span><input type='date' min='${DATE_MIN}' max='${DATE_MAX}' data-s='exit' data-k='date' value='${esc(ctx.exitDate ?? '')}'><em>notes accrue interest to it, before a priced round</em></label></div>
     <p class='muted'>${esc(exitNote)}</p>
     <div class='scroll' tabindex='0' role='region' aria-label='Exit payouts, scrollable'><table><caption class='sr-only'>Exit payouts</caption><tr><th scope='col'>Holder</th><th scope='col'>Ownership</th><th scope='col'>Takes</th><th scope='col'>Payout</th></tr>${payouts}</table></div>
-    <p class='muted'>Ownership is as converted, without the unissued pool.${withoutPayout ? ' The second payout ("vs") is the same exit with no pay-to-play provision.' : ''} ${dissolution ? 'In a dissolution each SAFE holder is paid its Purchase Amount only (YC post-money safe, Dissolution Event), not the as-converted amount a sale can pay. ' : ''}${struck ? `Options with a strike are paid their spread (common price less strike) when in the money and nothing when out of the money; the strike is cash to the company on exercise${w.strikeCash > 0 ? ` (${fmtMoney(w.strikeCash, c)} at this exit, not in the payouts)` : ''}. ${exitTable.exit.some((x) => x.kind === 'note' && x.shares === 0) ? 'The convertible notes are debt here: repaid their principal first, without interest. ' : ''}Taxes, other debt and deal costs are ignored.` : exitTable.exit.some((x) => x.kind === 'note' && x.shares === 0) ? 'The convertible notes are debt here: repaid their principal first, without interest. Ignores option strike prices, taxes, other debt and deal costs.' : 'Ignores option strike prices, taxes, debt and deal costs.'} A planning model, not legal or tax advice.</p>`;
+    <p class='muted'>Ownership is as converted, without the unissued pool.${withoutPayout ? ' The second payout ("vs") is the same exit with no pay-to-play provision.' : ''} ${dissolution ? 'In a dissolution each SAFE holder is paid its Purchase Amount only (YC post-money safe, Dissolution Event), not the as-converted amount a sale can pay. ' : ''}${struck ? `Options with a strike are paid their spread (common price less strike) when in the money and nothing when out of the money; the strike is cash to the company on exercise${w.strikeCash > 0 ? ` (${fmtMoney(w.strikeCash, c)} at this exit, not in the payouts)` : ''}. ${debtSentence}Taxes, other debt and deal costs are ignored.` : `${debtSentence}Ignores option strike prices, taxes, ${preRoundNote ? 'other debt' : 'debt'} and deal costs.`} A planning model, not legal or tax advice.</p>`;
   },
   brief(s: State): Brief | null {
     const ws = s.workspace;
