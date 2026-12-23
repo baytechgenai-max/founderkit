@@ -121,7 +121,7 @@ describe('founderkit server over stdio', () => {
 
   it('annotates every tool accurately: local-only, read-only only where nothing is written, destructive only where data is removed', async () => {
     const { tools } = await rpc('tools/list');
-    expect(tools).toHaveLength(20);
+    expect(tools).toHaveLength(22);
     // [readOnly, destructive, idempotent] per tool. Strict reading (2026-12-11): every tool that can write is
     // destructive; the two read-only tools are not. A proposal to relax this waits for the owner (2026-12-20 record).
     const expected: Record<string, [boolean, boolean, boolean]> = {
@@ -145,6 +145,8 @@ describe('founderkit server over stdio', () => {
       import_stripe: [false, true, true],
       import_subscriptions: [false, true, true],
       export_ocf: [true, false, true],
+      export_cap_table_csv: [true, false, true],
+      import_cap_table_csv: [false, true, true],
     };
     const got = Object.fromEntries(
       tools.map((t: any) => [t.name, [t.annotations?.readOnlyHint, t.annotations?.destructiveHint, t.annotations?.idempotentHint]]),
@@ -2470,5 +2472,118 @@ describe('option grants and exercise through cap_table_modeler (2026-12-23)', ()
     expect(saved[0]).toMatchObject({ holder: '', shares: 0, strikePrice: 0 });
     expect(saved[0]!.id).toMatch(/^grant-/);
     expect(saved[1]).toEqual({ id: 'g-view', holder: 'Bob', shares: 500_000, strikePrice: 0.5, exercised: 100_000, kind: 'advisor' });
+  });
+});
+
+describe('cap table CSV export and round-trip import (round 30)', () => {
+  const HEADER = 'type,id,name,kind,shares,holder,strikePrice,exercised,grantDate,totalMonths,cliffMonths,afterRound';
+  const holders = [
+    { id: 'h1', name: 'Ada, "The CEO" Lovelace', kind: 'founder', shares: 4_500_000 },
+    { id: 'h2', name: 'Northwind Ventures, LP', kind: 'investor', shares: 1_500_000 },
+  ];
+  const optionGrants = [
+    { id: 'g1', holder: 'Alice "Ace" Chen', shares: 1_000_000, strikePrice: 0.1, exercised: 250_000, kind: 'employee', grantDate: '2025-01-01', totalMonths: 48, cliffMonths: 12 },
+    { id: 'g2', holder: 'Bob, Advisor', shares: 50_000, strikePrice: 0, kind: 'advisor', afterRound: true },
+  ];
+  const safes = [{ id: 's1', investor: 'Angel', amount: 250_000, cap: 10_000_000 }];
+  let csv = '';
+  let original: any;
+
+  it('exports the holders CSV with quoting, attaches it, and changes nothing', async () => {
+    await tool('reset_workspace', { mode: 'empty' });
+    await tool('set_company_profile', { name: 'Acme Robotics', currency: 'USD' });
+    const set = await tool('cap_table_modeler', { holders, optionGrants, optionPoolAvailable: 600_000, safes });
+    expect(set.isError).toBeFalsy();
+    original = onDisk().capTable;
+    const before = readFileSync(workspaceFile, 'utf8');
+    const res = await tool('export_cap_table_csv');
+    expect(res.isError).toBeFalsy();
+    expect(res.content[0].text).toMatch(/Exported 2 shareholders \(6,000,000 shares\) and 2 option grants \(1,050,000 options\) as acme-robotics-\d{4}-\d{2}-\d{2}\.cap-table\.csv/);
+    expect(res.structuredContent.csvExport).toMatchObject({ counts: { holders: 2, optionGrants: 2, shares: 6_000_000, options: 1_050_000 }, columns: HEADER.split(',') });
+    const file = res.content.find((c: any) => c.type === 'resource');
+    expect(file.resource.mimeType).toBe('text/csv');
+    expect(file.resource.uri).toMatch(/^file:\/\/\/acme-robotics-\d{4}-\d{2}-\d{2}\.cap-table\.csv$/);
+    csv = file.resource.text as string;
+    expect(csv.split('\n')[0]).toBe(HEADER);
+    expect(csv).toContain('holder,h1,"Ada, ""The CEO"" Lovelace",founder,4500000,,,,,,,');
+    expect(csv).toContain('optionGrant,g1,,employee,1000000,"Alice ""Ace"" Chen",0.1,250000,2025-01-01,48,12,');
+    expect(csv).toContain('optionGrant,g2,,advisor,50000,"Bob, Advisor",0,0,,,,true');
+    expect(readFileSync(workspaceFile, 'utf8')).toBe(before);
+  });
+
+  it('refuses unknown headers and bad numbers with the line number and writes nothing', async () => {
+    const before = readFileSync(workspaceFile, 'utf8');
+    const bad = await tool('import_cap_table_csv', {
+      csv: `${HEADER}\nholder,h1,A,founder,10,,,,,,,\nholder,h2,B,founder,ten,,,,,,,\n`,
+      save: true,
+    });
+    expect(bad.isError).toBe(true);
+    expect(bad.content[0].text).toContain('Nothing was imported or changed.');
+    expect(bad.content[0].text).toContain('Line 3: shares "ten" is not a whole number.');
+    expect(bad.structuredContent.capTableCsv.errors).toEqual(['Line 3: shares "ten" is not a whole number.']);
+    const header = await tool('import_cap_table_csv', { csv: 'type,name,shares,valuation\nholder,A,10,5\n', save: true });
+    expect(header.isError).toBe(true);
+    expect(header.content[0].text).toContain('Line 1: unknown column "valuation"');
+    const viewBad = await tool('fk_import_holders', { capTableCsv: `${HEADER}\nholder,h1,A,founder,10,,,,,,,\nholder,h2,B,founder,ten,,,,,,,\n` });
+    expect(viewBad.isError).toBe(true);
+    expect(viewBad.content[0].text).toContain('Line 3: shares "ten" is not a whole number.');
+    expect(readFileSync(workspaceFile, 'utf8')).toBe(before);
+  });
+
+  it('previews without saving, then saves the same holders and option grants back (CRLF and a BOM accepted)', async () => {
+    const before = readFileSync(workspaceFile, 'utf8');
+    const previewCsv = [HEADER, 'holder,px,Priya,founder,100,,,,,,,', 'optionGrant,pg,,employee,50,Priya,1,0,2026-01-01,24,6,'].join('\n') + '\n';
+    const prev = await tool('import_cap_table_csv', { csv: previewCsv });
+    expect(prev.isError).toBeFalsy();
+    expect(prev.content[0].text).toContain('Preview, nothing saved yet.');
+    expect(prev.content[0].text).toContain('This CSV has 1 shareholder (100 shares) and 1 option grant (50 options).');
+    expect(prev.structuredContent.capTableCsv).toMatchObject({ preview: true, holders: 1, optionGrants: 1, changed: true });
+    expect(readFileSync(workspaceFile, 'utf8')).toBe(before);
+
+    // Change the saved cap table, then import the exported CSV (Windows line endings and a BOM) with save=true.
+    await tool('cap_table_modeler', { holders: [{ name: 'Someone', kind: 'other', shares: 1 }], optionGrants: [], safes: [] });
+    const windows = `\uFEFF${csv.replace(/\n/g, '\r\n')}\r\n\r\n`;
+    const imp = await tool('import_cap_table_csv', { csv: windows, save: true });
+    expect(imp.isError).toBeFalsy();
+    expect(imp.content[0].text).toContain('Imported 2 shareholders (6,000,000 shares) and 2 option grants (1,050,000 options) from CSV.');
+    const after = onDisk().capTable;
+    expect(after.holders).toEqual(original.holders);
+    expect(after.optionGrants).toEqual(original.optionGrants);
+    // SAFEs and the option pool the CSV does not carry are kept.
+    expect(after.optionPoolAvailable).toBe(600_000);
+    expect(after.safes).toEqual([]);
+    // The text the model sees carries the restored vesting grant.
+    const view = await tool('cap_table_modeler', {});
+    expect(view.content[0].text).toContain('48-month monthly vesting with a 12-month cliff');
+  });
+
+  it('imports through fk_import_holders (capTableCsv or a detected csv), refuses append, and names cleared terms', async () => {
+    await tool('cap_table_modeler', {
+      holders: [{ id: 'seed', name: 'Seed Fund', kind: 'investor', shares: 1_000_000, preferred: { invested: 1_000_000, series: 'Seed' }, proRataPct: 100 }],
+      optionGrants: [],
+    });
+    const append = await tool('fk_import_holders', { capTableCsv: csv, mode: 'append' });
+    expect(append.isError).toBe(true);
+    expect(append.content[0].text).toContain('cannot be appended');
+    const viewImp = await tool('fk_import_holders', { capTableCsv: csv });
+    expect(viewImp.isError).toBeFalsy();
+    expect(viewImp.content[0].text).toContain('Imported 2 shareholders and 2 option grants from CSV.');
+    expect(viewImp.content[0].text).toContain('Preferred terms and pro rata rights are not in this CSV and were cleared from: Seed Fund (preferred terms, pro rata 100%)');
+    expect(onDisk().capTable.holders).toEqual(original.holders);
+    expect(onDisk().capTable.optionGrants).toEqual(original.optionGrants);
+    // A round-trip CSV passed in the csv field is detected and replaces the same way.
+    const auto = await tool('fk_import_holders', { csv: csv });
+    expect(auto.isError).toBeFalsy();
+    expect(auto.content[0].text).toContain('Imported 2 shareholders and 2 option grants from CSV.');
+    // The model-facing import says the same when it clears preferred terms and pro rata.
+    await tool('cap_table_modeler', {
+      holders: [{ id: 'seed', name: 'Seed Fund', kind: 'investor', shares: 1_000_000, preferred: { invested: 1_000_000, series: 'Seed' }, proRataPct: 100 }],
+      optionGrants: [],
+    });
+    const imp2 = await tool('import_cap_table_csv', { csv, save: true });
+    expect(imp2.isError).toBeFalsy();
+    expect(imp2.content[0].text).toContain('Preferred terms and pro rata rights are not in this CSV, so they were cleared from: Seed Fund (preferred terms, pro rata 100%).');
+    expect(onDisk().capTable.holders).toEqual(original.holders);
+    expect(onDisk().capTable.optionGrants).toEqual(original.optionGrants);
   });
 });

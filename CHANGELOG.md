@@ -4,6 +4,19 @@ All notable changes are listed here. Versions follow semantic versioning.
 
 ## 0.1.0 (unreleased)
 
+- **Cap table CSV export and round-trip import** (`export_cap_table_csv`, `import_cap_table_csv`,
+  `fk_import_holders`, the cap table view and the web demo): export the shareholders and option grants as CSV under
+  one fixed header and column order (`type,id,name,kind,shares,holder,strikePrice,exercised,grantDate,totalMonths,cliffMonths,afterRound`):
+  a `holder` row per shareholder (id, name, kind, shares) and an `optionGrant` row per grant (id, holder, kind,
+  shares, strikePrice, exercised, grantDate, totalMonths, cliffMonths, afterRound), with RFC 4180 quoting for names
+  containing commas, quotes, newlines or edge spaces. `import_cap_table_csv` (preview first; `save: true`
+  replaces), `fk_import_holders` (`capTableCsv`, or a `csv` with the exported header) and the view's CSV box read
+  the same CSV back to the same holders and option grants with their ids; CRLF, a UTF-8 BOM, blank lines, the known
+  columns in another order and omitted optional columns are accepted. Unknown, duplicate or missing headers, a bad
+  number, kind, date, type or vesting combination, `exercised` above `shares`, duplicate ids and too many rows are
+  refused with the line number (`Line N: ...`) and nothing is saved. The CSV does not carry preferred terms or pro
+  rata rights (the reply names replaced holders that had them) or SAFEs, notes, the pool or rounds: OCF remains the
+  whole-cap-table format. The cap table view gets "Download cap table CSV" beside "Download OCF package".
 - **Option pool top-up before a priced round** (`cap_table_modeler`, the cap table view, the store): the priced
   round (and each later round) takes `poolTopUp`: `{ shares: N }` (N new unallocated option shares created
   immediately before the round closes) or `{ percentOfPost: P }` (size the new pool so the unissued pool after

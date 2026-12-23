@@ -76,5 +76,10 @@
     "csv": "subscription_id,customer_id,subscription_status,subscription_created_at,subscription_billing_interval,subscription_billing_frequency,subscription_last_billed_cycle_amount,subscription_last_billed_currency_code,subscription_canceled_at,subscription_ends_at\nsub_1,ctm_1,active,2026-01-10T09:00:00Z,month,1,100.00,USD,,\nsub_2,ctm_2,active,2026-02-20T12:00:00Z,year,1,1200.00,USD,,\nsub_3,ctm_3,canceled,2026-03-05T10:00:00Z,month,1,80.00,USD,2026-09-10T16:00:00Z,2026-09-10T16:00:00Z\nsub_4,ctm_4,trialing,2026-12-01T08:00:00Z,month,1,50.00,USD,,\n",
     "save": false
   },
-  "export_ocf": { "formationDate": "2024-03-12", "country": "US", "subdivision": "DE", "asOf": "2026-12-01", "format": "zip" }
+  "export_ocf": { "formationDate": "2024-03-12", "country": "US", "subdivision": "DE", "asOf": "2026-12-01", "format": "zip" },
+  "export_cap_table_csv": {},
+  "import_cap_table_csv": {
+    "csv": "type,id,name,kind,shares,holder,strikePrice,exercised,grantDate,totalMonths,cliffMonths,afterRound\nholder,h-maya,\"Maya Chen, CEO\",founder,4500000,,,,,,,\nholder,h-leo,Leo Park,founder,3500000,,,,,,,\noptionGrant,g-alice,,employee,1000000,Alice,0.25,250000,2025-01-01,48,12,\n",
+    "save": true
+  }
 }

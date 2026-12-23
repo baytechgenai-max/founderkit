@@ -171,8 +171,8 @@ const COMPACT_TOOLS = new Set(['fk_save_section', 'fk_save_investor', 'fk_import
 export function guardedSection(tool: string, args: Record<string, unknown>): Section | undefined {
   if (tool === 'fk_save_section') return isSection(args.section) ? args.section : undefined;
   if (tool === 'fk_save_investor') return 'pipeline';
-  // An OCF import replaces the cap table: it is checked against the copy it was previewed on.
-  if (tool === 'fk_import_holders' && args.ocf) return 'capTable';
+  // An OCF or round-trip CSV import replaces the cap table: it is checked against the copy it was made on.
+  if (tool === 'fk_import_holders' && (args.ocf || args.capTableCsv)) return 'capTable';
   return undefined;
 }
 

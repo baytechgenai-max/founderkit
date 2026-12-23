@@ -554,6 +554,23 @@ if (own) {
     ownStatus(`Downloaded ${a.download}: the cap table in Open Cap Table Format. Its manifest lists ${left}; "Download OCF package" under the cap table shows them.`);
   });
 
+  // The holders CSV: export_cap_table_csv on the server in this page, which also opens the cap table view; the CSV
+  // it attaches is saved from here. Nothing leaves the browser.
+  $('own-csv').addEventListener('click', async () => {
+    const result = await openTool('export_cap_table_csv', {});
+    const file = result && !result.isError ? (result.content ?? []).find((c) => c.type === 'resource' && typeof c.resource?.text === 'string') : null;
+    if (!file) return;
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([file.resource.text], { type: 'text/csv' }));
+    a.download = file.resource.uri.replace(/^file:\/\/\//, '');
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 60_000);
+    const counts = result.structuredContent?.csvExport?.counts;
+    ownStatus(`Downloaded ${a.download}: ${counts ? `${counts.holders} shareholder${counts.holders === 1 ? '' : 's'} and ${counts.optionGrants} option grant${counts.optionGrants === 1 ? '' : 's'}` : 'the cap table'} as CSV. "Import from CSV" in the cap table imports it back.`);
+  });
+
   $('own-import').addEventListener('change', async (ev) => {
     const input = ev.target;
     const file = input.files?.[0];

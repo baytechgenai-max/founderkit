@@ -31,7 +31,7 @@
 import type { McpServer } from '@modelcontextprotocol/server';
 import { registerAppTool } from '@modelcontextprotocol/ext-apps/server';
 import { z } from 'zod';
-import { describeOcfImport, importOcf, parseHoldersCsv, type Investor } from '@founderkit/core';
+import { describeOcfImport, importOcf, isCapTableCsv, parseCapTableCsv, parseHoldersCsv, type Investor } from '@founderkit/core';
 import { ADOPTED_NOTE, ROW_LIST_NAMES, ROW_LISTS, RevisionConflict, SAMPLE_COMPANY_NAME, adoptSample, emptyWorkspace, patchMetrics, type Section, type Workspace } from '../store';
 import { FieldConflict, RowChangeError, RowConflict, applyRowChanges, checkFieldBases, checkInvestorBase, coversFields, type RowChange } from '../rows';
 import type { ToolDeps, ToolResult, Touched } from './deps';
@@ -257,9 +257,10 @@ export function registerViewTools(server: McpServer, deps: ToolDeps): void {
     {
       title: 'Import shareholders (view)',
       description:
-        'View-only: import shareholders from a CSV (`csv`), or a whole cap table from an Open Cap Table Format package (`ocf`). CSV: a name column and a shares column (Carta stockholder exports work); the optional third column is a role: founder, investor, employee, advisor or other. OCF: the JSON files of the package; replaces the shareholders (with preferred terms), options (option grants come in with their holders and strike prices), pool, SAFEs and convertible notes, keeps a modelled priced round, and refuses a package whose records do not add up.',
+        'View-only: import shareholders from a CSV (`csv`), a whole cap table from an Open Cap Table Format package (`ocf`), or a round-trip cap table CSV (`capTableCsv`, or a `csv` whose header is the exported one: type, id, name, kind, shares, holder, strikePrice, exercised, grantDate, totalMonths, cliffMonths, afterRound). CSV: a name column and a shares column (Carta stockholder exports work); the optional third column is a role: founder, investor, employee, advisor or other. A round-trip CSV replaces the shareholders and option grants exactly (ids, strike, exercised, afterRound and vesting), refuses unknown columns and bad numbers with the line number, and writes nothing on error. OCF: the JSON files of the package; replaces the shareholders (with preferred terms), options (option grants come in with their holders and strike prices), pool, SAFEs and convertible notes, keeps a modelled priced round, and refuses a package whose records do not add up.',
       inputSchema: z.object({
         csv: z.string().min(1).max(1_000_000).optional(),
+        capTableCsv: z.string().min(1).max(1_000_000).optional().describe('A round-trip cap table CSV, as export_cap_table_csv writes it.'),
         ocf: z
           .object({
             files: z
@@ -276,8 +277,39 @@ export function registerViewTools(server: McpServer, deps: ToolDeps): void {
       annotations: IMPORT,
       _meta: { ui: appOnly },
     },
-    async ({ csv, ocf, mode, expectedRevision, delta }) => {
-      if ((csv === undefined) === (ocf === undefined)) return fail('Send either csv or ocf.');
+    async ({ csv, capTableCsv, ocf, mode, expectedRevision, delta }) => {
+      if (ocf !== undefined && (csv !== undefined || capTableCsv !== undefined)) return fail('Send either csv or ocf.');
+      if (csv !== undefined && capTableCsv !== undefined) return fail('Send either csv or capTableCsv.');
+      if (ocf === undefined && csv === undefined && capTableCsv === undefined) return fail('Send either csv or ocf.');
+      const roundTripText = capTableCsv ?? (csv !== undefined && isCapTableCsv(csv) ? csv : undefined);
+      if (roundTripText !== undefined) {
+        if (mode === 'append') return fail('A cap table CSV import replaces the shareholders and option grants; it cannot be appended.');
+        const parsed = parseCapTableCsv(roundTripText);
+        if (!parsed.ok) return fail(['Could not import that CSV:', ...parsed.errors].join('\n'), { import: { errors: parsed.errors } });
+        let adopted = false;
+        let lost: string[] = [];
+        const out = await guarded('capTable', expectedRevision, false, (w) => {
+          lost = [];
+          for (const h of w.capTable.holders ?? []) {
+            const what: string[] = [];
+            if (h.preferred) what.push('preferred terms');
+            if (typeof h.proRataPct === 'number' && h.proRataPct > 0) what.push(`pro rata ${h.proRataPct}%`);
+            if (what.length > 0) lost.push(`${h.name} (${what.join(', ')})`);
+          }
+          adopted = adoptSample(w);
+          w.capTable = { ...w.capTable, holders: parsed.holders };
+          if (parsed.optionGrants.length > 0) w.capTable.optionGrants = parsed.optionGrants;
+          else delete w.capTable.optionGrants;
+        });
+        if ('refused' in out) return out.refused;
+        const nh = parsed.holders.length;
+        const ng = parsed.optionGrants.length;
+        const lines = [`Imported ${nh} shareholder${nh === 1 ? '' : 's'} and ${ng} option grant${ng === 1 ? '' : 's'} from CSV.`];
+        if (lost.length > 0) lines.push(`Preferred terms and pro rata rights are not in this CSV and were cleared from: ${lost.join('; ')}.`);
+        if (adopted) lines.push(ADOPTED_NOTE);
+        const reply = adoption(adopted, '', { sections: ['capTable'] }, { import: { holders: nh, optionGrants: ng, errors: [], cleared: lost } });
+        return delta ? changes_('captable', out.ws, reply.touched, lines.join('\n\n'), reply.extra) : payload('captable', out.ws, lines.join('\n\n'), reply.extra);
+      }
       if (ocf) {
         if (mode === 'append') return fail('An OCF import replaces the cap table; it cannot be appended.');
         const size = ocf.files.reduce((n, f) => n + f.text.length, 0);
@@ -307,8 +339,7 @@ export function registerViewTools(server: McpServer, deps: ToolDeps): void {
         const reply = adoption(adopted, '', touched, { import: { excluded: result.excluded, notes: result.notes, totals: result.totals } });
         return delta ? changes_('captable', out.ws, reply.touched, note, reply.extra) : payload('captable', out.ws, note, reply.extra);
       }
-      if (csv === undefined) return fail('Send either csv or ocf.');
-      const parsed = parseHoldersCsv(csv);
+      const parsed = parseHoldersCsv(csv!);
       if (parsed.holders.length === 0) {
         return fail(['Could not import that CSV:', ...parsed.errors].join('\n'));
       }

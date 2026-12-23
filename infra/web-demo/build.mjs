@@ -68,7 +68,7 @@ export async function bundleHost() {
 }
 
 /** Buttons that drive the view or the page's state: a click on one before the view is ready is held (PAGE's first script). */
-export const HELD = "[data-open], #own-save, #own-export, #own-ocf, #own-delete, #prompts button, #reset, #mode-sample, #mode-own";
+export const HELD = "[data-open], #own-save, #own-export, #own-ocf, #own-csv, #own-delete, #prompts button, #reset, #mode-sample, #mode-own";
 
 /** The page shell. Exported so a test can check what the demo says about hosts. */
 export const PAGE = `<!doctype html>
@@ -114,7 +114,7 @@ document.addEventListener('click', function (e) {
 </aside>
 <aside class='own-note' id='own-note' aria-label='Your company: where it is stored' hidden>
   <p><strong>Your company. It is stored only in this browser, on this device</strong> (localStorage): nothing is sent anywhere, there is no account, and no one else can see it. Clearing this site's data in your browser deletes it, so export a copy after each update. The export is the same file a FounderKit install keeps at <code>~/.founderkit/workspace.json</code>.</p>
-  <p class='own-actions'><button type='button' id='own-export'>Export workspace (.json)</button> <button type='button' id='own-ocf'>Download the cap table as OCF (.ocf.zip)</button> <label class='file-button'><input type='file' id='own-import' accept='.json,application/json'>Import a workspace (.json)</label> <button type='button' id='own-delete'>Delete my company from this browser</button></p>
+  <p class='own-actions'><button type='button' id='own-export'>Export workspace (.json)</button> <button type='button' id='own-ocf'>Download the cap table as OCF (.ocf.zip)</button> <button type='button' id='own-csv'>Download the cap table as CSV</button> <label class='file-button'><input type='file' id='own-import' accept='.json,application/json'>Import a workspace (.json)</label> <button type='button' id='own-delete'>Delete my company from this browser</button></p>
   <p id='own-status' role='status' aria-live='polite'></p>
 </aside>
 <main class='grid'>

@@ -87,7 +87,7 @@ function holdersEditor(ws: Workspace): string {
     </div>
     <details class='detail csv' data-keep='csv'>
       <summary>Import from CSV</summary>
-      <p class='muted'>A name column and a shares column are enough; the optional third column is a role (founder, investor, employee, advisor, other). Carta stockholder exports work.</p>
+      <p class='muted'>A name column and a shares column are enough; the optional third column is a role (founder, investor, employee, advisor, other). Carta stockholder exports work. A cap table CSV saved with "Download cap table CSV" below also goes here: it replaces the shareholders and option grants exactly (ids, strike price, exercised, vesting), and a bad row or unknown column is refused with its line number, changing nothing.</p>
       <div class='csv-bar'>
         <input type='file' id='csv-file' accept='.csv,text/csv' aria-label='Choose a CSV file'>
         <select id='csv-mode' aria-label='Import mode'><option value='replace'>Replace all</option><option value='append'>Append</option></select>
@@ -106,9 +106,10 @@ function holdersEditor(ws: Workspace): string {
 }
 
 /**
- * "Download OCF package": the cap table as an Open Cap Table Format .ocf.zip, built in the view by the same
- * `exportOcf` as the server's export_ocf tool. The two company fields are optional (OCF requires them; without
- * them the package says what it wrote instead). What the package leaves out is shown after the download.
+ * "Download OCF package" and "Download cap table CSV": the cap table as an Open Cap Table Format .ocf.zip (built
+ * in the view by the same `exportOcf` as the server's export_ocf tool) and as the round-trip holders CSV (built by
+ * the same `exportCapTableCsv` as export_cap_table_csv). The two company fields are optional (OCF requires them;
+ * without them the package says what it wrote instead). What the package leaves out is shown after the download.
  */
 export function ocfExportBlock(): string {
   return `<div class='ocf-export' role='group' aria-label='Export the cap table'>
@@ -120,6 +121,10 @@ export function ocfExportBlock(): string {
         <button data-act='export-ocf' id='ocf-export'>Download OCF package</button>
       </div>
       <div id='ocf-export-notes'></div>
+      <p class='muted'>Or save the holders CSV: one row per shareholder (type, id, name, kind, shares) and one per option grant (holder, shares, strikePrice, exercised, kind, grantDate, totalMonths, cliffMonths, afterRound) under a fixed header. The same file goes back in through "Import from CSV" above. It does not carry preferred terms, pro rata rights, SAFEs, notes, the pool or the round; use OCF for those.</p>
+      <div class='csv-bar'>
+        <button data-act='export-csv' id='csv-export'>Download cap table CSV</button>
+      </div>
     </div>`;
 }
 

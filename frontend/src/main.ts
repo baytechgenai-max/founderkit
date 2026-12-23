@@ -23,6 +23,9 @@ import {
   type FinancialsImport,
   looksLikeZip,
   MAX_OFFERS,
+  exportCapTableCsv,
+  isCapTableCsv,
+  parseCapTableCsv,
   parseHoldersCsv,
   plausibleDate,
   unzipJsonFiles,
@@ -1109,17 +1112,46 @@ function importCsv(): void {
     setStatus('What-if scenario: changes are not saved.', 'warn');
     return;
   }
+  // A cap table CSV exported from "Download cap table CSV" (or export_cap_table_csv) carries shareholders and
+  // option grants: it replaces both exactly, never appends, and any bad row is refused as a whole.
+  const roundTrip = isCapTableCsv(csv);
+  if (roundTrip && mode === 'append') {
+    setStatus('A cap table CSV replaces the shareholders and option grants; it cannot be appended. Choose Replace all.', 'error');
+    setFieldMessage('#csv-mode', { text: 'Choose Replace all for a cap table CSV.', kind: 'error' });
+    return;
+  }
   if (mode === 'replace') {
     const existing = state.workspace.capTable.holders ?? [];
-    if (existing.length > 0 && pendingReplace !== csv) {
+    const existingGrants = state.workspace.capTable.optionGrants ?? [];
+    const count = roundTrip ? existing.length + existingGrants.length : existing.length;
+    if (count > 0 && pendingReplace !== csv) {
       pendingReplace = csv;
-      setStatus(`This replaces all ${existing.length} shareholders. Click Import CSV again to confirm.`, 'warn');
+      const what = roundTrip ? `${existing.length} shareholder${existing.length === 1 ? '' : 's'} and ${existingGrants.length} option grant${existingGrants.length === 1 ? '' : 's'}` : `all ${existing.length} shareholders`;
+      setStatus(`This replaces ${what}. Click Import CSV again to confirm.`, 'warn');
       return;
     }
   }
   pendingReplace = null;
   undo = null;
   if (demo) {
+    if (roundTrip) {
+      const parsed = parseCapTableCsv(csv);
+      if (!parsed.ok) {
+        const why = parsed.errors[0] ?? 'Could not read that CSV.';
+        setFieldMessage('#csv-text', { text: why, kind: 'error' });
+        setStatus(why, 'error');
+        return;
+      }
+      state.workspace.capTable = { ...state.workspace.capTable, holders: parsed.holders };
+      if (parsed.optionGrants.length > 0) state.workspace.capTable.optionGrants = parsed.optionGrants;
+      else delete state.workspace.capTable.optionGrants;
+      csvDraft = '';
+      render();
+      const nh = parsed.holders.length;
+      const ng = parsed.optionGrants.length;
+      setStatus(`Imported ${nh} shareholder${nh === 1 ? '' : 's'} and ${ng} option grant${ng === 1 ? '' : 's'} (demo, not saved).`, 'ok');
+      return;
+    }
     const result = parseHoldersCsv(csv);
     if (result.holders.length === 0) {
       const why = result.errors[0] ?? 'Could not read that CSV.';
@@ -1132,6 +1164,10 @@ function importCsv(): void {
     csvDraft = '';
     render();
     setStatus(`Imported ${result.holders.length} shareholders (demo, not saved)${result.errors.length ? `; ${result.errors.length} row(s) skipped` : ''}.`, 'ok');
+    return;
+  }
+  if (roundTrip) {
+    void call('fk_import_holders', { capTableCsv: csv }, { field: '#csv-text' });
     return;
   }
   void call('fk_import_holders', { csv, mode }, { field: '#csv-text' });
@@ -1324,8 +1360,35 @@ async function downloadOcf(): Promise<void> {
   setStatus(`Downloaded ${result.fileName}: ${result.notCarried.length} thing${result.notCarried.length === 1 ? '' : 's'} OCF does not carry and ${result.assumed.length} filled in, listed under the button.`, 'ok');
 }
 
-function saveFromPage(bytes: Uint8Array, name: string): void {
-  const url = URL.createObjectURL(new Blob([bytes as BlobPart], { type: 'application/zip' }));
+/**
+ * "Download cap table CSV": the holders CSV built in the view by the same `exportCapTableCsv` as the server's
+ * export_cap_table_csv tool, saved through the host when it offers file downloads and from the page otherwise.
+ */
+async function downloadCapTableCsv(): Promise<void> {
+  if (!state) return;
+  const result = exportCapTableCsv(state.workspace, { asOf: state.today });
+  const bytes = new TextEncoder().encode(result.text);
+  const caps = demo ? undefined : app.getHostCapabilities();
+  if (caps?.downloadFile !== undefined) {
+    try {
+      const res = await app.downloadFile({ contents: [{ type: 'resource', resource: { uri: `file:///${result.fileName}`, mimeType: 'text/csv', blob: bytesToBase64(bytes) } }] });
+      if (res.isError) {
+        setStatus('The download was cancelled or refused by the host. Nothing was saved.', 'warn');
+        return;
+      }
+    } catch {
+      saveFromPage(bytes, result.fileName, 'text/csv');
+    }
+  } else {
+    saveFromPage(bytes, result.fileName, 'text/csv');
+  }
+  const nh = result.counts.holders;
+  const ng = result.counts.optionGrants;
+  setStatus(`Downloaded ${result.fileName}: ${nh} shareholder${nh === 1 ? '' : 's'} and ${ng} option grant${ng === 1 ? '' : 's'}. "Import from CSV" imports it back here.`, 'ok');
+}
+
+function saveFromPage(bytes: Uint8Array, name: string, type = 'application/zip'): void {
+  const url = URL.createObjectURL(new Blob([bytes as BlobPart], { type }));
   const a = document.createElement('a');
   a.href = url;
   a.download = name;
@@ -1459,6 +1522,7 @@ root.addEventListener('click', (ev) => {
   if (act === 'import-csv') return importCsv();
   if (act === 'import-ocf') return applyOcf();
   if (act === 'export-ocf') return void downloadOcf();
+  if (act === 'export-csv') return void downloadCapTableCsv();
   if (act === 'import-financials') return applyFinancials();
   if (act === 'import-subscriptions') return applySubscriptions();
   if (act === 'subscriptions-cancel') {
@@ -1615,6 +1679,7 @@ root.addEventListener('change', (ev) => {
     csvMode = el.value === 'append' ? 'append' : 'replace';
     pendingReplace = null;
     pendingFocus = null;
+    setFieldMessage('#csv-mode', null);
     return;
   }
   if (el.id === 'fin-file' && el instanceof HTMLInputElement && el.files?.length) {

@@ -39,6 +39,7 @@ import { registerUpdateTools } from './tools/update';
 import { registerFinancialsTools } from './tools/financials';
 import { registerSubscriptionTools } from './tools/subscriptions';
 import { registerOcfTools } from './tools/ocf';
+import { registerCapTableCsvTools } from './tools/captable-csv';
 
 export type { View };
 
@@ -247,6 +248,7 @@ export function createFounderKitServer({ store, html }: ServerDeps): McpServer {
   registerFinancialsTools(server, deps);
   registerSubscriptionTools(server, deps);
   registerOcfTools(server, deps);
+  registerCapTableCsvTools(server, deps);
   registerViewTools(server, deps);
 
   // ---- Prompts (shown in the host's prompt menu) ----------------------------
