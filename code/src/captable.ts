@@ -103,8 +103,9 @@ export interface Safe {
  * - Maturity: a round after `maturityDate` gets a warning; the note is still converted in the round (as if its
  *   holder agreed to extend it), with interest to the close date. What a note does at maturity is in its own
  *   terms (repayment, conversion at a set price, extension) and is not modelled.
- * - Before any priced round a note does not convert: in a sale it is a debt, repaid its principal ahead of all
- *   stock (interest and any repayment premium not counted).
+ * - Before any priced round a note does not convert: in a sale or a dissolution it is a debt, repaid its
+ *   principal plus interest accrued to the exit date (`CapTableInput.exitDate`; principal only without one)
+ *   ahead of every SAFE and share. Any repayment premium is not counted.
  * - MFN (`mfn`): converts at the lowest price of any later note in the list (lowest cap, highest discount).
  * - Anti-dilution (`antiDilution`): if a LATER priced round (`laterRounds`) prices below the note's conversion
  *   price, the conversion price falls (broad-based or narrow-based weighted average, or full ratchet; see
@@ -355,6 +356,13 @@ export interface CapTableInput {
   /** Convertible notes; they convert in `round` (see `ConvertibleNote`). */
   notes?: ConvertibleNote[];
   /**
+   * YYYY-MM-DD the exit closes (a query for the exit waterfall, not saved): before a priced round a note is a
+   * debt repaid its principal plus interest accrued to this date (its own compounding), ahead of every SAFE and
+   * share. Without it no interest is counted. Ignored when `round` is set: the notes convert in it, on interest
+   * accrued to its closeDate.
+   */
+  exitDate?: string;
+  /**
    * Anti-dilution carried into `round` by notes that converted in an earlier priced round. Set by the
    * dilution path (`computeRoundPath`); not saved on the workspace.
    */
@@ -473,13 +481,13 @@ export interface NoteConversion {
   id: string;
   investor: string;
   principal: number;
-  /** Interest accrued to the round's close date (0 without the dates): simple unless `compounding` is 'annual'. */
+  /** Interest accrued to the round's close date, or before a priced round to the exit date (0 without the dates): simple unless `compounding` is 'annual'. */
   interest: number;
   /** How the note's interest accrues ('simple' by default). */
   compounding: NoteCompounding;
   /** Days of interest (Actual/365 Fixed), or null when the dates needed are not set. */
   days: number | null;
-  /** What converts: principal + interest. */
+  /** What converts in a round, or what is repaid as debt before one: principal + interest. */
   amount: number;
   shares: number;
   price: number | null;
@@ -863,6 +871,9 @@ function capTable(raw: CapTableInput, withCounterfactuals: boolean): CapTableRes
     }
   };
   if (round) refuseDate("The round's close date", round.closeDate);
+  refuseDate('The exit date', raw.exitDate);
+  // A real exit date (YYYY-MM-DD in range) or undefined: without a priced round, note interest accrues to it.
+  const exitDate = dayNumber(raw.exitDate) !== null ? raw.exitDate!.trim() : undefined;
   for (const [i, n] of (raw.notes ?? []).entries()) {
     if (!n) continue;
     const who = n.investor || `Note ${i + 1}`;
@@ -890,7 +901,9 @@ function capTable(raw: CapTableInput, withCounterfactuals: boolean): CapTableRes
       const principal = num(n.principal);
       const rate = clamp(num(n.interestRatePct), 0, 100);
       const compounding = (n.compounding ?? 'simple') as NoteCompounding;
-      const accrued = round ? noteInterest(principal, rate, n.issueDate, round.closeDate, compounding) : { days: null, interest: 0 };
+      const accrued = round
+        ? noteInterest(principal, rate, n.issueDate, round.closeDate, compounding)
+        : noteInterest(principal, rate, n.issueDate, exitDate, compounding);
       const maturity = dayNumber(n.maturityDate);
       const close = round ? dayNumber(round.closeDate) : null;
       return {
@@ -1471,12 +1484,34 @@ function capTable(raw: CapTableInput, withCounterfactuals: boolean): CapTableRes
     };
   });
   if (notes.length && !round) {
+    const debt = exitDate ? `its principal plus interest accrued to ${exitDate}` : 'its principal (no interest is counted without an exit date)';
     warnings.push(
-      `${notes.length === 1 ? 'The convertible note converts' : 'Convertible notes convert'} only in a priced round, so ${notes.length === 1 ? 'it is' : 'they are'} not shown as shares yet. In a sale before then a note is a debt: the exit split repays its principal ahead of all stock (interest and any repayment premium in the note are not counted).`,
+      `${notes.length === 1 ? 'The convertible note converts' : 'Convertible notes convert'} only in a priced round, so ${notes.length === 1 ? 'it is' : 'they are'} not shown as shares yet. In a sale or dissolution before then a note is a debt: the exit split repays ${debt} ahead of all stock; a repayment premium in the note is not counted.`,
     );
   }
   notes.forEach((n, i) => {
-    if (!round) return;
+    if (!round) {
+      if (!exitDate) return;
+      if (n.rate > 0 && n.days === null) {
+        warnings.push(`${n.investor}: no interest is counted on this note to ${exitDate}, because its issue date is not set. It is repaid its principal only.`);
+      } else if (n.rate > 0 && n.days === 0 && dayNumber(n.issueDate)! > dayNumber(exitDate)!) {
+        warnings.push(`${n.investor}: the exit date is before the note's issue date, so no interest is counted.`);
+      }
+      if (n.maturityDate !== null && dayNumber(exitDate)! > dayNumber(n.maturityDate)!) {
+        warnings.push(
+          `${n.investor}: the exit date (${exitDate}) is after this note's maturity date (${n.maturityDate}). What a note does at maturity (repayment, conversion at a set price, an extension) is in its own terms and is not modelled; it is shown repaid as debt with interest to the exit date, as if extended.`,
+        );
+      }
+      if (n.compounding === 'annual' && n.rate > 0 && n.days !== null && n.days > 0) {
+        const simple = noteInterest(n.principal, n.rate, n.issueDate, exitDate, 'simple').interest;
+        if (n.interest > simple + 1e-9) {
+          insights.push(
+            `${n.investor}: interest compounds annually: ${fmtMoney(n.interest, currency)} against ${fmtMoney(simple, currency)} simple over ${fmtNum(n.days)} days, so it is repaid ${fmtMoney(n.amount, currency)} instead of ${fmtMoney(n.principal + simple, currency)}.`,
+          );
+        }
+      }
+      return;
+    }
     if (n.rate > 0 && n.days === null) {
       warnings.push(
         `${n.investor}: no interest is counted on this note, because ${dayNumber(n.issueDate) === null ? 'its issue date' : "the round's close date"} is not set. It converts on its principal only.`,
@@ -1829,8 +1864,9 @@ function capTable(raw: CapTableInput, withCounterfactuals: boolean): CapTableRes
       series: 'round',
     });
   } else if (notes.length) {
-    // A sale before the round: a note is debt, repaid its principal ahead of every share and SAFE (the YC
-    // safe ranks "junior to ... convertible promissory notes" not converted). It never converts here.
+    // A sale or dissolution before the round: a note is debt, repaid its principal plus interest accrued to the
+    // exit date (principal only without one) ahead of every share and SAFE (the YC safe ranks "junior to ...
+    // convertible promissory notes" not converted). It never converts here.
     const debtLevel = Math.max(safeLevel, ...preferredLevels) + 1;
     for (const n of notes) {
       exit.push({
@@ -1838,7 +1874,7 @@ function capTable(raw: CapTableInput, withCounterfactuals: boolean): CapTableRes
         name: n.investor,
         kind: 'note',
         shares: 0,
-        invested: n.principal,
+        invested: n.amount,
         // Not through normalizeTerms: it clamps seniority to 100, which tied the debt with preferred at 100 (QA
         // 2026-12-19, B6). Debt is strictly above every preferred level.
         terms: { multiple: 1, participating: false, capMultiple: Infinity, seniority: debtLevel },
