@@ -233,9 +233,18 @@ function carryForward(prev: CapTableResult, prevInput: CapTableInput, roundNo: n
   }
   // Option grants: the unexercised options carry their strikes into the later rounds (the exercised shares are
   // holder rows by now). With grants listed they are the granted options, so optionsGranted is left at 0.
+  // A vesting grant carries its schedule and the shares exercised so far (`vestingPriorExercised`), so its
+  // remaining options keep vesting on the original grant's dates (round 29).
   const grants: OptionGrant[] = prev.optionGrants
     .filter((g) => g.unexercised > 0)
-    .map((g) => ({ id: g.id, holder: g.holder, kind: g.kind, shares: g.unexercised, strikePrice: g.strikePrice }));
+    .map((g) => {
+      const out: OptionGrant = { id: g.id, holder: g.holder, kind: g.kind, shares: g.unexercised, strikePrice: g.strikePrice };
+      if (g.vesting) {
+        const prior = g.vesting.priorExercised + g.exercised;
+        return { ...out, grantDate: g.vesting.grantDate, totalMonths: g.vesting.totalMonths, cliffMonths: g.vesting.cliffMonths, ...(prior > 0 ? { vestingPriorExercised: prior } : {}) };
+      }
+      return out;
+    });
   return {
     holders,
     optionsGranted: grants.length ? 0 : optionsGranted,
@@ -244,6 +253,8 @@ function carryForward(prev: CapTableResult, prevInput: CapTableInput, roundNo: n
     round: null,
     ...(grants.length ? { optionGrants: grants } : {}),
     ...(protections.length ? { noteProtections: protections } : {}),
+    ...(typeof prevInput.asOf === 'string' ? { asOf: prevInput.asOf } : {}),
+    ...(typeof prevInput.exitDate === 'string' ? { exitDate: prevInput.exitDate } : {}),
     currency: prevInput.currency,
   };
 }

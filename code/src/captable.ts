@@ -253,7 +253,15 @@ export const MAX_OPTION_GRANTS = 200;
 
 /**
  * An option grant: `shares` options to buy common stock at `strikePrice` a share, and `exercised` of them
- * already exercised. Vesting is not modelled.
+ * already exercised. Vesting (`totalMonths`, `cliffMonths`, `grantDate`) is monthly (see `vestedShares`); a grant
+ * without `totalMonths` is fully vested, as before. Expiry and tax are not modelled.
+ *
+ * - Vesting: a grant with `totalMonths` vests 1/totalMonths of its options each month from `grantDate`, after
+ *   `cliffMonths` months (nothing vests before the cliff; the cliff months all vest on the cliff date). Vesting is
+ *   measured at one date: the priced round's `closeDate` when it has one, else `exitDate`, else `asOf` (today in
+ *   the app). Vested shares are rounded down to whole shares. The unvested part is not exercisable and is not paid
+ *   in an exit; the exit waterfall pays only the vested unexercised options, and an exercise of more than the
+ *   vested shares is refused. Granted options (vested and unvested) still count as fully diluted from the start.
  *
  * - The grants are the granted options (each counts as fully diluted from the start, as `optionsGranted` always
  *   did): when `optionGrants` is non-empty, `optionsGranted` is not added.
@@ -291,6 +299,35 @@ export interface OptionGrant {
    * rounds. With no priced round it is a grant today, as usual. Default false (granted before the round).
    */
   afterRound?: boolean;
+  /** YYYY-MM-DD the options were granted (the vesting start). Needed when `totalMonths` is set. */
+  grantDate?: string;
+  /**
+   * Vesting period in months (monthly vesting, 1 to 600); omitted or 0 = no vesting (all vested, as before).
+   * Vesting is measured at the round's closeDate, else the exit date, else `CapTableInput.asOf`.
+   */
+  totalMonths?: number;
+  /** Cliff in months (0 to totalMonths, default 0): nothing vests before it; the first cliffMonths vest on the cliff date. */
+  cliffMonths?: number;
+  /**
+   * Set by `computeRoundPath` on a grant carried into a later round: shares already exercised before the carry, so
+   * the vesting schedule stays the original grant's (vested = vested fraction of shares + priorExercised, less
+   * priorExercised). Not saved.
+   */
+  vestingPriorExercised?: number;
+}
+
+/** Vesting as modelled on one grant (in `OptionGrantOutcome.vesting`). */
+export interface OptionVestingOutcome {
+  /** YYYY-MM-DD the options were granted. */
+  grantDate: string;
+  totalMonths: number;
+  cliffMonths: number;
+  /** The date vested shares were measured at (round close date, else exit date, else `asOf`). */
+  asOf: string;
+  /** Whole months of vesting in (capped at totalMonths; 0 before the cliff). */
+  vestedMonths: number;
+  /** Shares exercised before this grant was carried into a later round (0 otherwise). */
+  priorExercised: number;
 }
 
 /** One option grant as modelled, with its exercise (in `CapTableResult.optionGrants`). */
@@ -305,6 +342,14 @@ export interface OptionGrantOutcome {
   exercised: number;
   /** Shares still unexercised (shares - exercised). */
   unexercised: number;
+  /** Vested as of the vesting date (all shares when the grant has no vesting). */
+  vested: number;
+  /** Not vested yet (shares - vested): not exercisable and not paid at an exit. */
+  unvested: number;
+  /** Vested shares still unexercised (vested - exercised): the shares the exit pays a spread on. */
+  vestedUnexercised: number;
+  /** Vesting schedule as modelled; null when the grant has no vesting (all vested). */
+  vesting: OptionVestingOutcome | null;
   /** Granted after the priced round's close, out of the post-round pool (false when before the round or no round). */
   afterRound: boolean;
   /** Cash paid to the company on exercise: exercised x strikePrice. */
@@ -369,9 +414,16 @@ export interface CapTableInput {
    * YYYY-MM-DD the exit closes (a query for the exit waterfall, not saved): before a priced round a note is a
    * debt repaid its principal plus interest accrued to this date (its own compounding), ahead of every SAFE and
    * share. Without it no interest is counted. Ignored when `round` is set: the notes convert in it, on interest
-   * accrued to its closeDate.
+   * accrued to its closeDate. Also the date option vesting is measured at when there is no priced round closeDate
+   * (see `asOf`).
    */
   exitDate?: string;
+  /**
+   * YYYY-MM-DD the date option vesting is measured at (today in the app; not saved). A priced round's `closeDate`
+   * takes precedence, then `exitDate`, then `asOf`. Without any of them a vesting grant is treated as fully vested
+   * with a warning.
+   */
+  asOf?: string;
   /**
    * Anti-dilution carried into `round` by notes that converted in an earlier priced round. Set by the
    * dilution path (`computeRoundPath`); not saved on the workspace.
@@ -585,6 +637,14 @@ export interface CapTableResult {
   optionCash: number;
   /** Options granted and still unexercised (0 when none). */
   optionsOutstanding: number;
+  /** Vested shares across the grants (includes exercised shares; 0 when none). */
+  optionsVested: number;
+  /** Unvested shares across the grants (0 when none or all vested). */
+  optionsUnvested: number;
+  /** Vested unexercised shares across the grants: what the exit pays a spread on (0 when none). */
+  optionsVestedUnexercised: number;
+  /** The date vesting was measured at; null when no grant has vesting or no date was given. */
+  vestingAsOf: string | null;
   /** Issued shares entering (every holder's shares, after any anti-dilution) and after the exercise (before the round's new shares). */
   issuedSharesBefore: number;
   issuedSharesAfterExercise: number;
@@ -773,14 +833,68 @@ export function noteInterest(
   return { days, interest: (principal * rate * days) / (100 * NOTE_DAY_COUNT) };
 }
 
+/** The date `months` calendar months after `date` (YYYY-MM-DD); the day is clamped to the month's last day. */
+export function addMonths(date: string, months: number): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date.trim());
+  if (!m) return date;
+  const [y, mo, d] = [Number(m[1]), Number(m[2]) - 1, Number(m[3])];
+  const total = y * 12 + mo + months;
+  const ny = Math.floor(total / 12);
+  const nm = total - ny * 12;
+  const last = new Date(Date.UTC(ny, nm + 1, 0)).getUTCDate();
+  const pad = (v: number, w = 2): string => String(v).padStart(w, '0');
+  return `${pad(ny, 4)}-${pad(nm + 1)}-${pad(Math.min(d, last))}`;
+}
+
+/** Whole calendar months from `from` to `to` (0 when `to` is before `from` or either is not a real date). */
+export function calendarMonthsBetween(from: string, to: string): number {
+  const a = dayNumber(from);
+  const b = dayNumber(to);
+  if (a === null || b === null || b < a) return 0;
+  const ym = (d: string): [number, number] => [Number(d.slice(0, 4)), Number(d.slice(5, 7))];
+  const [ay, am] = ym(from.trim());
+  const [by, bm] = ym(to.trim());
+  let n = (by - ay) * 12 + (bm - am);
+  while (n > 0 && dayNumber(addMonths(from, n))! > b) n--;
+  while (dayNumber(addMonths(from, n + 1))! <= b) n++;
+  return n;
+}
+
+/**
+ * Vested shares of a grant with monthly vesting as of `asOf` (`OptionGrant`): 1/totalMonths of the grant vests
+ * each month from `grantDate`; nothing vests before `cliffMonths` months, when the first cliffMonths all vest.
+ * Vested shares are rounded down to whole shares (`floor(shares x vestedMonths / totalMonths)`). `priorExercised`
+ * (a grant carried into a later round) keeps the original schedule: vested = fraction of (shares + priorExercised)
+ * less priorExercised. `vestedMonths` is 0 before the cliff and capped at totalMonths.
+ */
+export function vestedShares(
+  shares: number,
+  grant: { grantDate: string; totalMonths: number; cliffMonths?: number; priorExercised?: number },
+  asOf: string,
+): { vested: number; unvested: number; vestedMonths: number } {
+  const total = grant.totalMonths;
+  const cliff = Math.max(0, Math.min(Math.round(num(grant.cliffMonths)), total));
+  const prior = Math.max(0, num(grant.priorExercised));
+  const elapsed = calendarMonthsBetween(grant.grantDate, asOf);
+  const vestedMonths = elapsed < cliff ? 0 : Math.min(elapsed, total);
+  const base = shares + prior;
+  const vestedBase = vestedMonths >= total ? base : Math.floor((base * vestedMonths) / total + 1e-9);
+  const vested = Math.max(0, Math.min(shares, vestedBase - prior));
+  return { vested, unvested: shares - vested, vestedMonths };
+}
+
 /**
  * The cash the company receives from option exercises: sum of `exercised x strikePrice` over the valid grants
  * (`CapTableResult.optionCash`). Lenient (a 0-share row is ignored, exercised is capped at shares, the strike at
  * 1e12): a grant with an invalid strike or exercised is left out rather than throwing as `computeCapTable` does,
  * so the runway can add the exercise cash without pricing the whole cap table.
  */
-export function optionExerciseCash(input: Pick<CapTableInput, 'optionGrants'> | null | undefined): number {
+export function optionExerciseCash(input: Pick<CapTableInput, 'optionGrants' | 'asOf' | 'round' | 'exitDate'> | null | undefined): number {
   const grants = Array.isArray(input?.optionGrants) ? input.optionGrants : [];
+  const roundClose = typeof input?.round?.closeDate === 'string' && dayNumber(input.round.closeDate) !== null ? input.round.closeDate.trim() : null;
+  const exitD = typeof input?.exitDate === 'string' && dayNumber(input.exitDate) !== null ? input.exitDate.trim() : null;
+  const asOfD = typeof input?.asOf === 'string' && dayNumber(input.asOf) !== null ? input.asOf.trim() : null;
+  const vestingDate = roundClose ?? exitD ?? asOfD;
   let cash = 0;
   for (const entry of grants) {
     const g = (entry && typeof entry === 'object' && !Array.isArray(entry) ? entry : {}) as Record<string, unknown>;
@@ -788,7 +902,16 @@ export function optionExerciseCash(input: Pick<CapTableInput, 'optionGrants'> | 
     if (!(shares > 0)) continue;
     if (typeof g.strikePrice !== 'number' || !Number.isFinite(g.strikePrice) || g.strikePrice < 0) continue;
     if (g.exercised !== undefined && g.exercised !== null && (typeof g.exercised !== 'number' || !Number.isFinite(g.exercised) || g.exercised < 0)) continue;
-    const exercised = Math.min(num(g.exercised, 0), shares);
+    let exercised = Math.min(num(g.exercised, 0), shares);
+    // Vesting: only vested shares can be exercised (a grant without a usable schedule or date is all vested, as computeCapTable warns).
+    const total = num(g.totalMonths, 0);
+    if (total > 0 && typeof g.grantDate === 'string' && dayNumber(g.grantDate) !== null && plausibleDate(g.grantDate) && vestingDate) {
+      const cliff = num(g.cliffMonths, 0);
+      if (Number.isFinite(cliff) && cliff >= 0 && cliff <= total) {
+        const v = vestedShares(shares, { grantDate: g.grantDate.trim(), totalMonths: total, cliffMonths: cliff, priorExercised: num(g.vestingPriorExercised, 0) }, vestingDate);
+        exercised = Math.min(exercised, v.vested);
+      }
+    }
     cash += exercised * Math.min(g.strikePrice, 1e12);
   }
   return cash;
@@ -820,8 +943,9 @@ function capTable(raw: CapTableInput, withCounterfactuals: boolean): CapTableRes
     }));
   const grantedPlain = Math.max(0, num(raw.optionsGranted));
   const available = Math.max(0, num(raw.optionPoolAvailable));
-  // Option grants (2026-12-23): holder, shares, strike price and any shares exercised. A row with 0 shares is one
-  // being filled in (the view): not a grant. When grants are listed they are the granted options.
+  // Option grants (2026-12-23): holder, shares, strike price, any shares exercised, and vesting (2026-12-23,
+  // round 29: grantDate, totalMonths monthly vesting and cliffMonths). A row with 0 shares is one being filled in
+  // (the view): not a grant. When grants are listed they are the granted options.
   const grantsIn = (Array.isArray(raw.optionGrants) ? raw.optionGrants : [])
     .map((entry, gi) => {
       const g = (entry && typeof entry === 'object' && !Array.isArray(entry) ? entry : {}) as Record<string, unknown>;
@@ -846,6 +970,28 @@ function capTable(raw: CapTableInput, withCounterfactuals: boolean): CapTableRes
       if (g.afterRound !== undefined && typeof g.afterRound !== 'boolean') {
         throw new Error(`${label}: afterRound must be true or false.`);
       }
+      // Vesting: totalMonths (monthly vesting) turns it on; grantDate is then required, cliffMonths defaults to 0.
+      let vesting: { grantDate: string; totalMonths: number; cliffMonths: number; priorExercised: number } | null = null;
+      const tm = g.totalMonths;
+      if (tm !== undefined && tm !== null && tm !== 0) {
+        if (typeof tm !== 'number' || !Number.isInteger(tm) || tm < 1 || tm > 600) {
+          throw new Error(`${label}: totalMonths must be a whole number of months from 1 to 600.`);
+        }
+        if (typeof g.grantDate !== 'string' || dayNumber(g.grantDate) === null) {
+          throw new Error(`${label}: grantDate must be a YYYY-MM-DD date (the vesting start) when totalMonths is set.`);
+        }
+        if (dayNumber(g.grantDate)! < dayNumber(DATE_MIN)! || dayNumber(g.grantDate)! > dayNumber(DATE_MAX)!) {
+          throw new Error(`${label}: grantDate ${g.grantDate.trim()} is outside ${DATE_MIN} to ${DATE_MAX}. Check the year.`);
+        }
+        const cm = g.cliffMonths === undefined || g.cliffMonths === null ? 0 : g.cliffMonths;
+        if (typeof cm !== 'number' || !Number.isInteger(cm) || cm < 0 || cm > tm) {
+          throw new Error(`${label}: cliffMonths must be a whole number from 0 to totalMonths (${tm}).`);
+        }
+        const prior = num(g.vestingPriorExercised, 0);
+        vesting = { grantDate: g.grantDate.trim(), totalMonths: tm, cliffMonths: cm, priorExercised: prior > 0 && Number.isFinite(prior) ? prior : 0 };
+      } else if (g.cliffMonths !== undefined && g.cliffMonths !== null && num(g.cliffMonths, 0) !== 0) {
+        throw new Error(`${label}: cliffMonths needs totalMonths (the vesting period in months).`);
+      }
       return {
         id: typeof g.id === 'string' && g.id.trim() ? g.id.trim().slice(0, 60) : `grant-${gi + 1}`,
         holder: who,
@@ -854,9 +1000,12 @@ function capTable(raw: CapTableInput, withCounterfactuals: boolean): CapTableRes
         exercised: Math.min(rawEx, shares),
         kind: kindRaw as HolderKind,
         afterRound: g.afterRound === true,
+        vesting,
+        vested: undefined as number | undefined,
+        vestedMonths: undefined as number | undefined,
       };
     })
-    .filter((g): g is { id: string; holder: string; shares: number; strikePrice: number; exercised: number; kind: HolderKind; afterRound: boolean } => g !== null);
+    .filter((g): g is { id: string; holder: string; shares: number; strikePrice: number; exercised: number; kind: HolderKind; afterRound: boolean; vesting: { grantDate: string; totalMonths: number; cliffMonths: number; priorExercised: number } | null; vested: number | undefined; vestedMonths: number | undefined } => g !== null);
   const granted = grantsIn.length ? sum(grantsIn.map((g) => g.shares)) : grantedPlain;
   const safes = (raw.safes ?? [])
     .filter((s) => s && num(s.amount) > 0)
@@ -914,6 +1063,35 @@ function capTable(raw: CapTableInput, withCounterfactuals: boolean): CapTableRes
   refuseDate('The exit date', raw.exitDate);
   // A real exit date (YYYY-MM-DD in range) or undefined: without a priced round, note interest accrues to it.
   const exitDate = dayNumber(raw.exitDate) !== null ? raw.exitDate!.trim() : undefined;
+  // Option vesting (round 29) is measured at one date: the priced round's closeDate, else the exit date, else asOf.
+  let asOfDate: string | undefined;
+  if (raw.asOf !== undefined && raw.asOf !== null) {
+    if (typeof raw.asOf !== 'string' || dayNumber(raw.asOf) === null) throw new Error('asOf must be a YYYY-MM-DD date.');
+    refuseDate('The as-of date', raw.asOf);
+    asOfDate = raw.asOf.trim();
+  }
+  const roundClose = round && dayNumber(round.closeDate) !== null ? round.closeDate!.trim() : undefined;
+  const vestingDate: string | null = roundClose ?? exitDate ?? asOfDate ?? null;
+  const hasVesting = grants.some((g) => g.vesting !== null);
+  if (hasVesting && vestingDate === null) {
+    warnings.push('Option vesting needs a date to measure vested shares; set the round close date, the exit date or asOf (today). The vesting options are treated as fully vested.');
+  }
+  for (const g of grants) {
+    if (!g.vesting) continue;
+    if (vestingDate === null) {
+      g.vesting = null;
+      continue;
+    }
+    const v = vestedShares(g.shares, g.vesting, vestingDate);
+    g.vested = v.vested;
+    g.vestedMonths = v.vestedMonths;
+    if (g.exercised > v.vested * (1 + 1e-9)) {
+      const sched = `${g.vesting.totalMonths}-month vesting${g.vesting.cliffMonths > 0 ? ` with a ${g.vesting.cliffMonths}-month cliff` : ''}, granted ${g.vesting.grantDate}`;
+      throw new Error(
+        `Option grant (${g.holder}): cannot exercise ${fmtNum(g.exercised)} options; only ${fmtNum(v.vested)} are vested on ${vestingDate} (${sched}). Unvested options are not exercisable.`,
+      );
+    }
+  }
   for (const [i, n] of (raw.notes ?? []).entries()) {
     if (!n) continue;
     const who = n.investor || `Note ${i + 1}`;
@@ -1660,6 +1838,7 @@ function capTable(raw: CapTableInput, withCounterfactuals: boolean): CapTableRes
   const issuedSharesAfterExercise = issuedSharesBefore + exercisedTotal;
   const optionGrants: OptionGrantOutcome[] = grants.map((g, gi) => {
     const valueAtRoundPrice = price === null ? null : g.exercised * price;
+    const vested = g.vested === undefined ? g.shares : g.vested;
     return {
       id: g.id,
       holder: g.holder,
@@ -1668,6 +1847,12 @@ function capTable(raw: CapTableInput, withCounterfactuals: boolean): CapTableRes
       strikePrice: g.strikePrice,
       exercised: g.exercised,
       unexercised: g.shares - g.exercised,
+      vested,
+      unvested: g.shares - vested,
+      vestedUnexercised: vested - g.exercised,
+      vesting: g.vesting && vestingDate !== null
+        ? { grantDate: g.vesting.grantDate, totalMonths: g.vesting.totalMonths, cliffMonths: g.vesting.cliffMonths, asOf: vestingDate, vestedMonths: g.vestedMonths ?? 0, priorExercised: g.vesting.priorExercised }
+        : null,
       afterRound: round !== null && g.afterRound,
       cashPaid: g.exercised * g.strikePrice,
       holderId: optionHolderIds[gi] ?? null,
@@ -1683,15 +1868,18 @@ function capTable(raw: CapTableInput, withCounterfactuals: boolean): CapTableRes
       ? ` At the ${round.name} price of ${fmtSharePrice(price, currency)} a share they are worth ${fmtMoney(o.valueAtRoundPrice!, currency)}, a gain of ${fmtMoney(o.gainAtRoundPrice!, currency)} over the strike.`
       : ` The strike (${fmtSharePrice(o.strikePrice, currency)}) is above the ${round.name} price (${fmtSharePrice(price, currency)}): the options are out of the money, so the exercise paid ${fmtMoney(o.cashPaid, currency)} for shares worth ${fmtMoney(o.valueAtRoundPrice!, currency)} at that price.`;
     const after = o.afterRound && round ? ` Granted after ${round.name} closed, out of the post-round pool: the shares are not in the round's pre-money, so the round price, SAFE and note conversions and pool top-up are unchanged; the unissued pool falls by ${fmtNum(o.shares)} to ${fmtNum(available + topUp - afterGranted)} and existing holders are not diluted until a later round.` : '';
+    const sched = o.vesting
+      ? ` Vesting: ${fmtNum(o.vested)} vested and ${fmtNum(o.unvested)} unvested on ${o.vesting.asOf} (granted ${o.vesting.grantDate}, ${o.vesting.totalMonths}-month monthly vesting${o.vesting.cliffMonths > 0 ? ` with a ${o.vesting.cliffMonths}-month cliff` : ''}; ${o.vesting.vestedMonths} of ${o.vesting.totalMonths} months in)${o.vesting.priorExercised > 0 ? `; ${fmtNum(o.vesting.priorExercised)} exercised before it was carried into this round` : ''}.${o.unvested > 0 ? ` The unvested ${fmtNum(o.unvested)} are not exercisable and are not paid in an exit: the exit pays a spread on the ${fmtNum(o.vestedUnexercised)} vested unexercised options only.` : ''}`
+      : '';
     if (o.exercised > 0) {
       insights.push(
-        `Option exercise: ${o.holder} exercised ${fmtNum(o.exercised)} options at ${per}: ${fmtMoney(o.cashPaid, currency)} to the company and ${fmtNum(o.exercised)} new common shares. Issued shares go from ${fmtNum(issuedSharesBefore)} to ${fmtNum(issuedSharesAfterExercise)} (the other holders' share of the issued stock falls from 100% to ${fmtPct(pct(issuedSharesBefore, issuedSharesAfterExercise))}); fully diluted ownership is unchanged, because the shares were already counted as granted options: ${o.holder} ${fmtPct(o.pctAfter)}, options granted ${fmtNum(o.unexercised)} left.${money}${after}`,
+        `Option exercise: ${o.holder} exercised ${fmtNum(o.exercised)} options at ${per}: ${fmtMoney(o.cashPaid, currency)} to the company and ${fmtNum(o.exercised)} new common shares. Issued shares go from ${fmtNum(issuedSharesBefore)} to ${fmtNum(issuedSharesAfterExercise)} (the other holders' share of the issued stock falls from 100% to ${fmtPct(pct(issuedSharesBefore, issuedSharesAfterExercise))}); fully diluted ownership is unchanged, because the shares were already counted as granted options: ${o.holder} ${fmtPct(o.pctAfter)}, options granted ${fmtNum(o.unexercised)} left.${money}${sched}${after}`,
       );
     } else if (o.unexercised > 0) {
       const worth = o.inTheMoney === null || price === null || !round ? '' : o.inTheMoney
-        ? ` In the money at the ${round.name} price (${fmtSharePrice(price, currency)}): worth ${fmtMoney(o.unexercised * (price - o.strikePrice), currency)} at that price (the spread; the strike is cash to the company on exercise).`
+        ? ` In the money at the ${round.name} price (${fmtSharePrice(price, currency)}): the vested unexercised options are worth ${fmtMoney(o.vestedUnexercised * (price - o.strikePrice), currency)} at that price (the spread; the strike is cash to the company on exercise).`
         : ` Out of the money at the ${round.name} price (${fmtSharePrice(price, currency)}): worth nothing at that price.`;
-      insights.push(`Options: ${o.holder} holds ${fmtNum(o.unexercised)} unexercised options at ${per}; none exercised.${worth}${after}`);
+      insights.push(`Options: ${o.holder} holds ${fmtNum(o.unexercised)} unexercised options at ${per}; none exercised.${sched}${worth}${after}`);
     }
   }
   // Options granted after the round's close come out of the post-round pool (the round's unissued pool after any
@@ -1843,15 +2031,16 @@ function capTable(raw: CapTableInput, withCounterfactuals: boolean): CapTableRes
   // pay-to-play conversion is already in them).
   for (const e of eff) exit.push(exitClassOf(e));
   if (grants.length) {
-    // Unexercised option grants: one class per grant, with its strike (paid its spread when in the money).
+    // Vested unexercised option grants: one class per grant, with its strike (paid its spread when in the money).
+    // Unvested options are not exercisable, so they are not paid a spread at an exit (round 29).
     for (const g of grants) {
-      const unexercised = g.shares - g.exercised;
-      if (unexercised > 0) {
+      const payable = g.vested === undefined ? g.shares - g.exercised : g.vested - g.exercised;
+      if (payable > 0) {
         exit.push({
           id: g.id,
           name: `${g.holder} (options)`,
           kind: 'options',
-          shares: unexercised,
+          shares: payable,
           invested: 0,
           terms: common,
           series: null,
@@ -1954,6 +2143,10 @@ function capTable(raw: CapTableInput, withCounterfactuals: boolean): CapTableRes
     optionsExercised: exercisedTotal,
     optionCash,
     optionsOutstanding: granted - exercisedTotal,
+    optionsVested: sum(optionGrants.map((g) => g.vested)),
+    optionsUnvested: sum(optionGrants.map((g) => g.unvested)),
+    optionsVestedUnexercised: sum(optionGrants.map((g) => g.vestedUnexercised)),
+    vestingAsOf: optionGrants.some((g) => g.vesting !== null) ? vestingDate : null,
     issuedSharesBefore,
     issuedSharesAfterExercise,
     proRata,
