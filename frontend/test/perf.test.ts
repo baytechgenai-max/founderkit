@@ -62,8 +62,12 @@ import runway from '../src/ui/views/runway';
 
 /** Fixed iterations, never a time-based loop: a slow machine must not measure fewer renders. */
 const ITERATIONS = 50;
-const AVG_BUDGET_MS = 10;
-const P95_BUDGET_MS = 25;
+// Raised on 2026-12-24 after the macOS Intel CI runner (macos-15-intel) measured the cap table at
+// 9.3 ms average and 30.0 ms p95 of busy time (it was 3–5 ms on Apple Silicon and Ubuntu): the
+// runner is simply slower, the render did not change. The budgets still catch bloat (a quadratic
+// join or a growing table is tens of times over).
+const AVG_BUDGET_MS = 15;
+const P95_BUDGET_MS = 40;
 /** Cap table on the sample company is the heaviest render; 200 KB is a bloat alarm, not a target. */
 const HEAVIEST_MAX_BYTES = 200 * 1024;
 
