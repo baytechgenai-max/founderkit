@@ -91,9 +91,9 @@ closes, out of the post-round pool. With a priced round:
 Ran directly at `nice -n 19` in the cache copy `~/.cache/vibe-r13/r28-fk-exercise` (Node 24.22; the shared
 `heavy.sh founder` queue starts only under load 80 and load was 88-100).
 
-VERIFY_PLACEHOLDER
+- `npm run verify`: **pass** (exit 0): typecheck of code, backend and frontend clean; vitest **93 files, 1335 passed, 1 skipped (1336)** (main `d25957d`: 91 files, 1313 passed, 1 skipped (1314); this branch adds 2 files and 22 tests: 17 core in `code/test/captable.exercise-cash.test.ts`, 5 backend in `backend/test/exercise-cash.test.ts`); frontend build (app.html 641.34 kB) and backend build ok; web demo built (infra/web-demo/dist, 6 files). Log `/tmp/r28-fk-verify.log`.
 
-DEMO_PLACEHOLDER
+- `npm run demo:check` (the scratch-only `check.r28.mjs` copied from round 26's, which adds `--use-mock-keychain --password-store=basic` to Chrome's launch; `lockf -t 900 /tmp/headless-browser.lock`, `PLAYWRIGHT_CORE=~/.cache/vibe-r18/check/node_modules/playwright-core`): **pass, 75 passed, 0 failed** (exit 0). Log `/tmp/r28-fk-demo.log`, screenshots `/tmp/r28-fk-shots`. No new browser check: the sample workspace has no `optionGrants`, and the new view pieces (runway note, exit company proceeds, after-round select) are covered by the core and backend tests, not a browser check; the demo numbers are unchanged.
 
 ## Left out
 
