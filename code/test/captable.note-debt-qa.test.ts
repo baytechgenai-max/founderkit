@@ -202,7 +202,7 @@ describe('round 28 QA: the note accrues on its own terms, and the edges', () => 
       if (rnd() < 0.5) {
         input.holders = [
           ...(input.holders ?? []),
-          { name: 'Seed', kind: 'investor', shares: ri(1, 20) * 100_000, preferred: { invested: ri(1, 20) * 100_000, multiple: pick([1, 2]), participating: rnd() < 0.3, capMultiple: pick([2, 3, Infinity]), seniority: pick([0, 1]) } },
+          { name: 'Seed', kind: 'investor', shares: ri(1, 20) * 100_000, preferred: { invested: ri(1, 20) * 100_000, multiple: pick([1, 2]), participating: rnd() < 0.3, participationCap: pick([2, 3, 0]), seniority: pick([0, 1]) } },
         ];
       }
       let r;
