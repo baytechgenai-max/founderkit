@@ -205,7 +205,7 @@ function notesTable(r: ReturnType<typeof computeCapTable>, c: string, after: Map
     : ` Without a priced round notes do not convert; in a sale or dissolution they are repaid their principal${exitDate ? ` plus interest accrued to ${exitDate}` : ''} ahead of all stock${exitDate ? '' : ' (no interest is counted without an exit date)'}.`;
   return `<h2>Convertible notes</h2>
     <p class='muted'>Each note converts its principal plus interest to the round's close date (Actual/365; simple, or compounded once per full 365 days when set to annual) at the lowest of its pre-money cap price, its discount price and the round price. A note with MFN takes the lowest price of any later note in the list; a note with anti-dilution is repriced if a later priced round falls below its conversion price (see Anti-dilution under Later rounds).${noRound}</p>
-    <div class='scroll' tabindex='0' role='region' aria-label='Note conversions, scrollable'><table><caption class='sr-only'>Convertible note conversions</caption><tr><th scope='col'>Investor</th><th scope='col'>Principal</th><th scope='col'>Interest</th><th scope='col'>Converts</th>
+    <div class='scroll' tabindex='0' role='region' aria-label='Note conversions, scrollable'><table><caption class='sr-only'>Convertible note conversions</caption><tr><th scope='col'>Investor</th><th scope='col'>Principal</th><th scope='col'>Interest</th><th scope='col'>${r.hasRound ? 'Converts' : 'Debt'}</th>
       <th scope='col'>Shares</th><th scope='col'>Price</th><th scope='col'>Converts at</th><th scope='col'>Ownership</th><th scope='col'>Anti-dilution</th></tr>${rows}</table></div>`;
 }
 
@@ -529,9 +529,12 @@ const captable: ViewDefinition = {
         <p class='muted'>No shareholders yet. Add founders, employees and investors in the editor below, import a CSV${ctx.canAsk === false ? '' : ', or tell the assistant who owns what — for example: “two founders with 4.5M and 3.5M shares and a 1M share option pool.”'}</p>
         ${roundFields}${editors}`;
     }
+    // Before a priced round, a note is debt: interest accrues to the exit date (view-only, like the exit value).
+    // With a round the notes convert on interest to its close date, so the exit date does not matter.
+    const exitDate = !roundComplete && ctx.exitDate && plausibleDate(ctx.exitDate) ? ctx.exitDate.trim() : '';
     let r;
     try {
-      r = computeCapTable({ ...ws.capTable, currency: c });
+      r = computeCapTable({ ...ws.capTable, currency: c, ...(exitDate ? { exitDate } : {}) });
     } catch (err) {
       return `<div class='banner'>${esc(err instanceof Error ? err.message : String(err))}</div>${roundFields}${editors}${ocfExportBlock()}`;
     }
@@ -546,10 +549,7 @@ const captable: ViewDefinition = {
         pathError = err instanceof Error ? err.message : String(err);
       }
     }
-    let exitTable = path?.final ?? r;
-    // Before a priced round, a note is debt: interest accrues to the exit date (view-only, like the exit value).
-    const exitDate = !r.hasRound && ctx.exitDate && plausibleDate(ctx.exitDate) ? ctx.exitDate.trim() : '';
-    if (exitDate) exitTable = computeCapTable({ ...ws.capTable, currency: c, exitDate });
+    const exitTable = path?.final ?? r;
     const exitAfter = path && path.results.length > 1 ? path.finalRoundName : null;
     const later = r.hasRound
       ? laterRoundsSection(ws, c, roundLabel, path, pathError)
@@ -648,7 +648,7 @@ const captable: ViewDefinition = {
     <div class='scroll' tabindex='0' role='region' aria-label='Ownership table, scrollable'><table><caption class='sr-only'>Ownership before and after</caption><tr><th scope='col'>Holder</th><th scope='col'>Before</th><th scope='col'>After</th><th scope='col'><span class='sr-only'>Bar</span></th><th scope='col'>Value</th></tr>${rows}${ownershipTotal}</table></div>
     <p class='muted'>Each figure is rounded on its own, as in the assistant's summary, so the rows can add up to 99.9% or 100.1%; the Total row is the exact sum.</p>
     ${safeTable(r, c, afterById)}
-    ${notesTable(exitDate ? exitTable : r, c, afterById, exitDate)}
+    ${notesTable(r, c, afterById, exitDate)}
     ${r.hasRound ? allocationTable(r, c, roundLabel) : ''}
     ${secondaryTable(r, c)}
     ${optionGrantsTable(r, c)}

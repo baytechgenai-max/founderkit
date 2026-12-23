@@ -90,7 +90,12 @@ describe('cap table view: convertible notes', () => {
     } as UiContext);
     const t = text(html);
     expect(t).toContain('Angel note $500K $40K 365 days $540K');
+    // Before a round the table's fourth column is the debt (principal + interest), not what converts.
+    expect(t).toContain('Investor Principal Interest Debt Shares');
     expect(t).toContain('in a sale or dissolution they are repaid their principal plus interest accrued to 2026-01-01 ahead of all stock.');
+    // The warning in the same view says the same (not "no interest is counted without an exit date").
+    expect(t).toContain('repays its principal plus interest accrued to 2026-01-01 ahead of all stock');
+    expect(t).not.toContain('no interest is counted without an exit date');
     expect(t).toContain('The convertible notes are debt here: repaid their principal plus interest accrued to 2026-01-01 first.');
     expect(html).toContain("data-s='exit' data-k='date' value='2026-01-01'");
     // Exit payouts: the note takes $540,000 and the founders $9.46M of a $10M sale (and of a dissolution).
