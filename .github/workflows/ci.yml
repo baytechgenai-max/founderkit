@@ -50,13 +50,23 @@ jobs:
       - run: node infra/quickstart-check.mjs
 
   # macOS and Windows, since the repo went public (2026-12-20; Actions are free for public repos).
+  # macOS uses the standard Intel runner (macos-15-intel): `macos-latest` is a macOS arm64 image,
+  # and GitHub's arm64 pool could not give the job a runner on 2026-12-23 (run 51348614770, head
+  # 17563b2, attempts 1 to 3; run 51343837573; run 51331170989). Every one of those was cancelled
+  # at 15m01s with runner_name empty and 0 steps, after "The job was not acquired by Runner of type
+  # hosted even after multiple attempts" (capacity constraints on macOS arm64). Nothing in the job
+  # hung: when it did get a runner (run 51335522006, 7c01ed2) npm ci + verify took 1m45s, and the
+  # whole verify passes locally on an Apple Silicon Mac in under 3 minutes. The tests are
+  # architecture-independent; arm64 is covered on the dev Macs. The 20-minute ceiling matches the
+  # Linux verify job, so a real hang fails instead of waiting for GitHub's default.
   os:
     name: verify (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest]
+        os: [macos-15-intel, windows-latest]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

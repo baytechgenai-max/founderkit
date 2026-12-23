@@ -4,6 +4,13 @@ All notable changes are listed here. Versions follow semantic versioning.
 
 ## 0.1.0 (unreleased)
 
+- **CI: the macOS job runs on an Intel runner** (`.github/workflows/ci.yml`): the `os` job's macOS entry is now
+  `macos-15-intel` (GitHub's standard Intel macOS runner, free for public repositories) instead of `macos-latest`
+  (a macOS arm64 image). On 2026-12-23 every macOS job on main was cancelled at 15m01s before a runner was
+  acquired (GitHub's arm64 macOS pool was out of capacity; the job ran 0 steps), while the same job passed in
+  1m45s every time it got a runner. The job still runs the whole `npm run verify` on macOS and Windows (no test
+  removed or skipped) and now has the same 20-minute ceiling as the Linux verify job.
+  `backend/test/ci-workflow.test.ts` guards the configuration.
 - **Printable one-page company summary (HTML)** (new read-only tool `export_summary`; `exportSummaryHtml` in
   `@founderkit/core`; the overview view's "Download company summary (HTML)" button): writes one self-contained
   HTML file (inline CSS, no scripts, no external requests; opens in any browser or prints to PDF) with the company
