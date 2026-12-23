@@ -66,12 +66,14 @@ async function readEverything(home: string): Promise<string[]> {
   try {
     const { tools } = await client.listTools();
     const readOnly = tools.filter((t) => t.annotations?.readOnlyHint === true);
-    // The three there are today; a new one is picked up by the loop below.
-    expect(readOnly.map((t) => t.name).sort()).toEqual(expect.arrayContaining(['export_ocf', 'fk_get_state', 'founder_dashboard']));
+    // The four there are today; a new one is picked up by the loop below.
+    expect(readOnly.map((t) => t.name).sort()).toEqual(expect.arrayContaining(['exit_scenarios', 'export_ocf', 'fk_get_state', 'founder_dashboard']));
+    // exit_scenarios needs its sale prices; the others are called bare.
+    const argsFor: Record<string, Record<string, unknown>> = { exit_scenarios: { exitPrices: [10_000_000] } };
     for (const t of readOnly) {
       const required = (t.inputSchema as { required?: string[] }).required ?? [];
-      expect({ tool: t.name, required }).toEqual({ tool: t.name, required: [] });
-      await call(t.name, {});
+      expect({ tool: t.name, required }).toEqual({ tool: t.name, required: t.name === 'exit_scenarios' ? ['exitPrices'] : [] });
+      await call(t.name, argsFor[t.name] ?? {});
       called.push(t.name);
     }
     for (const view of VIEWS) await call('fk_get_state', { view });

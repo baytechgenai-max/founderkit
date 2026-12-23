@@ -121,7 +121,7 @@ describe('founderkit server over stdio', () => {
 
   it('annotates every tool accurately: local-only, read-only only where nothing is written, destructive only where data is removed', async () => {
     const { tools } = await rpc('tools/list');
-    expect(tools).toHaveLength(19);
+    expect(tools).toHaveLength(20);
     // [readOnly, destructive, idempotent] per tool. Strict reading (2026-12-11): every tool that can write is
     // destructive; the two read-only tools are not. A proposal to relax this waits for the owner (2026-12-20 record).
     const expected: Record<string, [boolean, boolean, boolean]> = {
@@ -130,6 +130,7 @@ describe('founderkit server over stdio', () => {
       runway_simulator: [false, true, true],
       cap_table_modeler: [false, true, true],
       compare_term_sheets: [false, true, true],
+      exit_scenarios: [true, false, true],
       saas_metrics_scorecard: [false, true, true],
       fundraising_pipeline: [false, true, true],
       set_company_profile: [false, true, true],
@@ -1518,6 +1519,83 @@ describe('compare_term_sheets over stdio (2026-12-20)', () => {
     const bad = await tool('compare_term_sheets', { offers: [p2pOffers[0], { ...p2pOffers[1], payToPlay: { convertTo: 'shadow' } }], save: false });
     expect(bad.isError).toBe(true);
     expect(bad.content[0].text).toContain('payToPlay.convertTo');
+  });
+});
+
+describe('exit_scenarios over stdio (2026-12-23)', () => {
+  const capTable = {
+    holders: [{ name: 'Alice', kind: 'founder', shares: 8_000_000 }],
+    safes: [{ investor: 'Northwind Angels', amount: 1_000_000, cap: 10_000_000 }],
+    notes: [{ investor: 'Bridge Fund', principal: 500_000, interestRatePct: 10, issueDate: '2025-01-01' }],
+    optionGrants: [{ holder: 'Carol', shares: 1_000_000, strikePrice: 0.1, grantDate: '2025-01-01', totalMonths: 48, cliffMonths: 12 }],
+  };
+
+  it('splits the saved cap table at three sale prices, returns the structured scenarios, and changes nothing', async () => {
+    await tool('reset_workspace', { mode: 'empty' });
+    const set = await tool('cap_table_modeler', { ...capTable, optionsGranted: 0, optionPoolAvailable: 0 });
+    expect(set.isError).toBeFalsy();
+    const before = readFileSync(workspaceFile, 'utf8');
+    const res = await tool('exit_scenarios', { exitPrices: [2_000_000, 5_000_000, 20_000_000], exitDate: '2026-01-01' });
+    expect(res.isError).toBeFalsy();
+    const text = res.content[0].text as string;
+    // Hand-computed in code/test/exit-scenarios.test.ts.
+    expect(text).toContain('Exit scenarios at 3 sale prices through the liquidation waterfall (USD; planning model, not legal advice):');
+    expect(text).toContain('Exit   Total   Alice  Carol (options)  Northwind Angels  Bridge Fund');
+    expect(text).toMatch(/ {2}\$20M +\$20M +\$17M +\$505K +\$1\.95M +\$550K/);
+    expect(text).toContain('Multiple of invested capital (proceeds / money invested; for options, proceeds / exercise cost):');
+    expect(text).toMatch(/ {2}\$20M +20\.22x +1\.95x +1\.1x/);
+    expect(text).toContain('- Option strikes: the company receives $25K at $5M, $25K at $20M');
+    expect(text).toContain('- Option vesting as of 2026-01-01: 250,000 vested and 750,000 unvested (Carol 250,000 vested / 750,000 unvested).');
+    const { scenarios } = res.structuredContent;
+    expect(scenarios.map((s: { exitPrice: number }) => s.exitPrice)).toEqual([2_000_000, 5_000_000, 20_000_000]);
+    expect(scenarios[0].total).toBeCloseTo(2_000_000, 4);
+    expect(scenarios[1].total).toBeCloseTo(4_975_000, 4);
+    expect(scenarios[1].strikeCash).toBe(25_000);
+    expect(scenarios[2].total).toBeCloseTo(19_975_000, 4);
+    const at20 = Object.fromEntries(scenarios[2].holders.map((h: { holder: string }) => [h.holder, h]));
+    expect(at20['Alice'].kind).toBe('founder');
+    expect(at20['Alice'].proceeds).toBeCloseTo(16_974_545.45, 2);
+    expect(at20['Alice'].multiple).toBeUndefined();
+    expect(at20['Carol (options)']).toMatchObject({ kind: 'options', invested: 25_000 });
+    expect(at20['Carol (options)'].proceeds).toBeCloseTo(505_454.55, 2);
+    expect(at20['Carol (options)'].multiple).toBeCloseTo(20.218, 3);
+    expect(at20['Northwind Angels']).toMatchObject({ kind: 'safe', invested: 1_000_000 });
+    expect(at20['Northwind Angels'].proceeds).toBeCloseTo(1_945_000, 2);
+    expect(at20['Northwind Angels'].multiple).toBeCloseTo(1.945, 4);
+    expect(at20['Bridge Fund']).toMatchObject({ kind: 'note', proceeds: 550_000, invested: 500_000, multiple: 1.1 });
+    // The call is a question, not a save: the file is byte for byte the same.
+    expect(readFileSync(workspaceFile, 'utf8')).toBe(before);
+  });
+
+  it('refuses bad exit prices and dates with a clear message and saves nothing', async () => {
+    const before = readFileSync(workspaceFile, 'utf8');
+    const empty = await tool('exit_scenarios', { exitPrices: [] });
+    expect(empty.isError).toBe(true);
+    expect(empty.content[0].text).toContain('Pass at least one exit price.');
+    const zero = await tool('exit_scenarios', { exitPrices: [5_000_000, 0] });
+    expect(zero.isError).toBe(true);
+    expect(zero.content[0].text).toContain('exitPrices.1: An exit price must be more than 0');
+    const negative = await tool('exit_scenarios', { exitPrices: [-1] });
+    expect(negative.isError).toBe(true);
+    expect(negative.content[0].text).toContain('exitPrices.0: An exit price must be more than 0');
+    const many = await tool('exit_scenarios', { exitPrices: new Array(21).fill(1_000_000) });
+    expect(many.isError).toBe(true);
+    expect(many.content[0].text).toContain('At most 20 exit prices can be compared at once.');
+    const missing = await tool('exit_scenarios', {});
+    expect(missing.isError).toBe(true);
+    expect(missing.content[0].text).toContain('exitPrices');
+    const badDate = await tool('exit_scenarios', { exitPrices: [5_000_000], exitDate: '2026-02-30' });
+    expect(badDate.isError).toBe(true);
+    expect(badDate.content[0].text).toContain('Not a calendar date');
+    expect(readFileSync(workspaceFile, 'utf8')).toBe(before);
+  });
+
+  it('on an empty cap table says it cannot be computed rather than failing', async () => {
+    await tool('reset_workspace', { mode: 'empty' });
+    const res = await tool('exit_scenarios', { exitPrices: [5_000_000] });
+    expect(res.isError).toBeFalsy();
+    expect(res.content[0].text).toContain('Exit scenarios: cannot be computed (');
+    expect(res.structuredContent.scenarios).toEqual([]);
   });
 });
 

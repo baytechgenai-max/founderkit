@@ -8,7 +8,7 @@
  * a field added there must not break saving.
  */
 import { z } from 'zod';
-import { DATE_MAX, DATE_MIN, MAX_OPTION_GRANTS, MAX_SECONDARIES, STAGES, dayNumber, plausibleDate } from '@founderkit/core';
+import { DATE_MAX, DATE_MIN, MAX_EXIT_PRICES, MAX_OPTION_GRANTS, MAX_SECONDARIES, STAGES, dayNumber, plausibleDate } from '@founderkit/core';
 
 type Shape = Record<string, z.ZodType>;
 
@@ -374,6 +374,13 @@ export const offersField = (strict: boolean) =>
         .max(4)
         .describe('Two to four term sheets for the next priced round, in the order to show them. Replaces the saved list.')
     : z.array(offerRow(false)).max(4);
+
+/** Sale prices for exit_scenarios: 1 to MAX_EXIT_PRICES positive finite numbers. */
+export const exitPricesField = z
+  .array(z.number().gt(0, 'An exit price must be more than 0').max(1e15, 'An exit price must be at most 1e15'))
+  .min(1, 'Pass at least one exit price.')
+  .max(MAX_EXIT_PRICES, `At most ${MAX_EXIT_PRICES} exit prices can be compared at once.`)
+  .describe('Sale prices to split through the liquidation waterfall, 1 to 20 positive numbers (e.g. [5e6, 10e6, 20e6]).');
 
 export const runwayShape = runwayShapeFor(true);
 export const capTableShape = capTableShapeFor(true);

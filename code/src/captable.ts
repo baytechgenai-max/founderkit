@@ -2170,5 +2170,5 @@ function capTable(raw: CapTableInput, withCounterfactuals: boolean): CapTableRes
   };
 }
 
-export { exitPayoutFn, exitPayouts, exitWaterfall, payingTerms } from './waterfall';
-export type { ExitOptions, ExitPayout, ExitSeries, ExitTake, ExitWaterfall } from './waterfall';
+export { MAX_EXIT_PRICES, exitPayoutFn, exitPayouts, exitScenarios, exitWaterfall, payingTerms } from './waterfall';
+export type { ExitOptions, ExitPayout, ExitScenario, ExitScenarioHolder, ExitSeries, ExitTake, ExitWaterfall } from './waterfall';

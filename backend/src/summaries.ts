@@ -9,8 +9,10 @@ import {
   computeMetrics,
   computeRoundPath,
   dayNumber,
+  exitScenarios,
   exitWaterfall,
   type CapTableResult,
+  type ExitScenario,
   type ExitSeries,
   fmtAmount,
   fmtMetric,
@@ -179,6 +181,97 @@ export function exitLines(ws: Workspace, exitValue: number, opts: { dissolution?
     return lines;
   } catch (err) {
     return [`${dissolution ? 'Dissolution' : 'Exit'}: cannot be computed (${err instanceof Error ? err.message : String(err)}).`];
+  }
+}
+
+/** The exit scenarios report (exit_scenarios): the structured scenarios and the model's text. */
+export interface ExitScenarioReport {
+  scenarios: ExitScenario[];
+  lines: string[];
+}
+
+/** Proceeds / invested as a multiple: 1x, 1.1x, 3.18x, 20.22x. */
+const fmtMultiple = (m: number): string => `${Number(m.toFixed(2))}x`;
+
+/** A compact aligned table: the first column left, the rest right; no trailing spaces. */
+function alignedTable(headers: string[], rows: string[][]): string[] {
+  const widths = headers.map((h, i) => Math.max(h.length, ...rows.map((r) => (r[i] ?? '').length)));
+  const line = (cells: string[]) => cells.map((s, i) => (i === 0 ? s.padEnd(widths[i]!) : s.padStart(widths[i]!))).join('  ').trimEnd();
+  return [line(headers), line(headers.map((_, i) => '-'.repeat(widths[i]!))), ...rows.map(line)];
+}
+
+/**
+ * Exit scenarios across several sale prices (exit_scenarios): the same liquidation waterfall as exitLines at each
+ * price, as an aligned table of exit prices by holder, and the multiple of invested capital where there is one
+ * (preferred, SAFE, note or round money; the strike of an in-the-money option grant). `exitDate` (YYYY-MM-DD):
+ * before a priced round a note accrues interest to it and option vesting is measured at it (without a round close
+ * date); `asOf` (today) is the date vesting is measured at otherwise.
+ */
+export function exitScenarioReport(
+  ws: Workspace,
+  exitPrices: number[],
+  opts: { exitDate?: string; asOf?: string } = {},
+): ExitScenarioReport {
+  const c = ws.company.currency;
+  const exitDate = dayNumber(opts.exitDate) !== null ? opts.exitDate!.trim() : undefined;
+  const asOf = plausibleDate(opts.asOf) ? opts.asOf!.trim() : undefined;
+  try {
+    const path = computeRoundPath({ ...ws.capTable, currency: c, ...(exitDate ? { exitDate } : {}), ...(asOf ? { asOf } : {}) });
+    const r = path.final;
+    const scenarios = exitScenarios(r, exitPrices);
+    const after = path.results.length > 1 ? ` after ${path.finalRoundName}` : '';
+    const lines = [`Exit scenarios at ${plural(exitPrices.length, 'sale price')}${after} through the liquidation waterfall (${c}; planning model, not legal advice):`];
+    // Holder columns: up to 8 by their best proceeds; the rest are summed into "Others" (all are in the result).
+    const names = scenarios[0]?.holders.map((h) => h.holder) ?? [];
+    const peak = new Map<string, number>();
+    for (const s of scenarios) for (const h of s.holders) peak.set(h.holder, Math.max(peak.get(h.holder) ?? 0, h.proceeds));
+    let shown = names;
+    let others: string[] = [];
+    if (names.length > 8) {
+      shown = [...names].sort((a, b) => (peak.get(b) ?? 0) - (peak.get(a) ?? 0) || names.indexOf(a) - names.indexOf(b)).slice(0, 8);
+      others = names.filter((n) => !shown.includes(n));
+    }
+    const rows = scenarios.map((s) => {
+      const byName = new Map(s.holders.map((h) => [h.holder, h.proceeds]));
+      const cells = [fmtMoney(s.exitPrice, c), fmtMoney(s.total, c), ...shown.map((n) => fmtMoney(byName.get(n) ?? 0, c))];
+      if (others.length) cells.push(fmtMoney(others.reduce((a, n) => a + (byName.get(n) ?? 0), 0), c));
+      return cells;
+    });
+    lines.push(...alignedTable(['Exit', 'Total', ...shown, ...(others.length ? ['Others'] : [])], rows).map((l) => `  ${l}`));
+    const withMultiple = shown.filter((n) => scenarios.some((s) => s.holders.find((h) => h.holder === n)?.multiple !== undefined));
+    if (withMultiple.length) {
+      lines.push('Multiple of invested capital (proceeds / money invested; for options, proceeds / exercise cost):');
+      const mrows = scenarios.map((s) => [
+        fmtMoney(s.exitPrice, c),
+        ...withMultiple.map((n) => {
+          const m = s.holders.find((h) => h.holder === n)?.multiple;
+          return m === undefined ? '–' : fmtMultiple(m);
+        }),
+      ]);
+      lines.push(...alignedTable(['Exit', ...withMultiple], mrows).map((l) => `  ${l}`));
+    }
+    const withStrike = scenarios.filter((s) => s.strikeCash > 0);
+    if (withStrike.length) {
+      lines.push(
+        `- Option strikes: the company receives ${withStrike.map((s) => `${fmtMoney(s.strikeCash, c)} at ${fmtMoney(s.exitPrice, c)}`).join(', ')} from the in-the-money options; holders receive the exit price less that strike cash (Total above).`,
+      );
+    }
+    const unstable = scenarios.filter((s) => !s.stable).map((s) => fmtMoney(s.exitPrice, c));
+    if (unstable.length) {
+      lines.push(`- No conversion choice is stable at ${unstable.join(', ')} (SAFEs next to earlier preferred, before a new round); shown: each series converts if it gains, in order. Say a lawyer may split it differently.`);
+    }
+    if (r.exit.some((x) => x.kind === 'note' && x.shares === 0)) {
+      lines.push(`- Convertible notes are repaid their principal${exitDate ? ` plus interest accrued to ${exitDate}` : ' as debt (interest is not counted without an exit date)'} ahead of every SAFE and share.`);
+    }
+    if (r.optionsUnvested > 0 && r.vestingAsOf) {
+      const unvestedGrants = r.optionGrants.filter((g) => g.unvested > 0).map((g) => `${g.holder} ${fmtNum(g.vested)} vested / ${fmtNum(g.unvested)} unvested`);
+      lines.push(
+        `- Option vesting as of ${r.vestingAsOf}: ${fmtNum(r.optionsVested)} vested and ${fmtNum(r.optionsUnvested)} unvested (${unvestedGrants.join('; ')}). Only the ${fmtNum(r.optionsVestedUnexercised)} vested unexercised options can be exercised or paid a spread at an exit; the unvested part is not exercisable and is not paid.`,
+      );
+    }
+    return { scenarios, lines };
+  } catch (err) {
+    return { scenarios: [], lines: [`Exit scenarios: cannot be computed (${err instanceof Error ? err.message : String(err)}).`] };
   }
 }
 

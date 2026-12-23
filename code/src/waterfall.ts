@@ -625,3 +625,93 @@ export function exitPayoutFn(result: CapTableResult, opts: { dissolution?: boole
 export function exitPayouts(result: CapTableResult, exitValue: number, opts: { dissolution?: boolean } = {}): ExitPayout[] {
   return exitWaterfall(result, exitValue, { breakpoints: false, ...opts }).payouts;
 }
+
+/** Most exit prices `exitScenarios` (and the exit_scenarios tool) compares at once. */
+export const MAX_EXIT_PRICES = 20;
+
+/** One holder's proceeds at one exit price, in an exit scenario. */
+export interface ExitScenarioHolder {
+  /** The holder's name (an option grant is "Name (options)", as in the exit waterfall). */
+  holder: string;
+  /** What the holder receives at this exit price. */
+  proceeds: number;
+  kind: CapRowKind;
+  /**
+   * Money the holder put in: preferred stock, a SAFE, a convertible note (its principal: interest is a return on
+   * it) or a round investment; for an in-the-money option grant, the exercise cost (shares x strike). Omitted for
+   * common stock and out-of-the-money options, where nothing is invested.
+   */
+  invested?: number;
+  /** Proceeds / invested (the multiple of invested capital), when invested > 0. Omitted otherwise. */
+  multiple?: number;
+}
+
+/** One exit price: the total paid to holders and each holder's proceeds. */
+export interface ExitScenario {
+  exitPrice: number;
+  /** Total paid to holders: the exit price less the strike cash withheld from the in-the-money option grants. */
+  total: number;
+  /** One entry per holder (classes with the same name, e.g. two grants to one person, are added up). */
+  holders: ExitScenarioHolder[];
+  /** Exercise price the company receives from in-the-money option grants at this exit; total + strikeCash = exitPrice. */
+  strikeCash: number;
+  /** False when no conversion choice is stable at this exit (see `ExitWaterfall.stable`). */
+  stable: boolean;
+}
+
+/**
+ * Proceeds per holder across several exit prices, each split by the same liquidation waterfall as
+ * `exitPayouts` (no breakpoints). Validates the prices: 1 to `MAX_EXIT_PRICES` positive finite numbers.
+ */
+export function exitScenarios(result: CapTableResult, exitPrices: readonly number[], opts: { dissolution?: boolean } = {}): ExitScenario[] {
+  if (!Array.isArray(exitPrices) || exitPrices.length === 0) {
+    throw new Error('Pass at least one exit price (1 to 20 positive numbers).');
+  }
+  if (exitPrices.length > MAX_EXIT_PRICES) {
+    throw new Error(`At most ${MAX_EXIT_PRICES} exit prices can be compared at once (got ${exitPrices.length}).`);
+  }
+  exitPrices.forEach((price, i) => {
+    if (typeof price !== 'number' || !Number.isFinite(price) || !(price > 0)) {
+      throw new Error(`exitPrices[${i}] must be a positive number (more than 0 and finite); got ${String(price)}.`);
+    }
+  });
+  const classes = result.exit;
+  const notePrincipal = new Map(result.noteConversions.map((n) => [n.id, n.principal]));
+  return exitPrices.map((exitPrice) => {
+    const w = exitWaterfall(result, exitPrice, { breakpoints: false, ...(opts.dissolution ? { dissolution: true } : {}) });
+    const byHolder = new Map<string, { holder: string; proceeds: number; kind: CapRowKind; invested: number; best: number }>();
+    w.payouts.forEach((p, i) => {
+      const c = classes[i]!;
+      const invested =
+        c.kind === 'note'
+          ? (notePrincipal.get(c.id) ?? c.invested)
+          : c.strike !== undefined && c.strike > 0
+            ? p.inTheMoney
+              ? c.shares * c.strike
+              : 0
+            : c.invested;
+      let g = byHolder.get(p.name);
+      if (!g) {
+        g = { holder: p.name, proceeds: 0, kind: p.kind, invested: 0, best: -1 };
+        byHolder.set(p.name, g);
+      }
+      g.proceeds += p.payout;
+      g.invested += invested;
+      if (p.payout > g.best) {
+        g.best = p.payout;
+        g.kind = p.kind;
+      }
+    });
+    const holders: ExitScenarioHolder[] = [...byHolder.values()].map(({ best: _best, ...h }) => {
+      const { invested, ...rest } = h;
+      return invested > 0 ? { ...rest, invested, multiple: h.proceeds / invested } : rest;
+    });
+    return {
+      exitPrice,
+      total: sum(holders.map((h) => h.proceeds)),
+      holders,
+      strikeCash: w.strikeCash,
+      stable: w.stable,
+    };
+  });
+}

@@ -4,6 +4,18 @@ All notable changes are listed here. Versions follow semantic versioning.
 
 ## 0.1.0 (unreleased)
 
+- **Exit scenarios across sale prices** (new read-only tool `exit_scenarios`; `exitScenarios` in `@founderkit/core`):
+  takes `exitPrices` (1 to 20 positive finite numbers) and splits the saved cap table at each price through the same
+  liquidation waterfall as `cap_table_modeler` — preferred/common split, participation and seniority, SAFEs before or
+  after a priced round, convertible notes repaid as debt (principal plus interest accrued to `exitDate` when given),
+  option grants paid their spread on vested unexercised options only (out of the money, nothing) with the strike cash
+  to the company, exercised shares as common. For each price it returns the total paid to holders and each holder's
+  proceeds, plus the multiple of invested capital where there is one (proceeds over preferred, SAFE, note or round
+  money — a note's principal, not its interest — or over the strike paid to exercise an in-the-money option; common
+  stock has none). Text: an aligned table of exit prices by holder and a second table of multiples, with notes on
+  strike cash, note debt and vesting. `structuredContent.scenarios`: `[{ exitPrice, total, holders: [{ holder,
+  proceeds, kind, invested?, multiple? }], strikeCash, stable }]`. Validates the prices with clear errors; changes
+  nothing.
 - **Option vesting** (`cap_table_modeler`, the cap table view, OCF export/import): option grants take `grantDate`,
   `totalMonths` (monthly vesting, 1/totalMonths a month) and `cliffMonths` (nothing vests before the cliff; the
   first cliffMonths all vest on the cliff date). Vesting is measured at the priced round's `closeDate`, else the
