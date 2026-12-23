@@ -167,4 +167,18 @@ describe('cap table view: option grants and exercise', () => {
     expect(t).toContain('the strike is cash to the company on exercise. Taxes, other debt and deal costs are ignored.');
     expect(summarize('captable', ws, '2026-12-23', 'w.json')).toContain('Issued shares go from 8,000,000 to 8,500,000');
   });
+
+  it('when every grant with a strike is exercised, the exit note does not say it ignores strike prices (round-26 QA)', () => {
+    // Founders 8M, Alice 1M options at $0.10, all 1,000,000 exercised: no unexercised options remain in the exit.
+    const ws = wsOf({ holders: base.holders, optionGrants: [{ id: 'g1', holder: 'Alice', shares: 1_000_000, strikePrice: 0.1, exercised: 1_000_000 }] });
+    const t = text(render(ws));
+    expect(t).not.toContain('Ignores option strike prices');
+    expect(t).toContain('All option grants with a strike have been exercised, so no unexercised options are in the exit. Ignores taxes, debt and deal costs.');
+    // An unexercised grant with a strike still gets the spread sentence; a strike-0 grant never mentions strikes.
+    const left = text(render(wsOf({ holders: base.holders, optionGrants: [{ id: 'g1', holder: 'Alice', shares: 1_000_000, strikePrice: 0.1, exercised: 400_000 }] })));
+    expect(left).toContain('Options with a strike are paid their spread');
+    expect(left).not.toContain('All option grants with a strike have been exercised');
+    const free = text(render(wsOf({ holders: base.holders, optionGrants: [{ id: 'g1', holder: 'Alice', shares: 1_000_000, strikePrice: 0, exercised: 1_000_000 }] })));
+    expect(free).toContain('Ignores option strike prices, taxes, debt and deal costs.');
+  });
 });

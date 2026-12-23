@@ -96,10 +96,15 @@ describe('cap table view: convertible notes', () => {
     // The warning in the same view says the same (not "no interest is counted without an exit date").
     expect(t).toContain('repays its principal plus interest accrued to 2026-01-01 ahead of all stock');
     expect(t).not.toContain('no interest is counted without an exit date');
-    expect(t).toContain('The convertible notes are debt here: repaid their principal plus interest accrued to 2026-01-01 first.');
+    // The debt is not preferred stock: its take reads Debt, and the total that includes it says debt.
+    expect(t).toContain('The convertible notes are debt here: their principal plus interest accrued to 2026-01-01 is repaid first.');
+    expect(t).toContain('Note debt total $540K');
+    expect(t).toContain('Debt is repaid first, then preferences by seniority');
+    // The accrued figures are in the summary text too (a host with no view still reads them).
+    expect(t).toContain('Angel note: interest accrued to 2026-01-01 is $40K over 365 days, so the debt repaid ahead of all stock is $540K.');
     expect(html).toContain("data-s='exit' data-k='date' value='2026-01-01'");
     // Exit payouts: the note takes $540,000 and the founders $9.46M of a $10M sale (and of a dissolution).
-    expect(t).toContain('Angel note 0% Preference $540K');
+    expect(t).toContain('Angel note 0% Debt $540K');
     expect(t).toContain('Founders 100% Common $9.46M');
     // The assistant's text agrees.
     expect(summarize('captable', debt, '2026-12-19', 'w.json', 'no', { exitDate: '2026-01-01' })).toContain('repays its principal plus interest accrued to 2026-01-01 ahead of all stock');
@@ -137,7 +142,7 @@ describe('cap table view: the exit note says what it does with debt (QA 2026-12-
 
   it('with notes and no round, the notes are repaid as debt, so it no longer says "ignores debt"', () => {
     const t = text(render(wsOf({ ...base, notes: [{ id: 'n', investor: 'Note', principal: 1_000_000 }], round: null })));
-    expect(t).toContain('The convertible notes are debt here: repaid their principal first, without interest (set an exit date to include interest accrued to it). Ignores option strike prices, taxes, other debt and deal costs.');
+    expect(t).toContain('The convertible notes are debt here: their principal is repaid first, without interest (set an exit date to include interest accrued to it). Ignores option strike prices, taxes, other debt and deal costs.');
     expect(t).not.toContain('taxes, debt and deal costs');
   });
 

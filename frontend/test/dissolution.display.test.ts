@@ -128,17 +128,50 @@ describe('cap table view: dissolution event', () => {
     const diss = captable.render(state(w), ctx(500_000, 'dissolution'));
     expect(table(diss, 'Exit payouts')).toEqual([
       ['Founders', '100%', 'Common', '$200K'],
-      ['Note holder', '0%', 'Preference', '$300K'],
+      ['Note holder', '0%', 'Debt', '$300K'],
       ['Total', '100%', '', '$500K'],
     ]);
     expect(diss).toContain('Debt is repaid first, then preferences by seniority; preferred stock takes the greater of its preference or its as-converted share.');
     expect(diss).not.toContain('each SAFE before a round takes its Purchase Amount only');
-    expect(diss).toContain('The convertible notes are debt here: repaid their principal first, without interest (set an exit date to include interest accrued to it).');
+    expect(diss).toContain('The convertible notes are debt here: their principal is repaid first, without interest (set an exit date to include interest accrued to it).');
+  });
+
+  it('a sale before a round with a note and preferred stock says debt is repaid first, not "Preferred is paid first"', () => {
+    // Round 28 QA: mixed + a $500,000 note at 8% from 2025-01-01; exit date 2026-01-01 -> debt 540,000.
+    // Sale at $5M: note 540,000; Seed 2M; SAFE 1M; founders 1.46M. Dissolution at $3M: note 540,000;
+    // Seed and the SAFE share 2.46M by preference (2M : 1M): 1.64M and 820K; founders 0.
+    const w = base({ ...mixed, notes: [{ id: 'n', investor: 'Note holder', principal: 500_000, interestRatePct: 8, issueDate: '2025-01-01' }] });
+    const withDate = (exitValue: number, exitMode?: 'sale' | 'dissolution'): UiContext => ({ ...ctx(exitValue, exitMode), exitDate: '2026-01-01' });
+    const sale = captable.render(state(w), withDate(5_000_000));
+    expect(table(sale, 'Exit payouts')).toEqual([
+      ['Founders', '72%', 'Common', '$1.46M'],
+      ['Seed fund', '18%', 'Preference', '$2M'],
+      ['Safe holder', '10%', 'Preference', '$1M'],
+      ['Note holder', '0%', 'Debt', '$540K'],
+      ['Total', '100%', '', '$5M'],
+    ]);
+    expect(sale).toContain('Debt and liquidation preferences total $3.54M');
+    expect(sale).toContain('Debt is repaid first, then preferences by seniority; preferred stock takes the greater of its preference or its as-converted share.');
+    expect(sale).not.toContain('Preferred is paid first, by seniority');
+    expect(sale).toContain('The convertible notes are debt here: their principal plus interest accrued to 2026-01-01 is repaid first.');
+    expect(sale).toContain('Note holder: interest accrued to 2026-01-01 is $40K over 365 days, so the debt repaid ahead of all stock is $540K.');
+    const diss = captable.render(state(w), withDate(3_000_000, 'dissolution'));
+    expect(table(diss, 'Exit payouts')).toEqual([
+      ['Founders', '72%', 'Common', '$0'],
+      ['Seed fund', '18%', 'Preference', '$1.64M'],
+      ['Safe holder', '10%', 'Purchase Amount back', '$820K'],
+      ['Note holder', '0%', 'Debt', '$540K'],
+      ['Total', '100%', '', '$3M'],
+    ]);
+    expect(diss).toContain('Debt is repaid first, then preferences by seniority; preferred stock takes the greater of its preference or its as-converted share, and each SAFE before a round takes its Purchase Amount only.');
+    // The assistant's text names the same take ("debt") and the same numbers.
+    expect(exitLines(w, 5_000_000, { exitDate: '2026-01-01' })[0]).toBe('Exit at $5M through the liquidation waterfall: Seed fund $2M (preference), Founders $1.46M (common), Safe holder $1M (preference), Note holder $540K (debt).');
+    expect(exitLines(w, 3_000_000, { dissolution: true, exitDate: '2026-01-01' })[0]).toBe('Dissolution at $3M through the liquidation waterfall: Seed fund $1.64M (preference), Safe holder $820K (Purchase Amount back), Note holder $540K (debt), Founders $0 (common).');
   });
 });
 
 describe('dissolution: assistant text and view agree', () => {
-  const HOW: Record<string, string> = { common: 'Common', preference: 'Preference', converts: 'Converts', 'preference + share': 'Preference + share', 'Purchase Amount back': 'Purchase Amount back' };
+  const HOW: Record<string, string> = { common: 'Common', preference: 'Preference', converts: 'Converts', 'preference + share': 'Preference + share', 'Purchase Amount back': 'Purchase Amount back', debt: 'Debt' };
   function viewRows(html: string): Map<string, [string, string]> {
     const rows = new Map<string, [string, string]>();
     for (const cells of table(html, 'Exit payouts')) if (cells[0] !== 'Total') rows.set(cells[0]!, [cells[2]!, cells[3]!]);
