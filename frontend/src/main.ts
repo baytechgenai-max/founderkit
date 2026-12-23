@@ -479,7 +479,7 @@ function scheduleContext(): void {
     if (!state) return;
     const ws = state.workspace;
     const c = ws.company.currency;
-    const r = simulateRunway({ ...runwayWithOptionCash(ws.runway, ws.capTable), startMonth: state.month, currency: c });
+    const r = simulateRunway({ ...runwayWithOptionCash(ws.runway, { ...ws.capTable, asOf: state.today }), startMonth: state.month, currency: c });
     const p = pipelineStats(ws.pipeline.investors, { target: ws.pipeline.target, today: state.today, currency: c });
     const sampleNote = ws.isSample ? ', SAMPLE data' : '';
     const text = [
@@ -2082,6 +2082,22 @@ function patchGrant(cur: OptionGrant, key: string, value: string | number): Opti
   else if (key === 'afterRound') {
     if (String(value) === 'true') next.afterRound = true;
     else delete next.afterRound;
+  } else if (key === 'grantDate') {
+    const d = String(value).trim();
+    if (d) next.grantDate = d;
+    else delete next.grantDate;
+  } else if (key === 'totalMonths') {
+    const n = Math.round(Number(value) || 0);
+    if (n > 0) next.totalMonths = n;
+    else {
+      // No vesting: the cliff goes with the period (it is only kept with totalMonths).
+      delete next.totalMonths;
+      delete next.cliffMonths;
+    }
+  } else if (key === 'cliffMonths') {
+    const n = Math.round(Number(value) || 0);
+    if (n > 0) next.cliffMonths = n;
+    else delete next.cliffMonths;
   }
   return next;
 }

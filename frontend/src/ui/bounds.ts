@@ -53,6 +53,8 @@ const BOUNDS: Record<string, Bound> = {
   'grant.shares': SHARES,
   'grant.strikePrice': POSITIVE,
   'grant.exercised': SHARES,
+  'grant.totalMonths': { min: 0, max: 600, whole: true },
+  'grant.cliffMonths': { min: 0, max: 600, whole: true },
 };
 
 export function boundFor(section: string, key: string): Bound {

@@ -341,15 +341,21 @@ function optionGrantsTable(r: ReturnType<typeof computeCapTable>, c: string): st
             : g.inTheMoney
               ? `<span class='muted'>in the money</span>`
               : `<span class='muted'>out of the money</span>`;
-      return `<tr><th scope='row'>${esc(g.holder)} <span class='muted'>${esc(kindLabel(g.kind))}${g.afterRound ? ', after the round' : ''}</span></th><td>${fmtNum(g.shares)}</td>
-        <td>${esc(fmtSharePrice(g.strikePrice, c))}</td><td>${fmtNum(g.exercised)}</td><td>${fmtNum(g.unexercised)}</td>
+      const sched = g.vesting
+        ? ` <span class='muted'>· ${g.vesting.totalMonths} mo${g.vesting.cliffMonths > 0 ? `, ${g.vesting.cliffMonths} mo cliff` : ''}, granted ${esc(g.vesting.grantDate)}${g.unvested > 0 ? '' : ' (fully vested)'}</span>`
+        : '';
+      return `<tr><th scope='row'>${esc(g.holder)} <span class='muted'>${esc(kindLabel(g.kind))}${g.afterRound ? ', after the round' : ''}</span>${sched}</th><td>${fmtNum(g.shares)}</td>
+        <td>${esc(fmtSharePrice(g.strikePrice, c))}</td><td>${fmtNum(g.vested)}</td><td>${fmtNum(g.unvested)}</td><td>${fmtNum(g.exercised)}</td><td>${fmtNum(g.unexercised)}</td>
         <td>${fmtMoney(g.cashPaid, c)}</td><td>${g.holderId ? stakePct(g.pctAfter) : '–'}</td><td>${at}</td></tr>`;
     })
     .join('');
-  const total = totalRow(['', fmtNum(sum(r.optionGrants.map((g) => g.shares))), '', fmtNum(r.optionsExercised), fmtNum(r.optionsOutstanding), fmtMoney(r.optionCash, c), '', '']);
+  const total = totalRow(['', fmtNum(sum(r.optionGrants.map((g) => g.shares))), '', fmtNum(r.optionsVested), fmtNum(r.optionsUnvested), fmtNum(r.optionsExercised), fmtNum(r.optionsOutstanding), fmtMoney(r.optionCash, c), '', '']);
+  const vestNote = r.vestingAsOf && r.optionGrants.some((g) => g.vesting)
+    ? ` Vesting is measured on ${esc(r.vestingAsOf)} (the round close date, else the exit date, else today): monthly, 1/totalMonths a month, rounded down to whole shares, with the cliff months vesting on the cliff date. Only vested shares can be exercised and only the ${fmtNum(r.optionsVestedUnexercised)} vested unexercised options are paid a spread in the exit; the unvested part is not exercisable and is not paid.`
+    : '';
   return `<h2>Option grants</h2>
-    <p class='muted'>Each grant is options to buy common stock at its strike price. Granted options count as fully diluted from the start, so exercising moves the exercised shares from Options granted to a new common row for the holder: fully diluted ownership does not change, issued shares rise (${fmtNum(r.issuedSharesBefore)} → ${fmtNum(r.issuedSharesAfterExercise)}${r.optionsExercised > 0 ? `, +${fmtNum(r.optionsExercised)} exercised` : ''}) and the other holders' share of the issued stock falls; the company receives the strike (exercised × strike) in cash, which is added to the cash in the bank on the Runway view and counted in the exit proceeds the company receives (with the strike on in-the-money options). A grant marked after the round was granted out of the post-round pool: it is not in the pre-money. In the exit waterfall an unexercised option is paid its spread (common price less strike) when in the money and nothing when out of the money. At round price: the exercised shares at the round price and the gain over the cash paid.</p>
-    <div class='scroll' tabindex='0' role='region' aria-label='Option grants, scrollable'><table><caption class='sr-only'>Option grants</caption><tr><th scope='col'>Holder</th><th scope='col'>Options</th><th scope='col'>Strike</th><th scope='col'>Exercised</th><th scope='col'>Unexercised</th><th scope='col'>Cash to company</th><th scope='col'>Shares after</th><th scope='col'>At round price</th></tr>${rows}${total}</table></div>`;
+    <p class='muted'>Each grant is options to buy common stock at its strike price. Granted options (vested and unvested) count as fully diluted from the start, so exercising moves the exercised shares from Options granted to a new common row for the holder: fully diluted ownership does not change, issued shares rise (${fmtNum(r.issuedSharesBefore)} → ${fmtNum(r.issuedSharesAfterExercise)}${r.optionsExercised > 0 ? `, +${fmtNum(r.optionsExercised)} exercised` : ''}) and the other holders' share of the issued stock falls; the company receives the strike (exercised × strike) in cash, which is added to the cash in the bank on the Runway view and counted in the exit proceeds the company receives (with the strike on in-the-money options). A grant marked after the round was granted out of the post-round pool: it is not in the pre-money. In the exit waterfall a vested unexercised option is paid its spread (common price less strike) when in the money and nothing when out of the money. At round price: the exercised shares at the round price and the gain over the cash paid.${vestNote}</p>
+    <div class='scroll' tabindex='0' role='region' aria-label='Option grants, scrollable'><table><caption class='sr-only'>Option grants</caption><tr><th scope='col'>Holder</th><th scope='col'>Options</th><th scope='col'>Strike</th><th scope='col'>Vested</th><th scope='col'>Unvested</th><th scope='col'>Exercised</th><th scope='col'>Unexercised</th><th scope='col'>Cash to company</th><th scope='col'>Shares after</th><th scope='col'>At round price</th></tr>${rows}${total}</table></div>`;
 }
 
 /** Option grants editor: holder, options, strike price, shares exercised and the kind of the exercised shares. */
@@ -365,12 +371,15 @@ function optionGrantsEditor(ws: Workspace, c: string): string {
           <label class='f'><span>Exercised</span><input type='number' min='0' step='1' data-s='grant' data-i='${i}' data-k='exercised' value='${Number(g.exercised) || 0}' aria-label='Shares exercised, option grant ${i + 1}'></label>
           <label class='f'><span>Kind</span><select data-s='grant' data-i='${i}' data-k='kind' aria-label='Kind of the exercised shares, option grant ${i + 1}'>${HOLDER_KINDS.map((k) => `<option value='${k}'${(g.kind ?? 'employee') === k ? ' selected' : ''}>${titleCase(k)}</option>`).join('')}</select></label>
           <label class='f'><span>After round</span><select data-s='grant' data-i='${i}' data-k='afterRound' aria-label='Granted after the priced round closes, option grant ${i + 1}'><option value=''${g.afterRound ? '' : ' selected'}>Before the round</option><option value='true'${g.afterRound ? ' selected' : ''}>After the round closes</option></select></label>
+          <label class='f'><span>Granted</span><input type='date' min='${DATE_MIN}' max='${DATE_MAX}' data-s='grant' data-i='${i}' data-k='grantDate' value='${esc(g.grantDate ?? '')}' aria-label='Grant date, option grant ${i + 1}'></label>
+          <label class='f'><span>Vesting (months)</span><input type='number' min='0' max='600' step='1' data-s='grant' data-i='${i}' data-k='totalMonths' value='${Number(g.totalMonths) || 0}' aria-label='Vesting period in months, option grant ${i + 1}'></label>
+          <label class='f'><span>Cliff (months)</span><input type='number' min='0' max='600' step='1' data-s='grant' data-i='${i}' data-k='cliffMonths' value='${Number(g.cliffMonths) || 0}' aria-label='Cliff in months, option grant ${i + 1}'></label>
           <button data-act='del-grant' data-i='${i}' aria-label='Remove option grant ${i + 1}'>×</button>
         </div>`,
       )
       .join('') || `<div class='row empty'>No option grants.</div>`;
   return `<h2>Option grants</h2>
-    <p class='muted'>A grant is options to buy common stock at a strike price. When grants are listed they are the granted options (the total granted is their sum). Exercised shares become a common row for the holder and the company receives exercised × strike in cash; a grant of 0 options is ignored while you fill the row in.</p>
+    <p class='muted'>A grant is options to buy common stock at a strike price. When grants are listed they are the granted options (the total granted is their sum). Exercised shares become a common row for the holder and the company receives exercised × strike in cash; a grant of 0 options is ignored while you fill the row in. Vesting: leave Vesting (months) at 0 for a grant that is fully vested; otherwise give the grant date and the vesting period (monthly, 1/total a month) and any cliff — only vested shares can be exercised and be paid at an exit. Expiry and tax are not modelled.</p>
     <div class='list cap' role='region' aria-label='Option grants editor'>
       ${rows}
       <button data-act='add-grant'>+ Add option grant</button>
@@ -533,9 +542,11 @@ const captable: ViewDefinition = {
     // Before a priced round, a note is debt: interest accrues to the exit date (view-only, like the exit value).
     // With a round the notes convert on interest to its close date, so the exit date does not matter.
     const exitDate = !roundComplete && ctx.exitDate && plausibleDate(ctx.exitDate) ? ctx.exitDate.trim() : '';
+    // Option vesting is measured at the round close date, else the exit date, else today.
+    const asOf = plausibleDate(s.today) ? s.today.trim() : undefined;
     let r;
     try {
-      r = computeCapTable({ ...ws.capTable, currency: c, ...(exitDate ? { exitDate } : {}) });
+      r = computeCapTable({ ...ws.capTable, currency: c, ...(asOf ? { asOf } : {}), ...(exitDate ? { exitDate } : {}) });
     } catch (err) {
       return `<div class='banner'>${esc(err instanceof Error ? err.message : String(err))}</div>${roundFields}${editors}${ocfExportBlock()}`;
     }
@@ -545,7 +556,7 @@ const captable: ViewDefinition = {
     let pathError: string | null = null;
     if (r.hasRound) {
       try {
-        path = computeRoundPath({ ...ws.capTable, currency: c });
+        path = computeRoundPath({ ...ws.capTable, currency: c, ...(asOf ? { asOf } : {}), ...(exitDate ? { exitDate } : {}) });
       } catch (err) {
         pathError = err instanceof Error ? err.message : String(err);
       }
@@ -609,9 +620,16 @@ const captable: ViewDefinition = {
     // grant with a strike is fully exercised no option is left in the exit, and the note says so instead of
     // "Ignores option strike prices" (the strikes were used: they were paid on exercise).
     const struck = exitTable.exit.some((x) => (x.strike ?? 0) > 0);
-    const allStrikesExercised = !struck && (ws.capTable.optionGrants ?? []).some((g) => (Number(g.strikePrice) || 0) > 0);
+    const unvestedOnly = !struck && exitTable.optionsUnvested > 0;
+    const allStrikesExercised =
+      !struck && !unvestedOnly && exitTable.optionGrants.some((g) => g.strikePrice > 0) && exitTable.optionGrants.every((g) => g.exercised >= g.shares);
+    const vestNote = exitTable.optionsUnvested > 0 && exitTable.vestingAsOf
+      ? ` Unvested options (${fmtNum(exitTable.optionsUnvested)} on ${esc(exitTable.vestingAsOf)}) are not exercisable and are not paid at an exit; only the vested unexercised options are.`
+      : '';
     const optionsNote = struck
-      ? `Options with a strike are paid their spread (common price less strike) when in the money and nothing when out of the money; the strike is cash to the company on exercise${w.strikeCash > 0 ? ` (${fmtMoney(w.strikeCash, c)} at this exit, not in the payouts)` : ''}. ${debtSentence}Taxes, other debt and deal costs are ignored.`
+      ? `Vested unexercised options with a strike are paid their spread (common price less strike) when in the money and nothing when out of the money; the strike is cash to the company on exercise${w.strikeCash > 0 ? ` (${fmtMoney(w.strikeCash, c)} at this exit, not in the payouts)` : ''}.${vestNote} ${debtSentence}Taxes, other debt and deal costs are ignored.`
+      : unvestedOnly
+        ? `No vested unexercised options are left to be paid a spread: the unvested options are not exercisable and are not paid.${vestNote} ${debtSentence}Taxes, other debt and deal costs are ignored.`
       : allStrikesExercised
         ? `All option grants with a strike price are fully exercised, so no unexercised options remain to be paid a spread: the exercised shares are common stock, paid the common price having paid the strike. ${debtSentence}Taxes, other debt and deal costs are ignored.`
         : `${debtSentence}Ignores option strike prices, taxes, ${preRoundNote ? 'other debt' : 'debt'} and deal costs.`;
@@ -682,7 +700,7 @@ const captable: ViewDefinition = {
     ${path ? payToPlayTable(path, c) : ''}
     ${roundFields}
     ${later}
-    ${offersSection(ws, ctx)}
+    ${offersSection(ws, ctx, asOf)}
     ${editors}
     ${ocfExportBlock()}
     <h2>Exit waterfall${exitAfter ? ` after ${esc(exitAfter)}` : ''}</h2>
@@ -698,7 +716,7 @@ const captable: ViewDefinition = {
       return { headline: 'Cap table not set up', sub: 'Add shareholders or import a CSV.', stats: [] };
     }
     try {
-      const r = computeCapTable({ ...ws.capTable, currency: c });
+      const r = computeCapTable({ ...ws.capTable, currency: c, ...(plausibleDate(s.today) ? { asOf: s.today.trim() } : {}) });
       return {
         headline: `Founders ${fmtStakePct(r.founderPctAfter)}`,
         sub: r.hasRound ? `after ${r.roundName ?? 'the round'}` : 'before the next round',

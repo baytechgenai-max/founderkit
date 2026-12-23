@@ -253,11 +253,24 @@ const grantRow = (strict: boolean) => {
       exercised: strict ? z.number().int('Use a whole number of shares.').min(0, 'exercised must be 0 or more.').max(1e13).optional() : shareCount.optional(),
       kind: z.enum(['founder', 'investor', 'employee', 'advisor', 'other']).optional().describe("Kind of the common row an exercise creates. Default 'employee'."),
       afterRound: z.boolean().optional().describe('true = granted AFTER the priced round closes, out of the post-round pool: not in the round pre-money, the round price and pool top-up are unchanged and the unissued pool falls by the grant. Default false (granted before the round).'),
+      grantDate: (strict ? isoDate : z.string().max(10))
+        .optional()
+        .describe('YYYY-MM-DD the options were granted (the vesting start). Needed when totalMonths is set.'),
+      totalMonths: (strict ? z.number().int('Use a whole number of months.').min(0, 'totalMonths must be 0 or more.').max(600) : shareCount)
+        .optional()
+        .describe('Vesting period in months (monthly vesting: 1/totalMonths of the grant vests each month, rounded down to whole shares); omit or 0 = no vesting (all vested). Vesting is measured at the priced round\'s closeDate, else the exit date, else today.'),
+      cliffMonths: (strict ? z.number().int('Use a whole number of months.').min(0, 'cliffMonths must be 0 or more.').max(600) : shareCount)
+        .optional()
+        .describe('Cliff in months (0 to totalMonths, default 0): nothing vests before it; the first cliffMonths all vest on the cliff date.'),
     },
     strict,
   );
   if (!strict) return row;
-  return row.refine((g) => (g.exercised ?? 0) <= g.shares, { message: 'exercised cannot be more than shares', path: ['exercised'] });
+  return row
+    .refine((g) => (g.exercised ?? 0) <= g.shares, { message: 'exercised cannot be more than shares', path: ['exercised'] })
+    .refine((g) => (g.totalMonths ?? 0) === 0 || g.grantDate !== undefined, { message: 'grantDate is needed when totalMonths is set (the vesting start).', path: ['grantDate'] })
+    .refine((g) => (g.cliffMonths ?? 0) === 0 || (g.totalMonths ?? 0) > 0, { message: 'cliffMonths needs totalMonths (the vesting period).', path: ['cliffMonths'] })
+    .refine((g) => g.cliffMonths === undefined || (g.totalMonths ?? 0) === 0 || g.cliffMonths <= g.totalMonths!, { message: 'cliffMonths cannot be more than totalMonths.', path: ['cliffMonths'] });
 };
 
 const roundObj = (strict: boolean, what: string) =>
@@ -297,7 +310,7 @@ const capTableShapeFor = (strict: boolean) => ({
     .max(MAX_OPTION_GRANTS)
     .optional()
     .describe(
-      'Option grants with a strike price: holder, shares, strikePrice and exercised (shares exercised so far; default 0). When listed these are the granted options (optionsGranted is ignored). Exercising moves shares from Options granted to a new common row for the holder and pays exercised x strikePrice cash to the company: issued shares rise (the other holders\' share of the issued stock falls), fully diluted ownership does not change (granted options were already counted), and the holder is paid as common in the exit. Unexercised options are paid their spread (common price less strike) when in the money and nothing when out of the money; the strike is cash to the company on exercise. Pass [] to remove them.',
+      'Option grants with a strike price: holder, shares, strikePrice and exercised (shares exercised so far; default 0), optionally with vesting: grantDate, totalMonths (monthly vesting, 1/totalMonths a month) and cliffMonths (nothing vests before the cliff; the first cliffMonths all vest on the cliff date). When listed these are the granted options (optionsGranted is ignored). Exercising moves shares from Options granted to a new common row for the holder and pays exercised x strikePrice cash to the company: issued shares rise (the other holders\' share of the issued stock falls), fully diluted ownership does not change (granted options were already counted), and the holder is paid as common in the exit. Exercising more than the vested shares is refused (vesting is measured at the priced round\'s closeDate, else the exit date, else today); the unvested part is not exercisable and is not paid at an exit. Vested unexercised options are paid their spread (common price less strike) when in the money and nothing when out of the money; the strike is cash to the company on exercise. Pass [] to remove them.',
     ),
   round: obj(
     {

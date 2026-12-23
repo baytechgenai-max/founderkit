@@ -4,6 +4,18 @@ All notable changes are listed here. Versions follow semantic versioning.
 
 ## 0.1.0 (unreleased)
 
+- **Option vesting** (`cap_table_modeler`, the cap table view, OCF export/import): option grants take `grantDate`,
+  `totalMonths` (monthly vesting, 1/totalMonths a month) and `cliffMonths` (nothing vests before the cliff; the
+  first cliffMonths all vest on the cliff date). Vesting is measured at the priced round's `closeDate`, else the
+  exit date, else today (the cap table's as-of date); vested shares round down to whole shares. Vested and
+  unvested are shown per grant (the table, the summary text, `OptionGrantOutcome.vested` / `unvested` /
+  `vestedUnexercised` / `vesting`, and the result's `optionsVested`, `optionsUnvested`,
+  `optionsVestedUnexercised`, `vestingAsOf`). Exercising more than the vested shares is refused with a clear
+  message; the unvested part is not exercisable and is not paid a spread at an exit (the exit waterfall pays only
+  the vested unexercised options, strike-0 grants included). A vesting grant carried into later rounds keeps its
+  original schedule. Grants without `totalMonths` are fully vested, exactly as before. OCF: a vesting grant is
+  exported dated its grant date with a monthly `vestings` schedule and imported back (`grantDate`, `totalMonths`,
+  `cliffMonths`). Expiry, early exercise and tax are not modelled.
 - **Option exercise cash carried into the runway and the exit; grants after a round's close**
   (`cap_table_modeler`, `runway_simulator`, `investor_update`, the cap table and runway views):
   - The cash the company receives from option exercises (`exercised x strikePrice`) is added to the cash in the

@@ -137,10 +137,10 @@ const runway: ViewDefinition = {
   render(s: State, ctx: UiContext): string {
     const ws = s.workspace;
     const c = ws.company.currency;
-    const input = { ...runwayWithOptionCash(ws.runway, ws.capTable), startMonth: s.month, currency: c };
+    const input = { ...runwayWithOptionCash(ws.runway, { ...ws.capTable, asOf: s.today }), startMonth: s.month, currency: c };
     const r = simulateRunway(input);
     const need = requiredRaise(input, 18);
-    const exerciseCash = optionExerciseCash(ws.capTable);
+    const exerciseCash = optionExerciseCash({ ...ws.capTable, asOf: s.today });
     const unfinished = r.status === 'not-started' || r.status === 'no-burn';
     const tone =
       unfinished ? ''
@@ -248,7 +248,7 @@ const runway: ViewDefinition = {
   brief(s: State): Brief | null {
     const ws = s.workspace;
     const c = ws.company.currency;
-    const input = { ...runwayWithOptionCash(ws.runway, ws.capTable), startMonth: s.month, currency: c };
+    const input = { ...runwayWithOptionCash(ws.runway, { ...ws.capTable, asOf: s.today }), startMonth: s.month, currency: c };
     const r = simulateRunway(input);
     const unfinished = r.status === 'not-started' || r.status === 'no-burn';
     if (unfinished) return { headline: 'Runway not set up', sub: 'Add cash and monthly costs in the full view to see how long it lasts.', stats: [] };

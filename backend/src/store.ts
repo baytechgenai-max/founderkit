@@ -445,6 +445,12 @@ function repairGrant(input: unknown): OptionGrant | null {
   const holder = strOr(g.holder).trim().slice(0, 80);
   const exercised = shareCount(g.exercised);
   const kind = HOLDER_KINDS.includes(strOr(g.kind) as HolderKind) ? (strOr(g.kind) as HolderKind) : undefined;
+  // Vesting (round 29): grantDate kept when it is a real date, totalMonths when a whole number of 1 to 600
+  // months, cliffMonths when above 0 and totalMonths is set (kept only with a vesting period).
+  const grantDate = typeof g.grantDate === 'string' && plausibleDate(g.grantDate) ? g.grantDate.trim() : undefined;
+  const totalMonths = typeof g.totalMonths === 'number' && Number.isInteger(g.totalMonths) && g.totalMonths >= 1 && g.totalMonths <= 600 ? g.totalMonths : undefined;
+  const cliffRaw = numOr(g.cliffMonths);
+  const cliffMonths = totalMonths !== undefined && Number.isInteger(cliffRaw) && cliffRaw > 0 && cliffRaw <= totalMonths ? cliffRaw : undefined;
   return {
     ...(id ? { id } : {}),
     holder,
@@ -453,6 +459,9 @@ function repairGrant(input: unknown): OptionGrant | null {
     ...(exercised > 0 ? { exercised } : {}),
     ...(kind ? { kind } : {}),
     ...(g.afterRound === true ? { afterRound: true } : {}),
+    ...(grantDate ? { grantDate } : {}),
+    ...(totalMonths !== undefined ? { totalMonths } : {}),
+    ...(cliffMonths !== undefined ? { cliffMonths } : {}),
   };
 }
 

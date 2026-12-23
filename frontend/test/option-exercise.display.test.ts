@@ -44,9 +44,9 @@ describe('cap table view: option grants and exercise', () => {
     const html = render(ws);
     const t = text(html);
     expect(html).toContain("aria-label='Option grants, scrollable'");
-    expect(t).toContain('Option grants Holder Options Strike Exercised Unexercised Cash to company Shares after At round price');
-    expect(t).toContain('Alice employee 1,000,000 USD 0.1000 400,000 600,000 $40K 4% –');
-    expect(t).toContain('Total 1,000,000 400,000 600,000 $40K');
+    expect(t).toContain('Option grants Holder Options Strike Vested Unvested Exercised Unexercised Cash to company Shares after At round price');
+    expect(t).toContain('Alice employee 1,000,000 USD 0.1000 1,000,000 0 400,000 600,000 $40K 4% –');
+    expect(t).toContain('Total 1,000,000 1,000,000 0 400,000 600,000 $40K');
     expect(t).toContain('fully diluted ownership does not change, issued shares rise (8,000,000 → 8,400,000, +400,000 exercised)');
     // Ownership: the exercised shares are Alice's common row; Options granted falls from 1M to 600,000.
     expect(t).toContain('Founders founder 80% 80%');
@@ -58,7 +58,7 @@ describe('cap table view: option grants and exercise', () => {
     expect(t).toContain('Alice 4.4% Common $444K');
     expect(t).toContain('Alice (options) 6.7% Options $607K');
     expect(t).toContain('Total 100% $9.94M');
-    expect(t).toContain('Options with a strike are paid their spread (common price less strike) when in the money and nothing when out of the money; the strike is cash to the company on exercise ($60K at this exit, not in the payouts).');
+    expect(t).toContain('Vested unexercised options with a strike are paid their spread (common price less strike) when in the money and nothing when out of the money; the strike is cash to the company on exercise ($60K at this exit, not in the payouts).');
     // The assistant's text agrees.
     const summary = summarize('captable', ws, '2026-12-23', 'w.json');
     expect(summary).toContain('Option exercise: Alice exercised 400,000 options at USD 0.1000 a share: $40K to the company and 400,000 new common shares.');
@@ -70,7 +70,7 @@ describe('cap table view: option grants and exercise', () => {
     const ws = wsOf({ holders: base.holders, optionGrants: [{ id: 'g2', holder: 'Bob', shares: 1_000_000, strikePrice: 2 }] });
     const html = render(ws, 10_000_000);
     const t = text(html);
-    expect(t).toContain('Bob employee 1,000,000 USD 2.0000 0 1,000,000 $0 – –');
+    expect(t).toContain('Bob employee 1,000,000 USD 2.0000 1,000,000 0 0 1,000,000 $0 – –');
     expect(t).toContain('Bob (options) 11.1% Options $0');
     expect(t).toContain('Founders 88.9% Common $10M');
     expect(t).toContain('nothing when out of the money; the strike is cash to the company on exercise. Taxes, other debt and deal costs are ignored.');
@@ -80,7 +80,7 @@ describe('cap table view: option grants and exercise', () => {
     expect(hi).toContain('($2M at this exit, not in the payouts)');
     // Zero exercise: no cash, no new row, Options granted stays 1M.
     const zero = text(render(wsOf({ holders: base.holders, optionGrants: [{ id: 'g2', holder: 'Bob', shares: 1_000_000, strikePrice: 2 }] })));
-    expect(zero).toContain('Bob employee 1,000,000 USD 2.0000 0 1,000,000 $0 – –');
+    expect(zero).toContain('Bob employee 1,000,000 USD 2.0000 1,000,000 0 0 1,000,000 $0 – –');
     expect(zero).not.toContain('Bob employee –');
   });
 
@@ -91,7 +91,7 @@ describe('cap table view: option grants and exercise', () => {
     const ws = wsOf({ ...base, round: { name: 'Seed', investor: 'Seed fund', preMoney: 8_000_000, investment: 2_000_000, targetPoolPct: 10 } });
     const html = render(ws, 20_000_000);
     const t = text(html);
-    expect(t).toContain('Alice employee 1,000,000 USD 0.1000 400,000 600,000 $40K 3.1% $311K gain $271K');
+    expect(t).toContain('Alice employee 1,000,000 USD 0.1000 1,000,000 0 400,000 600,000 $40K 3.1% $311K gain $271K');
     expect(t).toContain('Founders founder 80% 62.2%');
     expect(t).toContain('Alice employee – 3.1%');
     expect(t).toContain('Options granted options 10% 4.7%');
@@ -158,7 +158,7 @@ describe('cap table view: option grants and exercise', () => {
       round: { name: 'Seed', investor: 'Seed fund', preMoney: 8_000_000, investment: 2_000_000 },
     });
     const t = text(render(ws, 10_000_000));
-    expect(t).toContain('Bob employee 1,000,000 USD 2.0000 500,000 500,000 $1M 4.4% $444K gain -$556K');
+    expect(t).toContain('Bob employee 1,000,000 USD 2.0000 1,000,000 0 500,000 500,000 $1M 4.4% $444K gain -$556K');
     expect(t).toContain('Bob 4.4% Common $465K');
     expect(t).toContain('Bob (options) 4.4% Options $0');
     expect(t).toContain('Founders 71.1% Common $7.44M');

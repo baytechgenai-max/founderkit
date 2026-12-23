@@ -15,7 +15,9 @@ import {
   fmtAmount,
   fmtMetric,
   fmtMoney,
+  fmtNum,
   fmtPct,
+  plausibleDate,
   pipelineStats,
   requiredRaise,
   runwayText,
@@ -104,14 +106,16 @@ function preferenceLine(r: CapTableResult, c: string): string[] {
  * and never converts (YC post-money safe, Dissolution Event). `exitDate` (YYYY-MM-DD): before a priced round a
  * convertible note is debt repaid its principal plus interest accrued to that date; without it, principal only.
  */
-export function exitLines(ws: Workspace, exitValue: number, opts: { dissolution?: boolean; exitDate?: string } = {}): string[] {
+export function exitLines(ws: Workspace, exitValue: number, opts: { dissolution?: boolean; exitDate?: string; asOf?: string } = {}): string[] {
   const c = ws.company.currency;
   const dissolution = opts.dissolution === true;
-  // A real exit date (YYYY-MM-DD): without a priced round, note interest accrues to it.
+  // A real exit date (YYYY-MM-DD): without a priced round, note interest accrues to it. `asOf` (today) is the
+  // date option vesting is measured at when there is no round close date or exit date.
   const exitDate = dayNumber(opts.exitDate) !== null ? opts.exitDate!.trim() : undefined;
+  const asOf = plausibleDate(opts.asOf) ? opts.asOf!.trim() : undefined;
   try {
     // With later rounds, a sale is after the last one: every series keeps its own preference.
-    const path = computeRoundPath({ ...ws.capTable, currency: c, ...(exitDate ? { exitDate } : {}) });
+    const path = computeRoundPath({ ...ws.capTable, currency: c, ...(exitDate ? { exitDate } : {}), ...(asOf ? { asOf } : {}) });
     const r = path.final;
     const w = exitWaterfall(r, exitValue, { dissolution, optionCash: path.optionCash });
     const how = { common: 'common', preference: 'preference', converted: 'converts', participating: 'preference + share', options: 'options' } as const;
@@ -149,7 +153,13 @@ export function exitLines(ws: Workspace, exitValue: number, opts: { dissolution?
     if (optionPayouts.length) {
       const outOfMoney = optionPayouts.filter((p) => !p.inTheMoney).length;
       lines.push(
-        `- Options with a strike are paid their spread (common price less strike) when in the money and nothing when out of the money${outOfMoney ? ` (${outOfMoney} out of the money here)` : ''}; the strike is cash to the company on exercise${w.strikeCash > 0 ? ` (${fmtMoney(w.strikeCash, c)} at this exit, not part of the payouts)` : ''}. Exercised shares are common stock.`,
+        `- Vested unexercised options with a strike are paid their spread (common price less strike) when in the money and nothing when out of the money${outOfMoney ? ` (${outOfMoney} out of the money here)` : ''}; the strike is cash to the company on exercise${w.strikeCash > 0 ? ` (${fmtMoney(w.strikeCash, c)} at this exit, not part of the payouts)` : ''}. Exercised shares are common stock; unvested options are not exercisable and are not paid in an exit.`,
+      );
+    }
+    if (r.optionsUnvested > 0 && r.vestingAsOf) {
+      const unvestedGrants = r.optionGrants.filter((g) => g.unvested > 0).map((g) => `${g.holder} ${fmtNum(g.vested)} vested / ${fmtNum(g.unvested)} unvested`);
+      lines.push(
+        `- Option vesting as of ${r.vestingAsOf}: ${fmtNum(r.optionsVested)} vested and ${fmtNum(r.optionsUnvested)} unvested (${unvestedGrants.join('; ')}). Only the ${fmtNum(r.optionsVestedUnexercised)} vested unexercised options can be exercised or paid a spread at an exit; the unvested part is not exercisable and is not paid.`,
       );
     }
     if (dissolution) {
@@ -176,13 +186,15 @@ export function exitLines(ws: Workspace, exitValue: number, opts: { dissolution?
  * The term sheet comparison for the model (compare_term_sheets): each offer, who gets the most in which range of
  * sale prices, the crossovers, a table of payouts at the exit values, and what each term costs.
  */
-export function compareLines(ws: Workspace, opts: { exits?: number[]; focus?: string; matchAt?: number; afterLaterRounds?: boolean } = {}): string[] {
+export function compareLines(ws: Workspace, opts: { exits?: number[]; focus?: string; matchAt?: number; afterLaterRounds?: boolean; asOf?: string } = {}): string[] {
   const offers = ws.capTable.offers ?? [];
   const c = ws.company.currency;
   if (offers.length < 2) return ['Term sheets: fewer than two saved; pass two to four offers to compare them.'];
   if (!ws.capTable.holders?.length) return ['Term sheets: the cap table has no shareholders yet; add them (holders, SAFEs, notes) to compare the offers.'];
+  const { asOf: asOfRaw, ...cmpOpts } = opts;
+  const asOf = plausibleDate(asOfRaw) ? asOfRaw!.trim() : undefined;
   try {
-    const cmp = compareOffers({ ...ws.capTable, currency: c }, offers, opts);
+    const cmp = compareOffers({ ...ws.capTable, currency: c, ...(asOf ? { asOf } : {}) }, offers, cmpOpts);
     const names = cmp.offers.map((o) => o.name);
     const who = cmp.focusLabel;
     const lines = [`Term sheets compared for ${who === 'Founders' ? 'the founders' : who} (planning model, not legal advice):`, ...cmp.insights.map((i) => `- ${i}`)];
@@ -209,10 +221,11 @@ export function compareLines(ws: Workspace, opts: { exits?: number[]; focus?: st
 }
 
 /** The later rounds (empty without any): founders' ownership after each, prices, and their warnings. */
-function pathLines(ws: Workspace): string[] {
+function pathLines(ws: Workspace, today?: string): string[] {
   if (!ws.capTable.laterRounds?.length) return [];
   try {
-    const path = computeRoundPath({ ...ws.capTable, currency: ws.company.currency });
+    const asOf = plausibleDate(today) ? today!.trim() : undefined;
+    const path = computeRoundPath({ ...ws.capTable, currency: ws.company.currency, ...(asOf ? { asOf } : {}) });
     if (path.results.length < 2) return path.warnings.map((w) => `- Warning: ${w}`);
     const last = path.stages[path.stages.length - 1]!;
     const top = [...last.holders]
@@ -232,12 +245,13 @@ function pathLines(ws: Workspace): string[] {
   }
 }
 
-function capTableLines(ws: Workspace, dissolution = false, exitDate?: string): string[] {
+function capTableLines(ws: Workspace, today?: string, dissolution = false, exitDate?: string): string[] {
   if (!ws.capTable.holders || ws.capTable.holders.length === 0) return ['Cap table: not set up yet.'];
   // A real exit date (YYYY-MM-DD): before a priced round, notes accrue interest to it in the summary too.
   const date = dayNumber(exitDate) !== null ? exitDate!.trim() : undefined;
+  const asOf = plausibleDate(today) ? today!.trim() : undefined;
   try {
-    const r = computeCapTable({ ...ws.capTable, currency: ws.company.currency, ...(date ? { exitDate: date } : {}) });
+    const r = computeCapTable({ ...ws.capTable, currency: ws.company.currency, ...(asOf ? { asOf } : {}), ...(date ? { exitDate: date } : {}) });
     // The six largest holders; rows that round to 0% (say, no options granted yet) add nothing.
     const top = [...r.rows]
       .filter((row) => fmtPct(row.pctAfter) !== '0%')
@@ -253,7 +267,7 @@ function capTableLines(ws: Workspace, dissolution = false, exitDate?: string): s
       ...r.insights.map((i) => `- ${i}`),
       ...preferenceLine(r, ws.company.currency),
       ...warnings.map((w) => `- Warning: ${w}`),
-      ...pathLines(ws),
+      ...pathLines(ws, today),
       ...((ws.capTable.offers ?? []).length
         ? [`- Term sheets saved for comparison: ${(ws.capTable.offers ?? []).map((o) => o.name).join(', ')} (compare_term_sheets compares them; the cap table above uses the priced round, not these).`]
         : []),
@@ -367,7 +381,7 @@ export function summarize(view: View, ws: Workspace, today: string, file: string
   }
   lines.push('');
   if (view === 'overview' || view === 'runway') lines.push(...runwayLines(ws, month), '');
-  if (view === 'overview' || view === 'captable') lines.push(...capTableLines(ws, opts.dissolution === true, opts.exitDate), '');
+  if (view === 'overview' || view === 'captable') lines.push(...capTableLines(ws, today, opts.dissolution === true, opts.exitDate), '');
   if (view === 'overview' || view === 'metrics') lines.push(...metricsLines(ws), '');
   if (view === 'overview' || view === 'pipeline') lines.push(...pipelineLines(ws, today), '');
   if (view === 'update') lines.push(...updateLines(ws, today), '');

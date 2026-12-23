@@ -482,6 +482,32 @@ try {
     /employee, after the round/.test(afterRow) && afterSaved && afterCleared,
     { afterRow: afterRow.slice(0, 200), afterSaved, afterCleared },
   );
+  // Option vesting (round 29): give the grant a 48-month period with a 12-month cliff from a future grant date
+  // (2035-01-01): nothing is vested, so the exit pays Sam's option nothing; exercising 1,000 is refused in words.
+  await setGrant('exercised', '0');
+  await setGrant('totalMonths', '48');
+  await setGrant('cliffMonths', '12');
+  await setGrant('grantDate', '2035-01-01');
+  const vestWait = await soft('waiting for the vesting columns', view().locator("table:has(caption:text('Option grants')) th:text('Unvested')").waitFor({ timeout: 20000 }));
+  const vestTable = await view().locator("table:has(caption:text('Option grants'))").innerText().catch(() => '');
+  const vestExit = await view().locator("table:has(caption:text('Exit payouts'))").innerText().catch(() => '');
+  const vestNote = await view().locator("p.muted", { hasText: 'Vesting is measured on' }).innerText().catch(() => '');
+  const vestSaved = await page.evaluate(() => Object.values(localStorage).some((v) => /"optionGrants":\s*\[/.test(v) && /"grantDate":\s*"2035-01-01"/.test(v) && /"totalMonths":\s*48/.test(v) && /"cliffMonths":\s*12/.test(v)));
+  check(
+    'an option grant with vesting shows vested and unvested, pays no spread on the unvested part and is saved with its schedule',
+    vestWait === null && /Sam \(engineer\).*48 mo, 12 mo cliff, granted 2035-01-01.*200,000.*USD 0\.5000.*0.*200,000.*200,000.*\$0/.test(vestTable) && !/Sam \(engineer\) \(options\)/.test(vestExit) && /Unvested options \(200,000 on/.test(vestNote) && vestSaved,
+    { vestTable: vestTable.slice(0, 300), vestExit: vestExit.slice(0, 200), vestNote: vestNote.slice(0, 160), vestSaved, vestWait },
+  );
+  await setGrant('exercised', '1000');
+  const vestRefused = await view().locator('.banner', { hasText: 'cannot exercise 1,000 options' }).innerText().catch(() => '');
+  check(
+    'exercising more than the vested shares is refused with a clear message',
+    /cannot exercise 1,000 options; only 0 are vested on \d{4}-\d{2}-\d{2} \(48-month vesting with a 12-month cliff, granted 2035-01-01\)\. Unvested options are not exercisable\./.test(vestRefused),
+    { vestRefused: vestRefused.slice(0, 200) },
+  );
+  await setGrant('exercised', '0');
+  await setGrant('totalMonths', '0');
+  await grantIdle();
   await tap(page, view().locator("[data-act='del-grant'][data-i='0']"));
   await grantIdle();
   const grantedField = view().locator("input[data-k='optionsGranted']");

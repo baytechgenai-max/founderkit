@@ -11,7 +11,8 @@
  *   participation_cap_multiple, seniority (FounderKit's order, renumbered from 1), a 1:1 conversion into common;
  *   the money paid is quantity x share_price, exact to the cent (see `pricedIssuances`);
  * - options granted -> one OPTION grant from the stock plan per grant entered, for the whole grant at its strike
- *   (or one placeholder grant for the plain total); exercised options are an OCF exercise of the grant
+ *   (or one placeholder grant for the plain total); a vesting grant is dated its grant date with a `vestings`
+ *   schedule (the monthly vesting dates and whole shares); exercised options are an OCF exercise of the grant
  *   (`TX_EQUITY_COMPENSATION_EXERCISE`) resulting in common stock issued from the plan at its strike. The plan
  *   reserves granted + unissued pool, and everything drawn from it (the grants and the stock issued on exercise)
  *   names the plan, so the pool is the plan's reserve less what names it (OCF-Tools' rule, as the importer counts
@@ -27,7 +28,7 @@
  *
  * Pure and dependency-free: the server's `export_ocf` tool and the view's "Download OCF package" button both use it.
  */
-import { dayNumber, HOLDER_KINDS, normalizeTerms, plausibleDate, type CapTableInput, type Holder } from './captable';
+import { addMonths, dayNumber, HOLDER_KINDS, normalizeTerms, plausibleDate, type CapTableInput, type Holder } from './captable';
 import { md5Hex } from './md5';
 import { parseOcfNumeric } from './ocf';
 import { zipFiles } from './zip';
@@ -253,7 +254,25 @@ export function exportOcf(source: OcfExportSource, options: OcfExportOptions = {
     .map(({ g, i, name }) => {
       const shares = Math.round(num(g.shares));
       const exercised = Math.min(shares, Math.max(0, Math.round(num(g.exercised))));
-      return { i, name, kind: HOLDER_KINDS.includes(g.kind as (typeof HOLDER_KINDS)[number]) ? g.kind! : 'employee', shares, strikePrice: Math.max(0, num(g.strikePrice)), exercised, unexercised: shares - exercised, afterRound: g.afterRound === true };
+      // Vesting (round 29): grantDate, totalMonths and cliffMonths -> a materialized `vestings` schedule of exact
+      // dates and whole shares (OCF 1.2.1 TX_EQUITY_COMPENSATION_ISSUANCE.vestings), cumulative round-down, and the
+      // issuance dated the grant date. A grant without a complete schedule is written as before (no vesting).
+      const total = num(g.totalMonths);
+      const cliffRaw = Math.max(0, Math.round(num(g.cliffMonths)));
+      const grantDate = typeof g.grantDate === 'string' && plausibleDate(g.grantDate) ? g.grantDate.trim() : null;
+      const vesting = grantDate && Number.isInteger(total) && total >= 1 && total <= 600 && cliffRaw <= total ? { grantDate, totalMonths: total, cliffMonths: cliffRaw } : null;
+      const schedule: Array<{ date: string; amount: string }> = [];
+      if (vesting) {
+        let vestedSoFar = 0;
+        for (let m = 1; m <= vesting.totalMonths; m++) {
+          const cum = m === vesting.totalMonths ? shares : Math.floor((shares * m) / vesting.totalMonths + 1e-9);
+          if (m >= Math.max(1, vesting.cliffMonths)) {
+            schedule.push({ date: addMonths(vesting.grantDate, m), amount: String(Math.max(0, cum - vestedSoFar)) });
+            vestedSoFar = cum;
+          }
+        }
+      }
+      return { i, name, kind: HOLDER_KINDS.includes(g.kind as (typeof HOLDER_KINDS)[number]) ? g.kind! : 'employee', shares, strikePrice: Math.max(0, num(g.strikePrice)), exercised, unexercised: shares - exercised, afterRound: g.afterRound === true, vesting, schedule };
     });
   const granted = grants.length ? grants.reduce((a, g) => a + g.shares, 0) : Math.max(0, Math.round(num(cap.optionsGranted)));
   const pool = Math.max(0, Math.round(num(cap.optionPoolAvailable)));
@@ -397,17 +416,22 @@ export function exportOcf(source: OcfExportSource, options: OcfExportOptions = {
         id: `tx-${optId}`,
         security_id: optId,
         custom_id: `OPT-${optionGrantsWritten}`,
-        date: asOf,
+        date: g.vesting ? g.vesting.grantDate : asOf,
         stakeholder_id: sh,
         stock_plan_id: planId,
         stock_class_id: 'common',
         compensation_type: 'OPTION',
         quantity: String(g.shares),
         exercise_price: money(g.strikePrice),
+        ...(g.vesting ? { vestings: g.schedule } : {}),
         expiration_date: null,
         termination_exercise_windows: [],
         security_law_exemptions: [],
-        comments: [`Option grant: ${g.shares.toLocaleString('en-US')} granted at ${g.strikePrice.toLocaleString('en-US')} a share${g.exercised > 0 ? `, ${g.exercised.toLocaleString('en-US')} exercised (written as an exercise of the grant into common stock)` : ''}; the grant date and any vesting start are not recorded, so it is dated ${asOf}.`],
+        comments: [
+          g.vesting
+            ? `Option grant: ${g.shares.toLocaleString('en-US')} granted ${g.vesting.grantDate} at ${g.strikePrice.toLocaleString('en-US')} a share${g.exercised > 0 ? `, ${g.exercised.toLocaleString('en-US')} exercised (written as an exercise of the grant into common stock)` : ''}; ${g.vesting.totalMonths}-month monthly vesting${g.vesting.cliffMonths > 0 ? ` with a ${g.vesting.cliffMonths}-month cliff` : ''}, written as the vestings schedule of vesting dates and whole shares (FounderKit; expiry is not recorded).`
+            : `Option grant: ${g.shares.toLocaleString('en-US')} granted at ${g.strikePrice.toLocaleString('en-US')} a share${g.exercised > 0 ? `, ${g.exercised.toLocaleString('en-US')} exercised (written as an exercise of the grant into common stock)` : ''}; the grant date and any vesting start are not recorded, so it is dated ${asOf}.`,
+        ],
       });
       if (exercisedSecurity) {
         tx.push({
@@ -421,7 +445,8 @@ export function exportOcf(source: OcfExportSource, options: OcfExportOptions = {
         });
       }
     }
-    assumed.push(`Option grants: one OPTION grant per grant entered, for the whole grant at its strike (vesting and expiry are not recorded)${grantExercised > 0 ? `; the ${grantExercised.toLocaleString('en-US')} exercised share${grantExercised === 1 ? '' : 's'} ${grantExercised === 1 ? 'is' : 'are'} written as an exercise of ${grantExercised === 1 ? 'that grant' : 'their grants'} resulting in common stock issued from the plan at the strike price, dated ${asOf}` : ''}.`);
+    const vestedGrants = grants.filter((g) => g.vesting);
+    assumed.push(`Option grants: one OPTION grant per grant entered, for the whole grant at its strike (expiry is not recorded)${vestedGrants.length ? `; for the ${vestedGrants.length} grant${vestedGrants.length === 1 ? '' : 's'} with vesting the issuance is dated the grant date and \`vestings\` lists each monthly vesting date and its whole shares (totalMonths, cliffMonths recoverable from the schedule)` : ''}${grantExercised > 0 ? `; the ${grantExercised.toLocaleString('en-US')} exercised share${grantExercised === 1 ? '' : 's'} ${grantExercised === 1 ? 'is' : 'are'} written as an exercise of ${grantExercised === 1 ? 'that grant' : 'their grants'} resulting in common stock issued from the plan at the strike price, dated ${asOf}` : ''}.`);
     if (grantExercised > 0) notCarried.push(`The option exercise dates (${grantExercised.toLocaleString('en-US')} exercised share${grantExercised === 1 ? '' : 's'}): FounderKit does not record them, so the exercised shares are dated ${asOf} and the options as granted on the same date.`);
     // A grant made after the round's close (afterRound) comes out of the post-round pool; OCF has no field for that
     // effective date, so it is written like any other grant and a re-import reads it as granted before the round

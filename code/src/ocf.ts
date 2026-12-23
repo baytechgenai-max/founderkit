@@ -10,7 +10,8 @@
  * - stock issuances -> one shareholder row per stakeholder and stock class; preferred classes
  *   carry their liquidation terms (multiple, participation cap, seniority) and the money paid;
  * - option and RSU grants -> `optionGrants` (each option grant with its holder and exercise price; an RSU at
- *   strike 0) and their total as `optionsGranted`; stock plans -> `optionPoolAvailable`;
+ *   strike 0; a monthly `vestings` schedule and the issuance date as `grantDate`, `totalMonths`, `cliffMonths`)
+ *   and their total as `optionsGranted`; stock plans -> `optionPoolAvailable`;
  * - SAFEs (convertible_type SAFE with a SAFE conversion mechanism) -> `safes`, with cap,
  *   discount and pre- or post-money timing.
  * - Convertible notes (a CONVERTIBLE_NOTE_CONVERSION mechanism) -> `notes`, when the interest is one simple
@@ -29,11 +30,11 @@
  *   stock appreciation rights), and shares a transaction names but the package does not
  *   contain. Each says how many shares or how much money it is.
  * - `notes`: assumptions made (a preferred class without a liquidation multiple is read as 1x)
- *   and records read but not used (vesting, authorized shares).
+ *   and records read but not used (vesting transactions, authorized shares).
  *
  * Pure and dependency-free: the view previews an import with it, and the server saves with it.
  */
-import { DATE_MAX, DATE_MIN, dayNumber, MAX_OPTION_GRANTS, plausibleDate, type ConvertibleNote, type Holder, type HolderKind, type OptionGrant, type Safe } from './captable';
+import { addMonths, calendarMonthsBetween, DATE_MAX, DATE_MIN, dayNumber, MAX_OPTION_GRANTS, plausibleDate, type ConvertibleNote, type Holder, type HolderKind, type OptionGrant, type Safe } from './captable';
 
 /** One file of an OCF package: its name (optional, used in messages) and its JSON text or parsed JSON. */
 export interface OcfFileInput {
@@ -88,6 +89,63 @@ export interface OcfCapTable {
   safes: Safe[];
   /** Convertible notes; always present, so an import replaces the notes too. */
   notes: ConvertibleNote[];
+}
+
+/**
+ * Option vesting from an OCF equity grant (round 29): the issuance `date` is the grant (vesting start) date and
+ * `vestings` is the materialized list of {date, amount} of whole shares. Read back as monthly vesting: the entries
+ * must be one per month from the first vesting date to the last, every date = the grant date + month n, the amounts
+ * summing to the whole grant. `firstMonth` = months from the grant date to the first vesting date; a cliff (more
+ * than one month's worth at the first date) is `firstMonth` months (1 month and no cliff vest the same).
+ */
+function grantVestingFromOcf(raw: Dict, grantDate: string, wholeShares: number): { grantDate: string; totalMonths: number; cliffMonths: number } | null {
+  if (!plausibleDate(grantDate)) return null;
+  const v = raw.vestings;
+  if (!Array.isArray(v) || v.length === 0) return null;
+  const entries: Array<{ date: string; amount: bigint }> = [];
+  for (const e of v) {
+    if (!e || typeof e !== 'object' || Array.isArray(e)) return null;
+    const d = str((e as Dict).date);
+    const parsed = parseOcfNumeric((e as Dict).amount);
+    if (!plausibleDate(d) || parsed === null || parsed <= ZERO) return null;
+    entries.push({ date: d.trim(), amount: parsed });
+  }
+  entries.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+  const firstMonth = calendarMonthsBetween(grantDate, entries[0]!.date);
+  if (firstMonth < 1) return null;
+  for (let i = 0; i < entries.length; i++) if (addMonths(grantDate, firstMonth + i) !== entries[i]!.date) return null;
+  const totalMonths = firstMonth + entries.length - 1;
+  if (totalMonths > 600) return null;
+  const sum = entries.reduce((a, x) => a + x.amount, ZERO);
+  if (sum !== BigInt(Math.max(0, Math.round(wholeShares))) * ONE_DEC) return null;
+  return { grantDate, totalMonths, cliffMonths: firstMonth >= 2 ? firstMonth : 0 };
+}
+
+/**
+ * The vesting of the options still outstanding after an exercise: the original schedule (proved) of `wholeShares`,
+ * with `exercised` shares taken out. If `exercised` equals the shares vested at some month e of the schedule
+ * (cum(e) = floor(wholeShares x e / totalMonths), e at or after the cliff), the remaining schedule is the original
+ * shifted to month e: grantDate + e months, totalMonths - e, no cliff (each later month vests 1/(totalMonths - e)
+ * of the outstanding shares; checked against the original cumulative at every month). Returns null when no such
+ * month fits (the caller keeps the original schedule on the outstanding shares).
+ */
+function remainingVesting(v: { grantDate: string; totalMonths: number; cliffMonths: number }, wholeShares: number, exercised: number): { grantDate: string; totalMonths: number; cliffMonths: number } | null {
+  const T = v.totalMonths;
+  const cum = (m: number): number => (m <= 0 || m < v.cliffMonths ? 0 : m >= T ? wholeShares : Math.floor((wholeShares * m) / T + 1e-9));
+  const outstanding = wholeShares - exercised;
+  if (!(outstanding > 0)) return null;
+  for (let e = Math.max(1, v.cliffMonths); e < T; e++) {
+    if (cum(e) !== exercised) continue;
+    const T2 = T - e;
+    let ok = true;
+    for (let k = 1; k <= T2 && ok; k++) {
+      const want = (k === T2 ? wholeShares : cum(e + k)) - exercised;
+      const got = k === T2 ? outstanding : Math.floor((outstanding * k) / T2 + 1e-9);
+      if (got !== want) ok = false;
+    }
+    if (ok) return { grantDate: addMonths(v.grantDate, e), totalMonths: T2, cliffMonths: 0 };
+  }
+  return null;
 }
 
 export interface OcfImport {
@@ -1112,6 +1170,10 @@ export function importOcf(files: OcfFileInput[]): OcfImport {
   const optionGrants: OptionGrant[] = [];
   let missingStrikes = 0;
   let clampedStrikes = 0;
+  let vestingGrants = 0;
+  let shiftedVesting = 0;
+  let unshiftedVesting = 0;
+  let unreadVestings = 0;
   for (const s of open.filter((x) => x.family === 'equity')) {
     const rem = s.remaining ?? ZERO;
     if (OPTION_TYPES.has(s.subtype) || s.subtype === 'RSU') {
@@ -1121,6 +1183,16 @@ export function importOcf(files: OcfFileInput[]): OcfImport {
       optionsBy.set(s.stakeholderId, (optionsBy.get(s.stakeholderId) ?? ZERO) + rem);
       const who = stakeholderName(s.stakeholderId);
       const whole = roundWhole(rem);
+      // Vesting (round 29): a grant with a monthly `vestings` schedule and the issuance date as the grant date.
+      const issuedWhole = s.issued === null ? whole : roundWhole(s.issued);
+      const proved = grantVestingFromOcf(s.raw, s.date, Number(issuedWhole));
+      if (!proved && Array.isArray(s.raw.vestings) && s.raw.vestings.length > 0) unreadVestings += 1;
+      // Exercised shares are shareholder rows; for a vesting grant the outstanding options keep the rest of the
+      // schedule: when the exercised shares were exactly the shares vested at a month boundary (the usual case:
+      // exercised = vested), the remaining schedule is the original one shifted to that month. Otherwise the
+      // original schedule is kept on the outstanding shares, with a note.
+      const exercisedRest = proved && whole > ZERO && issuedWhole - roundWhole(s.exercised) === whole ? Number(roundWhole(s.exercised)) : 0;
+      const shifted = proved && exercisedRest > 0 ? remainingVesting(proved, Number(issuedWhole), exercisedRest) : null;
       if (whole > ZERO) {
         let strike = 0;
         if (OPTION_TYPES.has(s.subtype)) {
@@ -1138,7 +1210,25 @@ export function importOcf(files: OcfFileInput[]): OcfImport {
             } else strike = toNum(m);
           }
         }
-        optionGrants.push({ holder: who.slice(0, MAX_NAME), shares: Number(whole), strikePrice: strike, kind: relationshipKind(stakeholders.get(s.stakeholderId) ?? {}) });
+        if (proved) {
+          const v = shifted ?? proved;
+          optionGrants.push({
+            holder: who.slice(0, MAX_NAME),
+            shares: Number(whole),
+            strikePrice: strike,
+            kind: relationshipKind(stakeholders.get(s.stakeholderId) ?? {}),
+            grantDate: v.grantDate,
+            totalMonths: v.totalMonths,
+            ...(v.cliffMonths > 0 ? { cliffMonths: v.cliffMonths } : {}),
+          });
+          vestingGrants += 1;
+          if (exercisedRest > 0) {
+            if (shifted) shiftedVesting += 1;
+            else unshiftedVesting += 1;
+          }
+        } else {
+          optionGrants.push({ holder: who.slice(0, MAX_NAME), shares: Number(whole), strikePrice: strike, kind: relationshipKind(stakeholders.get(s.stakeholderId) ?? {}) });
+        }
       }
     } else {
       ctx.excluded.push({
@@ -1153,19 +1243,19 @@ export function importOcf(files: OcfFileInput[]): OcfImport {
   // A grant at strike 0 pays exactly as the plain total (common stock, no strike cash), and the export writes the
   // plain total as one placeholder grant at strike 0: when no grant has a strike price the options come back as
   // the plain total, as they were before grants were imported.
-  const grantsOut = optionGrants.some((g) => g.strikePrice > 0) ? optionGrants : [];
+  const grantsOut = optionGrants.some((g) => g.strikePrice > 0 || g.totalMonths !== undefined) ? optionGrants : [];
   if (rsus > ZERO) ctx.note(`${fmtQty(rsus)} of the granted awards are RSUs; FounderKit counts them with options (both are fully diluted shares)${grantsOut.length ? '; imported as option grants at strike 0' : ''}.`);
   if (!isWhole(options)) ctx.note(`Granted options add up to ${fmtQty(options)}; rounded to the nearest share.`);
   const optionExercised = [...secs.values()].filter((s) => s.family === 'equity' && OPTION_TYPES.has(s.subtype)).reduce((sum, s) => sum + s.exercised, ZERO);
   if (grantsOut.length) {
-    ctx.note(`Option grants: ${grantsOut.length} imported with ${grantsOut.length === 1 ? 'its' : 'their'} holder and strike price (each is the options still outstanding${optionExercised > ZERO ? `; the ${fmtQty(optionExercised)} shares exercised under them are already shareholder rows` : ''}).`);
+    ctx.note(`Option grants: ${grantsOut.length} imported with ${grantsOut.length === 1 ? 'its' : 'their'} holder and strike price (each is the options still outstanding${optionExercised > ZERO ? `; the ${fmtQty(optionExercised)} shares exercised under them are already shareholder rows` : ''})${vestingGrants ? `; ${vestingGrants} with monthly vesting from the grant date (the issuance date) and the vestings schedule` : ''}.`);
   } else if (optionGrants.length) {
     ctx.note(`${optionGrants.length} option grant${optionGrants.length === 1 ? ' is' : 's are'} at strike 0; imported as the plain total (strike-0 options pay as common stock in the exit).`);
   }
   if (missingStrikes) ctx.note(`${missingStrikes} option grant${missingStrikes === 1 ? ' has' : 's have'} no exercise price (exercise_price); imported at strike 0, paid as common stock in the exit.`);
   if (clampedStrikes) ctx.note(`${clampedStrikes} option grant${clampedStrikes === 1 ? ' has an exercise price' : 's have exercise prices'} above FounderKit's 1 trillion cap; clamped to 1,000,000,000,000.`);
   if (grantsOut.length > MAX_OPTION_GRANTS) ctx.error(`The package has ${grantsOut.length} option grants; FounderKit holds up to ${MAX_OPTION_GRANTS}.`);
-  const optionGrantsWhole = grantsOut.reduce((sum, g) => sum + g.shares, 0);
+  const optionGrantsWhole = grantsOut.reduce((sum, g) => sum + g.shares - (g.exercised ?? 0), 0);
 
   // The unissued pool, by OCF-Tools' rules: a plan's reserve (the last pool adjustment replaces
   // it) less every grant or stock issuance that names the plan, once per security (a balance or
@@ -1280,7 +1370,10 @@ export function importOcf(files: OcfFileInput[]): OcfImport {
   if (optionsWhole > MAX_SHARES || poolWhole > MAX_SHARES) ctx.error('Options or the pool are above 10 trillion shares.');
 
   // Notes on what was read and not used.
-  if (vestingCount) ctx.note(`${vestingCount} vesting record${vestingCount === 1 ? ' was' : 's were'} not imported: FounderKit counts granted options and issued stock whether vested or not, as a fully diluted cap table does.`);
+  if (vestingCount) ctx.note(`${vestingCount} vesting transaction${vestingCount === 1 ? ' was' : 's were'} not imported: option vesting is read from each grant's own vestings schedule and issuance date.`);
+  if (unreadVestings) ctx.note(`${unreadVestings} option grant${unreadVestings === 1 ? '' : 's'} had a vestings schedule that is not monthly (or does not add up to the grant); imported without vesting.`);
+  if (shiftedVesting) ctx.note(`${shiftedVesting} vesting grant${shiftedVesting === 1 ? '' : 's'} with exercised shares: the outstanding options keep the rest of the schedule (vesting from the month the exercised shares were vested to; the exercised shares are already shareholder rows, and the exercise cash is not shown).`);
+  if (unshiftedVesting) ctx.note(`${unshiftedVesting} vesting grant${unshiftedVesting === 1 ? '' : 's'} with exercised shares that were not the shares vested at a month boundary: the original schedule is applied to the outstanding options from the grant date (the exercised shares are already shareholder rows).`);
   if (authorizedCount) ctx.note(`${authorizedCount} authorized-share adjustment${authorizedCount === 1 ? ' was' : 's were'} read and not used: FounderKit counts issued shares, not authorized ones.`);
   if (partialNoBalance) ctx.note(`${partialNoBalance} partial cancellation${partialNoBalance === 1 ? '' : 's'} or transfer${partialNoBalance === 1 ? '' : 's'} named no balance security; the rest stayed on the original security.`);
   const ignoredFiles = (['legends', 'vesting', 'valuations', 'financings', 'documents'] as FileKind[]).filter((k) => byKind.has(k));

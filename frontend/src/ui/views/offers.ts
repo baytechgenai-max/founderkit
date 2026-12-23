@@ -171,7 +171,7 @@ function stepsTable(cmp: OfferComparison): string {
 let cache: { key: string; cmp: OfferComparison; chartHtml: string } | null = null;
 
 /** The whole section. `ctx.compareFocus` / `ctx.compareExits` come from the assistant's last call, or the focus menu. */
-export function offersSection(ws: Workspace, ctx: UiContext): string {
+export function offersSection(ws: Workspace, ctx: UiContext, asOf?: string): string {
   const c = ws.company.currency;
   const offers = (ws.capTable.offers ?? []) as TermSheetOffer[];
   const intro = `<h2 id='compare-term-sheets'>Compare term sheets</h2>
@@ -181,14 +181,14 @@ export function offersSection(ws: Workspace, ctx: UiContext): string {
   }
   // The comparison and its chart depend only on the cap table and these three choices: a re-render for anything
   // else (the exit field, a tab switch, a save's reply) reuses them (a few hundred ms on a 200-holder cap table).
-  const key = JSON.stringify([ws.capTable, c, ctx.compareExits ?? null, ctx.compareFocus ?? null, ctx.compareMatchAt ?? null, !!ctx.compareAfterLater]);
+  const key = JSON.stringify([ws.capTable, c, asOf ?? null, ctx.compareExits ?? null, ctx.compareFocus ?? null, ctx.compareMatchAt ?? null, !!ctx.compareAfterLater]);
   let cmp: OfferComparison;
   let chartHtml: string;
   if (cache && cache.key === key) {
     ({ cmp, chartHtml } = cache);
   } else {
     try {
-      cmp = compareOffers({ ...ws.capTable, currency: c }, offers, { exits: ctx.compareExits, focus: ctx.compareFocus, matchAt: ctx.compareMatchAt, afterLaterRounds: ctx.compareAfterLater });
+      cmp = compareOffers({ ...ws.capTable, currency: c, ...(asOf ? { asOf } : {}) }, offers, { exits: ctx.compareExits, focus: ctx.compareFocus, matchAt: ctx.compareMatchAt, afterLaterRounds: ctx.compareAfterLater });
     } catch (err) {
       return `${intro}<div class='banner'>${esc(err instanceof Error ? err.message : String(err))}</div>${editor(offers, c)}`;
     }

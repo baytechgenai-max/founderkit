@@ -330,7 +330,7 @@ export function requiredRaise(raw: RunwayInput, targetMonths: number): number {
  * months, cash-out month, breakeven and raise needed are then computed from the cash including the exercise payments.
  * Without exercised options the plan is returned unchanged.
  */
-export function runwayWithOptionCash(plan: RunwayInput, capTable: Pick<import('./captable').CapTableInput, 'optionGrants'> | null | undefined): RunwayInput {
+export function runwayWithOptionCash(plan: RunwayInput, capTable: Pick<import('./captable').CapTableInput, 'optionGrants' | 'asOf' | 'round' | 'exitDate'> | null | undefined): RunwayInput {
   const cash = optionExerciseCash(capTable);
   return cash > 0 ? { ...plan, cashFromExercises: cash } : plan;
 }

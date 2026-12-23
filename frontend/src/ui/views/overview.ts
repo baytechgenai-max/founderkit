@@ -19,7 +19,7 @@ const overview: ViewDefinition = {
   render(s: State, ctx: UiContext): string {
     const ws = s.workspace;
     const c = ws.company.currency;
-    const r = simulateRunway({ ...runwayWithOptionCash(ws.runway, ws.capTable), startMonth: s.month, currency: c });
+    const r = simulateRunway({ ...runwayWithOptionCash(ws.runway, { ...ws.capTable, asOf: s.today }), startMonth: s.month, currency: c });
     const m = computeMetrics({ ...ws.metrics, currency: c });
     const p = pipelineStats(ws.pipeline.investors, { target: ws.pipeline.target, today: s.today, currency: c });
 
@@ -27,7 +27,7 @@ const overview: ViewDefinition = {
     let cap = `<b class='muted'>No shareholders yet</b>${hint('Add founders and investors on the Cap table view, or import a CSV.')}`;
     if ((ws.capTable.holders ?? []).length > 0) {
       try {
-        const ct = computeCapTable({ ...ws.capTable, currency: c });
+        const ct = computeCapTable({ ...ws.capTable, currency: c, asOf: s.today });
         cap = `<b>Founders ${esc(fmtPct(ct.founderPctAfter))}</b>${
           ct.insights.length ? list(ct.insights.slice(0, 2)) : hint('Who owns what after SAFEs and the next priced round.')
         }`;

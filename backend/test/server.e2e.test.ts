@@ -2309,9 +2309,44 @@ describe('option grants and exercise through cap_table_modeler (2026-12-23)', ()
     // Alice common 400,000 x 1.1111111 = 444,444.44; strike cash 600,000 x 0.10 = $60,000 (not in the payouts).
     const r = await tool('cap_table_modeler', { exitValue: 10_000_000 });
     expect(r.content[0].text).toContain('Exit at $10M through the liquidation waterfall: Founders $8.89M (common), Alice (options) $607K (options), Alice $444K (common).');
-    expect(r.content[0].text).toContain('Options with a strike are paid their spread (common price less strike) when in the money and nothing when out of the money; the strike is cash to the company on exercise ($60K at this exit, not part of the payouts).');
+    expect(r.content[0].text).toContain('Vested unexercised options with a strike are paid their spread (common price less strike) when in the money and nothing when out of the money; the strike is cash to the company on exercise ($60K at this exit, not part of the payouts).');
     // The exit question saved nothing.
     expect(onDisk().capTable.optionGrants).toEqual([{ id: 'g1', holder: 'Alice', shares: 1_000_000, strikePrice: 0.1, exercised: 400_000 }]);
+  });
+
+  it('models option vesting: vested/unvested at the round close, an exercise only up to the vested shares, and the exit paying only vested unexercised options', async () => {
+    // Founders 8M; Alice 1M options at $0.10, 48-month monthly vesting, 12-month cliff, granted 2025-01-01.
+    // Seed $1M at $9M pre closes 2026-01-01 (12 months): 1,000,000 x 12 / 48 = 250,000 vested, 750,000 unvested.
+    const seed = { name: 'Seed', investor: 'Seed fund', preMoney: 9_000_000, investment: 1_000_000, closeDate: '2026-01-01' };
+    const grant = { holder: 'Alice', shares: 1_000_000, strikePrice: 0.1, exercised: 250_000, grantDate: '2025-01-01', totalMonths: 48, cliffMonths: 12 };
+    const saved = await tool('cap_table_modeler', {
+      holders: [{ id: 'f', name: 'Founders', kind: 'founder', shares: 8_000_000 }],
+      optionsGranted: 0,
+      optionPoolAvailable: 0,
+      optionGrants: [{ id: 'g1', ...grant }],
+      safes: [],
+      notes: [],
+      laterRounds: [],
+      secondaries: [],
+      round: seed,
+    });
+    expect(saved.isError).toBeFalsy();
+    const body = saved.content[0].text as string;
+    expect(body).toContain('Vesting: 250,000 vested and 750,000 unvested on 2026-01-01 (granted 2025-01-01, 48-month monthly vesting with a 12-month cliff; 12 of 48 months in).');
+    expect(body).toContain('The unvested 750,000 are not exercisable and are not paid in an exit: the exit pays a spread on the 0 vested unexercised options only.');
+    expect(onDisk().capTable.optionGrants![0]).toEqual({ id: 'g1', ...grant });
+    // At a $20M exit (after Seed, price $1.00): Seed's $1M preference or converts; only the vested unexercised
+    // options are paid (none left at the round close: all 250,000 vested were exercised), so no Alice (options) row.
+    const r = await tool('cap_table_modeler', { exitValue: 20_000_000 });
+    expect(r.content[0].text).toContain('Option vesting as of 2026-01-01: 250,000 vested and 750,000 unvested (Alice 250,000 vested / 750,000 unvested). Only the 0 vested unexercised options can be exercised or paid a spread at an exit; the unvested part is not exercisable and is not paid.');
+    expect(r.content[0].text).not.toContain('Alice (options)');
+    // Exercising above the vested shares is refused in words (250,001 > 250,000).
+    const over = await tool('cap_table_modeler', { ...{ round: seed }, optionGrants: [{ ...grant, exercised: 250_001 }], save: false });
+    expect(over.content[0].text).toContain('Option grant (Alice): cannot exercise 250,001 options; only 250,000 are vested on 2026-01-01 (48-month vesting with a 12-month cliff, granted 2025-01-01). Unvested options are not exercisable.');
+    // The model's schema refuses incomplete vesting (totalMonths without grantDate).
+    const bad = await tool('cap_table_modeler', { optionGrants: [{ holder: 'Alice', shares: 100, strikePrice: 0.1, totalMonths: 48 }], save: false });
+    expect(bad.isError).toBe(true);
+    expect(bad.content[0].text).toContain('grantDate is needed when totalMonths is set');
   });
 
   it('refuses exercising more than granted and a negative strike; a 0-share row is ignored', async () => {
