@@ -257,7 +257,7 @@ export function registerViewTools(server: McpServer, deps: ToolDeps): void {
     {
       title: 'Import shareholders (view)',
       description:
-        'View-only: import shareholders from a CSV (`csv`), or a whole cap table from an Open Cap Table Format package (`ocf`). CSV: a name column and a shares column (Carta stockholder exports work); the optional third column is a role: founder, investor, employee, advisor or other. OCF: the JSON files of the package; replaces the shareholders (with preferred terms), options, pool, SAFEs and convertible notes, keeps a modelled priced round, and refuses a package whose records do not add up.',
+        'View-only: import shareholders from a CSV (`csv`), or a whole cap table from an Open Cap Table Format package (`ocf`). CSV: a name column and a shares column (Carta stockholder exports work); the optional third column is a role: founder, investor, employee, advisor or other. OCF: the JSON files of the package; replaces the shareholders (with preferred terms), options (option grants come in with their holders and strike prices), pool, SAFEs and convertible notes, keeps a modelled priced round, and refuses a package whose records do not add up.',
       inputSchema: z.object({
         csv: z.string().min(1).max(1_000_000).optional(),
         ocf: z
