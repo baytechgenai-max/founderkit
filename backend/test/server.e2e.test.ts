@@ -121,7 +121,7 @@ describe('founderkit server over stdio', () => {
 
   it('annotates every tool accurately: local-only, read-only only where nothing is written, destructive only where data is removed', async () => {
     const { tools } = await rpc('tools/list');
-    expect(tools).toHaveLength(30);
+    expect(tools).toHaveLength(31);
     // [readOnly, destructive, idempotent] per tool. Strict reading (2026-12-11): every tool that can write is
     // destructive; the two read-only tools are not. A proposal to relax this waits for the owner (2026-12-20 record).
     const expected: Record<string, [boolean, boolean, boolean]> = {
@@ -135,6 +135,7 @@ describe('founderkit server over stdio', () => {
       round_scenarios: [true, false, true],
       round_forecast: [true, false, true],
       compare_runway_plans: [true, false, true],
+      runway_table: [true, false, true],
       vesting_schedule: [true, false, true],
       cap_table_diff: [true, false, true],
       saas_metrics_scorecard: [false, true, true],
@@ -2032,6 +2033,130 @@ describe('compare_runway_plans over stdio (2026-12-24)', () => {
     const extra = await tool('compare_runway_plans', { a: {}, b: {}, save: false });
     expect(extra.isError).toBe(true);
     expect(extra.content[0].text).toContain('Unknown field save.');
+  });
+});
+
+describe('runway_table over stdio (2026-12-24)', () => {
+  /** YYYY-MM of this month plus n months, local time as the server sees it. */
+  const monthPlus = (n: number): string => {
+    const d = new Date();
+    const t = d.getFullYear() * 12 + d.getMonth() + n;
+    return `${Math.floor(t / 12)}-${String((t % 12) + 1).padStart(2, '0')}`;
+  };
+  /** The bundled sample company's runway plan. */
+  const SAMPLE_PLAN = {
+    cash: 1_450_000,
+    monthlyRevenue: 42_000,
+    revenueGrowthPct: 9,
+    grossMarginPct: 82,
+    monthlyPayroll: 118_000,
+    monthlyOpex: 27_000,
+    opexGrowthPct: 1,
+    hires: [
+      { month: 3, title: 'Senior engineer', monthlyCost: 16_000 },
+      { month: 5, title: 'Account executive', monthlyCost: 13_000 },
+    ],
+    raises: [],
+    oneOffs: [{ month: 2, amount: 18_000, label: 'SOC 2 audit' }],
+    horizonMonths: 36,
+  };
+
+  it('on the untouched sample a partial plan starts blank; the full sample plan gives the hand-checked months; nothing is saved', async () => {
+    await tool('reset_workspace', { mode: 'sample' });
+    const before = readFileSync(workspaceFile, 'utf8');
+    // Omitted fields would pick up the sample's hires, one-offs and opex growth if the sample were the base.
+    const partial = await tool('runway_table', { cash: 600_000, monthlyPayroll: 50_000, monthlyOpex: 10_000, horizonMonths: 24 });
+    expect(partial.isError).toBeFalsy();
+    const partialText = partial.content[0].text as string;
+    expect(partialText).toContain(`Runway table (USD; planning model, month 1 = ${monthPlus(0)}):`);
+    expect(partialText).toMatch(new RegExp(` {2}1 +${monthPlus(0)} +\\$600K +\\$0 +\\$50K +\\$10K +\\$0 +\\$0 +\\$60K +\\$540K`));
+    expect(partialText).toMatch(new RegExp(` {2}11 +${monthPlus(10)} +\\$0 +\\$0 +\\$50K +\\$10K +\\$0 +\\$0 +\\$60K +-\\$60K`));
+    expect(partialText).toMatch(/ {2}Total +\$600K +\$0 +\$1\.2M +\$240K +\$0 +\$0 +\$1\.44M +-\$840K/);
+    expect(partialText).toContain('- Cash runs out in month 11 (' + monthPlus(10) + ').');
+    expect(partial.structuredContent.cashOutMonth).toBe(11);
+    expect(partial.structuredContent.runwayMonths).toBe(10);
+    expect(partial.structuredContent.months).toHaveLength(12);
+
+    // Hand-checked in code/test/runway-table.test.ts: month 1 net burn $110,560, end $1,339,440; month 2 adds the $18K one-off.
+    const full = await tool('runway_table', SAMPLE_PLAN);
+    expect(full.isError).toBeFalsy();
+    const text = full.content[0].text as string;
+    expect(text).toContain(`Runway table (USD; planning model, month 1 = ${monthPlus(0)}):`);
+    expect(text).toMatch(new RegExp(` {2}1 +${monthPlus(0)} +\\$1\\.45M +\\$42K +\\$118K +\\$27K +\\$0 +\\$0 +\\$111K +\\$1\\.34M`));
+    expect(text).toMatch(new RegExp(` {2}2 +${monthPlus(1)} +\\$1\\.34M +\\$45\\.8K +\\$118K +\\$27\\.3K +\\$18K +\\$0 +\\$126K +\\$1\\.21M`));
+    expect(text).toMatch(new RegExp(` {2}3 +${monthPlus(2)} +\\$1\\.21M +\\$49\\.9K +\\$134K +\\$27\\.5K +\\$0 +\\$0 +\\$121K +\\$1\\.09M`));
+    expect(text).toMatch(/ {2}Total +\$1\.45M +\$9\.92M +\$5\.21M +\$1\.16M +\$18K +\$0 +-\$1\.74M +\$3\.19M/);
+    expect(text).toContain('Runway: 13.3 months, default dead. Cash $1.45M, net burn $111K/month.');
+    expect(text).toContain(`- Cash runs out in month 14 (${monthPlus(13)}).`);
+    expect(text).toContain('- Showing months 1-12 of the 36-month horizon; the Total row covers all 36 months (pass months to see more).');
+    const sc = full.structuredContent;
+    expect(sc.view).toBe('runway');
+    expect(sc.cashOutMonth).toBe(14);
+    expect(sc.runwayMonths).toBe(13.31);
+    expect(sc.months).toHaveLength(12);
+    expect(sc.months[0]).toEqual({ month: 1, label: monthPlus(0), startCash: 1_450_000, revenue: 42_000, costs: 152_560, netBurn: 110_560, endCash: 1_339_440 });
+    expect(sc.months[1]).toEqual({ month: 2, label: monthPlus(1), startCash: 1_339_440, revenue: 45_780, costs: 171_510.4, netBurn: 125_730.4, endCash: 1_213_709.6 });
+    // A question, not a save: the file is byte for byte the same.
+    expect(readFileSync(workspaceFile, 'utf8')).toBe(before);
+  });
+
+  it('keeps the saved values for omitted fields, honours months, and replaces the saved hires list', async () => {
+    await tool('reset_workspace', { mode: 'empty' });
+    const BASE = { cash: 600_000, monthlyRevenue: 0, revenueGrowthPct: 0, grossMarginPct: 100, monthlyPayroll: 50_000, monthlyOpex: 10_000, opexGrowthPct: 0, hires: [], raises: [], oneOffs: [], horizonMonths: 24 };
+    const saved = await tool('runway_simulator', BASE);
+    expect(saved.isError).toBeFalsy();
+    const before = readFileSync(workspaceFile, 'utf8');
+
+    const bare = await tool('runway_table', {});
+    expect(bare.isError).toBeFalsy();
+    const bareText = bare.content[0].text as string;
+    expect(bareText).toMatch(new RegExp(` {2}1 +${monthPlus(0)} +\\$600K +\\$0 +\\$50K +\\$10K +\\$0 +\\$0 +\\$60K +\\$540K`));
+    expect(bareText).toMatch(new RegExp(` {2}10 +${monthPlus(9)} +\\$60K +\\$0 +\\$50K +\\$10K +\\$0 +\\$0 +\\$60K +\\$0`));
+    expect(bareText).toContain(`- Cash runs out in month 11 (${monthPlus(10)}).`);
+    expect(bare.structuredContent.cashOutMonth).toBe(11);
+    expect(bare.structuredContent.runwayMonths).toBe(10);
+
+    const few = await tool('runway_table', { hires: [{ month: 2, monthlyCost: 10_000 }], months: 4 });
+    expect(few.isError).toBeFalsy();
+    const fewText = few.content[0].text as string;
+    expect(fewText).toMatch(new RegExp(` {2}1 +${monthPlus(0)} +\\$600K +\\$0 +\\$50K +\\$10K +\\$0 +\\$0 +\\$60K +\\$540K`));
+    expect(fewText).toMatch(new RegExp(` {2}2 +${monthPlus(1)} +\\$540K +\\$0 +\\$60K +\\$10K +\\$0 +\\$0 +\\$70K +\\$470K`));
+    expect(fewText).toMatch(new RegExp(` {2}3 +${monthPlus(2)} +\\$470K +\\$0 +\\$60K +\\$10K +\\$0 +\\$0 +\\$70K +\\$400K`));
+    expect(fewText).not.toMatch(new RegExp(` {2}5 +`));
+    expect(fewText).toContain('- Showing months 1-4 of the 24-month horizon;');
+    expect(few.structuredContent.months).toHaveLength(4);
+    expect(few.structuredContent.months[1]).toEqual({ month: 2, label: monthPlus(1), startCash: 540_000, revenue: 0, costs: 70_000, netBurn: 70_000, endCash: 470_000 });
+
+    // Only the cash changes: the saved payroll, opex and horizon stay.
+    const cash = await tool('runway_table', { cash: 2_000_000 });
+    expect(cash.isError).toBeFalsy();
+    expect(cash.content[0].text as string).toMatch(new RegExp(` {2}1 +${monthPlus(0)} +\\$2M +\\$0 +\\$50K +\\$10K +\\$0 +\\$0 +\\$60K +\\$1\\.94M`));
+    expect(readFileSync(workspaceFile, 'utf8')).toBe(before);
+  });
+
+  it('refuses bad plan values, months and unknown fields, saving nothing', async () => {
+    await tool('reset_workspace', { mode: 'empty' });
+    const before = readFileSync(workspaceFile, 'utf8');
+    const badCash = await tool('runway_table', { cash: 'lots' });
+    expect(badCash.isError).toBe(true);
+    expect(badCash.content[0].text).toContain('cash: ');
+    const badMonths = await tool('runway_table', { months: 0 });
+    expect(badMonths.isError).toBe(true);
+    expect(badMonths.content[0].text).toContain('months: Too small: expected number to be >=1');
+    const bigMonths = await tool('runway_table', { months: 121 });
+    expect(bigMonths.isError).toBe(true);
+    expect(bigMonths.content[0].text).toContain('months: Too big: expected number to be <=120');
+    const fracMonths = await tool('runway_table', { months: 1.5 });
+    expect(fracMonths.isError).toBe(true);
+    expect(fracMonths.content[0].text).toContain('months: Invalid input: expected int');
+    const unknown = await tool('runway_table', { monthlyBurn: 5_000 });
+    expect(unknown.isError).toBe(true);
+    expect(unknown.content[0].text).toContain('Unknown field monthlyBurn.');
+    expect(unknown.content[0].text).toContain('Valid fields: cash, monthlyRevenue, revenueGrowthPct, grossMarginPct, monthlyPayroll, monthlyOpex, opexGrowthPct, hires, raises, oneOffs, horizonMonths, months.');
+    const save = await tool('runway_table', { save: false });
+    expect(save.isError).toBe(true);
+    expect(save.content[0].text).toContain('Unknown field save.');
+    expect(readFileSync(workspaceFile, 'utf8')).toBe(before);
   });
 });
 

@@ -495,3 +495,86 @@ export function compareRunwayPlans(a: RunwayInput, b: RunwayInput): RunwayCompar
     },
   };
 }
+
+/** One month of the runway table (runwayTable): the simulator's month plus the cash it started with. */
+export interface RunwayTableRow {
+  month: number;
+  label: string;
+  /** Cash in the bank at the start of the month (the month before's ending cash; month 1's is the plan's cash). */
+  startCash: number;
+  revenue: number;
+  grossProfit: number;
+  /** Payroll including hires that start on or before this month. */
+  payroll: number;
+  opex: number;
+  oneOffs: number;
+  raised: number;
+  /** Cash out minus gross profit, excluding fundraises. Negative means profitable. */
+  netBurn: number;
+  endCash: number;
+}
+
+/** The totals row of the runway table: the whole horizon, not only the months shown. */
+export interface RunwayTableTotals {
+  startCash: number;
+  revenue: number;
+  grossProfit: number;
+  payroll: number;
+  opex: number;
+  oneOffs: number;
+  raised: number;
+  /** Cash + total raised - ending cash: the monthly net burn summed, excluding fundraises (exact to the cent). */
+  netBurn: number;
+  endCash: number;
+}
+
+export interface RunwayTableResult {
+  /** The same simulation runway_simulator runs (status, runway months, cash-out month, insights). */
+  simulation: RunwayResult;
+  /** The first `shownMonths` months of the series. */
+  months: RunwayTableRow[];
+  /** Months shown in `months` (the requested count, capped at the horizon). */
+  shownMonths: number;
+  /** One totals row over the whole horizon. */
+  totals: RunwayTableTotals;
+}
+
+/**
+ * Month-by-month runway table from the same simulateRunway as runway_simulator (no separate model): for each of
+ * the first `months` months (default 12, at most the horizon) the starting cash, revenue, gross profit, payroll
+ * (including hires), opex, one-offs, raises, net burn and ending cash, plus the totals row over the whole horizon.
+ */
+export function runwayTable(raw: RunwayInput, opts: { months?: number } = {}): RunwayTableResult {
+  const simulation = simulateRunway(raw);
+  const horizon = simulation.input.horizonMonths;
+  const asked = opts.months === undefined || !Number.isFinite(opts.months) ? 12 : Math.round(opts.months);
+  const shownMonths = Math.min(horizon, Math.max(1, asked));
+  const months: RunwayTableRow[] = simulation.months.map((m, i) => ({
+    month: m.month,
+    label: m.label,
+    startCash: i === 0 ? r2(simulation.input.cash) : simulation.months[i - 1]!.cashEnd,
+    revenue: m.revenue,
+    grossProfit: m.grossProfit,
+    payroll: m.payroll,
+    opex: m.opex,
+    oneOffs: m.oneOffs,
+    raised: m.raised,
+    netBurn: m.netBurn,
+    endCash: m.cashEnd,
+  }));
+  const sum = (pick: (m: RunwayMonth) => number): number => r2(simulation.months.reduce((a, m) => a + pick(m), 0));
+  const totals: RunwayTableTotals = {
+    startCash: r2(simulation.input.cash),
+    revenue: sum((m) => m.revenue),
+    grossProfit: sum((m) => m.grossProfit),
+    payroll: sum((m) => m.payroll),
+    opex: sum((m) => m.opex),
+    oneOffs: sum((m) => m.oneOffs),
+    raised: simulation.totalRaised,
+    // endCash = cash + totalRaised - totalBurn, so this matches the reported cash to the cent (summing the
+    // rounded monthly net burns drifts by a cent on growing plans).
+    netBurn: r2(simulation.input.cash + simulation.totalRaised - simulation.endCash),
+    endCash: simulation.endCash,
+  };
+  return { simulation, months: months.slice(0, shownMonths), shownMonths, totals };
+}

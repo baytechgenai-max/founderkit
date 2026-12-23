@@ -17,6 +17,18 @@ All notable changes are listed here. Versions follow semantic versioning.
   row), notes and a one-line best/worst summary; `structuredContent` is `{ exitPrices, investors: [{ holder, kind,
   invested, proceeds: [...], multiples: [...], bestMultiple, bestAt, worstMultiple, worstAt }], common: { label,
   holders, proceeds: [...] } }`. Read-only; no view change.
+- **Month-by-month runway table** (new read-only tool `runway_table`; `runwayTable` in `@founderkit/core`): the
+  same simulation as `runway_simulator` as a month-by-month series. It takes the simulator's plan fields (all
+  optional: omitted fields keep the saved values; `hires`, `raises` and `oneOffs` replace the saved lists; nothing is
+  saved and there is no `save` field) plus optional `months` (how many months to show, default 12, capped at the
+  horizon). For each month 1..N: number, label (`YYYY-MM`), starting cash, revenue, payroll (including hires from
+  their start month), opex, one-offs, raises, net burn and ending cash, plus a totals row over the whole horizon and
+  the month the cash runs out (if any). Text: a compact aligned table with the summary lines (runway months and
+  status, cash-out month, insights, and a note on cost of revenue when gross margin is below 100%);
+  `structuredContent` is `{ months: [{ month, label, startCash, revenue, costs, netBurn, endCash }], cashOutMonth,
+  runwayMonths }`, where `costs` is payroll + opex + one-offs + cost of revenue (so `costs - revenue = netBurn`). The
+  cash in the bank includes the cash from option exercises on the cap table. On the bundled sample, omitted fields
+  start blank, as in `runway_simulator`'s what-ifs.
 - **Export the investor update as a file** (new read-only tool `export_investor_update`; `exportInvestorUpdate` in
   `@founderkit/core`; the investor update view's "Download investor update (HTML)" and "Download investor update
   (Markdown)" buttons): writes this month's investor update as one self-contained HTML file (inline CSS, no

@@ -599,6 +599,18 @@ export const compareRunwayPlansSchema = sideLabeled(
   { a: 'Plan A', b: 'Plan B' },
 );
 
+/** runway_table input: the runway simulator's fields (all optional) plus how many months to show. */
+export const runwayTableSchema = modelInput({
+  ...runwayShape,
+  months: z
+    .number()
+    .int()
+    .min(1)
+    .max(120)
+    .optional()
+    .describe('How many months to show in the table, from month 1. Default 12; capped at the plan\'s horizonMonths.'),
+});
+
 /** `null` clears an entered metric input back to "not entered" (`patchMetrics`). */
 const CLEARS = 'null clears it back to not entered.';
 

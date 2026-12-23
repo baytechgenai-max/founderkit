@@ -39,6 +39,7 @@ import {
   roundScenarios,
   type RoundScenario,
   type RoundScenarioOptions,
+  runwayTable,
   runwayText,
   runwayWithOptionCash,
   simulateRunway,
@@ -125,6 +126,15 @@ const signedMonthsInt = (n: number): string => `${n > 0 ? '+' : ''}${n} ${Math.a
 const runwayCell = (s: RunwayPlanSummary): string =>
   s.status === 'not-started' ? 'not set up' : s.runwayMonths === null ? `${s.horizonMonths}+ months` : `${s.runwayMonths.toFixed(1)} months`;
 
+/** The saved runway plan with a what-if patch overlaid, month 1 = the current month, option exercise cash included. */
+function runwayPlanFromPatch(ws: Workspace, patch: RunwayPlanPatch, month: string, asOf: string): RunwayInput {
+  const merged: RunwayInput = { ...ws.runway };
+  for (const [k, v] of Object.entries(patch)) if (v !== undefined) (merged as unknown as Record<string, unknown>)[k] = v;
+  merged.startMonth = month;
+  merged.currency = ws.company.currency;
+  return runwayWithOptionCash(merged, { ...ws.capTable, asOf });
+}
+
 /**
  * Two runway plans side by side (compare_runway_plans): each plan is the saved runway plan with the given fields
  * overlaid (hires, raises and oneOffs replace the saved lists; omitted fields keep the saved values), run through
@@ -136,13 +146,7 @@ export function runwayCompareReport(ws: Workspace, a: RunwayPlanPatch, b: Runway
   const c = ws.company.currency;
   const month = opts.month ?? currentMonth();
   const asOf = opts.asOf ?? isoDate();
-  const planFor = (patch: RunwayPlanPatch): RunwayInput => {
-    const merged: RunwayInput = { ...ws.runway };
-    for (const [k, v] of Object.entries(patch)) if (v !== undefined) (merged as unknown as Record<string, unknown>)[k] = v;
-    merged.startMonth = month;
-    merged.currency = c;
-    return runwayWithOptionCash(merged, { ...ws.capTable, asOf });
-  };
+  const planFor = (patch: RunwayPlanPatch): RunwayInput => runwayPlanFromPatch(ws, patch, month, asOf);
   let planA: RunwayInput;
   let planB: RunwayInput;
   try {
@@ -193,6 +197,106 @@ export function runwayCompareReport(ws: Workspace, a: RunwayPlanPatch, b: Runway
             : `Both plans last past ${horizon}.`;
   lines.push(`Difference (B - A): ${parts.join(', ')}. ${longer}`);
   return { a: sa, b: sb, diff, lines };
+}
+
+/** One month of runway_table's structuredContent: costs is payroll + opex + one-offs + cost of revenue. */
+export interface RunwayTableMonth {
+  month: number;
+  label: string;
+  startCash: number;
+  revenue: number;
+  /** Payroll (including hires) + opex + one-offs + cost of revenue (revenue less gross profit), so costs - revenue = netBurn. */
+  costs: number;
+  netBurn: number;
+  endCash: number;
+}
+
+/** The month-by-month runway table (runway_table): structured months and the model's text. */
+export interface RunwayTableReport {
+  months: RunwayTableMonth[];
+  cashOutMonth: number | null;
+  runwayMonths: number | null;
+  lines: string[];
+}
+
+/**
+ * The month-by-month runway table (runway_table): the saved runway plan with the given fields overlaid (omitted
+ * fields keep the saved values; hires, raises and oneOffs replace the saved lists), run through the same
+ * simulateRunway as runway_simulator, with the option exercise cash from the cap table in cash today. Text: a
+ * compact aligned table for the first N months (default 12, at most the horizon) with a totals row, then the
+ * summary lines (runway months and status, cash-out month, insights). structuredContent: the first N months as
+ * { month, label, startCash, revenue, costs, netBurn, endCash }, cashOutMonth and runwayMonths.
+ */
+export function runwayTableReport(ws: Workspace, patch: RunwayPlanPatch = {}, opts: { months?: number; month?: string; asOf?: string } = {}): RunwayTableReport {
+  const c = ws.company.currency;
+  const month = opts.month ?? currentMonth();
+  const asOf = opts.asOf ?? isoDate();
+  const plan = runwayPlanFromPatch(ws, patch, month, asOf);
+  const table = runwayTable(plan, { months: opts.months });
+  const r = table.simulation;
+  const horizon = r.input.horizonMonths;
+  const round2 = (n: number): number => Math.round(n * 100) / 100;
+  const months: RunwayTableMonth[] = table.months.map((m) => ({
+    month: m.month,
+    label: m.label,
+    startCash: m.startCash,
+    revenue: m.revenue,
+    // Cash costs: payroll, opex and one-offs plus cost of revenue (revenue less gross profit), so costs - revenue = netBurn.
+    costs: round2(m.payroll + m.opex + m.oneOffs + (m.revenue - m.grossProfit)),
+    netBurn: m.netBurn,
+    endCash: m.endCash,
+  }));
+  const out: RunwayTableReport = { months, cashOutMonth: r.cashOutMonth, runwayMonths: r.runwayMonths, lines: [] };
+  if (r.status === 'not-started') {
+    out.lines = ['Runway table: not set up yet.', ...r.insights.map((i) => `- ${i}`)];
+    return out;
+  }
+  const lines = [`Runway table (${c}; planning model, month 1 = ${month}):`];
+  const t = table.totals;
+  const rows = table.months.map((m) => [
+    String(m.month),
+    m.label,
+    fmtMoney(m.startCash, c),
+    fmtMoney(m.revenue, c),
+    fmtMoney(m.payroll, c),
+    fmtMoney(m.opex, c),
+    fmtMoney(m.oneOffs, c),
+    fmtMoney(m.raised, c),
+    fmtMoney(m.netBurn, c),
+    fmtMoney(m.endCash, c),
+  ]);
+  rows.push([
+    'Total',
+    '',
+    fmtMoney(t.startCash, c),
+    fmtMoney(t.revenue, c),
+    fmtMoney(t.payroll, c),
+    fmtMoney(t.opex, c),
+    fmtMoney(t.oneOffs, c),
+    fmtMoney(t.raised, c),
+    fmtMoney(t.netBurn, c),
+    fmtMoney(t.endCash, c),
+  ]);
+  lines.push(
+    ...alignedTable(['Month', 'Label', 'Start cash', 'Revenue', 'Payroll', 'Opex', 'One-offs', 'Raised', 'Net burn', 'End cash'], rows).map((l) => `  ${l}`),
+  );
+  const runway = r.runwayMonths === null ? `beyond ${horizon} months` : `${r.runwayMonths.toFixed(1)} months`;
+  const status = STATUS_WORDS[r.status] ?? r.status;
+  const burn =
+    r.currentNetBurn < 0 ? `cash-flow positive by ${fmtMoney(-r.currentNetBurn, c)}/month` : `net burn ${fmtMoney(r.currentNetBurn, c)}/month`;
+  lines.push(`Runway: ${runway}, ${status}. Cash ${fmtMoney(r.input.cash, c)}, ${burn}.`);
+  if (r.cashOutMonth !== null && r.cashOutLabel !== null) lines.push(`- Cash runs out in month ${r.cashOutMonth} (${r.cashOutLabel}).`);
+  lines.push(...r.insights.map((i) => `- ${i}`));
+  if (r.input.grossMarginPct < 100) {
+    lines.push(`- Gross margin ${fmtPct(r.input.grossMarginPct)}: cost of revenue (revenue less gross profit) is in net burn, not in the payroll, opex and one-off columns.`);
+  }
+  const asked = opts.months === undefined ? 12 : Math.round(opts.months);
+  if (asked > horizon) lines.push(`- months ${asked} is more than the ${horizon}-month horizon; showing all ${horizon} months.`);
+  if (table.shownMonths < horizon) {
+    lines.push(`- Showing months 1-${table.shownMonths} of the ${horizon}-month horizon; the Total row covers all ${horizon} months (pass months to see more).`);
+  }
+  out.lines = lines;
+  return out;
 }
 
 /** "1x non-participating", "2x participating capped at 3x, seniority 1". */

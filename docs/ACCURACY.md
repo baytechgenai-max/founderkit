@@ -6,6 +6,7 @@ read for this page; "not checked" means the formula is a common convention that 
 source. Nothing here is legal, tax or investment advice.
 
 Last reviewed: 2026-12-24 (round 35: investor returns — `investorReturns` / `investor_returns` runs `exitScenarios` at 1 to 20 sale prices (no separate math) and picks out the investors: anyone with invested > 0 and not an option grant (preferred stock, a SAFE's Purchase Amount, a note's principal, the round investment, a pro-rata purchase). Per investor: invested, proceeds and the multiple (proceeds / invested, rounded to 2 decimals) at each price, and the best and worst multiple with the price where each occurs. Common stock, founders, advisors, employees, option grants (a strike is an exercise cost) and any investor row with 0 invested are summed in "Founders and common" (no invested amount, no multiple). Code: `code/src/waterfall.ts`.)
+Last reviewed: 2026-12-24 (round 35: month-by-month runway table — `runwayTable` / `runway_table` reuses `simulateRunway` month by month (no separate model): each month's starting cash is the month before's ending cash (month 1's is the plan's cash including option exercise cash), and the totals row is the sum of the monthly figures over the whole horizon, with total net burn as cash + total raised - ending cash so it matches the reported cash to the cent; `structuredContent` months carry `costs` = payroll + opex + one-offs + cost of revenue, so `costs - revenue = netBurn`; read-only, nothing saved.)
 Last reviewed: 2026-12-24 (round 34: investor update export — `exportInvestorUpdate`, `export_investor_update` and the investor update view's "Download investor update (HTML)" / "(Markdown)" buttons; no new math: every number and word comes from `buildInvestorUpdate`, the same builder as `investor_update` and the view; HTML text is escaped, Markdown escapes `& < >`; inline CSS only, no scripts or external requests). Code: `code/src/update-export.ts`.
 Last reviewed: 2026-12-24 (round 34: cap table what-if diff — `capTableDiff` / `cap_table_diff` compares the saved cap table with a `cap_table_modeler` what-if request, both sides through `computeCapTable` (no separate math); rows are matched by id, then by name (positional slot ids such as `new-investors` and `holder-N` by name only), and the result reports each matched holder's shares and ownership before and after with the change (`deltaShares`, `deltaPct` in percentage points), the holders added and removed, and the totals (fully diluted shares before and after, net new shares issued); nothing is saved. No new formula: every figure is a row of `computeCapTable`.)
 Last reviewed: 2026-12-24 (round 33: runway plan comparison — `compareRunwayPlans` / `compare_runway_plans` runs `simulateRunway` on each plan (no separate model) and reports runway months, cash-out month, cash at the horizon, default alive/dead, total raised, total burn (cash + total raised - cash at horizon), the first cash-flow-positive month (operating breakeven, one-offs excluded), the B minus A difference and which plan lasts longer; validation errors name Plan A / Plan B; read-only. No new formula: every figure comes from `simulateRunway`.)
@@ -726,6 +727,22 @@ every series pari passu.
   exercise cash ($10,000: 10.17 months); omitted fields keep the saved values and `hires` replaces the saved list;
   validation (missing side, bad values, unknown fields inside a plan and at the top level) names Plan A / Plan B;
   nothing saved (the file is byte for byte the same) and on the sample partial plans start blank.
+- **Month-by-month runway table** (`code/test/runway-table.test.ts`, 19 tests, hand-computed; `backend/test/runway-table.test.ts`,
+  18 tests; `backend/test/server.e2e.test.ts`, 3 tests over stdio): the sample plan month 1 ($1.45M start, $42K revenue,
+  $34,440 gross profit, $118K payroll, $27K opex, $110,560 net burn, $1,339,440 end), month 2 ($18K one-off, $45,780
+  revenue, $37,539.60 gross profit, $27,270 opex, $125,730.40 net burn, $1,213,709.60 end), month 3 (senior engineer:
+  payroll $134K, net burn $120,624.54, end $1,093,085.06), month 5 (account executive: payroll $147K), each month
+  starting with the month before's ending cash and ending at start + raised - net burn; cash out in month 14 (2028-01),
+  13.31 months, cash turns positive again later (ending cash $3,193,059.73 at month 36, total net burn -$1,743,059.73);
+  totals over the whole horizon not only the months shown; months default 12, first N, capped at the horizon, at least
+  1; the base plan ($600K at $60K/month: $540K after month 1, $0 after month 10, -$60K after month 11, out in month 11,
+  10.0 months, -$840K at month 24, total burn $1.44M); a $10K hire from month 3 (payroll $50K -> $60K, 8.86 months, out
+  in month 9); a $300K raise in month 6 (15.0 months, out in month 16, total burn unchanged); a one-off; option
+  exercise cash ($10K: 10.17 months); a profitable plan (negative net burn); blank plan; structured `costs` = payroll +
+  opex + one-offs + cost of revenue (month 1 $152,560, so costs - revenue = netBurn); text table, totals row, summary
+  lines, gross margin note and months notes; validation (bad plan values, months 0 / 121 / 1.5 / string, unknown
+  fields, `save` refused naming the valid fields); nothing saved (the file is byte for byte the same) and on the
+  sample partial plans start blank.
 - **Option vesting schedule** (`code/test/vesting-schedule.test.ts`, 15 tests, hand-computed; `backend/test/vesting-schedule.test.ts`, 14 tests; `backend/test/server.e2e.test.ts`, 4 tests over stdio): the 48-month grant with a 12-month cliff above at 13 months (270,833 vested, 729,167 unvested, 37 vesting dates from 2026-01-01 to 2029-01-01, the cliff row 250,000 and the 13-month row 270,833), at 48 months (1,000,000 vested), before the cliff (0 vested), on the cliff date (250,000), and before the grant date (0 vested); no cliff starts at month 1 with month-end clamping (10,000 over 12 months from 2025-01-31: 833 on 2025-02-28, 1,666 on 2025-03-31, 10,000 on 2026-01-31); a cliff equal to the period has one vesting date (24,000 on 2027-01-01); a 72-month schedule has 61 monthly dates; a grant without vesting dates is not time-based (null dates, all shares vested, empty schedule); filtering by holder name, holder row id or grant id; validation (asOf not a date or out of range, blank grant, bad grant terms). The numbers equal `computeCapTable` / `vestedShares` at the same dates.
 - **Cap table what-if diff** (`code/test/cap-table-diff.test.ts`, 18 tests, hand-computed; `backend/test/cap-table-diff.test.ts`,
   14 tests; `backend/test/server.e2e.test.ts`, 3 tests over stdio): the sample company saved after its Series A
@@ -816,6 +833,7 @@ every series pari passu.
 | Raise needed for N months | The lowest cash point over N months, as a positive amount (rounded up to a whole unit) | Own model | Own model |
 | Scenarios | Optimistic: growth x 1.5; pessimistic: growth x 0.5 (reversed for negative growth); lean | Own convention | Own convention |
 | Plan comparison (2026-12-24) | `compareRunwayPlans(a, b)` runs `simulateRunway` on each plan (no separate model) and reports per side `horizonMonths`, `runwayMonths`, `cashOutMonth` / `cashOutLabel`, `endCash`, `status` and `defaultAlive` (true for default-alive or profitable, false for default-dead, null otherwise), `totalRaised`, `totalBurn` (= cash + totalRaised - endCash: monthly net burn summed, excluding fundraises; negative when the plan generates cash), `breakevenMonth` / `breakevenLabel` / `cashFlowPositiveMonth` (first month operating burn, excluding one-offs, is zero or negative with revenue). `diff` is B minus A (0 when both sides are null, null when only one is) and `lastsLonger` (`a`, `b` or `tie`; a not-started plan does not win) | Same runway model as `runway_simulator` | Checked by hand (`code/test/runway-compare.test.ts`: $600K at $60K/month = 10.0 months, out in month 11; a $10K hire from month 1 = 8.57 months, out in month 9; a $300K raise in month 6 = 15.0 months, out in month 16; breakeven in month 4 on $30K revenue growing 20% against $50K costs) |
+| Monthly table (2026-12-24) | `runwayTable(plan, { months? })` runs `simulateRunway` (no separate model) and gives the first `months` months (default 12, capped at the horizon) as `{ month, label, startCash, revenue, grossProfit, payroll, opex, oneOffs, raised, netBurn, endCash }` where `startCash` is the month before's ending cash (month 1: the plan's cash including `cashFromExercises`), plus one totals row over the whole horizon (`startCash`, summed revenue / gross profit / payroll / opex / one-offs, `raised`, `netBurn` = cash + total raised - ending cash, `endCash`) and the simulation's `cashOutMonth` / `runwayMonths`. `runway_table`'s `structuredContent` months are `{ month, label, startCash, revenue, costs, netBurn, endCash }` with `costs` = payroll + opex + one-offs + (revenue - gross profit), so `costs - revenue = netBurn` to the cent | Same runway model as `runway_simulator` | Checked by hand (`code/test/runway-table.test.ts`: sample plan month 1 $1.45M - $110,560 = $1,339,440, month 2 with the $18K one-off ends $1,213,709.60, month 3 payroll $134K, month 5 $147K; out in month 14, 13.31 months; $600K at $60K/month: $0 after month 10, out in month 11; a $10K hire from month 3: 8.86 months) |
 
 ### Independent checks
 
@@ -829,6 +847,13 @@ every series pari passu.
 - Plan comparison (`code/test/runway-compare.test.ts`, 12 tests, hand-computed): the base plan, a hire, a raise, identical
   plans (all differences 0), breakeven month 4, a profitable plan, a beyond-horizon plan, differing horizons and a blank
   plan; `totalBurn` equals cash plus total raised less `endCash` to the cent.
+- Monthly table (`code/test/runway-table.test.ts`, 19 tests, hand-computed): the sample plan's first months to the cent,
+  each month starts with the cash the month before ended with and ends at start + raised - net burn (to the cent),
+  every month's net burn is payroll + opex + one-offs - gross profit, the totals row over the whole 36-month horizon
+  equals `simulateRunway`'s ending cash (total net burn -$1,743,059.73, ending cash $3,193,059.73), the cash-out
+  month 14 (13.31 months), the months parameter (default 12, capped at the horizon, at least 1), hires from their
+  start month, a raise, a one-off, option exercise cash, negative net burn, labels without a start month and a blank
+  plan.
 
 ### Limits
 

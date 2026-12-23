@@ -3,10 +3,10 @@ import type { McpServer } from '@modelcontextprotocol/server';
 import { registerAppTool } from '@modelcontextprotocol/ext-apps/server';
 import { z } from 'zod';
 import { currentMonth, isoDate, sectionRevisions } from '../store';
-import { runwayCompareReport } from '../summaries';
+import { runwayCompareReport, runwayTableReport, type RunwayPlanPatch } from '../summaries';
 import type { ToolDeps } from './deps';
 import { OVERWRITE, READ_ONLY } from './annotations';
-import { compareRunwayPlansSchema, defined, modelInput, runwayShape } from './schemas';
+import { compareRunwayPlansSchema, defined, modelInput, runwayShape, runwayTableSchema } from './schemas';
 
 export function registerRunwayTools(server: McpServer, deps: ToolDeps): void {
   const { store, payload, fail, fromModel, whatIfBase, ui } = deps;
@@ -64,6 +64,29 @@ export function registerRunwayTools(server: McpServer, deps: ToolDeps): void {
         const message = err instanceof Error ? err.message : String(err);
         return fail(message, { error: message });
       }
+    },
+  );
+
+  registerAppTool(
+    server,
+    'runway_table',
+    {
+      title: 'Month-by-month runway table',
+      description:
+        'Show a month-by-month runway table from the same simulation as runway_simulator: for each month 1..N its number, label (YYYY-MM), starting cash, revenue, payroll (including hires from their start month), opex, one-offs, raises, net burn and ending cash, plus a totals row over the whole horizon and the month the cash runs out (if any). Takes the same plan fields as runway_simulator (cash, monthlyRevenue, revenueGrowthPct, grossMarginPct, monthlyPayroll, monthlyOpex, opexGrowthPct, hires, raises, oneOffs, horizonMonths); all optional: omitted fields keep the saved values, and hires, raises and oneOffs replace the saved lists. Optional months: how many months to show, default 12, capped at the plan\'s horizonMonths. The cash in the bank includes the cash from option exercises on the cap table, as in runway_simulator. Text: a compact aligned table for the first N months plus the summary lines (runway months and status, cash-out month, insights); structuredContent is { months: [{ month, label, startCash, revenue, costs, netBurn, endCash }], cashOutMonth, runwayMonths }, where costs is payroll plus opex plus one-offs plus cost of revenue (revenue less gross profit). Read-only: nothing is saved and there is no save field.',
+      inputSchema: runwayTableSchema,
+      annotations: READ_ONLY,
+      _meta: { ui },
+    },
+    async ({ months, ...fields }) => {
+      // Like compare_runway_plans, a read-only what-if: on the bundled sample, omitted fields start blank.
+      const { saved, draft } = await whatIfBase();
+      const report = runwayTableReport(draft, defined(fields) as RunwayPlanPatch, { months, month: currentMonth(), asOf: isoDate() });
+      return payload('runway', saved, report.lines.join('\n'), {
+        months: report.months,
+        cashOutMonth: report.cashOutMonth,
+        runwayMonths: report.runwayMonths,
+      });
     },
   );
 }
