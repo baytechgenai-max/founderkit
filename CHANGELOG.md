@@ -4,6 +4,15 @@ All notable changes are listed here. Versions follow semantic versioning.
 
 ## 0.1.0 (unreleased)
 
+- **Convertible note debt before a priced round: accrued interest** (`cap_table_modeler` with `exitValue` and
+  `exitDate`; the cap table view's Exit date field): before a priced round a note is debt, now repaid its principal
+  plus interest accrued to the exit date (Actual/365 Fixed, simple or the note's annual compounding), ahead of every
+  SAFE and share, in a sale and in a dissolution. The interest is part of the cap table (the notes table and the
+  summary show the days and interest) and of the exit split (pro rata to principal + interest if the exit is short);
+  after a priced round the exit date does not matter (the notes have converted on interest to the round's close
+  date). An exit date after the maturity date warns; an exit date before the issue date or no issue date accrues
+  nothing; a date outside 1970-01-01 to 2100-12-31 is refused. Without an exit date the debt is the principal only,
+  as before. View-only, like the exit value: nothing is saved.
 - **Option grants and exercise** (`cap_table_modeler`, `compare_term_sheets`, the cap table view and the web demo):
   the cap table takes `optionGrants`: each grant a holder, shares, strike price and any shares exercised (vesting is
   not modelled). When listed the grants are the granted options (their sum replaces `optionsGranted`). Exercising
