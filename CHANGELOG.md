@@ -4,6 +4,18 @@ All notable changes are listed here. Versions follow semantic versioning.
 
 ## 0.1.0 (unreleased)
 
+- **Round scenarios across valuations** (new read-only tool `round_scenarios`; `roundScenarios` in `@founderkit/core`):
+  takes `raise` (the new money, more than 0), `preMoneys` (1 to 20 positive finite pre-money valuations), optional
+  `poolPct` (unissued option pool after the round as a percent of post-money fully diluted, 0 to 30) and optional
+  `investor` (the new money's name, default "New investor"), and prices the same priced round as `cap_table_modeler`
+  at each valuation on the saved cap table (SAFEs and notes convert in it; a saved priced round is replaced for the
+  scenarios; later rounds, offers and secondary sales are left out). For each pre-money: `pricePerShare`
+  (pre-money / fully diluted shares before the round), `newShares` (every share the round issues: raise / price),
+  `postMoney`, and the ownership before and after the round for every existing holder, the new investor and the
+  unissued pool. Text: an aligned table of valuations by key holder, the new investor and the pool, the ownership
+  before the round and the new investor's percent at each valuation. `structuredContent.scenarios`:
+  `[{ preMoney, postMoney, pricePerShare, newShares, holders: [{ holder, before, after }] }]`. Validates raise,
+  pre-moneys, poolPct and investor with clear errors; changes nothing.
 - **Cap table CSV export and round-trip import** (`export_cap_table_csv`, `import_cap_table_csv`,
   `fk_import_holders`, the cap table view and the web demo): export the shareholders and option grants as CSV under
   one fixed header and column order (`type,id,name,kind,shares,holder,strikePrice,exercised,grantDate,totalMonths,cliffMonths,afterRound`):

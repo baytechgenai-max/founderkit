@@ -30,6 +30,7 @@
     "save": true
   },
   "exit_scenarios": { "exitPrices": [5000000, 10000000, 25000000], "exitDate": "2026-12-01" },
+  "round_scenarios": { "raise": 6000000, "preMoneys": [24000000, 36000000, 48000000], "poolPct": 10, "investor": "Harbor Ventures" },
   "saas_metrics_scorecard": {
     "mrr": 42000,
     "newMrr": 5200,

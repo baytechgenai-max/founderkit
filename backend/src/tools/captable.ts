@@ -5,8 +5,8 @@ import { z } from 'zod';
 import { isoDate, sectionRevisions } from '../store';
 import type { ToolDeps } from './deps';
 import { OVERWRITE, READ_ONLY } from './annotations';
-import { capTableShape, defined, exitPricesField, modelInput, offersField } from './schemas';
-import { compareLines, exitLines, exitScenarioReport } from '../summaries';
+import { capTableShape, defined, exitPricesField, modelInput, offersField, preMoneysField, roundInvestorField, roundPoolPctField, roundRaiseField } from './schemas';
+import { compareLines, exitLines, exitScenarioReport, roundScenarioReport } from '../summaries';
 import { DATE_MAX, DATE_MIN, dayNumber, plausibleDate } from '@founderkit/core';
 
 /** `laterRounds: []`, `notes: []` or `optionGrants: []` removes the key, so the file is the same as one that never had them. */
@@ -171,6 +171,34 @@ export function registerCapTableTools(server: McpServer, deps: ToolDeps): void {
     async ({ exitPrices, exitDate }) => {
       const ws = await store.load();
       const report = exitScenarioReport(ws, exitPrices, { exitDate, asOf: isoDate() });
+      return payload('captable', ws, report.lines.join('\n'), { scenarios: report.scenarios });
+    },
+  );
+
+  registerAppTool(
+    server,
+    'round_scenarios',
+    {
+      title: 'Round scenarios across valuations',
+      description:
+        'What raising the same new money does to ownership at several pre-money valuations, on the saved cap table, with the same priced-round model as cap_table_modeler (SAFEs and notes convert in the round; a saved priced round is replaced for the scenarios; later rounds, offers and secondary sales are left out). Pass raise (the new money, more than 0) and preMoneys (1 to 20 positive pre-money valuations), optionally poolPct (unissued option pool after the round as a percent of post-money fully diluted, 0 to 30: the new pool shares are issued pre-money, so existing holders bear the dilution and the new investor\'s ownership is unchanged) and investor (the new money\'s name in the ownership table, default "New investor"). For each pre-money it returns pricePerShare (pre-money / fully diluted shares before the round), newShares (every share the round issues: the raise / price), postMoney, and the ownership before and after the round for each existing holder, the new investor and the unissued pool. Text: an aligned table of valuations by key holder, the new investor and the pool, the ownership before the round, and the new investor\'s percent at each valuation; structuredContent.scenarios is [{ preMoney, postMoney, pricePerShare, newShares, holders: [{ holder, before, after }] }]. Reads the saved cap table and changes nothing.',
+      inputSchema: modelInput({
+        raise: roundRaiseField,
+        preMoneys: preMoneysField,
+        poolPct: roundPoolPctField,
+        investor: roundInvestorField,
+      }),
+      annotations: READ_ONLY,
+      _meta: { ui },
+    },
+    async ({ raise, preMoneys, poolPct, investor }) => {
+      const ws = await store.load();
+      const report = roundScenarioReport(ws, {
+        raise,
+        preMoneys,
+        ...(poolPct !== undefined ? { poolPct } : {}),
+        ...(investor !== undefined ? { investor } : {}),
+      });
       return payload('captable', ws, report.lines.join('\n'), { scenarios: report.scenarios });
     },
   );

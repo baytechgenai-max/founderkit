@@ -19,9 +19,13 @@ import {
   fmtMoney,
   fmtNum,
   fmtPct,
+  fmtSharePrice,
   plausibleDate,
   pipelineStats,
   requiredRaise,
+  roundScenarios,
+  type RoundScenario,
+  type RoundScenarioOptions,
   runwayText,
   runwayWithOptionCash,
   simulateRunway,
@@ -272,6 +276,84 @@ export function exitScenarioReport(
     return { scenarios, lines };
   } catch (err) {
     return { scenarios: [], lines: [`Exit scenarios: cannot be computed (${err instanceof Error ? err.message : String(err)}).`] };
+  }
+}
+
+/** The round scenarios report (round_scenarios): the structured scenarios and the model's text. */
+export interface RoundScenarioReport {
+  scenarios: RoundScenario[];
+  lines: string[];
+}
+
+const POOL_LABEL = 'Option pool (unissued)';
+
+/**
+ * What raising the same new money does to ownership at several pre-money valuations (round_scenarios): the same
+ * priced-round model as cap_table_modeler at each valuation (SAFEs and notes convert in the round, the pool is
+ * topped up if `poolPct` is given). Text: an aligned table of valuations by key holder, the new investor and the
+ * unissued pool (ownership after the round), the ownership before the round, and the new investor's percent at each
+ * valuation. `poolPct` is 0 to 30 percent of post-money fully diluted; `investor` names the new money.
+ */
+export function roundScenarioReport(ws: Workspace, opts: RoundScenarioOptions): RoundScenarioReport {
+  const c = ws.company.currency;
+  try {
+    const scenarios = roundScenarios({ ...ws.capTable, currency: c }, opts);
+    const n = scenarios.length;
+    const first = scenarios[0]!.holders;
+    // The last holder is the new investor; the pool is always present.
+    const newIdx = first.length - 1;
+    const poolIdx = first.reduce((best, h, i) => (h.holder === POOL_LABEL ? i : best), -1);
+    const keyIdx = first.map((_, i) => i).filter((i) => i !== newIdx && i !== poolIdx);
+    const peak = (i: number): number => Math.max(...scenarios.map((s) => s.holders[i]?.after ?? 0));
+    let shown = keyIdx;
+    let others: number[] = [];
+    if (keyIdx.length > 8) {
+      shown = [...keyIdx].sort((a, b) => peak(b) - peak(a) || a - b).slice(0, 8);
+      others = keyIdx.filter((i) => !shown.includes(i));
+    }
+    const lines = [`Round scenarios: raising ${fmtMoney(opts.raise, c)} at ${plural(n, 'pre-money valuation')} (${c}; planning model, not legal advice):`];
+    const headers = [
+      'Pre-money',
+      'Post-money',
+      'Price/share',
+      'New shares',
+      ...shown.map((i) => first[i]!.holder),
+      ...(others.length ? ['Others'] : []),
+      first[newIdx]!.holder,
+      POOL_LABEL,
+    ];
+    const rows = scenarios.map((s) => [
+      fmtMoney(s.preMoney, c),
+      fmtMoney(s.postMoney, c),
+      fmtSharePrice(s.pricePerShare, c),
+      fmtNum(s.newShares),
+      ...shown.map((i) => fmtPct(s.holders[i]!.after)),
+      ...(others.length ? [fmtPct(others.reduce((a, i) => a + (s.holders[i]?.after ?? 0), 0))] : []),
+      fmtPct(s.holders[newIdx]!.after),
+      fmtPct(s.holders[poolIdx]?.after ?? 0),
+    ]);
+    lines.push(...alignedTable(headers, rows).map((l) => `  ${l}`));
+    const beforeBits = [...shown.map((i) => first[i]!), ...(others.length ? [{ holder: 'Others', before: others.reduce((a, i) => a + first[i]!.before, 0), after: 0 }] : []), first[poolIdx]!]
+      .filter((h) => fmtPct(h.before) !== '0%')
+      .map((h) => `${h.holder} ${fmtPct(h.before)}`);
+    if (beforeBits.length) lines.push(`- Before the round: ${beforeBits.join(', ')}.`);
+    const who = first[newIdx]!.holder;
+    const invBits = scenarios.map((s) => `${fmtPct(s.holders[newIdx]!.after)} at ${fmtMoney(s.preMoney, c)} pre (${fmtMoney(s.postMoney, c)} post)`);
+    lines.push(`- ${who === 'New investor' ? 'New investor' : `New investor (${who})`}: ${invBits.join(', ')}.`);
+    if (opts.poolPct !== undefined) {
+      lines.push(
+        opts.poolPct > 0
+          ? `- Option pool target: ${fmtPct(opts.poolPct)} of post-money fully diluted; the new pool shares are issued pre-money, so existing holders bear the dilution and the new investor's ownership is unchanged.`
+          : '- Option pool target: 0% of post-money fully diluted (no pool top-up).',
+      );
+    }
+    if (ws.capTable.round) {
+      lines.push(`- A saved priced round (${ws.capTable.round.name || 'Priced round'}) is replaced by each scenario: ownership before the round is the cap table before any priced round.`);
+    }
+    if ((ws.capTable.laterRounds ?? []).length) lines.push('- Later rounds are left out: each scenario is the next priced round on the cap table.');
+    return { scenarios, lines };
+  } catch (err) {
+    return { scenarios: [], lines: [`Round scenarios: cannot be computed (${err instanceof Error ? err.message : String(err)}).`] };
   }
 }
 

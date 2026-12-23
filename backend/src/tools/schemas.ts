@@ -8,7 +8,7 @@
  * a field added there must not break saving.
  */
 import { z } from 'zod';
-import { DATE_MAX, DATE_MIN, MAX_EXIT_PRICES, MAX_OPTION_GRANTS, MAX_SECONDARIES, STAGES, dayNumber, plausibleDate } from '@founderkit/core';
+import { DATE_MAX, DATE_MIN, MAX_EXIT_PRICES, MAX_OPTION_GRANTS, MAX_ROUND_SCENARIO_POOL_PCT, MAX_ROUND_SCENARIOS, MAX_SECONDARIES, STAGES, dayNumber, plausibleDate } from '@founderkit/core';
 
 type Shape = Record<string, z.ZodType>;
 
@@ -425,6 +425,37 @@ export const exitPricesField = z
   .min(1, 'Pass at least one exit price.')
   .max(MAX_EXIT_PRICES, `At most ${MAX_EXIT_PRICES} exit prices can be compared at once.`)
   .describe('Sale prices to split through the liquidation waterfall, 1 to 20 positive numbers (e.g. [5e6, 10e6, 20e6]).');
+
+/** New money for round_scenarios: more than 0. */
+export const roundRaiseField = z
+  .number()
+  .gt(0, 'raise must be more than 0')
+  .max(1e15, 'raise must be at most 1e15')
+  .describe('New money the round raises (more than 0, e.g. 6000000).');
+
+/** Pre-money valuations for round_scenarios: 1 to MAX_ROUND_SCENARIOS positive finite numbers. */
+export const preMoneysField = z
+  .array(z.number().gt(0, 'A pre-money valuation must be more than 0').max(1e15, 'A pre-money valuation must be at most 1e15'))
+  .min(1, 'Pass at least one pre-money valuation.')
+  .max(MAX_ROUND_SCENARIOS, `At most ${MAX_ROUND_SCENARIOS} pre-money valuations can be compared at once.`)
+  .describe('Pre-money valuations to compare, 1 to 20 positive numbers (e.g. [24000000, 36000000, 48000000]).');
+
+/** Option pool target for round_scenarios: 0 to MAX_ROUND_SCENARIO_POOL_PCT percent of post-money fully diluted. */
+export const roundPoolPctField = z
+  .number()
+  .min(0, 'poolPct must be 0 or more')
+  .max(MAX_ROUND_SCENARIO_POOL_PCT, `poolPct cannot be more than ${MAX_ROUND_SCENARIO_POOL_PCT}`)
+  .optional()
+  .describe(`Unissued option pool after the round, in percent of post-money fully diluted (0 to ${MAX_ROUND_SCENARIO_POOL_PCT}, e.g. 10). The new pool shares are issued pre-money, so existing holders bear the dilution and the new investor's ownership is unchanged. Omit for no pool top-up.`);
+
+/** Name of the new money in round_scenarios. */
+export const roundInvestorField = z
+  .string()
+  .min(1, 'investor must not be empty')
+  .max(80, 'investor must be at most 80 characters')
+  .refine((v) => v.trim() !== '', 'investor must not be blank')
+  .optional()
+  .describe('Name of the new money in the ownership table (e.g. "Acme Ventures"). Default "New investor".');
 
 export const runwayShape = runwayShapeFor(true);
 export const capTableShape = capTableShapeFor(true);

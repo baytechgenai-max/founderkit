@@ -2231,5 +2231,106 @@ function capTable(raw: CapTableInput, withCounterfactuals: boolean): CapTableRes
   };
 }
 
+/** Most pre-money valuations `roundScenarios` (and the round_scenarios tool) compares at once. */
+export const MAX_ROUND_SCENARIOS = 20;
+/** Largest option pool target `roundScenarios` accepts, as a percent of post-money fully diluted. */
+export const MAX_ROUND_SCENARIO_POOL_PCT = 30;
+
+/** One holder's ownership before and after a round scenario, in percent of the fully diluted cap table. */
+export interface RoundScenarioHolder {
+  holder: string;
+  /** Percent of the pre-round fully diluted cap table (granted options and the unissued pool included; SAFEs and notes not converted yet). */
+  before: number;
+  /** Percent of the post-round fully diluted cap table. */
+  after: number;
+}
+
+/** What raising `raise` at one pre-money valuation does to ownership. */
+export interface RoundScenario {
+  preMoney: number;
+  postMoney: number;
+  /** Pre-money / fully diluted shares before the round (the same rule as `computeCapTable`). */
+  pricePerShare: number;
+  /** Every share the round issues (the new investors' and any pro rata purchases): investment / price per share. */
+  newShares: number;
+  /**
+   * One entry per row of the round's cap table, in row order: existing holders, options granted, SAFEs and notes
+   * converting, the unissued pool ("Option pool (unissued)", always present), pro rata purchases, and last the new
+   * investor (named `investor`).
+   */
+  holders: RoundScenarioHolder[];
+}
+
+/** The round `roundScenarios` models: new money and the valuations to try it at. */
+export interface RoundScenarioOptions {
+  /** New money the round raises (more than 0). */
+  raise: number;
+  /** Pre-money valuations to compare, 1 to `MAX_ROUND_SCENARIOS` positive finite numbers. */
+  preMoneys: readonly number[];
+  /** Unissued option pool after the round, in percent of post-money fully diluted (0 to 30). Omitted: no pool top-up. */
+  poolPct?: number;
+  /** Name of the new money in the ownership table. Default "New investor". */
+  investor?: string;
+}
+
+/**
+ * What raising `raise` at several pre-money valuations does to ownership: for each valuation the same priced-round
+ * model as `computeCapTable` (SAFEs and notes convert in it, the pool is topped up if `poolPct` is given), applied
+ * to the cap table before the round — a saved `round` is replaced for the scenarios, and later rounds, offers and
+ * secondary sales are left out. Nothing is saved.
+ */
+export function roundScenarios(input: CapTableInput, opts: RoundScenarioOptions): RoundScenario[] {
+  const raise = opts?.raise;
+  if (typeof raise !== 'number' || !Number.isFinite(raise) || !(raise > 0)) {
+    throw new Error(`raise must be a positive number (more than 0 and finite); got ${String(raise)}.`);
+  }
+  const preMoneys = opts?.preMoneys;
+  if (!Array.isArray(preMoneys) || preMoneys.length === 0) {
+    throw new Error(`Pass at least one pre-money valuation (1 to ${MAX_ROUND_SCENARIOS} positive numbers).`);
+  }
+  if (preMoneys.length > MAX_ROUND_SCENARIOS) {
+    throw new Error(`At most ${MAX_ROUND_SCENARIOS} pre-money valuations can be compared at once (got ${preMoneys.length}).`);
+  }
+  preMoneys.forEach((pm, i) => {
+    if (typeof pm !== 'number' || !Number.isFinite(pm) || !(pm > 0)) {
+      throw new Error(`preMoneys[${i}] must be a positive number (more than 0 and finite); got ${String(pm)}.`);
+    }
+  });
+  const poolPct = opts.poolPct;
+  if (poolPct !== undefined && (typeof poolPct !== 'number' || !Number.isFinite(poolPct) || poolPct < 0 || poolPct > MAX_ROUND_SCENARIO_POOL_PCT)) {
+    throw new Error(`poolPct must be a number from 0 to ${MAX_ROUND_SCENARIO_POOL_PCT} (percent of post-money fully diluted); got ${String(poolPct)}.`);
+  }
+  const rawInvestor = opts.investor;
+  if (rawInvestor !== undefined && (typeof rawInvestor !== 'string' || rawInvestor.trim() === '')) {
+    throw new Error('investor must be a non-empty name when given.');
+  }
+  const investor = rawInvestor?.trim() || 'New investor';
+  const { laterRounds: _later, offers: _offers, secondaries: _secondaries, ...rest } = input as CapTableInput & { offers?: unknown };
+  return preMoneys.map((preMoney) => {
+    const round: PricedRound = {
+      name: 'New round',
+      investor,
+      preMoney,
+      investment: raise,
+      ...(poolPct !== undefined ? { targetPoolPct: poolPct } : {}),
+      ...(input.round?.closeDate ? { closeDate: input.round.closeDate } : {}),
+    };
+    const r = computeCapTable({ ...rest, round });
+    const holders: RoundScenarioHolder[] = r.rows.map((row) => ({
+      holder: row.kind === 'new-investor' ? investor : row.name,
+      before: row.pctBefore,
+      after: row.pctAfter,
+    }));
+    // The unissued pool is always shown, at 0% when there is none; keep it just before the new investor.
+    if (!r.rows.some((row) => row.kind === 'pool')) {
+      const at = r.rows.findIndex((row) => row.kind === 'new-investor');
+      const pool = { holder: 'Option pool (unissued)', before: 0, after: 0 };
+      if (at < 0) holders.push(pool);
+      else holders.splice(at, 0, pool);
+    }
+    return { preMoney, postMoney: r.postMoney!, pricePerShare: r.pricePerShare!, newShares: r.newInvestorShares, holders };
+  });
+}
+
 export { MAX_EXIT_PRICES, exitPayoutFn, exitPayouts, exitScenarios, exitWaterfall, payingTerms } from './waterfall';
 export type { ExitOptions, ExitPayout, ExitScenario, ExitScenarioHolder, ExitSeries, ExitTake, ExitWaterfall } from './waterfall';
