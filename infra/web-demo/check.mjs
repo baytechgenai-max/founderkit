@@ -495,7 +495,7 @@ try {
   const vestSaved = await page.evaluate(() => Object.values(localStorage).some((v) => /"optionGrants":\s*\[/.test(v) && /"grantDate":\s*"2035-01-01"/.test(v) && /"totalMonths":\s*48/.test(v) && /"cliffMonths":\s*12/.test(v)));
   check(
     'an option grant with vesting shows vested and unvested, pays no spread on the unvested part and is saved with its schedule',
-    vestWait === null && /Sam \(engineer\).*48 mo, 12 mo cliff, granted 2035-01-01.*200,000.*USD 0\.5000.*0.*200,000.*200,000.*\$0/.test(vestTable) && !/Sam \(engineer\) \(options\)/.test(vestExit) && /Unvested options \(200,000 on/.test(vestNote) && vestSaved,
+    vestWait === null && /Sam \(engineer\).*48 mo, 12 mo cliff, granted 2035-01-01.*200,000.*USD 0\.5000.*0.*200,000.*200,000.*\$0/.test(vestTable) && !/Sam \(engineer\) \(options\)/.test(vestExit) && /only the 0 vested unexercised options are paid a spread in the exit/.test(vestNote) && vestSaved,
     { vestTable: vestTable.slice(0, 300), vestExit: vestExit.slice(0, 200), vestNote: vestNote.slice(0, 160), vestSaved, vestWait },
   );
   await setGrant('exercised', '1000');

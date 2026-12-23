@@ -167,8 +167,8 @@ describe('founderkit server over stdio', () => {
     // Round 27: before a priced round a note is repaid its principal plus interest accrued to exitDate.
     expect(byName.get('cap_table_modeler').description).toContain('plus interest accrued to exitDate when given');
     expect(byName.get('cap_table_modeler').description).toContain('Pass exitDate (YYYY-MM-DD, the date the exit closes) with exitValue');
-    // Round 25: option grants and exercise are named, and optionGrants replaces the saved grants.
-    expect(byName.get('cap_table_modeler').description).toContain('option grants and exercise');
+    // Round 25: option grants and exercise are named, and optionGrants replaces the saved grants; round 29 adds vesting.
+    expect(byName.get('cap_table_modeler').description).toContain('option grants, vesting and exercise');
     expect(byName.get('cap_table_modeler').description).toContain('optionGrants replaces the saved grants');
     expect(byName.get('runway_simulator').description).toContain('replace the saved list');
     // QA round 29: the descriptions name afterRound and the exercise cash carried into the runway and the exit.
@@ -2347,6 +2347,8 @@ describe('option grants and exercise through cap_table_modeler (2026-12-23)', ()
     const bad = await tool('cap_table_modeler', { optionGrants: [{ holder: 'Alice', shares: 100, strikePrice: 0.1, totalMonths: 48 }], save: false });
     expect(bad.isError).toBe(true);
     expect(bad.content[0].text).toContain('grantDate is needed when totalMonths is set');
+    // Leave the shared workspace as setup() leaves it for the tests after this one.
+    await setup();
   });
 
   it('refuses exercising more than granted and a negative strike; a 0-share row is ignored', async () => {
