@@ -8,6 +8,7 @@
  * a field added there must not break saving.
  */
 import { z } from 'zod';
+import type { StandardSchemaWithJSON } from '@modelcontextprotocol/server';
 import { DATE_MAX, DATE_MIN, MAX_EXIT_PRICES, MAX_OPTION_GRANTS, MAX_ROUND_FORECAST_ROUNDS, MAX_ROUND_SCENARIO_POOL_PCT, MAX_ROUND_SCENARIOS, MAX_SECONDARIES, STAGES, dayNumber, plausibleDate } from '@founderkit/core';
 
 type Shape = Record<string, z.ZodType>;
@@ -488,6 +489,49 @@ export const roundForecastRoundsField = z
 
 export const runwayShape = runwayShapeFor(true);
 export const capTableShape = capTableShapeFor(true);
+
+/** One side of compare_runway_plans: the runway simulator's fields, all optional; unknown fields are refused. */
+export const runwayPlanSchema = strictWithHint(runwayShape);
+
+/**
+ * Label validation issues that fall inside a named side, so the error says "Plan A: cash: ..." instead of only
+ * "a.cash: ...". Top-level issues keep their own wording; the JSON schema is the wrapped schema's own.
+ */
+export function sideLabeled<S extends z.ZodType>(schema: S, labels: Record<string, string>): StandardSchemaWithJSON<z.input<S>, z.output<S>> {
+  const std = (schema as unknown as { '~standard': { jsonSchema: { input: (o: unknown) => Record<string, unknown>; output: (o: unknown) => Record<string, unknown> } } })['~standard'];
+  return {
+    '~standard': {
+      version: 1,
+      vendor: 'founderkit',
+      types: undefined as unknown as { input: z.input<S>; output: z.output<S> },
+      validate(value: unknown) {
+        const parsed = schema.safeParse(value);
+        if (parsed.success) return { value: parsed.data };
+        return {
+          issues: parsed.error.issues.map((issue) => {
+            const label = labels[String(issue.path[0] ?? '')];
+            if (!label) return { message: describeIssue(issue) };
+            const rest = issue.path.slice(1);
+            return { message: `${label}: ${rest.length ? `${rest.map(String).join('.')}: ` : ''}${issue.message}` };
+          }),
+        };
+      },
+      jsonSchema: {
+        input: (options: unknown) => std.jsonSchema.input(options),
+        output: (options: unknown) => std.jsonSchema.output(options),
+      },
+    },
+  };
+}
+
+/** compare_runway_plans input: two runway plans, a (Plan A) and b (Plan B); each side's errors name the side. */
+export const compareRunwayPlansSchema = sideLabeled(
+  modelInput({
+    a: runwayPlanSchema.describe('Plan A: a runway plan. Omitted fields keep the saved values.'),
+    b: runwayPlanSchema.describe('Plan B: a runway plan to compare with Plan A. Omitted fields keep the saved values.'),
+  }),
+  { a: 'Plan A', b: 'Plan B' },
+);
 
 /** `null` clears an entered metric input back to "not entered" (`patchMetrics`). */
 const CLEARS = 'null clears it back to not entered.';

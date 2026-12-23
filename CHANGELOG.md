@@ -4,6 +4,19 @@ All notable changes are listed here. Versions follow semantic versioning.
 
 ## 0.1.0 (unreleased)
 
+- **Compare two runway plans** (new read-only tool `compare_runway_plans`; `compareRunwayPlans` in
+  `@founderkit/core`): takes `a` (Plan A) and `b` (Plan B), two runway plans with the runway simulator's fields
+  (`cash`, `monthlyRevenue`, `revenueGrowthPct`, `grossMarginPct`, `monthlyPayroll`, `monthlyOpex`, `opexGrowthPct`,
+  `hires`, `raises`, `oneOffs`, `horizonMonths`), each field optional: omitted fields keep the saved values and
+  `hires`, `raises` and `oneOffs` replace the saved lists, exactly as `runway_simulator` does; nothing is saved (on
+  the bundled sample, omitted fields start blank as in the simulator's what-ifs). Both plans run through the
+  existing `simulateRunway` with the option exercise cash from the cap table in cash today. For each side it returns
+  runway months, the cash-out month and label, cash at the horizon (`endCash`), status and `defaultAlive`, total
+  raised, total burn over the horizon (monthly net burn summed, excluding fundraises) and the first month it turns
+  cash-flow positive (`breakevenMonth` / `cashFlowPositiveMonth`, null if never); `diff` is B minus A for each figure
+  (null when only one side has a value; 0 when both are null) plus `lastsLonger` (`a`, `b` or `tie`). Text: a compact
+  Plan A / Plan B table and the difference line; `structuredContent` is `{ a, b, diff }`. Validation errors name the
+  side (`Plan A: ...` / `Plan B: ...`). Read-only; no view change.
 - **CI: the macOS job runs on an Intel runner** (`.github/workflows/ci.yml`): the `os` job's macOS entry is now
   `macos-15-intel` (GitHub's standard Intel macOS runner, free for public repositories) instead of `macos-latest`
   (a macOS arm64 image). On 2026-12-23 every macOS job on main was cancelled at 15m01s before a runner was

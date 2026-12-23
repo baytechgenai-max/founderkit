@@ -32,6 +32,10 @@
   "exit_scenarios": { "exitPrices": [5000000, 10000000, 25000000], "exitDate": "2026-12-01" },
   "round_scenarios": { "raise": 6000000, "preMoneys": [24000000, 36000000, 48000000], "poolPct": 10, "investor": "Harbor Ventures" },
   "round_forecast": { "rounds": [{ "preMoney": 24000000, "raise": 6000000, "investor": "Seed Ventures" }, { "preMoney": 40000000, "raise": 10000000, "poolPct": 10 }] },
+  "compare_runway_plans": {
+    "a": { "cash": 1450000, "monthlyRevenue": 42000, "revenueGrowthPct": 9, "grossMarginPct": 82, "monthlyPayroll": 118000, "monthlyOpex": 27000, "opexGrowthPct": 1, "hires": [{ "month": 3, "title": "Senior engineer", "monthlyCost": 16000 }], "oneOffs": [{ "month": 2, "amount": 18000, "label": "SOC 2 audit" }], "horizonMonths": 36 },
+    "b": { "cash": 1450000, "monthlyRevenue": 42000, "revenueGrowthPct": 9, "grossMarginPct": 82, "monthlyPayroll": 118000, "monthlyOpex": 27000, "opexGrowthPct": 1, "hires": [{ "month": 3, "title": "Senior engineer", "monthlyCost": 16000 }, { "month": 5, "title": "Account executive", "monthlyCost": 13000 }], "oneOffs": [{ "month": 2, "amount": 18000, "label": "SOC 2 audit" }], "raises": [{ "month": 6, "amount": 500000, "label": "Bridge" }], "horizonMonths": 36 }
+  },
   "saas_metrics_scorecard": {
     "mrr": 42000,
     "newMrr": 5200,

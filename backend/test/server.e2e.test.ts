@@ -121,7 +121,7 @@ describe('founderkit server over stdio', () => {
 
   it('annotates every tool accurately: local-only, read-only only where nothing is written, destructive only where data is removed', async () => {
     const { tools } = await rpc('tools/list');
-    expect(tools).toHaveLength(25);
+    expect(tools).toHaveLength(26);
     // [readOnly, destructive, idempotent] per tool. Strict reading (2026-12-11): every tool that can write is
     // destructive; the two read-only tools are not. A proposal to relax this waits for the owner (2026-12-20 record).
     const expected: Record<string, [boolean, boolean, boolean]> = {
@@ -133,6 +133,7 @@ describe('founderkit server over stdio', () => {
       exit_scenarios: [true, false, true],
       round_scenarios: [true, false, true],
       round_forecast: [true, false, true],
+      compare_runway_plans: [true, false, true],
       saas_metrics_scorecard: [false, true, true],
       fundraising_pipeline: [false, true, true],
       set_company_profile: [false, true, true],
@@ -1804,6 +1805,136 @@ describe('round_forecast over stdio (2026-12-24)', () => {
     expect(res.isError).toBeFalsy();
     expect(res.content[0].text).toContain('Round forecast: cannot be computed (');
     expect(res.structuredContent.rounds).toEqual([]);
+  });
+});
+
+describe('compare_runway_plans over stdio (2026-12-24)', () => {
+  /** YYYY-MM of this month plus n months, local time as the server sees it. */
+  const monthPlus = (n: number): string => {
+    const d = new Date();
+    const t = d.getFullYear() * 12 + d.getMonth() + n;
+    return `${Math.floor(t / 12)}-${String((t % 12) + 1).padStart(2, '0')}`;
+  };
+  /** $600K in the bank, $60K/month burn, nothing else, 24 months from this month. */
+  const BASE = {
+    cash: 600_000,
+    monthlyRevenue: 0,
+    revenueGrowthPct: 0,
+    grossMarginPct: 100,
+    monthlyPayroll: 50_000,
+    monthlyOpex: 10_000,
+    opexGrowthPct: 0,
+    hires: [],
+    raises: [],
+    oneOffs: [],
+    horizonMonths: 24,
+  };
+
+  it('on the untouched sample a partial plan starts blank (no sample numbers leak in), and nothing is saved', async () => {
+    await tool('reset_workspace', { mode: 'sample' });
+    const before = readFileSync(workspaceFile, 'utf8');
+    // Omitted fields would pick up the sample's hires, one-offs and opex growth if the sample were the base.
+    const partial = { cash: 600_000, monthlyPayroll: 50_000, monthlyOpex: 10_000, horizonMonths: 24 };
+    const res = await tool('compare_runway_plans', { a: partial, b: { ...partial, hires: [{ month: 1, monthlyCost: 10_000 }] } });
+    expect(res.isError).toBeFalsy();
+    const text = res.content[0].text as string;
+    // Hand-checked in code/test/runway-compare.test.ts: 10.0 months, out in month 11; with the hire 8.57, month 9.
+    expect(text).toContain('Runway plan comparison (USD; planning model):');
+    expect(text).toMatch(/ {2}Plan A +Plan B/);
+    expect(text).toMatch(/ {2}Runway +10\.0 months +8\.6 months/);
+    expect(text).toMatch(new RegExp(` {2}Cash-out +${monthPlus(10)} +${monthPlus(8)}`));
+    expect(text).toMatch(/ {2}Cash at horizon +\-\$840K +\-\$1\.08M/);
+    expect(text).toMatch(/ {2}Status +default dead +default dead/);
+    expect(text).toMatch(/ {2}Total raised +\$0 +\$0/);
+    expect(text).toMatch(/ {2}Total burn +\$1\.44M +\$1\.68M/);
+    expect(text).toMatch(/ {2}Cash-flow positive +never +never/);
+    expect(text).toContain('Difference (B - A): runway -1.4 months, cash-out -2 months, cash at horizon -$240K, total raised $0, total burn +$240K. Plan A lasts longer (10.0 months vs 8.6 months).');
+    const sc = res.structuredContent;
+    expect(sc.view).toBe('runway');
+    expect(sc.a).toMatchObject({
+      horizonMonths: 24,
+      runwayMonths: 10,
+      cashOutMonth: 11,
+      cashOutLabel: monthPlus(10),
+      endCash: -840_000,
+      status: 'default-dead',
+      defaultAlive: false,
+      totalRaised: 0,
+      totalBurn: 1_440_000,
+      breakevenMonth: null,
+      cashFlowPositiveMonth: null,
+    });
+    expect(sc.b).toMatchObject({ runwayMonths: 8.57, cashOutMonth: 9, cashOutLabel: monthPlus(8), endCash: -1_080_000, totalBurn: 1_680_000 });
+    expect(sc.diff).toEqual({
+      runwayMonths: -1.43,
+      cashOutMonth: -2,
+      endCash: -240_000,
+      totalRaised: 0,
+      totalBurn: 240_000,
+      breakevenMonth: 0,
+      cashFlowPositiveMonth: 0,
+      lastsLonger: 'a',
+    });
+    // A question, not a save: the file is byte for byte the same.
+    expect(readFileSync(workspaceFile, 'utf8')).toBe(before);
+  });
+
+  it('keeps the saved values for omitted fields; a raise adds runway; identical plans show zero difference', async () => {
+    await tool('reset_workspace', { mode: 'empty' });
+    const saved = await tool('runway_simulator', BASE);
+    expect(saved.isError).toBeFalsy();
+    const before = readFileSync(workspaceFile, 'utf8');
+    const raise = await tool('compare_runway_plans', { a: {}, b: { raises: [{ month: 6, amount: 300_000, label: 'Bridge' }] } });
+    expect(raise.isError).toBeFalsy();
+    const raiseText = raise.content[0].text as string;
+    expect(raiseText).toMatch(/ {2}Runway +10\.0 months +15\.0 months/);
+    expect(raiseText).toMatch(new RegExp(` {2}Cash-out +${monthPlus(10)} +${monthPlus(15)}`));
+    expect(raiseText).toMatch(/ {2}Total raised +\$0 +\$300K/);
+    expect(raiseText).toMatch(/ {2}Total burn +\$1\.44M +\$1\.44M/);
+    expect(raiseText).toContain('Difference (B - A): runway +5.0 months, cash-out +5 months, cash at horizon +$300K, total raised +$300K, total burn $0. Plan B lasts longer (15.0 months vs 10.0 months).');
+    expect(raise.structuredContent.b).toMatchObject({ runwayMonths: 15, cashOutMonth: 16, totalRaised: 300_000, totalBurn: 1_440_000, endCash: -540_000 });
+    expect(raise.structuredContent.diff).toMatchObject({ runwayMonths: 5, cashOutMonth: 5, endCash: 300_000, totalRaised: 300_000, totalBurn: 0, lastsLonger: 'b' });
+    // The saved plan on both sides: every difference is zero.
+    const same = await tool('compare_runway_plans', { a: {}, b: {} });
+    expect(same.isError).toBeFalsy();
+    expect(same.structuredContent.diff).toEqual({
+      runwayMonths: 0,
+      cashOutMonth: 0,
+      endCash: 0,
+      totalRaised: 0,
+      totalBurn: 0,
+      breakevenMonth: 0,
+      cashFlowPositiveMonth: 0,
+      lastsLonger: 'tie',
+    });
+    expect(same.content[0].text).toContain('Difference (B - A): runway 0.0 months, cash-out 0 months, cash at horizon $0, total raised $0, total burn $0. Both plans last the same (10.0 months).');
+    expect(readFileSync(workspaceFile, 'utf8')).toBe(before);
+  });
+
+  it('refuses a bad plan and names the side (Plan A / Plan B), saving nothing', async () => {
+    const before = readFileSync(workspaceFile, 'utf8');
+    const badA = await tool('compare_runway_plans', { a: { cash: 'lots' }, b: {} });
+    expect(badA.isError).toBe(true);
+    expect(badA.content[0].text).toContain('Plan A: cash: ');
+    const badB = await tool('compare_runway_plans', { a: {}, b: { monthlyPayroll: -1 } });
+    expect(badB.isError).toBe(true);
+    expect(badB.content[0].text).toContain('Plan B: monthlyPayroll: ');
+    const badHire = await tool('compare_runway_plans', { a: {}, b: { hires: [{ month: 0, monthlyCost: 1 }] } });
+    expect(badHire.isError).toBe(true);
+    expect(badHire.content[0].text).toContain('Plan B: hires.0.month: ');
+    const unknownB = await tool('compare_runway_plans', { a: {}, b: { monthlyBurn: 5_000 } });
+    expect(unknownB.isError).toBe(true);
+    expect(unknownB.content[0].text).toContain('Plan B: Unknown field monthlyBurn.');
+    const missingB = await tool('compare_runway_plans', { a: {} });
+    expect(missingB.isError).toBe(true);
+    expect(missingB.content[0].text).toContain('Plan B: ');
+    const missingA = await tool('compare_runway_plans', { b: {} });
+    expect(missingA.isError).toBe(true);
+    expect(missingA.content[0].text).toContain('Plan A: ');
+    const extra = await tool('compare_runway_plans', { a: {}, b: {}, save: false });
+    expect(extra.isError).toBe(true);
+    expect(extra.content[0].text).toContain('Unknown field save.');
+    expect(readFileSync(workspaceFile, 'utf8')).toBe(before);
   });
 });
 

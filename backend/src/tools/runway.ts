@@ -2,13 +2,14 @@
 import type { McpServer } from '@modelcontextprotocol/server';
 import { registerAppTool } from '@modelcontextprotocol/ext-apps/server';
 import { z } from 'zod';
-import { sectionRevisions } from '../store';
+import { currentMonth, isoDate, sectionRevisions } from '../store';
+import { runwayCompareReport } from '../summaries';
 import type { ToolDeps } from './deps';
-import { OVERWRITE } from './annotations';
-import { defined, modelInput, runwayShape } from './schemas';
+import { OVERWRITE, READ_ONLY } from './annotations';
+import { compareRunwayPlansSchema, defined, modelInput, runwayShape } from './schemas';
 
 export function registerRunwayTools(server: McpServer, deps: ToolDeps): void {
-  const { store, payload, fromModel, whatIfBase, ui } = deps;
+  const { store, payload, fail, fromModel, whatIfBase, ui } = deps;
 
   registerAppTool(
     server,
@@ -37,6 +38,32 @@ export function registerRunwayTools(server: McpServer, deps: ToolDeps): void {
         w.runway = { ...w.runway, ...patch };
       });
       return payload('runway', ws, note);
+    },
+  );
+
+  registerAppTool(
+    server,
+    'compare_runway_plans',
+    {
+      title: 'Compare two runway plans',
+      description:
+        'Compare two runway plans side by side with the same simulator as runway_simulator. Pass a (Plan A) and b (Plan B), two runway plans with the runway simulator\'s fields (cash, monthlyRevenue, revenueGrowthPct, grossMarginPct, monthlyPayroll, monthlyOpex, opexGrowthPct, hires, raises, oneOffs, horizonMonths). Every field is optional: omitted fields keep the saved values, and hires, raises and oneOffs replace the saved lists; nothing is saved. Each plan is simulated with the cash from option exercises on the cap table included in cash in the bank. For each side it returns runway months, the cash-out month and label, cash at the horizon (endCash), whether the plan is default alive or dead (status and defaultAlive), total raised, total burn over the horizon (monthly net burn summed, excluding fundraises, i.e. cash + total raised - endCash; negative when the plan generates cash) and the first month it turns cash-flow positive (breakevenMonth / breakevenLabel, null if never), plus diff: the difference B minus A for each figure (null when only one side has a value) and lastsLonger (a, b or tie). Text: a compact Plan A / Plan B table and the difference line; structuredContent is { a, b, diff }. Read-only; validation errors name Plan A or Plan B.',
+      inputSchema: compareRunwayPlansSchema,
+      annotations: READ_ONLY,
+      _meta: { ui },
+    },
+    async ({ a, b }) => {
+      // A what-if never saves, and like runway_simulator's save=false it never takes a number from the sample
+      // that was not given: while the workspace is still the sample, the plans start from a blank runway plan.
+      // The view still receives the saved workspace (the sample on a first run); nothing is written.
+      const { saved, draft } = await whatIfBase();
+      try {
+        const report = runwayCompareReport(draft, a, b, { month: currentMonth(), asOf: isoDate() });
+        return payload('runway', saved, report.lines.join('\n'), { a: report.a, b: report.b, diff: report.diff });
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        return fail(message, { error: message });
+      }
     },
   );
 }

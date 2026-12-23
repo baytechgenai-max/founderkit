@@ -5,6 +5,7 @@
 import {
   buildInvestorUpdate,
   compareOffers,
+  compareRunwayPlans,
   computeCapTable,
   computeMetrics,
   computeRoundPath,
@@ -32,9 +33,12 @@ import {
   runwayText,
   runwayWithOptionCash,
   simulateRunway,
+  type RunwayComparison,
+  type RunwayInput,
+  type RunwayPlanSummary,
   type SentUpdate,
 } from '@founderkit/core';
-import type { Workspace } from './store';
+import { currentMonth, isoDate, type Workspace } from './store';
 
 export type View = 'overview' | 'runway' | 'captable' | 'metrics' | 'pipeline' | 'update';
 
@@ -47,6 +51,8 @@ export type UiSupport = 'yes' | 'no' | 'unknown';
 
 /** Runway statuses in words: the model repeats these to the founder. */
 const STATUS_WORDS: Record<string, string> = {
+  'not-started': 'not set up',
+  'no-burn': 'no burn',
   'default-dead': 'default dead',
   'default-alive': 'default alive',
   profitable: 'profitable',
@@ -76,6 +82,105 @@ function runwayLines(ws: Workspace, month: string): string[] {
     if (need > 0) lines.push(`- Reaching 18 months of runway on this plan needs about ${fmtMoney(need, c)} of new cash today.`);
   }
   return lines;
+}
+
+/** The fields of a runway plan the founder can override in compare_runway_plans (the runway simulator's inputs). */
+export type RunwayPlanPatch = Partial<
+  Pick<
+    RunwayInput,
+    | 'cash'
+    | 'monthlyRevenue'
+    | 'revenueGrowthPct'
+    | 'grossMarginPct'
+    | 'monthlyPayroll'
+    | 'monthlyOpex'
+    | 'opexGrowthPct'
+    | 'hires'
+    | 'raises'
+    | 'oneOffs'
+    | 'horizonMonths'
+  >
+>;
+
+/** The comparison report (compare_runway_plans): the structured comparison and the model's text. */
+export interface RunwayCompareReport extends RunwayComparison {
+  lines: string[];
+}
+
+const signedMoney = (n: number, c: string): string => (n > 0 ? `+${fmtMoney(n, c)}` : fmtMoney(n, c));
+const signedMonths = (n: number): string => `${n > 0 ? '+' : ''}${n.toFixed(1)}`;
+const signedMonthsInt = (n: number): string => `${n > 0 ? '+' : ''}${n} ${Math.abs(n) === 1 ? 'month' : 'months'}`;
+const runwayCell = (s: RunwayPlanSummary): string =>
+  s.status === 'not-started' ? 'not set up' : s.runwayMonths === null ? `${s.horizonMonths}+ months` : `${s.runwayMonths.toFixed(1)} months`;
+
+/**
+ * Two runway plans side by side (compare_runway_plans): each plan is the saved runway plan with the given fields
+ * overlaid (hires, raises and oneOffs replace the saved lists; omitted fields keep the saved values), run through
+ * the same simulateRunway as the Runway view and text summary, with the option exercise cash from the cap table
+ * included in cash today. Text: a compact Plan A / Plan B table and the difference line (B minus A, and which plan
+ * lasts longer). An error while building a plan names the side (Plan A / Plan B).
+ */
+export function runwayCompareReport(ws: Workspace, a: RunwayPlanPatch, b: RunwayPlanPatch, opts: { month?: string; asOf?: string } = {}): RunwayCompareReport {
+  const c = ws.company.currency;
+  const month = opts.month ?? currentMonth();
+  const asOf = opts.asOf ?? isoDate();
+  const planFor = (patch: RunwayPlanPatch): RunwayInput => {
+    const merged: RunwayInput = { ...ws.runway };
+    for (const [k, v] of Object.entries(patch)) if (v !== undefined) (merged as unknown as Record<string, unknown>)[k] = v;
+    merged.startMonth = month;
+    merged.currency = c;
+    return runwayWithOptionCash(merged, { ...ws.capTable, asOf });
+  };
+  let planA: RunwayInput;
+  let planB: RunwayInput;
+  try {
+    planA = planFor(a);
+  } catch (err) {
+    throw new Error(`Plan A: ${err instanceof Error ? err.message : String(err)}`);
+  }
+  try {
+    planB = planFor(b);
+  } catch (err) {
+    throw new Error(`Plan B: ${err instanceof Error ? err.message : String(err)}`);
+  }
+  const cmp = compareRunwayPlans(planA, planB);
+  const { a: sa, b: sb, diff } = cmp;
+  const lines = [`Runway plan comparison (${c}; planning model):`];
+  if (sa.horizonMonths !== sb.horizonMonths) {
+    lines.push(`- Plan A is projected over ${plural(sa.horizonMonths, 'month')}; Plan B over ${plural(sb.horizonMonths, 'month')}.`);
+  }
+  const rows = [
+    ['Runway', runwayCell(sa), runwayCell(sb)],
+    ['Cash-out', sa.cashOutLabel ?? 'never', sb.cashOutLabel ?? 'never'],
+    ['Cash at horizon', fmtMoney(sa.endCash, c), fmtMoney(sb.endCash, c)],
+    ['Status', STATUS_WORDS[sa.status] ?? sa.status, STATUS_WORDS[sb.status] ?? sb.status],
+    ['Total raised', fmtMoney(sa.totalRaised, c), fmtMoney(sb.totalRaised, c)],
+    ['Total burn', fmtMoney(sa.totalBurn, c), fmtMoney(sb.totalBurn, c)],
+    ['Cash-flow positive', sa.breakevenLabel ?? 'never', sb.breakevenLabel ?? 'never'],
+  ];
+  lines.push(...alignedTable(['', 'Plan A', 'Plan B'], rows).map((l) => `  ${l}`));
+  const parts: string[] = [];
+  if (diff.runwayMonths !== null) parts.push(`runway ${signedMonths(diff.runwayMonths)} months`);
+  if (diff.cashOutMonth !== null && (sa.cashOutMonth !== null || sb.cashOutMonth !== null)) parts.push(`cash-out ${signedMonthsInt(diff.cashOutMonth)}`);
+  parts.push(`cash at horizon ${signedMoney(diff.endCash, c)}`);
+  parts.push(`total raised ${signedMoney(diff.totalRaised, c)}`);
+  parts.push(`total burn ${signedMoney(diff.totalBurn, c)}`);
+  if (diff.breakevenMonth !== null && (sa.breakevenMonth !== null || sb.breakevenMonth !== null)) {
+    parts.push(`cash-flow positive ${signedMonthsInt(diff.breakevenMonth)}`);
+  }
+  const horizon = sa.horizonMonths === sb.horizonMonths ? `the ${sa.horizonMonths}-month horizon` : `their horizons (${sa.horizonMonths} and ${sb.horizonMonths} months)`;
+  const longer =
+    diff.lastsLonger === 'a'
+      ? `Plan A lasts longer (${runwayCell(sa)} vs ${runwayCell(sb)}).`
+      : diff.lastsLonger === 'b'
+        ? `Plan B lasts longer (${runwayCell(sb)} vs ${runwayCell(sa)}).`
+        : sa.runwayMonths !== null
+          ? `Both plans last the same (${runwayCell(sa)}).`
+          : sa.status === 'not-started'
+            ? 'Neither plan has numbers yet.'
+            : `Both plans last past ${horizon}.`;
+  lines.push(`Difference (B - A): ${parts.join(', ')}. ${longer}`);
+  return { a: sa, b: sb, diff, lines };
 }
 
 /** "1x non-participating", "2x participating capped at 3x, seniority 1". */

@@ -5,6 +5,7 @@ compare it with something written independently of the code, and what it leaves 
 read for this page; "not checked" means the formula is a common convention that was not compared with a primary
 source. Nothing here is legal, tax or investment advice.
 
+Last reviewed: 2026-12-24 (round 33: runway plan comparison — `compareRunwayPlans` / `compare_runway_plans` runs `simulateRunway` on each plan (no separate model) and reports runway months, cash-out month, cash at the horizon, default alive/dead, total raised, total burn (cash + total raised - cash at horizon), the first cash-flow-positive month (operating breakeven, one-offs excluded), the B minus A difference and which plan lasts longer; validation errors name Plan A / Plan B; read-only. No new formula: every figure comes from `simulateRunway`.)
 Last reviewed: 2026-12-24 (round 32: multi-round forecast — `roundForecast` / `round_forecast` chains `computeRoundPath` / `computeCapTable` over 1 to 5 future priced rounds, each on the cap table the round before it leaves, so each price per share is the pre-money over the post-round fully diluted shares; each round may size the option pool to `poolPct` 0 to 30 of post-money fully diluted; it reports each round's terms, every holder's ownership before and after, and the founders' total dilution from today to the last round; no round math of its own). Code: `code/src/rounds.ts`.
 Last reviewed: 2026-12-23 (round 31: printable one-page company summary — `exportSummaryHtml`, `export_summary` and the overview view's "Download company summary (HTML)"; no new math: the ownership and option pool rows come from `computeCapTable` (or `computeRoundPath`'s final cap table when later rounds are modelled), the latest round from the same result, runway from `simulateRunway` with option exercise cash, the key metrics from `updateFigures` / `updateRows` and `computeMetrics`; all text is HTML-escaped; inline CSS only, no scripts or external requests). Code: `code/src/summary-html.ts`.
 Last reviewed: 2026-12-23 (round 31: round scenarios — `roundScenarios` / `round_scenarios` price the same priced round as `computeCapTable` at 1 to 20 pre-money valuations for one raise (optional `poolPct`, 0 to 30, of post-money fully diluted, and `investor` name), with no round math of their own: price per share, new shares, post-money and each row's ownership before and after; round 30: option pool top-up before a priced round — `round.poolTopUp` `{ shares }` (new unissued option shares) or `{ percentOfPost }` (pool sized to that percent of post-money fully diluted, 0 to 50), issued pre-money; the new shares are the same unissued pool row as `targetPoolPct` and the exit waterfall is unchanged; round 29: option vesting — `grantDate`, `totalMonths` monthly vesting and `cliffMonths`; the unvested part is not exercisable and is not paid at an exit; OCF `vestings` export/import; expiry, early exercise and tax are not modelled; round 27: OCF option grants round trip — the export writes each grant whole at its strike with any exercise as a `TX_EQUITY_COMPENSATION_EXERCISE` and the import restores the grants, so the exit spread survives; `exitPayoutFn` takes `dissolution`; the exit note when every struck grant is exercised; before a priced round a convertible note is debt repaid its principal plus interest accrued to the exit date, `exitDate`; earlier the same day: the Dissolution Event, a SAFE before a priced round paid its Purchase Amount back and never converts; pay-to-play on a term sheet, and the notes' anti-dilution, MFN and annual compounding in the comparison; 2026-12-22: MFN and anti-dilution on convertible notes; 2026-12-21: a participation cap at or below the preference pays as non-participating, in the split and in a SAFE's Liquidity Capitalization; 2026-12-20: the term sheet comparison added; 2026-12-19: convertible notes and pro rata rights; earlier: later rounds, the second-engine check and the OCF import on 2026-12-17). Code: `code/src/` (pure functions, no dependencies).
@@ -698,6 +699,17 @@ every series pari passu.
   equals omitting it; five rounds compound 1.25x shares each; a down round prices and warns; a single round matches
   `round_scenarios` (and `computeCapTable`) in every number and holder, plus its `raise`; validation (empty / 6 rounds, non-object, preMoney and raise 0 /
   negative / NaN / Infinity / non-number, poolPct -1 / 31, empty investor).
+- **Runway plan comparison** (`code/test/runway-compare.test.ts`, 12 tests, hand-computed; `backend/test/compare-runway.test.ts`,
+  15 tests; `backend/test/server.e2e.test.ts`, 3 tests over stdio): $600K in the bank at $60K/month = 10.0 months, out in
+  month 11 (2027-10 from 2026-12), -$840K at month 24, total burn $1.44M; a $10K/month hire from month 1 = 8.57 months,
+  out in month 9 (2027-08), total burn $1.68M; the same hire from month 3 = 8.86 months; a $300K raise in month 6 =
+  15.0 months, out in month 16 (2028-03), total burn unchanged; identical plans show zero difference on every figure
+  with `lastsLonger: 'tie'`; $30K revenue growing 20% against $50K costs breaks even in month 4 (default alive, cash-flow
+  positive 2027-03, endCash $1,087,415.07, total burn -$587,415.07); already profitable in month 1 (total burn -$840K);
+  a beyond-horizon plan beats a dead one with null differences; a blank plan is not set up; differing horizons; option
+  exercise cash ($10,000: 10.17 months); omitted fields keep the saved values and `hires` replaces the saved list;
+  validation (missing side, bad values, unknown fields inside a plan and at the top level) names Plan A / Plan B;
+  nothing saved (the file is byte for byte the same) and on the sample partial plans start blank.
 - **Migration** (`backend/test/migration.liquidation.test.ts`): a workspace file written by 0.1 loads to the same cap
   table and the same section revisions that 0.1 computes, and gets the standard terms.
 
@@ -773,6 +785,7 @@ every series pari passu.
 | Default alive / dead | Alive if operating costs are covered (to the cent) before the cash runs out, within the horizon | Paul Graham, "Default Alive or Default Dead?" (2015) | The question is PG's; see limits |
 | Raise needed for N months | The lowest cash point over N months, as a positive amount (rounded up to a whole unit) | Own model | Own model |
 | Scenarios | Optimistic: growth x 1.5; pessimistic: growth x 0.5 (reversed for negative growth); lean | Own convention | Own convention |
+| Plan comparison (2026-12-24) | `compareRunwayPlans(a, b)` runs `simulateRunway` on each plan (no separate model) and reports per side `horizonMonths`, `runwayMonths`, `cashOutMonth` / `cashOutLabel`, `endCash`, `status` and `defaultAlive` (true for default-alive or profitable, false for default-dead, null otherwise), `totalRaised`, `totalBurn` (= cash + totalRaised - endCash: monthly net burn summed, excluding fundraises; negative when the plan generates cash), `breakevenMonth` / `breakevenLabel` / `cashFlowPositiveMonth` (first month operating burn, excluding one-offs, is zero or negative with revenue). `diff` is B minus A (0 when both sides are null, null when only one is) and `lastsLonger` (`a`, `b` or `tie`; a not-started plan does not win) | Same runway model as `runway_simulator` | Checked by hand (`code/test/runway-compare.test.ts`: $600K at $60K/month = 10.0 months, out in month 11; a $10K hire from month 1 = 8.57 months, out in month 9; a $300K raise in month 6 = 15.0 months, out in month 16; breakeven in month 4 on $30K revenue growing 20% against $50K costs) |
 
 ### Independent checks
 
@@ -783,6 +796,9 @@ every series pari passu.
   funded with the raise needed no longer runs out and one dollar less does; a dollar more in the bank lowers the ask by
   a dollar; a longer target never needs less; the same answer when every amount is scaled; burn that returns after
   breakeven is reported.
+- Plan comparison (`code/test/runway-compare.test.ts`, 12 tests, hand-computed): the base plan, a hire, a raise, identical
+  plans (all differences 0), breakeven month 4, a profitable plan, a beyond-horizon plan, differing horizons and a blank
+  plan; `totalBurn` equals cash plus total raised less `endCash` to the cent.
 
 ### Limits
 

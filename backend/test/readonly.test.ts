@@ -67,16 +67,17 @@ async function readEverything(home: string): Promise<string[]> {
     const { tools } = await client.listTools();
     const readOnly = tools.filter((t) => t.annotations?.readOnlyHint === true);
     // The five there are today; a new one is picked up by the loop below.
-    expect(readOnly.map((t) => t.name).sort()).toEqual(expect.arrayContaining(['exit_scenarios', 'export_ocf', 'export_summary', 'fk_get_state', 'founder_dashboard', 'round_forecast', 'round_scenarios']));
+    expect(readOnly.map((t) => t.name).sort()).toEqual(expect.arrayContaining(['compare_runway_plans', 'exit_scenarios', 'export_ocf', 'export_summary', 'fk_get_state', 'founder_dashboard', 'round_forecast', 'round_scenarios']));
     // exit_scenarios needs its sale prices, round_scenarios its raise and valuations and round_forecast its rounds; the others are called bare.
     const argsFor: Record<string, Record<string, unknown>> = {
       exit_scenarios: { exitPrices: [10_000_000] },
       round_scenarios: { raise: 6_000_000, preMoneys: [24_000_000] },
       round_forecast: { rounds: [{ preMoney: 24_000_000, raise: 6_000_000 }] },
+      compare_runway_plans: { a: {}, b: { hires: [{ month: 1, monthlyCost: 10_000 }] } },
     };
     for (const t of readOnly) {
       const required = (t.inputSchema as { required?: string[] }).required ?? [];
-      const want = t.name === 'exit_scenarios' ? ['exitPrices'] : t.name === 'round_scenarios' ? ['raise', 'preMoneys'] : t.name === 'round_forecast' ? ['rounds'] : [];
+      const want = t.name === 'exit_scenarios' ? ['exitPrices'] : t.name === 'round_scenarios' ? ['raise', 'preMoneys'] : t.name === 'round_forecast' ? ['rounds'] : t.name === 'compare_runway_plans' ? ['a', 'b'] : [];
       expect({ tool: t.name, required }).toEqual({ tool: t.name, required: want });
       await call(t.name, argsFor[t.name] ?? {});
       called.push(t.name);

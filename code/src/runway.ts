@@ -378,3 +378,120 @@ export function runwayScenarios(raw: RunwayInput): RunwayScenario[] {
     },
   ];
 }
+
+/** One side of a runway plan comparison: the figures compare_runway_plans reports for a plan. */
+export interface RunwayPlanSummary {
+  /** Months the plan was projected over. */
+  horizonMonths: number;
+  /** Months until cash hits zero (fractional), or null when it never does inside the horizon. */
+  runwayMonths: number | null;
+  cashOutMonth: number | null;
+  cashOutLabel: string | null;
+  /** Cash in the bank at the end of the plan's horizon (negative when the plan ran out and kept spending). */
+  endCash: number;
+  status: RunwayStatus;
+  /**
+   * true = default alive (breakeven before the cash runs out, or already profitable), false = default dead
+   * (cash runs out inside the horizon), null = neither (not set up, no burn, or not at breakeven yet).
+   */
+  defaultAlive: boolean | null;
+  totalRaised: number;
+  /**
+   * Total net burn over the horizon: the sum of monthly net burn (operating burn plus one-offs, excluding
+   * fundraises), equal to cash + totalRaised - endCash. Negative when the plan generates cash over the horizon.
+   */
+  totalBurn: number;
+  /** First month operating burn (excluding one-offs) is zero or negative with revenue; null if never. */
+  breakevenMonth: number | null;
+  breakevenLabel: string | null;
+  /** The same month as `breakevenMonth`: the month the plan first turns cash-flow positive. */
+  cashFlowPositiveMonth: number | null;
+}
+
+/** B minus A for each comparable figure; null when only one side has a value (one runs out, the other does not). */
+export interface RunwayPlanDiff {
+  runwayMonths: number | null;
+  cashOutMonth: number | null;
+  endCash: number;
+  totalRaised: number;
+  totalBurn: number;
+  breakevenMonth: number | null;
+  cashFlowPositiveMonth: number | null;
+  /** Which plan lasts longer: the one with more runway months, or the one that lasts past the horizon. */
+  lastsLonger: 'a' | 'b' | 'tie';
+}
+
+export interface RunwayComparison {
+  a: RunwayPlanSummary;
+  b: RunwayPlanSummary;
+  diff: RunwayPlanDiff;
+}
+
+function runwayPlanSummary(r: RunwayResult): RunwayPlanSummary {
+  const defaultAlive = r.status === 'default-alive' || r.status === 'profitable' ? true : r.status === 'default-dead' ? false : null;
+  return {
+    horizonMonths: r.input.horizonMonths,
+    runwayMonths: r.runwayMonths,
+    cashOutMonth: r.cashOutMonth,
+    cashOutLabel: r.cashOutLabel,
+    endCash: r.endCash,
+    status: r.status,
+    defaultAlive,
+    totalRaised: r.totalRaised,
+    // endCash = cash + totalRaised - totalBurn, so this matches the reported cash to the cent (summing the
+    // rounded monthly net burns drifts by a cent on growing plans).
+    totalBurn: r2(r.input.cash + r.totalRaised - r.endCash),
+    breakevenMonth: r.breakevenMonth,
+    breakevenLabel: r.breakevenLabel,
+    cashFlowPositiveMonth: r.breakevenMonth,
+  };
+}
+
+/**
+ * Compare two runway plans side by side with the same simulator as runway_simulator (no separate model):
+ * each plan's runway months, cash-out month, cash at the horizon, default alive/dead, total raised, total burn
+ * and first cash-flow-positive month, the difference B minus A, and which plan lasts longer.
+ */
+export function compareRunwayPlans(a: RunwayInput, b: RunwayInput): RunwayComparison {
+  const sa = runwayPlanSummary(simulateRunway(a));
+  const sb = runwayPlanSummary(simulateRunway(b));
+  // Both null means the same thing on both sides (e.g. neither runs out), so the difference is 0;
+  // one null and one number is not comparable and stays null.
+  const delta = (x: number | null, y: number | null): number | null =>
+    x === null && y === null ? 0 : x === null || y === null ? null : r2(y - x);
+  // A plan with no numbers at all (not set up) has no runway to compare: the other plan lasts longer.
+  const aBlank = sa.status === 'not-started';
+  const bBlank = sb.status === 'not-started';
+  const lastsLonger: RunwayPlanDiff['lastsLonger'] =
+    aBlank && bBlank
+      ? 'tie'
+      : aBlank
+        ? 'b'
+        : bBlank
+          ? 'a'
+          : sa.runwayMonths === null && sb.runwayMonths === null
+            ? 'tie'
+            : sa.runwayMonths === null
+              ? 'a'
+              : sb.runwayMonths === null
+                ? 'b'
+                : sb.runwayMonths > sa.runwayMonths
+                  ? 'b'
+                  : sa.runwayMonths > sb.runwayMonths
+                    ? 'a'
+                    : 'tie';
+  return {
+    a: sa,
+    b: sb,
+    diff: {
+      runwayMonths: delta(sa.runwayMonths, sb.runwayMonths),
+      cashOutMonth: delta(sa.cashOutMonth, sb.cashOutMonth),
+      endCash: r2(sb.endCash - sa.endCash),
+      totalRaised: r2(sb.totalRaised - sa.totalRaised),
+      totalBurn: r2(sb.totalBurn - sa.totalBurn),
+      breakevenMonth: delta(sa.breakevenMonth, sb.breakevenMonth),
+      cashFlowPositiveMonth: delta(sa.breakevenMonth, sb.breakevenMonth),
+      lastsLonger,
+    },
+  };
+}
