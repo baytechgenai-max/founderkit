@@ -131,6 +131,8 @@ export interface RoundPath {
   payToPlay: PayToPlayRound[];
   /** The cap table after the last round with no pay-to-play provision (null when no round has one). */
   finalWithoutPayToPlay: CapTableResult | null;
+  /** Cash the company receives from option exercises across the path (exercised x strike; in the priced round). */
+  optionCash: number;
   warnings: string[];
   insights: string[];
 }
@@ -339,7 +341,7 @@ export function computeRoundPath(raw: RoundPathInput): RoundPath {
   const main = runPath(raw, true, true);
   const { first, results, stages } = main;
   const warnings = [...main.warnings];
-  if (main.ignored) return { stages, results: [], final: first, finalRoundName: null, antiDilution: [], payToPlay: [], finalWithoutPayToPlay: null, warnings, insights: [] };
+  if (main.ignored) return { stages, results: [], final: first, finalRoundName: null, antiDilution: [], payToPlay: [], finalWithoutPayToPlay: null, optionCash: first.optionCash, warnings, insights: [] };
 
   // Without anti-dilution (notes' protections left out) and without pay-to-play: the same path again, to show
   // what each one changes. Taken separately, so one comparison does not hide the other.
@@ -465,7 +467,8 @@ export function computeRoundPath(raw: RoundPathInput): RoundPath {
     }
   }
   const finalWithoutPayToPlay = plainP2P ? plainP2P.results[plainP2P.results.length - 1] ?? null : null;
-  return { stages, results, final: results[results.length - 1]!, finalRoundName: results[results.length - 1]!.roundName, antiDilution, payToPlay, finalWithoutPayToPlay, warnings, insights };
+  const optionCash = results.reduce((a, r) => a + r.optionCash, 0);
+  return { stages, results, final: results[results.length - 1]!, finalRoundName: results[results.length - 1]!.roundName, antiDilution, payToPlay, finalWithoutPayToPlay, optionCash, warnings, insights };
 }
 
 /** Ownership by holder across the stages: one row per id, `pcts[i]` null where the holder is not yet on the table. */

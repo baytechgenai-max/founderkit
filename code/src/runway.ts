@@ -3,6 +3,7 @@
  * Month 1 is the first projected month (the current month).
  */
 import { fmtMoney } from './format';
+import { optionExerciseCash } from './captable';
 
 export interface Hire {
   /** Stable row id (the store fills it in); lets two windows edit different rows. */
@@ -24,8 +25,13 @@ export interface CashEvent {
 }
 
 export interface RunwayInput {
-  /** Cash in the bank today. */
+  /** Cash in the bank today (entered by the founder; see `cashFromExercises` for the part added from the cap table). */
   cash: number;
+  /**
+   * Cash the company receives from option exercises on the cap table (`CapTableResult.optionCash`: exercised x strike),
+   * added to `cash` in the bank today (and to `NormalizedRunwayInput.cash`). Set by `runwayWithOptionCash`.
+   */
+  cashFromExercises?: number;
   /** Revenue in month 1. */
   monthlyRevenue?: number;
   /** Month-over-month revenue growth, in percent. */
@@ -51,7 +57,10 @@ export interface RunwayInput {
 }
 
 export interface NormalizedRunwayInput {
+  /** Cash in the bank today, including `cashFromExercises`. */
   cash: number;
+  /** Part of `cash` that came from option exercises (0 when none). */
+  cashFromExercises: number;
   monthlyRevenue: number;
   revenueGrowthPct: number;
   grossMarginPct: number;
@@ -124,8 +133,10 @@ export function normalizeRunwayInput(raw: RunwayInput): NormalizedRunwayInput {
   const hires = (raw.hires ?? [])
     .filter((h) => h && Number.isFinite(h.month) && Number.isFinite(h.monthlyCost) && h.monthlyCost > 0)
     .map((h) => ({ month: Math.max(1, Math.round(h.month)), monthlyCost: h.monthlyCost, title: h.title }));
+  const cashFromExercises = Math.max(0, num(raw.cashFromExercises));
   return {
-    cash: num(raw.cash),
+    cash: num(raw.cash) + cashFromExercises,
+    cashFromExercises,
     monthlyRevenue: Math.max(0, num(raw.monthlyRevenue)),
     revenueGrowthPct: clamp(num(raw.revenueGrowthPct), -100, 500),
     grossMarginPct: clamp(num(raw.grossMarginPct, 100), 0, 100),
@@ -247,6 +258,9 @@ export function runwayInsights(r: RunwayResult): string[] {
     out.push('No numbers yet. Add cash in the bank, monthly burn and revenue to get a runway.');
     return out;
   }
+  if (r.input.cashFromExercises > 0) {
+    out.push(`Cash in the bank includes ${fmtMoney(r.input.cashFromExercises, c)} from option exercises (exercised x strike) on the cap table.`);
+  }
   const recurringCosts = r.input.monthlyPayroll + r.input.monthlyOpex + r.input.hires.reduce((a, h) => a + h.monthlyCost, 0);
   if (recurringCosts <= 0 && r.input.monthlyRevenue <= 0) {
     out.push('No recurring revenue or costs entered, so only one-off cash events affect this projection.');
@@ -308,6 +322,17 @@ export function requiredRaise(raw: RunwayInput, targetMonths: number): number {
   const horizon = clamp(Math.round(targetMonths), 1, 120);
   const r = simulateRunway({ ...raw, horizonMonths: horizon });
   return r.minCash < 0 ? Math.ceil(-r.minCash) : 0;
+}
+
+/**
+ * The runway plan with the cash the company receives from option exercises carried into the cash in the bank today:
+ * `cashFromExercises` = `optionExerciseCash(capTable)` (the same total as `CapTableResult.optionCash`). The runway
+ * months, cash-out month, breakeven and raise needed are then computed from the cash including the exercise payments.
+ * Without exercised options the plan is returned unchanged.
+ */
+export function runwayWithOptionCash(plan: RunwayInput, capTable: Pick<import('./captable').CapTableInput, 'optionGrants'> | null | undefined): RunwayInput {
+  const cash = optionExerciseCash(capTable);
+  return cash > 0 ? { ...plan, cashFromExercises: cash } : plan;
 }
 
 export interface RunwayScenario {

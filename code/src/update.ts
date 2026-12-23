@@ -9,7 +9,8 @@
 import { fmtAmount, fmtMoney, fmtNum, fmtPct, fmtProgressPct, toFixedSigned } from './format';
 import { computeMetrics, type MetricsInput } from './metrics';
 import { pipelineStats, type Investor } from './pipeline';
-import { simulateRunway, type RunwayInput, type RunwayStatus } from './runway';
+import { runwayWithOptionCash, simulateRunway, type RunwayInput, type RunwayStatus } from './runway';
+import type { CapTableInput } from './captable';
 
 /** The parts of a workspace an update reads. */
 export interface UpdateWorkspace {
@@ -17,6 +18,8 @@ export interface UpdateWorkspace {
   runway: RunwayInput;
   metrics: MetricsInput;
   pipeline: { roundName?: string; target: number | null; investors: Investor[] };
+  /** The cap table's option grants: the cash from exercises is added to the cash in the bank (as the Runway view does). */
+  capTable?: Pick<CapTableInput, 'optionGrants'>;
 }
 
 /** The words of an update. Every list is optional; an empty one is left out of the text. */
@@ -200,7 +203,7 @@ const given = (v: unknown): v is number => typeof v === 'number' && Number.isFin
 /** The numbers an update reports for `month`, from the same engines the other views use. */
 export function updateFigures(ws: UpdateWorkspace, month: string, today?: string): UpdateFigures {
   const currency = ws.company.currency || 'USD';
-  const r = simulateRunway({ ...ws.runway, startMonth: month, currency });
+  const r = simulateRunway({ ...runwayWithOptionCash(ws.runway, ws.capTable), startMonth: month, currency });
   const m = computeMetrics({ ...ws.metrics, currency });
   const metric = (key: string): number | null => m.metrics.find((x) => x.key === key)?.value ?? null;
   const target = given(ws.pipeline.target) && ws.pipeline.target > 0 ? ws.pipeline.target : null;

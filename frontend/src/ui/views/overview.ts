@@ -1,4 +1,4 @@
-import { computeCapTable, computeMetrics, fmtAmount, fmtMetric, fmtPct, pipelineStats, simulateRunway } from '@founderkit/core';
+import { computeCapTable, computeMetrics, fmtAmount, fmtMetric, fmtPct, pipelineStats, runwayWithOptionCash, simulateRunway } from '@founderkit/core';
 import { esc, list } from '../components';
 import type { State, UiContext, ViewDefinition } from '../types';
 
@@ -19,7 +19,7 @@ const overview: ViewDefinition = {
   render(s: State, ctx: UiContext): string {
     const ws = s.workspace;
     const c = ws.company.currency;
-    const r = simulateRunway({ ...ws.runway, startMonth: s.month, currency: c });
+    const r = simulateRunway({ ...runwayWithOptionCash(ws.runway, ws.capTable), startMonth: s.month, currency: c });
     const m = computeMetrics({ ...ws.metrics, currency: c });
     const p = pipelineStats(ws.pipeline.investors, { target: ws.pipeline.target, today: s.today, currency: c });
 

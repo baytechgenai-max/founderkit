@@ -252,6 +252,7 @@ const grantRow = (strict: boolean) => {
       strikePrice: strict ? z.number().min(0, 'strikePrice must be 0 or more.').max(1e12) : posMoney,
       exercised: strict ? z.number().int('Use a whole number of shares.').min(0, 'exercised must be 0 or more.').max(1e13).optional() : shareCount.optional(),
       kind: z.enum(['founder', 'investor', 'employee', 'advisor', 'other']).optional().describe("Kind of the common row an exercise creates. Default 'employee'."),
+      afterRound: z.boolean().optional().describe('true = granted AFTER the priced round closes, out of the post-round pool: not in the round pre-money, the round price and pool top-up are unchanged and the unissued pool falls by the grant. Default false (granted before the round).'),
     },
     strict,
   );

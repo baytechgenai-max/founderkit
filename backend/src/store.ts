@@ -452,6 +452,7 @@ function repairGrant(input: unknown): OptionGrant | null {
     strikePrice: clamp(numOr(g.strikePrice), 0, 1e12),
     ...(exercised > 0 ? { exercised } : {}),
     ...(kind ? { kind } : {}),
+    ...(g.afterRound === true ? { afterRound: true } : {}),
   };
 }
 

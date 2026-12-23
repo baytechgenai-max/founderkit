@@ -1,4 +1,4 @@
-import { fmtMoney, requiredRaise, runwayScenarios, simulateRunway } from '@founderkit/core';
+import { fmtMoney, optionExerciseCash, requiredRaise, runwayScenarios, runwayWithOptionCash, simulateRunway } from '@founderkit/core';
 import { SUBSCRIPTION_SOURCES_MENU } from '../subscriptions';
 import { registerAction } from '../actions';
 import { esc, field, list, tile } from '../components';
@@ -137,9 +137,10 @@ const runway: ViewDefinition = {
   render(s: State, ctx: UiContext): string {
     const ws = s.workspace;
     const c = ws.company.currency;
-    const input = { ...ws.runway, startMonth: s.month, currency: c };
+    const input = { ...runwayWithOptionCash(ws.runway, ws.capTable), startMonth: s.month, currency: c };
     const r = simulateRunway(input);
     const need = requiredRaise(input, 18);
+    const exerciseCash = optionExerciseCash(ws.capTable);
     const unfinished = r.status === 'not-started' || r.status === 'no-burn';
     const tone =
       unfinished ? ''
@@ -201,6 +202,7 @@ const runway: ViewDefinition = {
       ${field('runway', 'monthlyPayroll', 'Fully loaded monthly payroll', ws.runway.monthlyPayroll, c)}
       ${field('runway', 'monthlyOpex', 'Other monthly costs', ws.runway.monthlyOpex, c)}
     </div>
+    ${exerciseCash > 0 ? `<p class='muted exercise-cash'>Cash in the bank today includes ${esc(fmtMoney(exerciseCash, c))} the company received from option exercises (exercised × strike) on the Cap table: ${esc(fmtMoney(ws.runway.cash, c))} entered + ${esc(fmtMoney(exerciseCash, c))} from exercises. Runway is computed from ${esc(fmtMoney(r.input.cash, c))}.</p>` : ''}
     ${revenueNote(ws.runway.monthlyRevenue, ws.metrics.mrr, c)}
     <details class='detail csv' data-keep='financials'>
       <summary>Import from your accounting tool (QuickBooks, Xero or a CSV)</summary>
@@ -246,7 +248,7 @@ const runway: ViewDefinition = {
   brief(s: State): Brief | null {
     const ws = s.workspace;
     const c = ws.company.currency;
-    const input = { ...ws.runway, startMonth: s.month, currency: c };
+    const input = { ...runwayWithOptionCash(ws.runway, ws.capTable), startMonth: s.month, currency: c };
     const r = simulateRunway(input);
     const unfinished = r.status === 'not-started' || r.status === 'no-burn';
     if (unfinished) return { headline: 'Runway not set up', sub: 'Add cash and monthly costs in the full view to see how long it lasts.', stats: [] };

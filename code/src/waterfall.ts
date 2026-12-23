@@ -113,6 +113,10 @@ export interface ExitWaterfall {
   commonPricePerShare: number;
   /** Exercise price the company receives from in-the-money option grants at this exit (`shares x strike`); not part of the payouts. */
   strikeCash: number;
+  /** Cash the company already received from option exercises before this exit (`CapTableResult.optionCash`, or `ExitOptions.optionCash`). Not part of the payouts. */
+  optionCash: number;
+  /** The exit proceeds the company receives from options: `optionCash` already paid at exercise plus `strikeCash` withheld at this exit. Not part of the payouts; payouts plus `strikeCash` equal the exit value. */
+  companyProceeds: number;
   /** Money nobody can claim (only when no one holds as-converted shares; should not happen). */
   unallocated: number;
   /**
@@ -133,6 +137,11 @@ export interface ExitOptions {
    * priced round takes its Purchase Amount and never converts (YC post-money safe, section 1(c)).
    */
   dissolution?: boolean;
+  /**
+   * Cash the company has already received from option exercises before this exit (for a cap table after later
+   * rounds, where the exercise happened in an earlier round: `RoundPath.optionCash`). Default: `result.optionCash`.
+   */
+  optionCash?: number;
 }
 
 const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
@@ -485,6 +494,7 @@ class Model {
 export function exitWaterfall(result: CapTableResult, exitValue: number, opts: ExitOptions = {}): ExitWaterfall {
   // NaN or Infinity (an emptied or overflowing input) pays nothing rather than NaN everywhere.
   const exit = Math.max(0, num(exitValue));
+  const optionCash = Math.max(0, num(opts.optionCash ?? result.optionCash));
   const classes = result.exit;
   const dissolution = opts.dissolution === true;
   const model = new Model(classes, dissolution);
@@ -565,6 +575,8 @@ export function exitWaterfall(result: CapTableResult, exitValue: number, opts: E
     totalPreference: model.totalPreference,
     commonPricePerShare: ev.price,
     strikeCash: ev.strikeCash,
+    optionCash,
+    companyProceeds: ev.strikeCash + optionCash,
     unallocated: ev.unallocated,
     stable,
     dissolution,

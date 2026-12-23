@@ -19,6 +19,7 @@ import {
   pipelineStats,
   requiredRaise,
   runwayText,
+  runwayWithOptionCash,
   simulateRunway,
   type SentUpdate,
 } from '@founderkit/core';
@@ -45,7 +46,8 @@ const plural = (n: number, one: string, many = `${one}s`): string => `${n} ${n =
 
 function runwayLines(ws: Workspace, month: string): string[] {
   const c = ws.company.currency;
-  const r = simulateRunway({ ...ws.runway, startMonth: month, currency: c });
+  const plan = runwayWithOptionCash(ws.runway, ws.capTable);
+  const r = simulateRunway({ ...plan, startMonth: month, currency: c });
   if (r.status === 'not-started' || r.status === 'no-burn') {
     return ['Runway: not set up yet.', ...r.insights.map((i) => `- ${i}`)];
   }
@@ -59,7 +61,7 @@ function runwayLines(ws: Workspace, month: string): string[] {
     ...r.insights.map((i) => `- ${i}`),
   ];
   if (r.status === 'default-dead') {
-    const need = requiredRaise({ ...ws.runway, currency: c }, 18);
+    const need = requiredRaise({ ...plan, currency: c }, 18);
     if (need > 0) lines.push(`- Reaching 18 months of runway on this plan needs about ${fmtMoney(need, c)} of new cash today.`);
   }
   return lines;
@@ -111,7 +113,7 @@ export function exitLines(ws: Workspace, exitValue: number, opts: { dissolution?
     // With later rounds, a sale is after the last one: every series keeps its own preference.
     const path = computeRoundPath({ ...ws.capTable, currency: c, ...(exitDate ? { exitDate } : {}) });
     const r = path.final;
-    const w = exitWaterfall(r, exitValue, { dissolution });
+    const w = exitWaterfall(r, exitValue, { dissolution, optionCash: path.optionCash });
     const how = { common: 'common', preference: 'preference', converted: 'converts', participating: 'preference + share', options: 'options' } as const;
     // A SAFE before any priced round (no shares yet: an uncapped or discount-only SAFE has no `liquidity`):
     // in a dissolution it takes its Purchase Amount only (Cash-Out Amount).
@@ -146,6 +148,10 @@ export function exitLines(ws: Workspace, exitValue: number, opts: { dissolution?
       lines.push(
         `- Options with a strike are paid their spread (common price less strike) when in the money and nothing when out of the money${outOfMoney ? ` (${outOfMoney} out of the money here)` : ''}; the strike is cash to the company on exercise${w.strikeCash > 0 ? ` (${fmtMoney(w.strikeCash, c)} at this exit, not part of the payouts)` : ''}. Exercised shares are common stock.`,
       );
+    }
+    if (w.companyProceeds > 0) {
+      const parts = [`${fmtMoney(w.optionCash, c)} from option exercises already paid${w.strikeCash > 0 ? `, ${fmtMoney(w.strikeCash, c)} withheld from the in-the-money options at this exit` : ''}`];
+      lines.push(`- Cash the company receives from options by this exit: ${fmtMoney(w.companyProceeds, c)} (${parts.join('')}); exercise payments add to the company's cash in the Runway view.`);
     }
     if (!w.stable) {
       lines.push('- No conversion choice is stable for every series at this exit (SAFEs next to earlier preferred, before a new round); shown: each series converts if it gains, in order. Say a lawyer may split it differently.');

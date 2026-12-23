@@ -32,6 +32,7 @@ import {
   pipelineStats,
   sampleSentUpdate,
   simulateRunway,
+  runwayWithOptionCash,
   type Investor,
   type OptionGrant,
   type PricedRound,
@@ -478,7 +479,7 @@ function scheduleContext(): void {
     if (!state) return;
     const ws = state.workspace;
     const c = ws.company.currency;
-    const r = simulateRunway({ ...ws.runway, startMonth: state.month, currency: c });
+    const r = simulateRunway({ ...runwayWithOptionCash(ws.runway, ws.capTable), startMonth: state.month, currency: c });
     const p = pipelineStats(ws.pipeline.investors, { target: ws.pipeline.target, today: state.today, currency: c });
     const sampleNote = ws.isSample ? ', SAMPLE data' : '';
     const text = [
@@ -2077,6 +2078,10 @@ function patchGrant(cur: OptionGrant, key: string, value: string | number): Opti
     if (n > 0) next.exercised = n;
     else delete next.exercised;
   } else if (key === 'kind') next.kind = String(value) as NonNullable<OptionGrant['kind']>;
+  else if (key === 'afterRound') {
+    if (String(value) === 'true') next.afterRound = true;
+    else delete next.afterRound;
+  }
   return next;
 }
 

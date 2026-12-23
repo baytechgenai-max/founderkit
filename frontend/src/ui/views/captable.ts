@@ -341,14 +341,14 @@ function optionGrantsTable(r: ReturnType<typeof computeCapTable>, c: string): st
             : g.inTheMoney
               ? `<span class='muted'>in the money</span>`
               : `<span class='muted'>out of the money</span>`;
-      return `<tr><th scope='row'>${esc(g.holder)} <span class='muted'>${esc(kindLabel(g.kind))}</span></th><td>${fmtNum(g.shares)}</td>
+      return `<tr><th scope='row'>${esc(g.holder)} <span class='muted'>${esc(kindLabel(g.kind))}${g.afterRound ? ', after the round' : ''}</span></th><td>${fmtNum(g.shares)}</td>
         <td>${esc(fmtSharePrice(g.strikePrice, c))}</td><td>${fmtNum(g.exercised)}</td><td>${fmtNum(g.unexercised)}</td>
         <td>${fmtMoney(g.cashPaid, c)}</td><td>${g.holderId ? stakePct(g.pctAfter) : '–'}</td><td>${at}</td></tr>`;
     })
     .join('');
   const total = totalRow(['', fmtNum(sum(r.optionGrants.map((g) => g.shares))), '', fmtNum(r.optionsExercised), fmtNum(r.optionsOutstanding), fmtMoney(r.optionCash, c), '', '']);
   return `<h2>Option grants</h2>
-    <p class='muted'>Each grant is options to buy common stock at its strike price. Granted options count as fully diluted from the start, so exercising moves the exercised shares from Options granted to a new common row for the holder: fully diluted ownership does not change, issued shares rise (${fmtNum(r.issuedSharesBefore)} → ${fmtNum(r.issuedSharesAfterExercise)}${r.optionsExercised > 0 ? `, +${fmtNum(r.optionsExercised)} exercised` : ''}) and the other holders' share of the issued stock falls; the company receives the strike (exercised × strike) in cash. In the exit waterfall an unexercised option is paid its spread (common price less strike) when in the money and nothing when out of the money. At round price: the exercised shares at the round price and the gain over the cash paid.</p>
+    <p class='muted'>Each grant is options to buy common stock at its strike price. Granted options count as fully diluted from the start, so exercising moves the exercised shares from Options granted to a new common row for the holder: fully diluted ownership does not change, issued shares rise (${fmtNum(r.issuedSharesBefore)} → ${fmtNum(r.issuedSharesAfterExercise)}${r.optionsExercised > 0 ? `, +${fmtNum(r.optionsExercised)} exercised` : ''}) and the other holders' share of the issued stock falls; the company receives the strike (exercised × strike) in cash, which is added to the cash in the bank on the Runway view and counted in the exit proceeds the company receives (with the strike on in-the-money options). A grant marked after the round was granted out of the post-round pool: it is not in the pre-money. In the exit waterfall an unexercised option is paid its spread (common price less strike) when in the money and nothing when out of the money. At round price: the exercised shares at the round price and the gain over the cash paid.</p>
     <div class='scroll' tabindex='0' role='region' aria-label='Option grants, scrollable'><table><caption class='sr-only'>Option grants</caption><tr><th scope='col'>Holder</th><th scope='col'>Options</th><th scope='col'>Strike</th><th scope='col'>Exercised</th><th scope='col'>Unexercised</th><th scope='col'>Cash to company</th><th scope='col'>Shares after</th><th scope='col'>At round price</th></tr>${rows}${total}</table></div>`;
 }
 
@@ -364,6 +364,7 @@ function optionGrantsEditor(ws: Workspace, c: string): string {
           <label class='f'><span>Strike (${esc(c)})</span><input type='number' min='0' step='any' data-s='grant' data-i='${i}' data-k='strikePrice' value='${Number(g.strikePrice) || 0}' aria-label='Strike price (${esc(c)}), option grant ${i + 1}'></label>
           <label class='f'><span>Exercised</span><input type='number' min='0' step='1' data-s='grant' data-i='${i}' data-k='exercised' value='${Number(g.exercised) || 0}' aria-label='Shares exercised, option grant ${i + 1}'></label>
           <label class='f'><span>Kind</span><select data-s='grant' data-i='${i}' data-k='kind' aria-label='Kind of the exercised shares, option grant ${i + 1}'>${HOLDER_KINDS.map((k) => `<option value='${k}'${(g.kind ?? 'employee') === k ? ' selected' : ''}>${titleCase(k)}</option>`).join('')}</select></label>
+          <label class='f'><span>After round</span><select data-s='grant' data-i='${i}' data-k='afterRound' aria-label='Granted after the priced round closes, option grant ${i + 1}'><option value=''${g.afterRound ? '' : ' selected'}>Before the round</option><option value='true'${g.afterRound ? ' selected' : ''}>After the round closes</option></select></label>
           <button data-act='del-grant' data-i='${i}' aria-label='Remove option grant ${i + 1}'>×</button>
         </div>`,
       )
@@ -592,7 +593,7 @@ const captable: ViewDefinition = {
     // A sale (a Liquidity Event) or a Dissolution Event (the company shuts down): in a dissolution a SAFE
     // before a priced round takes its Purchase Amount back and never converts (YC post-money safe, 1(c)).
     const dissolution = ctx.exitMode === 'dissolution';
-    const w = exitWaterfall(exitTable, ctx.exitValue, { dissolution });
+    const w = exitWaterfall(exitTable, ctx.exitValue, { dissolution, ...(path ? { optionCash: path.optionCash } : {}) });
     const exit = w.payouts;
     // SAFEs before any priced round (no shares yet: an uncapped or discount-only SAFE has no `liquidity`):
     // paid their Purchase Amount back in a dissolution.
@@ -615,7 +616,7 @@ const captable: ViewDefinition = {
         : `${debtSentence}Ignores option strike prices, taxes, ${preRoundNote ? 'other debt' : 'debt'} and deal costs.`;
     const takesLabel = (p: (typeof exit)[number]): string => (dissolution && preRoundSafe.has(p.id) ? 'Purchase Amount back' : TAKES[p.takes]);
     // With pay-to-play in any round: the same exit without the provision, as "vs".
-    const withoutExit = path?.finalWithoutPayToPlay && path.payToPlay.length ? exitWaterfall(path.finalWithoutPayToPlay, ctx.exitValue, { breakpoints: false, dissolution }) : null;
+    const withoutExit = path?.finalWithoutPayToPlay && path.payToPlay.length ? exitWaterfall(path.finalWithoutPayToPlay, ctx.exitValue, { breakpoints: false, dissolution, optionCash: path.optionCash }) : null;
     const withoutPayout = withoutExit ? new Map(withoutExit.payouts.map((p) => [p.id, p.payout])) : null;
     const payouts =
       exit
@@ -670,7 +671,7 @@ const captable: ViewDefinition = {
     <div class='fields'>${field('exit', 'value', dissolution ? 'Amount left to distribute (planning figure, not saved)' : 'Exit value (planning figure, not saved)', ctx.exitValue, c)}<label class='f'><span>Event</span><select data-s='exit' data-k='mode' aria-label='Sale or dissolution'><option value='sale'${dissolution ? '' : ' selected'}>Sale (Liquidity Event)</option><option value='dissolution'${dissolution ? ' selected' : ''}>Dissolution (wind-down)</option></select></label><label class='f'><span>Exit date</span><input type='date' min='${DATE_MIN}' max='${DATE_MAX}' data-s='exit' data-k='date' value='${esc(ctx.exitDate ?? '')}'><em>notes accrue interest to it, before a priced round</em></label></div>
     <p class='muted'>${esc(exitNote)}</p>
     <div class='scroll' tabindex='0' role='region' aria-label='Exit payouts, scrollable'><table><caption class='sr-only'>Exit payouts</caption><tr><th scope='col'>Holder</th><th scope='col'>Ownership</th><th scope='col'>Takes</th><th scope='col'>Payout</th></tr>${payouts}</table></div>
-    <p class='muted'>Ownership is as converted, without the unissued pool.${withoutPayout ? ' The second payout ("vs") is the same exit with no pay-to-play provision.' : ''} ${dissolution ? 'In a dissolution each SAFE holder is paid its Purchase Amount only (YC post-money safe, Dissolution Event), not the as-converted amount a sale can pay. ' : ''}${optionsNote} A planning model, not legal or tax advice.</p>`;
+    <p class='muted'>Ownership is as converted, without the unissued pool.${withoutPayout ? ' The second payout ("vs") is the same exit with no pay-to-play provision.' : ''} ${dissolution ? 'In a dissolution each SAFE holder is paid its Purchase Amount only (YC post-money safe, Dissolution Event), not the as-converted amount a sale can pay. ' : ''}${optionsNote}${w.companyProceeds > 0 ? ` Cash the company receives from options by this exit: ${fmtMoney(w.companyProceeds, c)} (${fmtMoney(w.optionCash, c)} already paid at exercise${w.strikeCash > 0 ? ` plus ${fmtMoney(w.strikeCash, c)} withheld at this exit` : ''}), not in the payouts; the exercise cash is added to the cash in the bank on the Runway view.` : ''} A planning model, not legal or tax advice.</p>`;
   },
   brief(s: State): Brief | null {
     const ws = s.workspace;

@@ -283,6 +283,14 @@ export interface OptionGrant {
   exercised?: number;
   /** Kind of the common row an exercise creates. Default 'employee'. */
   kind?: HolderKind;
+  /**
+   * true = the grant was made AFTER the priced round closes, out of the post-round pool (the effective date is the
+   * round's close). The shares are not in the round's pre-money: they come out of the unissued pool the round
+   * leaves, so the round price, SAFE/note conversions and pool top-up are unchanged, the total after the round is
+   * unchanged (pool shares become options) and the existing holders are not diluted by the grant until later
+   * rounds. With no priced round it is a grant today, as usual. Default false (granted before the round).
+   */
+  afterRound?: boolean;
 }
 
 /** One option grant as modelled, with its exercise (in `CapTableResult.optionGrants`). */
@@ -297,6 +305,8 @@ export interface OptionGrantOutcome {
   exercised: number;
   /** Shares still unexercised (shares - exercised). */
   unexercised: number;
+  /** Granted after the priced round's close, out of the post-round pool (false when before the round or no round). */
+  afterRound: boolean;
   /** Cash paid to the company on exercise: exercised x strikePrice. */
   cashPaid: number;
   /** Row id of the common shares an exercise creates (null when none are exercised). */
@@ -763,6 +773,27 @@ export function noteInterest(
   return { days, interest: (principal * rate * days) / (100 * NOTE_DAY_COUNT) };
 }
 
+/**
+ * The cash the company receives from option exercises: sum of `exercised x strikePrice` over the valid grants
+ * (`CapTableResult.optionCash`). Lenient like `computeCapTable` (a 0-share row is ignored, exercised is capped at
+ * shares, the strike at 1e12); a grant with an invalid strike or exercised is left out rather than throwing, so the
+ * runway can add the exercise cash without pricing the whole cap table.
+ */
+export function optionExerciseCash(input: Pick<CapTableInput, 'optionGrants'> | null | undefined): number {
+  const grants = Array.isArray(input?.optionGrants) ? input.optionGrants : [];
+  let cash = 0;
+  for (const entry of grants) {
+    const g = (entry && typeof entry === 'object' && !Array.isArray(entry) ? entry : {}) as Record<string, unknown>;
+    const shares = num(g.shares, 0);
+    if (!(shares > 0)) continue;
+    if (typeof g.strikePrice !== 'number' || !Number.isFinite(g.strikePrice) || g.strikePrice < 0) continue;
+    if (g.exercised !== undefined && g.exercised !== null && (typeof g.exercised !== 'number' || !Number.isFinite(g.exercised) || g.exercised < 0)) continue;
+    const exercised = Math.min(num(g.exercised, 0), shares);
+    cash += exercised * Math.min(g.strikePrice, 1e12);
+  }
+  return cash;
+}
+
 export function computeCapTable(raw: CapTableInput): CapTableResult {
   return capTable(raw, true);
 }
@@ -812,6 +843,9 @@ function capTable(raw: CapTableInput, withCounterfactuals: boolean): CapTableRes
       if (typeof kindRaw !== 'string' || !HOLDER_KINDS.includes(kindRaw as HolderKind)) {
         throw new Error(`${label}: kind must be founder, investor, employee, advisor or other.`);
       }
+      if (g.afterRound !== undefined && typeof g.afterRound !== 'boolean') {
+        throw new Error(`${label}: afterRound must be true or false.`);
+      }
       return {
         id: typeof g.id === 'string' && g.id.trim() ? g.id.trim().slice(0, 60) : `grant-${gi + 1}`,
         holder: who,
@@ -819,9 +853,10 @@ function capTable(raw: CapTableInput, withCounterfactuals: boolean): CapTableRes
         strikePrice: Math.min(g.strikePrice, 1e12),
         exercised: Math.min(rawEx, shares),
         kind: kindRaw as HolderKind,
+        afterRound: g.afterRound === true,
       };
     })
-    .filter((g): g is { id: string; holder: string; shares: number; strikePrice: number; exercised: number; kind: HolderKind } => g !== null);
+    .filter((g): g is { id: string; holder: string; shares: number; strikePrice: number; exercised: number; kind: HolderKind; afterRound: boolean } => g !== null);
   const granted = grantsIn.length ? sum(grantsIn.map((g) => g.shares)) : grantedPlain;
   const safes = (raw.safes ?? [])
     .filter((s) => s && num(s.amount) > 0)
@@ -864,6 +899,11 @@ function capTable(raw: CapTableInput, withCounterfactuals: boolean): CapTableRes
           closeDate: typeof raw.round.closeDate === 'string' ? raw.round.closeDate : undefined,
         }
       : null;
+  // Option grants made after the priced round's close (afterRound): out of the post-round pool, so they are not in
+  // the pre-round fully diluted count (grantedBefore). With no priced round they are grants today, as usual.
+  const afterClose = round ? grants.filter((g) => g.afterRound) : [];
+  const afterGranted = sum(afterClose.map((g) => g.shares));
+  const grantedBefore = granted - afterGranted;
   // Dates out of range or out of order are refused, not read (QA 2026-12-19, B2 and B4).
   const refuseDate = (what: string, date: string | undefined): void => {
     if (dayNumber(date) !== null && !plausibleDate(date)) {
@@ -942,7 +982,7 @@ function capTable(raw: CapTableInput, withCounterfactuals: boolean): CapTableRes
     if (!(Number.isFinite(pr.amount) && pr.amount > 0)) throw new Error(`${who}: the amount converted must be more than 0.`);
     return { id: pr.id, amount: pr.amount, conversionPrice: pr.conversionPrice, antiDilution: pr.antiDilution, holderIndex: at };
   });
-  const sPreBase = sum(holders.map((h) => h.shares)) + granted + available;
+  const sPreBase = sum(holders.map((h) => h.shares)) + grantedBefore + available;
 
   // MFN: a note with the clause converts on the lowest cap and the highest discount of any LATER note in the
   // list (by issueDate; without both dates, list order). Notes all convert in `round`, before the next priced
@@ -1141,7 +1181,7 @@ function capTable(raw: CapTableInput, withCounterfactuals: boolean): CapTableRes
       });
     }
   });
-  const sPre = sum(adjustedHolderShares) + granted + available;
+  const sPre = sum(adjustedHolderShares) + grantedBefore + available;
   const companyCap = sPre + sum(safeShares) + sum(noteShares);
   const preFD = companyCap + topUp;
   const price = round ? round.preMoney / preFD : null;
@@ -1396,13 +1436,14 @@ function capTable(raw: CapTableInput, withCounterfactuals: boolean): CapTableRes
   }
   if (granted > 0) {
     // Before the exercise every granted option is here; after it the exercised shares are the holder's common row.
+    // Grants made after the round's close (afterRound) are not in Before: they are granted out of the post-round pool.
     const unexercised = granted - exercisedTotal;
     rows.push({
       id: 'options-granted',
       name: 'Options granted',
       kind: 'options',
-      sharesBefore: granted,
-      pctBefore: pct(granted, sPre),
+      sharesBefore: grantedBefore,
+      pctBefore: pct(grantedBefore, sPre),
       sharesAfter: unexercised,
       pctAfter: pct(unexercised, totalAfter),
       invested: 0,
@@ -1621,6 +1662,7 @@ function capTable(raw: CapTableInput, withCounterfactuals: boolean): CapTableRes
       strikePrice: g.strikePrice,
       exercised: g.exercised,
       unexercised: g.shares - g.exercised,
+      afterRound: round !== null && g.afterRound,
       cashPaid: g.exercised * g.strikePrice,
       holderId: optionHolderIds[gi] ?? null,
       pctAfter: pct(g.exercised, totalAfter),
@@ -1634,28 +1676,38 @@ function capTable(raw: CapTableInput, withCounterfactuals: boolean): CapTableRes
     const money = o.inTheMoney === null || price === null || !round ? '' : o.inTheMoney
       ? ` At the ${round.name} price of ${fmtSharePrice(price, currency)} a share they are worth ${fmtMoney(o.valueAtRoundPrice!, currency)}, a gain of ${fmtMoney(o.gainAtRoundPrice!, currency)} over the strike.`
       : ` The strike (${fmtSharePrice(o.strikePrice, currency)}) is above the ${round.name} price (${fmtSharePrice(price, currency)}): the options are out of the money, so the exercise paid ${fmtMoney(o.cashPaid, currency)} for shares worth ${fmtMoney(o.valueAtRoundPrice!, currency)} at that price.`;
+    const after = o.afterRound && round ? ` Granted after ${round.name} closed, out of the post-round pool: the shares are not in the round's pre-money, so the round price, SAFE and note conversions and pool top-up are unchanged; the unissued pool falls by ${fmtNum(o.shares)} to ${fmtNum(available + topUp - afterGranted)} and existing holders are not diluted until a later round.` : '';
     if (o.exercised > 0) {
       insights.push(
-        `Option exercise: ${o.holder} exercised ${fmtNum(o.exercised)} options at ${per}: ${fmtMoney(o.cashPaid, currency)} to the company and ${fmtNum(o.exercised)} new common shares. Issued shares go from ${fmtNum(issuedSharesBefore)} to ${fmtNum(issuedSharesAfterExercise)} (the other holders' share of the issued stock falls from 100% to ${fmtPct(pct(issuedSharesBefore, issuedSharesAfterExercise))}); fully diluted ownership is unchanged, because the shares were already counted as granted options: ${o.holder} ${fmtPct(o.pctAfter)}, options granted ${fmtNum(o.unexercised)} left.${money}`,
+        `Option exercise: ${o.holder} exercised ${fmtNum(o.exercised)} options at ${per}: ${fmtMoney(o.cashPaid, currency)} to the company and ${fmtNum(o.exercised)} new common shares. Issued shares go from ${fmtNum(issuedSharesBefore)} to ${fmtNum(issuedSharesAfterExercise)} (the other holders' share of the issued stock falls from 100% to ${fmtPct(pct(issuedSharesBefore, issuedSharesAfterExercise))}); fully diluted ownership is unchanged, because the shares were already counted as granted options: ${o.holder} ${fmtPct(o.pctAfter)}, options granted ${fmtNum(o.unexercised)} left.${money}${after}`,
       );
     } else if (o.unexercised > 0) {
       const worth = o.inTheMoney === null || price === null || !round ? '' : o.inTheMoney
         ? ` In the money at the ${round.name} price (${fmtSharePrice(price, currency)}): worth ${fmtMoney(o.unexercised * (price - o.strikePrice), currency)} at that price (the spread; the strike is cash to the company on exercise).`
         : ` Out of the money at the ${round.name} price (${fmtSharePrice(price, currency)}): worth nothing at that price.`;
-      insights.push(`Options: ${o.holder} holds ${fmtNum(o.unexercised)} unexercised options at ${per}; none exercised.${worth}`);
+      insights.push(`Options: ${o.holder} holds ${fmtNum(o.unexercised)} unexercised options at ${per}; none exercised.${worth}${after}`);
     }
   }
-  if (available + topUp > 0) {
+  // Options granted after the round's close come out of the post-round pool (the round's unissued pool after any
+  // top-up); they cannot exceed it.
+  const poolAfterTopUp = available + topUp;
+  if (afterGranted > poolAfterTopUp * (1 + 1e-9)) {
+    throw new Error(
+      `Option grants made after ${round!.name} closed total ${fmtNum(afterGranted)} shares, more than the ${fmtNum(poolAfterTopUp)} unissued pool the round leaves. Lower them, lower the target pool, or move some before the round (afterRound: false).`,
+    );
+  }
+  const poolAfter = Math.max(0, poolAfterTopUp - afterGranted);
+  if (poolAfterTopUp > 0) {
     rows.push({
       id: 'option-pool',
       name: 'Option pool (unissued)',
       kind: 'pool',
       sharesBefore: available,
       pctBefore: pct(available, sPre),
-      sharesAfter: available + topUp,
-      pctAfter: pct(available + topUp, totalAfter),
+      sharesAfter: poolAfter,
+      pctAfter: pct(poolAfter, totalAfter),
       invested: 0,
-      value: valueOf(available + topUp),
+      value: valueOf(poolAfter),
     });
   }
   if (round) {
