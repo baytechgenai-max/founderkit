@@ -504,6 +504,42 @@ export const vestingAsOfField = isoDate
 export const runwayShape = runwayShapeFor(true);
 export const capTableShape = capTableShapeFor(true);
 
+/** Sale price for the exit waterfall (cap_table_modeler's exitValue; cap_table_diff accepts it too). Not saved. */
+export const exitValueField = z
+  .number()
+  .min(0)
+  .max(1e15)
+  .optional()
+  .describe('A sale price to split through the liquidation waterfall (who gets what). Not saved.');
+
+/** Dissolution Event switch for the exit waterfall (cap_table_modeler's dissolution; cap_table_diff accepts it too). */
+export const dissolutionField = z
+  .boolean()
+  .optional()
+  .describe('With exitValue: true = split it as a Dissolution Event (the company shuts down and distributes what is left) instead of a sale: each SAFE before a priced round gets its Purchase Amount back and never converts (YC post-money safe, Dissolution Event). Default false (a sale). Not saved.');
+
+/** Exit date for notes' accrued interest and option vesting (cap_table_modeler's exitDate; cap_table_diff accepts it too). */
+export const exitDateField = z
+  .string()
+  .max(10)
+  .regex(/^\d{4}-\d{2}-\d{2}$/, 'Use YYYY-MM-DD')
+  .refine((v) => dayNumber(v) !== null, 'Not a calendar date')
+  .refine((v) => plausibleDate(v), `Use a date from ${DATE_MIN} to ${DATE_MAX} (check the year)`)
+  .optional()
+  .describe('YYYY-MM-DD the exit closes (with exitValue, or alone to show the accrued debt in the cap table). Before a priced round a convertible note is debt repaid its principal plus interest accrued to this date (simple, or annual compounding as on the note), ahead of every SAFE and share, in a sale and in a dissolution; without it only the principal is repaid. Ignored after a priced round (the notes have converted). Not saved.');
+
+/**
+ * cap_table_diff input: a cap_table_modeler what-if request (the cap table fields plus exitValue, dissolution and
+ * exitDate; no save). Omitted fields keep the saved values; lists replace saved lists; round replaces the saved
+ * round (null removes it).
+ */
+export const capTableDiffSchema = modelInput({
+  ...capTableShape,
+  exitValue: exitValueField,
+  dissolution: dissolutionField,
+  exitDate: exitDateField,
+});
+
 /** One side of compare_runway_plans: the runway simulator's fields, all optional; unknown fields are refused. */
 export const runwayPlanSchema = strictWithHint(runwayShape);
 

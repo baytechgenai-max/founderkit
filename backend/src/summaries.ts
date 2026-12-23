@@ -5,6 +5,10 @@
 import {
   addMonths,
   buildInvestorUpdate,
+  capTableDiff,
+  type CapTableDiff,
+  type CapTableDiffChange,
+  type CapTableDiffRequest,
   compareOffers,
   compareRunwayPlans,
   computeCapTable,
@@ -622,6 +626,79 @@ export function vestingScheduleReport(ws: Workspace, opts: VestingScheduleOption
     return { asOf: result.asOf, grants: result.grants, lines };
   } catch (err) {
     return { asOf, grants: [], lines: [`Vesting schedule: cannot be computed (${err instanceof Error ? err.message : String(err)}).`] };
+  }
+}
+
+/** The cap table what-if diff report (cap_table_diff): the structured diff and the model's text. */
+export interface CapTableDiffReport extends CapTableDiff {
+  lines: string[];
+}
+
+const EMPTY_DIFF: CapTableDiff = {
+  before: { fullyDilutedShares: 0, roundName: null, holders: [] },
+  after: { fullyDilutedShares: 0, roundName: null, holders: [] },
+  holders: [],
+  added: [],
+  removed: [],
+  totals: { fullyDilutedBefore: 0, fullyDilutedAfter: 0, newSharesIssued: 0 },
+};
+
+/** A share count with an explicit plus when it rose ("+673,475", "-100,000", "0"). */
+const signedShares = (n: number): string => {
+  const r = Math.round(n) || 0;
+  return r > 0 ? `+${r.toLocaleString('en-US')}` : r.toLocaleString('en-US');
+};
+/** A percentage-point change to one decimal ("+0.4 pts", "-1.4 pts", "0 pts"). */
+const signedPoints = (n: number): string => {
+  const r = Math.round(n * 10) / 10 || 0;
+  if (r === 0) return '0 pts';
+  return `${r > 0 ? '+' : ''}${r.toFixed(1)} pts`;
+};
+
+/**
+ * The saved cap table against a what-if (cap_table_diff): both sides come from `capTableDiff` (the same
+ * `computeCapTable` model, no separate math). Text: a compact table of the holders whose shares or ownership
+ * changed (before, after and the change), a line for the added and removed holders and the totals line
+ * (fully diluted shares before and after, new shares issued). Errors become one line.
+ */
+export function capTableDiffReport(ws: Workspace, whatIf: CapTableDiffRequest, opts: { asOf?: string } = {}): CapTableDiffReport {
+  const c = ws.company.currency;
+  const asOf = opts.asOf ?? isoDate();
+  try {
+    const diff = capTableDiff({ ...ws.capTable, currency: c }, { ...whatIf, asOf });
+    const lines = [`Cap table what-if diff: saved cap table vs what-if (${c}; planning model, not legal advice):`];
+    const savedRound = ws.capTable.round ? ws.capTable.round.name || 'Priced round' : null;
+    if (savedRound && whatIf.round && typeof whatIf.round === 'object') {
+      const whatRound = whatIf.round.name || 'Priced round';
+      const which = whatRound === savedRound ? `The what-if round replaces the saved round (${savedRound})` : `The what-if round (${whatRound}) replaces the saved round (${savedRound})`;
+      lines.push(`- ${which}, as in cap_table_modeler: the after column is that round on the cap table before any priced round, not a later round after ${savedRound}.`);
+    }
+    const changed = diff.holders.filter((h) => h.deltaShares !== 0 || h.deltaPct !== 0);
+    if (changed.length) {
+      const rows = changed.map((h) => [
+        h.holder,
+        fmtNum(h.beforeShares),
+        fmtNum(h.afterShares),
+        signedShares(h.deltaShares),
+        fmtPct(h.beforePct),
+        fmtPct(h.afterPct),
+        signedPoints(h.deltaPct),
+      ]);
+      lines.push(...alignedTable(['Holder', 'Shares before', 'Shares after', 'Δ shares', '% before', '% after', 'Δ %'], rows).map((l) => `  ${l}`));
+    } else if (diff.added.length === 0 && diff.removed.length === 0) {
+      lines.push('No holder\'s ownership changes: the what-if gives the same cap table as the saved one.');
+    } else {
+      lines.push('No holder present in both the saved and the what-if cap tables changes shares or ownership.');
+    }
+    const listed = (xs: CapTableDiffChange[]): string => xs.map((x) => `${x.holder} ${fmtNum(x.shares)} shares (${fmtPct(x.pct)})`).join('; ');
+    if (diff.added.length) lines.push(`- Added: ${listed(diff.added)}.`);
+    if (diff.removed.length) lines.push(`- Removed: ${listed(diff.removed)}.`);
+    lines.push(
+      `- Totals: fully diluted shares ${fmtNum(diff.totals.fullyDilutedBefore)} before → ${fmtNum(diff.totals.fullyDilutedAfter)} after; new shares issued ${signedShares(diff.totals.newSharesIssued)}.`,
+    );
+    return { ...diff, lines };
+  } catch (err) {
+    return { ...EMPTY_DIFF, lines: [`Cap table diff: cannot be computed (${err instanceof Error ? err.message : String(err)}).`] };
   }
 }
 

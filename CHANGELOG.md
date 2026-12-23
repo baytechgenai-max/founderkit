@@ -17,6 +17,21 @@ All notable changes are listed here. Versions follow semantic versioning.
   company or highlight name is text; no link or external URL is made. The tool attaches the file as a `text/html`
   (default) or `text/markdown` resource, opens the investor update view, and takes optional `format`
   (`html`/`markdown`), `month` (YYYY-MM, default the month of `asOf`) and `asOf` (YYYY-MM-DD, default today).
+- **Cap table what-if diff** (new read-only tool `cap_table_diff`; `capTableDiff` in `@founderkit/core`): compares
+  the saved cap table with a what-if given the same fields as `cap_table_modeler` (`round`, `holders`, `safes`,
+  `notes`, `optionGrants`, `secondaries`, `optionsGranted`, `optionPoolAvailable`, `laterRounds`, `exitDate`,
+  `exitValue`, `dissolution`; there is no `save` field and nothing is saved). Omitted fields keep the saved values,
+  `holders`, `safes`, `notes`, `optionGrants` and `secondaries` replace the saved lists, and `round` replaces the
+  saved round (`null` removes it), exactly as the modeler's what-if; both sides run through `computeCapTable` (no
+  separate math). Rows are matched by id first, then by name (trimmed, case-insensitive): each matched holder gets
+  `beforeShares`, `afterShares`, `beforePct`, `afterPct` and the change (`deltaShares`, `deltaPct` in percentage
+  points); holders only in the after state are `added`, only in the before state `removed` (a what-if round's new
+  investor with a different name is a different holder from the saved round's); `totals` gives
+  `fullyDilutedBefore`, `fullyDilutedAfter` and `newSharesIssued` (the net change). Text: a compact aligned table
+  of the holders whose shares or ownership changed (before, after, delta), lines for added and removed holders and
+  the totals, and a note when a what-if round replaces the saved one; `structuredContent` is `{ before, after,
+  holders, added, removed, totals }`. Validation errors name the field (`round.preMoney`, `holders.0.shares`,
+  `exitDate`, ...). Read-only; no view change.
 - **Compare two runway plans** (new read-only tool `compare_runway_plans`; `compareRunwayPlans` in
   `@founderkit/core`): takes `a` (Plan A) and `b` (Plan B), two runway plans with the runway simulator's fields
   (`cash`, `monthlyRevenue`, `revenueGrowthPct`, `grossMarginPct`, `monthlyPayroll`, `monthlyOpex`, `opexGrowthPct`,

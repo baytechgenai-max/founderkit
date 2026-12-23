@@ -5,8 +5,8 @@ import { z } from 'zod';
 import { isoDate, sectionRevisions } from '../store';
 import type { ToolDeps } from './deps';
 import { OVERWRITE, READ_ONLY } from './annotations';
-import { capTableShape, defined, exitPricesField, modelInput, offersField, preMoneysField, roundForecastRoundsField, roundInvestorField, roundPoolPctField, roundRaiseField, vestingAsOfField, vestingGrantField } from './schemas';
-import { compareLines, exitLines, exitScenarioReport, roundForecastReport, roundScenarioReport, vestingScheduleReport } from '../summaries';
+import { capTableDiffSchema, capTableShape, defined, dissolutionField, exitDateField, exitPricesField, exitValueField, modelInput, offersField, preMoneysField, roundForecastRoundsField, roundInvestorField, roundPoolPctField, roundRaiseField, vestingAsOfField, vestingGrantField } from './schemas';
+import { capTableDiffReport, compareLines, exitLines, exitScenarioReport, roundForecastReport, roundScenarioReport, vestingScheduleReport } from '../summaries';
 import { DATE_MAX, DATE_MIN, dayNumber, plausibleDate } from '@founderkit/core';
 
 /** `laterRounds: []`, `notes: []` or `optionGrants: []` removes the key, so the file is the same as one that never had them. */
@@ -31,24 +31,9 @@ export function registerCapTableTools(server: McpServer, deps: ToolDeps): void {
       inputSchema: modelInput({
         ...capTableShape,
         save: z.boolean().optional().describe('Default true. false = what-if only, nothing is saved.'),
-        exitValue: z
-          .number()
-          .min(0)
-          .max(1e15)
-          .optional()
-          .describe('A sale price to split through the liquidation waterfall (who gets what). Not saved.'),
-        dissolution: z
-          .boolean()
-          .optional()
-          .describe('With exitValue: true = split it as a Dissolution Event (the company shuts down and distributes what is left) instead of a sale: each SAFE before a priced round gets its Purchase Amount back and never converts (YC post-money safe, Dissolution Event). Default false (a sale). Not saved.'),
-        exitDate: z
-          .string()
-          .max(10)
-          .regex(/^\d{4}-\d{2}-\d{2}$/, 'Use YYYY-MM-DD')
-          .refine((v) => dayNumber(v) !== null, 'Not a calendar date')
-          .refine((v) => plausibleDate(v), `Use a date from ${DATE_MIN} to ${DATE_MAX} (check the year)`)
-          .optional()
-          .describe('YYYY-MM-DD the exit closes (with exitValue, or alone to show the accrued debt in the cap table). Before a priced round a convertible note is debt repaid its principal plus interest accrued to this date (simple, or annual compounding as on the note), ahead of every SAFE and share, in a sale and in a dissolution; without it only the principal is repaid. Ignored after a priced round (the notes have converted). Not saved.'),
+        exitValue: exitValueField,
+        dissolution: dissolutionField,
+        exitDate: exitDateField,
       }),
       annotations: OVERWRITE,
       _meta: { ui },
@@ -244,6 +229,31 @@ export function registerCapTableTools(server: McpServer, deps: ToolDeps): void {
         asOf: asOf ?? isoDate(),
       });
       return payload('captable', ws, report.lines.join('\n'), { asOf: report.asOf, grants: report.grants });
+    },
+  );
+
+  registerAppTool(
+    server,
+    'cap_table_diff',
+    {
+      title: 'Cap table what-if diff',
+      description:
+        'Compare the saved cap table with a what-if: pass the same fields as cap_table_modeler (round, holders, safes, notes, optionGrants, secondaries, optionsGranted, optionPoolAvailable, laterRounds, exitDate, exitValue, dissolution). Omitted fields keep the saved values; holders, safes, notes, optionGrants and secondaries replace the saved lists; round replaces the saved round (null removes it) — exactly as a cap_table_modeler what-if (save: false). The before side is the saved cap table as it stands (after its saved round, if any); the after side is the same cap table with the what-if applied, through the same model. For each holder (matched by id, then by name): shares and ownership % before and after, and the change (deltaShares, deltaPct in percentage points). Also lists the holders added and removed, and totals (fully diluted shares before and after, and the net new shares issued). Text: a compact table of the holders that changed (before, after, delta), a line for the added and removed holders and the totals. structuredContent is { before, after, holders: [{ holder, beforeShares, afterShares, beforePct, afterPct, deltaShares, deltaPct }], added, removed, totals: { fullyDilutedBefore, fullyDilutedAfter, newSharesIssued } }. Read-only: nothing is saved and there is no save field.',
+      inputSchema: capTableDiffSchema,
+      annotations: READ_ONLY,
+      _meta: { ui },
+    },
+    async (fields) => {
+      const ws = await store.load();
+      const report = capTableDiffReport(ws, fields, { asOf: isoDate() });
+      return payload('captable', ws, report.lines.join('\n'), {
+        before: report.before,
+        after: report.after,
+        holders: report.holders,
+        added: report.added,
+        removed: report.removed,
+        totals: report.totals,
+      });
     },
   );
 }

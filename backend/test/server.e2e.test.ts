@@ -121,7 +121,7 @@ describe('founderkit server over stdio', () => {
 
   it('annotates every tool accurately: local-only, read-only only where nothing is written, destructive only where data is removed', async () => {
     const { tools } = await rpc('tools/list');
-    expect(tools).toHaveLength(28);
+    expect(tools).toHaveLength(29);
     // [readOnly, destructive, idempotent] per tool. Strict reading (2026-12-11): every tool that can write is
     // destructive; the two read-only tools are not. A proposal to relax this waits for the owner (2026-12-20 record).
     const expected: Record<string, [boolean, boolean, boolean]> = {
@@ -135,6 +135,7 @@ describe('founderkit server over stdio', () => {
       round_forecast: [true, false, true],
       compare_runway_plans: [true, false, true],
       vesting_schedule: [true, false, true],
+      cap_table_diff: [true, false, true],
       saas_metrics_scorecard: [false, true, true],
       fundraising_pipeline: [false, true, true],
       set_company_profile: [false, true, true],
@@ -2051,6 +2052,136 @@ describe('vesting_schedule over stdio (2026-12-24)', () => {
     expect(unknown.isError).toBe(true);
     expect(unknown.content[0].text).toContain('Unknown field holder');
     expect(unknown.content[0].text).toContain('Valid fields: grant, asOf');
+    expect(readFileSync(workspaceFile, 'utf8')).toBe(before);
+  });
+});
+
+describe('cap_table_diff over stdio (2026-12-24)', () => {
+  it('on the untouched sample: a what-if priced round changes founders and adds the investor, and nothing is saved', async () => {
+    await tool('reset_workspace', { mode: 'sample' });
+    const before = readFileSync(workspaceFile, 'utf8');
+    const res = await tool('cap_table_diff', {
+      round: { name: 'Series B', investor: 'Acme Ventures', preMoney: 40_000_000, investment: 12_000_000, targetPoolPct: 10 },
+    });
+    expect(res.isError).toBeFalsy();
+    const text = res.content[0].text as string;
+    // Hand-checked in code/test/cap-table-diff.test.ts: saved Series A ($6M at $24M pre, 10% pool) vs Series B
+    // ($12M at $40M pre, 10% pool): Maya 30.7207% -> 29.3704% (-1.3504 points), postFD 14,648,083.62 -> 15,321,558.73.
+    expect(text).toContain('Cap table what-if diff: saved cap table vs what-if (USD; planning model, not legal advice):');
+    expect(text).toContain('- The what-if round (Series B) replaces the saved round (Series A), as in cap_table_modeler:');
+    expect(text).toMatch(/ {2}Holder +Shares before +Shares after +Δ shares +% before +% after +Δ %/);
+    expect(text).toMatch(/ {2}Maya \(CEO\) +4,500,000 +4,500,000 +0 +30\.7% +29\.4% +-1\.4 pts/);
+    expect(text).toMatch(/ {2}Jonas \(CTO\) +3,500,000 +3,500,000 +0 +23\.9% +22\.8% +-1\.1 pts/);
+    expect(text).toMatch(/ {2}Option pool \(unissued\) +1,464,808 +1,532,156 +\+67,348 +10% +10% +0 pts/);
+    expect(text).toContain('- Added: Acme Ventures (Series B) 3,535,744 shares (23.1%).');
+    expect(text).toContain('- Removed: Lead investor (Series A) 2,929,617 shares (20%).');
+    expect(text).toContain('- Totals: fully diluted shares 14,648,084 before → 15,321,559 after; new shares issued +673,475.');
+    const sc = res.structuredContent;
+    expect(sc.view).toBe('captable');
+    expect(sc.before).toMatchObject({ roundName: 'Series A' });
+    expect(sc.before.fullyDilutedShares).toBeCloseTo(14_648_083.62, 2);
+    expect(sc.after).toMatchObject({ roundName: 'Series B' });
+    expect(sc.after.fullyDilutedShares).toBeCloseTo(15_321_558.73, 2);
+    const maya = sc.holders.find((h: { holder: string }) => h.holder === 'Maya (CEO)');
+    expect(maya).toEqual({
+      holder: 'Maya (CEO)',
+      beforeShares: 4_500_000,
+      afterShares: 4_500_000,
+      beforePct: maya.beforePct,
+      afterPct: maya.afterPct,
+      deltaShares: 0,
+      deltaPct: maya.deltaPct,
+    });
+    expect(maya.beforePct).toBeCloseTo(30.7207, 4);
+    expect(maya.afterPct).toBeCloseTo(29.3704, 4);
+    expect(maya.deltaPct).toBeCloseTo(-1.3504, 4);
+    expect(sc.added).toHaveLength(1);
+    expect(sc.added[0].holder).toBe('Acme Ventures (Series B)');
+    expect(sc.added[0].shares).toBeCloseTo(3_535_744.32, 2);
+    expect(sc.added[0].pct).toBeCloseTo(23.0769, 4);
+    expect(sc.removed).toHaveLength(1);
+    expect(sc.removed[0].holder).toBe('Lead investor (Series A)');
+    expect(sc.removed[0].shares).toBeCloseTo(2_929_616.72, 2);
+    expect(sc.totals).toEqual({ fullyDilutedBefore: sc.before.fullyDilutedShares, fullyDilutedAfter: sc.after.fullyDilutedShares, newSharesIssued: sc.totals.newSharesIssued });
+    expect(sc.totals.newSharesIssued).toBeCloseTo(673_475.11, 2);
+    // A question, not a save: the file is byte for byte the same.
+    expect(readFileSync(workspaceFile, 'utf8')).toBe(before);
+  });
+
+  it('changes nothing when the what-if matches the saved cap table; lists a removed and an added holder', async () => {
+    await tool('reset_workspace', { mode: 'empty' });
+    const saved = {
+      holders: [
+        { id: 'founder-1', name: 'Maya (CEO)', kind: 'founder', shares: 4_500_000 },
+        { id: 'founder-2', name: 'Jonas (CTO)', kind: 'founder', shares: 3_500_000 },
+        { id: 'advisor-1', name: 'Advisors', kind: 'advisor', shares: 100_000 },
+      ],
+      optionsGranted: 600_000,
+      optionPoolAvailable: 400_000,
+      safes: [
+        { id: 'safe-1', investor: 'Cedar Angels', amount: 500_000, kind: 'post-money', cap: 8_000_000 },
+        { id: 'safe-2', investor: 'Harbor Capital', amount: 1_000_000, kind: 'post-money', cap: 12_000_000, discountPct: 20 },
+      ],
+      round: { name: 'Series A', investor: 'Lead investor', preMoney: 24_000_000, investment: 6_000_000, targetPoolPct: 10 },
+    };
+    const set = await tool('cap_table_modeler', saved);
+    expect(set.isError).toBeFalsy();
+    const before = readFileSync(workspaceFile, 'utf8');
+    const same = await tool('cap_table_diff', {});
+    expect(same.isError).toBeFalsy();
+    expect(same.content[0].text).toContain("No holder's ownership changes: the what-if gives the same cap table as the saved one.");
+    expect(same.content[0].text).toContain('- Totals: fully diluted shares 14,648,084 before → 14,648,084 after; new shares issued 0.');
+    expect(same.content[0].text).not.toContain('Δ shares');
+    expect(same.structuredContent.holders).toHaveLength(8);
+    expect(same.structuredContent.holders.every((h: { deltaShares: number; deltaPct: number }) => h.deltaShares === 0 && h.deltaPct === 0)).toBe(true);
+    expect(same.structuredContent.added).toEqual([]);
+    expect(same.structuredContent.removed).toEqual([]);
+    expect(same.structuredContent.totals.newSharesIssued).toBe(0);
+
+    // Omitted fields keep the saved values (SAFEs and the round still apply); Advisors is dropped, New Angel added.
+    const moved = await tool('cap_table_diff', {
+      holders: [
+        { id: 'founder-1', name: 'Maya (CEO)', kind: 'founder', shares: 4_500_000 },
+        { id: 'founder-2', name: 'Jonas (CTO)', kind: 'founder', shares: 3_500_000 },
+        { name: 'New Angel', kind: 'investor', shares: 250_000 },
+      ],
+    });
+    expect(moved.isError).toBeFalsy();
+    const text = moved.content[0].text as string;
+    expect(text).toContain('- Added: New Angel 250,000 shares (1.7%).');
+    expect(text).toContain('- Removed: Advisors 100,000 shares (0.7%).');
+    expect(text).toContain('- Totals: fully diluted shares 14,648,084 before → 14,898,955 after; new shares issued +250,871.');
+    expect(moved.structuredContent.removed.map((x: { holder: string }) => x.holder)).toEqual(['Advisors']);
+    expect(moved.structuredContent.added.map((x: { holder: string }) => x.holder)).toEqual(['New Angel']);
+    expect(moved.structuredContent.after.roundName).toBe('Series A');
+    expect(readFileSync(workspaceFile, 'utf8')).toBe(before);
+  });
+
+  it('refuses bad arguments naming the field (save is not a field), and says when the diff cannot be computed', async () => {
+    await tool('reset_workspace', { mode: 'empty' });
+    const before = readFileSync(workspaceFile, 'utf8');
+    const save = await tool('cap_table_diff', { save: false });
+    expect(save.isError).toBe(true);
+    expect(save.content[0].text).toContain('Unknown field save. Valid fields: holders, optionsGranted, optionPoolAvailable, safes, notes, secondaries, optionGrants, round, laterRounds, exitValue, dissolution, exitDate.');
+    const badRound = await tool('cap_table_diff', { round: { preMoney: 'lots', investment: 1_000_000 } });
+    expect(badRound.isError).toBe(true);
+    expect(badRound.content[0].text).toContain('round.preMoney: ');
+    const badHolder = await tool('cap_table_diff', { holders: [{ name: 'Maya', shares: 1.5 }] });
+    expect(badHolder.isError).toBe(true);
+    expect(badHolder.content[0].text).toContain('holders.0.shares: ');
+    const badDate = await tool('cap_table_diff', { exitDate: '2026-02-30' });
+    expect(badDate.isError).toBe(true);
+    expect(badDate.content[0].text).toContain('exitDate: Not a calendar date');
+    const badExit = await tool('cap_table_diff', { exitValue: -1 });
+    expect(badExit.isError).toBe(true);
+    expect(badExit.content[0].text).toContain('exitValue: ');
+    expect(readFileSync(workspaceFile, 'utf8')).toBe(before);
+    // On an empty cap table there is nothing to compare: one line, not an error.
+    const empty = await tool('cap_table_diff', {});
+    expect(empty.isError).toBeFalsy();
+    expect(empty.content[0].text).toContain('Cap table diff: cannot be computed (The cap table needs at least one holder with shares.).');
+    expect(empty.structuredContent.holders).toEqual([]);
+    expect(empty.structuredContent.totals).toEqual({ fullyDilutedBefore: 0, fullyDilutedAfter: 0, newSharesIssued: 0 });
     expect(readFileSync(workspaceFile, 'utf8')).toBe(before);
   });
 });

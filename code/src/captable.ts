@@ -2478,5 +2478,190 @@ export function roundScenarios(input: CapTableInput, opts: RoundScenarioOptions)
   });
 }
 
+/** One holder's ownership in one state of a cap table diff (shares held and percent of the fully diluted cap table). */
+export interface CapTableDiffSideHolder {
+  holder: string;
+  shares: number;
+  pct: number;
+}
+
+/** One side of a cap table diff: the fully diluted total, the round it is after (if any) and every row. */
+export interface CapTableDiffSide {
+  fullyDilutedShares: number;
+  roundName: string | null;
+  holders: CapTableDiffSideHolder[];
+}
+
+/**
+ * One holder present in both states: its shares and ownership before and after, and the change (deltaShares is
+ * after minus before; deltaPct is in percentage points, after minus before).
+ */
+export interface CapTableDiffHolder {
+  holder: string;
+  beforeShares: number;
+  afterShares: number;
+  beforePct: number;
+  afterPct: number;
+  deltaShares: number;
+  deltaPct: number;
+}
+
+/** A holder only in one state: added in the after state, or removed from the before state. */
+export interface CapTableDiffChange {
+  holder: string;
+  shares: number;
+  pct: number;
+}
+
+/** Totals across the two states: fully diluted shares before and after, and the net new shares issued. */
+export interface CapTableDiffTotals {
+  fullyDilutedBefore: number;
+  fullyDilutedAfter: number;
+  newSharesIssued: number;
+}
+
+export interface CapTableDiff {
+  before: CapTableDiffSide;
+  after: CapTableDiffSide;
+  holders: CapTableDiffHolder[];
+  added: CapTableDiffChange[];
+  removed: CapTableDiffChange[];
+  totals: CapTableDiffTotals;
+}
+
+/**
+ * The what-if of `capTableDiff`: the `cap_table_modeler` fields (no save). Omitted fields keep the saved values;
+ * `holders`, `safes`, `notes`, `optionGrants` and `secondaries` replace the saved lists; `round` replaces the saved
+ * round (`null` removes it). `exitValue` and `dissolution` are accepted for parity with the modeler and do not
+ * change ownership. `asOf` and `exitDate` are measurement dates (option vesting, note debt before a round) and
+ * apply to both sides of the diff.
+ */
+export interface CapTableDiffRequest {
+  holders?: Holder[];
+  optionsGranted?: number;
+  optionPoolAvailable?: number;
+  safes?: Safe[];
+  notes?: ConvertibleNote[];
+  secondaries?: SecondarySale[];
+  optionGrants?: OptionGrant[];
+  round?: PricedRound | null;
+  laterRounds?: PricedRound[];
+  exitValue?: number;
+  dissolution?: boolean;
+  exitDate?: string;
+  asOf?: string;
+}
+
+/** Positional row ids a cap table gives rows that have no id of their own; they identify a slot, not a holder. */
+const DIFF_SLOT_ID = /^(holder|safe|note|secondary)-\d+$/;
+const isDiffSlotId = (id: string): boolean => id === 'new-investors' || DIFF_SLOT_ID.test(id);
+/** Deltas that are only floating-point noise read as 0. */
+const diffDelta = (after: number, before: number): number => {
+  const d = after - before;
+  return Math.abs(d) < 1e-9 ? 0 : d;
+};
+const diffName = (name: string): string => name.trim().toLowerCase();
+
+function diffSide(r: CapTableResult): CapTableDiffSide {
+  return {
+    fullyDilutedShares: r.totalAfter,
+    roundName: r.roundName,
+    holders: r.rows.map((row) => ({ holder: row.name, shares: row.sharesAfter, pct: row.pctAfter })),
+  };
+}
+
+/**
+ * Compare the saved cap table with a what-if, using the same model as `computeCapTable` for both sides (no
+ * separate math): `saved` as it stands is the before state, and `saved` with `whatIf` overlaid (omitted fields keep
+ * the saved values; lists replace saved lists; `round` replaces the saved round) is the after state.
+ *
+ * Rows are matched by id first, then by name (trimmed, case-insensitive, first unmatched row): an id matches when
+ * the names agree, or in a second pass when it is the holder's own id rather than a positional slot (a renamed
+ * holder keeping its id); positional slot ids (`new-investors`, `holder-N`, `safe-N`, `note-N`, `secondary-N`) are
+ * matched by name only, so a what-if round's new investor is a different holder from the saved round's. Unmatched
+ * after rows are `added`; unmatched before rows are `removed`. `holders` keeps before order; a renamed holder is
+ * listed under its after name. `deltaPct` is in percentage points. Nothing is saved and `saved` is not mutated.
+ */
+export function capTableDiff(saved: CapTableInput, whatIf: CapTableDiffRequest = {}): CapTableDiff {
+  const { exitValue: _exitValue, dissolution: _dissolution, ...patch } = whatIf ?? {};
+  // asOf and exitDate are measurement dates for the comparison: both sides use them.
+  const asOf = whatIf?.asOf ?? saved.asOf;
+  const exitDate = whatIf?.exitDate ?? saved.exitDate;
+  const measure: CapTableInput = { ...saved, ...(asOf !== undefined ? { asOf } : {}), ...(exitDate !== undefined ? { exitDate } : {}) };
+  const afterInput: CapTableInput = { ...measure };
+  for (const key of Object.keys(patch) as Array<keyof typeof patch>) {
+    if (patch[key] !== undefined) (afterInput as unknown as Record<string, unknown>)[key] = patch[key];
+  }
+  const before = computeCapTable(measure);
+  const after = computeCapTable(afterInput);
+
+  const bRows = before.rows;
+  const aRows = after.rows;
+  const usedB = new Set<number>();
+  const usedA = new Set<number>();
+  const pairs: Array<{ b: number; a: number }> = [];
+  const pair = (b: number, a: number): void => {
+    usedB.add(b);
+    usedA.add(a);
+    pairs.push({ b, a });
+  };
+  // 1. By id where the names agree (any id).
+  for (let a = 0; a < aRows.length; a += 1) {
+    if (usedA.has(a)) continue;
+    const ar = aRows[a]!;
+    const b = bRows.findIndex((br, i) => !usedB.has(i) && br.id === ar.id && diffName(br.name) === diffName(ar.name));
+    if (b >= 0) pair(b, a);
+  }
+  // 2. By name among the rows left (a what-if row sent without its id, or a new id for the same name).
+  for (let a = 0; a < aRows.length; a += 1) {
+    if (usedA.has(a)) continue;
+    const ar = aRows[a]!;
+    const b = bRows.findIndex((br, i) => !usedB.has(i) && diffName(br.name) === diffName(ar.name));
+    if (b >= 0) pair(b, a);
+  }
+  // 3. By id among the rows left, for ids that belong to a holder (a renamed holder): never a positional slot.
+  for (let a = 0; a < aRows.length; a += 1) {
+    if (usedA.has(a)) continue;
+    const ar = aRows[a]!;
+    if (isDiffSlotId(ar.id)) continue;
+    const b = bRows.findIndex((br, i) => !usedB.has(i) && br.id === ar.id && !isDiffSlotId(br.id));
+    if (b >= 0) pair(b, a);
+  }
+  pairs.sort((x, y) => x.b - y.b);
+
+  const holders: CapTableDiffHolder[] = pairs.map(({ b, a }) => {
+    const br = bRows[b]!;
+    const ar = aRows[a]!;
+    return {
+      holder: ar.name,
+      beforeShares: br.sharesAfter,
+      afterShares: ar.sharesAfter,
+      beforePct: br.pctAfter,
+      afterPct: ar.pctAfter,
+      deltaShares: diffDelta(ar.sharesAfter, br.sharesAfter),
+      deltaPct: diffDelta(ar.pctAfter, br.pctAfter),
+    };
+  });
+  const added: CapTableDiffChange[] = aRows
+    .filter((_, i) => !usedA.has(i))
+    .map((r) => ({ holder: r.name, shares: r.sharesAfter, pct: r.pctAfter }));
+  const removed: CapTableDiffChange[] = bRows
+    .filter((_, i) => !usedB.has(i))
+    .map((r) => ({ holder: r.name, shares: r.sharesAfter, pct: r.pctAfter }));
+
+  return {
+    before: diffSide(before),
+    after: diffSide(after),
+    holders,
+    added,
+    removed,
+    totals: {
+      fullyDilutedBefore: before.totalAfter,
+      fullyDilutedAfter: after.totalAfter,
+      newSharesIssued: diffDelta(after.totalAfter, before.totalAfter),
+    },
+  };
+}
+
 export { MAX_EXIT_PRICES, exitPayoutFn, exitPayouts, exitScenarios, exitWaterfall, payingTerms } from './waterfall';
 export type { ExitOptions, ExitPayout, ExitScenario, ExitScenarioHolder, ExitSeries, ExitTake, ExitWaterfall } from './waterfall';
