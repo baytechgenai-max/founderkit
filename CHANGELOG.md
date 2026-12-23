@@ -4,6 +4,19 @@ All notable changes are listed here. Versions follow semantic versioning.
 
 ## 0.1.0 (unreleased)
 
+- **Export the investor update as a file** (new read-only tool `export_investor_update`; `exportInvestorUpdate` in
+  `@founderkit/core`; the investor update view's "Download investor update (HTML)" and "Download investor update
+  (Markdown)" buttons): writes this month's investor update as one self-contained HTML file (inline CSS, no
+  scripts, no external requests, print-friendly A4 `@page` and `@media print` rules) or a Markdown file. It holds
+  the company name, the month, the key numbers with the change since the last update recorded as sent (rows with
+  nothing entered left out, as in the email text), what became of last update's goals and asks that have a status,
+  the highlights, lowlights, goals for next month and asks from the saved draft (an empty section says "None added
+  yet."), the signoff, and a footer with the date. Every number and word comes from `buildInvestorUpdate`, the same
+  builder as `investor_update` and the update view, so the files match the draft; the coaching flags are left out.
+  HTML text is escaped (`escapeHtml`) and Markdown escapes `& < >` (and `|` in table cells), so a `<script>` in a
+  company or highlight name is text; no link or external URL is made. The tool attaches the file as a `text/html`
+  (default) or `text/markdown` resource, opens the investor update view, and takes optional `format`
+  (`html`/`markdown`), `month` (YYYY-MM, default the month of `asOf`) and `asOf` (YYYY-MM-DD, default today).
 - **Compare two runway plans** (new read-only tool `compare_runway_plans`; `compareRunwayPlans` in
   `@founderkit/core`): takes `a` (Plan A) and `b` (Plan B), two runway plans with the runway simulator's fields
   (`cash`, `monthlyRevenue`, `revenueGrowthPct`, `grossMarginPct`, `monthlyPayroll`, `monthlyOpex`, `opexGrowthPct`,

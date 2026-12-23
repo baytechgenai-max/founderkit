@@ -18,3 +18,4 @@ export * from './md5';
 export * from './ocf-export';
 export * from './captable-csv';
 export * from './summary-html';
+export * from './update-export';

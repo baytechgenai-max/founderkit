@@ -36,6 +36,7 @@ import { registerPipelineTools } from './tools/pipeline';
 import { registerCompanyTools } from './tools/company';
 import { registerViewTools } from './tools/view';
 import { registerUpdateTools } from './tools/update';
+import { registerUpdateExportTools } from './tools/update-export';
 import { registerFinancialsTools } from './tools/financials';
 import { registerSubscriptionTools } from './tools/subscriptions';
 import { registerOcfTools } from './tools/ocf';
@@ -246,6 +247,7 @@ export function createFounderKitServer({ store, html }: ServerDeps): McpServer {
   registerPipelineTools(server, deps);
   registerCompanyTools(server, deps);
   registerUpdateTools(server, deps);
+  registerUpdateExportTools(server, deps);
   registerFinancialsTools(server, deps);
   registerSubscriptionTools(server, deps);
   registerOcfTools(server, deps);

@@ -89,5 +89,6 @@
     "csv": "type,id,name,kind,shares,holder,strikePrice,exercised,grantDate,totalMonths,cliffMonths,afterRound\nholder,h-maya,\"Maya Chen, CEO\",founder,4500000,,,,,,,\nholder,h-leo,Leo Park,founder,3500000,,,,,,,\noptionGrant,g-alice,,employee,1000000,Alice,0.25,250000,2025-01-01,48,12,\n",
     "save": true
   },
-  "export_summary": { "asOf": "2026-12-01" }
+  "export_summary": { "asOf": "2026-12-01" },
+  "export_investor_update": { "format": "html", "asOf": "2026-12-01" }
 }

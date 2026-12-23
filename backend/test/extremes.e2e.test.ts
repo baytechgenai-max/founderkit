@@ -143,7 +143,7 @@ describe('text fallback on extreme workspaces (stdio)', () => {
     expect(textOf(res)).not.toMatch(/over USD/);
   });
 
-  it('prints no garbage from any of the 22 tools with seeded arguments at the bounds (round 5 sweep)', async () => {
+  it('prints no garbage from any of the 23 tools with seeded arguments at the bounds (round 5 sweep)', async () => {
     // Every tool, the view-only ones included, on 20 extreme workspaces, with arguments drawn
     // at the schema bounds. A scratch run of the same sweep covered 1,000 workspaces (18,000+
     // calls, 4 seeds) with nothing found; this keeps a deterministic slice of it.
@@ -188,6 +188,7 @@ describe('text fallback on extreme workspaces (stdio)', () => {
         ])],
         ['export_ocf', clean({ formationDate: opt(pick(EDGE_DATES)), country: opt(pick(['US', 'gb', 'ZZ'])), format: opt(pick(['zip', 'files'])) })],
         ['export_summary', clean({ asOf: opt(pick(EDGE_DATES)) })],
+        ['export_investor_update', clean({ format: opt(pick(['html', 'markdown'])), asOf: opt(pick(EDGE_DATES)), month: opt(pick(['2026-12', '2027-01', '1970-01', '2100-12'])) })],
         ['export_cap_table_csv', {}],
         ['import_cap_table_csv', { csv: pick(['type,id,name,kind,shares,holder,strikePrice,exercised,grantDate,totalMonths,cliffMonths,afterRound\nholder,h1,Ada,founder,100,,,,,,,\n', 'type,name,shares\nholder,Ada,abc\n', '']), save: rng() < 0.3 }],
         ...(['overview', 'runway', 'captable', 'metrics', 'pipeline'] as const).map((view): [string, Record<string, unknown>] => ['fk_get_state', { view }]),
@@ -201,7 +202,7 @@ describe('text fallback on extreme workspaces (stdio)', () => {
         if (/target \$0(?![.\d])|\$0 target|of \$0(?![.\d])/.test(text)) bad.push(`workspace ${i} ${name}: a $0 target`);
       }
     }
-    expect(tools.size).toBe(22);
+    expect(tools.size).toBe(23);
     expect(bad.slice(0, 8)).toEqual([]);
   });
 

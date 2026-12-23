@@ -129,7 +129,7 @@ describe('founderkit over HTTP', () => {
 
   it('lists tools and calls one', async () => {
     const list = await rpc('tools/list', {});
-    expect(list.result.tools).toHaveLength(27);
+    expect(list.result.tools).toHaveLength(28);
     const call = await rpc('tools/call', { name: 'runway_simulator', arguments: { cash: 100_000, oneOffs: [{ month: 1, amount: 200_000 }] } });
     expect(call.result.content[0].text).toContain('Runway: 0.5 months');
     expect(call.result.structuredContent.workspace.runway.cash).toBe(100_000);

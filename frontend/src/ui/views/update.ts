@@ -22,6 +22,7 @@ import {
 } from '@founderkit/core';
 import { registerAction, type ActionApi } from '../actions';
 import { esc } from '../components';
+import { updateExportBlock } from '../update-export';
 import type { Brief, State, UiContext, ViewDefinition, Workspace } from '../types';
 
 /** Same bounds as the server's schema (backend/src/store.ts UPDATE_LIMITS), so a save is never refused for size. */
@@ -131,6 +132,7 @@ const update: ViewDefinition = {
     <h2>The update</h2>
     <textarea id='upd-text' class='upd-text' readonly rows='${Math.min(30, u.text.split('\n').length + 1)}' aria-label='The update, ready to copy into an email'>${esc(u.text)}</textarea>
     <p class='muted'>Record it as sent after you send it: its numbers become the baseline the next update is compared with, and the text stays here.</p>
+    ${updateExportBlock()}
     ${history}`;
   },
   brief(s: State): Brief | null {

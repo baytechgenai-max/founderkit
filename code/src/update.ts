@@ -165,6 +165,13 @@ export interface InvestorUpdate {
   replaces: SentUpdate | null;
   /** Set when there was no draft: the words and follow-up statuses are those of `replaces`, to edit, not re-answer. */
   startedFrom: SentUpdate | null;
+  /** The founder's words as they appear in the update (cleaned; an empty list is left out of the text). */
+  highlights: string[];
+  lowlights: string[];
+  goals: string[];
+  asks: string[];
+  /** Who signs the update: the founder's signoff, or the company name. */
+  signoff: string;
 }
 
 const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
@@ -587,7 +594,26 @@ export function buildInvestorUpdate(
 
   const daysSince = previous && opts.today ? daysBetween(previous.date, opts.today) : null;
   const monthsSince = previous ? monthsBetween(previous.figures.month, opts.month) : null;
-  return { period, figures, previous, daysSince, monthsSince, rows, flags, subject, text: lines.join('\n'), missing, followUp, replaces, startedFrom };
+  return {
+    period,
+    figures,
+    previous,
+    daysSince,
+    monthsSince,
+    rows,
+    flags,
+    subject,
+    text: lines.join('\n'),
+    missing,
+    followUp,
+    replaces,
+    startedFrom,
+    highlights,
+    lowlights,
+    goals,
+    asks,
+    signoff: narrative.signoff?.trim() || company,
+  };
 }
 
 /** The sample company's last investor update, as the sample file describes it: last month's numbers. */
