@@ -14,6 +14,7 @@ import {
   importOcf,
   exportOcf,
   exportOcfZip,
+  exportSummaryHtml,
   bytesToBase64,
   readFinancials,
   readSubscriptionExport,
@@ -31,6 +32,7 @@ import {
   unzipJsonFiles,
   type OcfImport,
   type OcfExport,
+  type SummaryHtmlExport,
   snapshotOf,
   pipelineStats,
   sampleSentUpdate,
@@ -73,6 +75,7 @@ import {
   type Section,
 } from './ui/sync';
 import { ocfBlocker, ocfExportHtml, ocfPreviewHtml } from './ui/ocf';
+import { summaryExportHtml } from './ui/summary';
 import { financialsPreviewHtml } from './ui/financials';
 import { renderSubscriptionPreview, subscriptionPreviewModel, SUBSCRIPTION_HELP, SUBSCRIPTION_SOURCES_MENU } from './ui/subscriptions';
 import { callFailureText, isRefusedCall, readToolResult } from './ui/tool-result';
@@ -110,6 +113,8 @@ let csvMode: 'replace' | 'append' = 'replace';
 let pendingReplace: string | null = null;
 /** The last "Download OCF package": the export and how it was handed over, shown under the button. */
 let ocfExported: { result: OcfExport; how: string } | null = null;
+/** The last "Download company summary (HTML)": the export and how it was handed over, shown under the button. */
+let summaryExported: { result: SummaryHtmlExport; how: string } | null = null;
 /** The optional company fields of the OCF export, kept across renders. */
 let ocfFormed = '';
 let ocfCountry = '';
@@ -847,6 +852,8 @@ function render(): void {
   if (country && ocfCountry) country.value = ocfCountry;
   const exportBox = root.querySelector<HTMLElement>('#ocf-export-notes');
   if (exportBox && ocfExported) exportBox.innerHTML = ocfExportHtml(ocfExported.result, ocfExported.how);
+  const summaryBox = root.querySelector<HTMLElement>('#summary-export-notes');
+  if (summaryBox && summaryExported) summaryBox.innerHTML = summaryExportHtml(summaryExported.result, summaryExported.how);
   const finBox = root.querySelector<HTMLElement>('#fin-preview');
   if (finBox && finPreview && state) {
     finBox.innerHTML = financialsPreviewHtml(finPreview.result, financialsPlan(finPreview.result, finBase()), {
@@ -1387,6 +1394,42 @@ async function downloadCapTableCsv(): Promise<void> {
   setStatus(`Downloaded ${result.fileName}: ${nh} shareholder${nh === 1 ? '' : 's'} and ${ng} option grant${ng === 1 ? '' : 's'}. "Import from CSV" imports it back here.`, 'ok');
 }
 
+/**
+ * "Download company summary (HTML)": builds the printable one-page summary from the workspace the view shows
+ * (the same `exportSummaryHtml` as the server's export_summary tool), then hands it to the host to save when
+ * the host offers that, and otherwise saves it from the page. Nothing is sent anywhere else.
+ */
+async function downloadSummary(): Promise<void> {
+  if (!state) return;
+  let result: SummaryHtmlExport;
+  try {
+    result = exportSummaryHtml(state.workspace, { asOf: state.today, startMonth: state.month });
+  } catch (err) {
+    setStatus(`The company summary could not be built: ${err instanceof Error ? err.message : String(err)}`, 'error');
+    return;
+  }
+  const bytes = new TextEncoder().encode(result.html);
+  let how = 'saved from this page';
+  const caps = demo ? undefined : app.getHostCapabilities();
+  if (caps?.downloadFile !== undefined) {
+    try {
+      const res = await app.downloadFile({ contents: [{ type: 'resource', resource: { uri: `file:///${result.fileName}`, mimeType: 'text/html', blob: bytesToBase64(bytes) } }] });
+      if (res.isError) {
+        setStatus('The download was cancelled or refused by the host. Nothing was saved.', 'warn');
+        return;
+      }
+      how = 'handed to the host to save';
+    } catch {
+      saveFromPage(bytes, result.fileName, 'text/html');
+    }
+  } else {
+    saveFromPage(bytes, result.fileName, 'text/html');
+  }
+  summaryExported = { result, how };
+  render();
+  setStatus(`Downloaded ${result.fileName}: a one-page company summary (${result.counts.ownershipRows} ownership rows, ${result.counts.metrics} key metrics).`, 'ok');
+}
+
 function saveFromPage(bytes: Uint8Array, name: string, type = 'application/zip'): void {
   const url = URL.createObjectURL(new Blob([bytes as BlobPart], { type }));
   const a = document.createElement('a');
@@ -1523,6 +1566,7 @@ root.addEventListener('click', (ev) => {
   if (act === 'import-ocf') return applyOcf();
   if (act === 'export-ocf') return void downloadOcf();
   if (act === 'export-csv') return void downloadCapTableCsv();
+  if (act === 'export-summary') return void downloadSummary();
   if (act === 'import-financials') return applyFinancials();
   if (act === 'import-subscriptions') return applySubscriptions();
   if (act === 'subscriptions-cancel') {

@@ -4,6 +4,19 @@ All notable changes are listed here. Versions follow semantic versioning.
 
 ## 0.1.0 (unreleased)
 
+- **Printable one-page company summary (HTML)** (new read-only tool `export_summary`; `exportSummaryHtml` in
+  `@founderkit/core`; the overview view's "Download company summary (HTML)" button): writes one self-contained
+  HTML file (inline CSS, no scripts, no external requests; opens in any browser or prints to PDF) with the company
+  name; the cap table ownership table (holder, shares, % fully diluted, after the last modelled round); the option
+  pool (granted, unissued, total); the latest round (amount, pre-money, post-money, price per share); runway
+  (months, cash-out date, default alive or dead, cash and net burn) when runway numbers are entered; the key
+  metrics that are filled in (MRR, growth, customers, burn multiple, round committed and the graded SaaS metrics);
+  and a footer with the date. Every figure comes from the same functions as the views and text summaries
+  (`computeCapTable` / `computeRoundPath`, `simulateRunway` with option exercise cash, `updateFigures` /
+  `updateRows`, `computeMetrics`), so the numbers match; all text is HTML-escaped (no XSS from company, holder or
+  round names); empty sections say so in words. `<style>` is print-friendly (A4 `@page`, `@media print`, no breaks
+  inside sections or table rows). The tool attaches the file as a `text/html` resource and opens the overview
+  view; `asOf` (YYYY-MM-DD) defaults to today.
 - **Round scenarios across valuations** (new read-only tool `round_scenarios`; `roundScenarios` in `@founderkit/core`):
   takes `raise` (the new money, more than 0), `preMoneys` (1 to 20 positive finite pre-money valuations), optional
   `poolPct` (unissued option pool after the round as a percent of post-money fully diluted, 0 to 30) and optional

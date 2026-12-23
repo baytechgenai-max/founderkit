@@ -1,5 +1,6 @@
 import { computeCapTable, computeMetrics, fmtAmount, fmtMetric, fmtPct, pipelineStats, runwayWithOptionCash, simulateRunway } from '@founderkit/core';
 import { esc, list } from '../components';
+import { summaryExportBlock } from '../summary';
 import type { State, UiContext, ViewDefinition } from '../types';
 
 /** A short line that says what a card's number means, or how to fill the gap in. */
@@ -75,7 +76,7 @@ const overview: ViewDefinition = {
       <div class='card' data-view='captable' role='link' tabindex='0'><h2>Cap table</h2>${cap}</div>
       <div class='card' data-view='metrics' role='link' tabindex='0'><h2>SaaS metrics</h2>${metricsBody}</div>
       <div class='card' data-view='pipeline' role='link' tabindex='0'><h2>Fundraising</h2>${pipelineBody}</div>
-    </div>`;
+    </div>${summaryExportBlock()}`;
   },
 };
 

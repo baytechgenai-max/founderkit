@@ -121,7 +121,7 @@ describe('founderkit server over stdio', () => {
 
   it('annotates every tool accurately: local-only, read-only only where nothing is written, destructive only where data is removed', async () => {
     const { tools } = await rpc('tools/list');
-    expect(tools).toHaveLength(23);
+    expect(tools).toHaveLength(24);
     // [readOnly, destructive, idempotent] per tool. Strict reading (2026-12-11): every tool that can write is
     // destructive; the two read-only tools are not. A proposal to relax this waits for the owner (2026-12-20 record).
     const expected: Record<string, [boolean, boolean, boolean]> = {
@@ -148,6 +148,7 @@ describe('founderkit server over stdio', () => {
       export_ocf: [true, false, true],
       export_cap_table_csv: [true, false, true],
       import_cap_table_csv: [false, true, true],
+      export_summary: [true, false, true],
     };
     const got = Object.fromEntries(
       tools.map((t: any) => [t.name, [t.annotations?.readOnlyHint, t.annotations?.destructiveHint, t.annotations?.idempotentHint]]),
