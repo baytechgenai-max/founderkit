@@ -1148,7 +1148,12 @@ export class Store {
         await fs.writeFile(lock, JSON.stringify(body), { flag: 'wx', mode: 0o600 });
         break;
       } catch (err) {
-        if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw asWriteError(err, this.dir);
+        // EEXIST is the normal "someone else holds it". On Windows, creating the lock can also fail
+        // with EPERM/EACCES/EBUSY while another process is removing or rewriting that same file:
+        // that is contention too, so wait and try again instead of reporting a read-only folder.
+        const code = (err as NodeJS.ErrnoException).code ?? '';
+        const contention = code === 'EEXIST' || (process.platform === 'win32' && (code === 'EPERM' || code === 'EACCES' || code === 'EBUSY'));
+        if (!contention) throw asWriteError(err, this.dir);
       }
       const stale = await this.staleLock(lock, seen);
       if (stale !== null) {
