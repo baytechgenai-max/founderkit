@@ -17,6 +17,19 @@ All notable changes are listed here. Versions follow semantic versioning.
   (null when only one side has a value; 0 when both are null) plus `lastsLonger` (`a`, `b` or `tie`). Text: a compact
   Plan A / Plan B table and the difference line; `structuredContent` is `{ a, b, diff }`. Validation errors name the
   side (`Plan A: ...` / `Plan B: ...`). Read-only; no view change.
+- **Option vesting schedule** (new read-only tool `vesting_schedule`; `vestingSchedule` in `@founderkit/core`):
+  each option grant's vesting dates and vested/unvested shares at a date, reusing `vestedShares` and `addMonths`
+  (no vesting math of its own). Optional `grant` (a holder name or id, or a grant id; default every grant) and
+  optional `asOf` (YYYY-MM-DD, default today). For each grant: grant date, total months, cliff, shares, strike
+  price, exercised shares, `vestedAtAsOf`, `unvestedAtAsOf` and `schedule: [{ date, vested }]` — the cliff date
+  (or month 1 without a cliff) then each monthly vesting date through the end of the period, with cumulative
+  vested shares (whole shares, the same floor as the cap table). A grant without vesting dates is reported as not
+  time-based (all shares vested, empty schedule). Text: a small table per grant (date, vested, unvested, exercised,
+  % vested), the vested and unvested shares and percent at `asOf`, and notes before the cliff or before the grant
+  date; a schedule longer than 60 dates is tabled at its milestones (structuredContent keeps every month);
+  `structuredContent` is `{ asOf, grants: [{ holder, id, grantDate, totalMonths, cliffMonths, shares,
+  strikePrice, exercised, vestedAtAsOf, unvestedAtAsOf, schedule }] }`. Says so when there are no grants or none
+  matches. Reads the saved cap table and changes nothing.
 - **CI: the macOS job runs on an Intel runner** (`.github/workflows/ci.yml`): the `os` job's macOS entry is now
   `macos-15-intel` (GitHub's standard Intel macOS runner, free for public repositories) instead of `macos-latest`
   (a macOS arm64 image). On 2026-12-23 every macOS job on main was cancelled at 15m01s before a runner was

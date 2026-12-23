@@ -3,6 +3,7 @@
  * Each section is one paragraph of plain sentences plus insight bullets.
  */
 import {
+  addMonths,
   buildInvestorUpdate,
   compareOffers,
   compareRunwayPlans,
@@ -37,6 +38,9 @@ import {
   type RunwayInput,
   type RunwayPlanSummary,
   type SentUpdate,
+  vestingSchedule,
+  type VestingScheduleGrant,
+  type VestingScheduleOptions,
 } from '@founderkit/core';
 import { currentMonth, isoDate, type Workspace } from './store';
 
@@ -541,6 +545,83 @@ export function roundForecastReport(ws: Workspace, opts: RoundForecastOptions): 
     return { rounds: forecast.rounds, lines };
   } catch (err) {
     return { rounds: [], lines: [`Round forecast: cannot be computed (${err instanceof Error ? err.message : String(err)}).`] };
+  }
+}
+
+/** The vesting schedule report (vesting_schedule): the structured schedules and the model's text. */
+export interface VestingScheduleReport {
+  asOf: string;
+  grants: VestingScheduleGrant[];
+  lines: string[];
+}
+
+/** Most schedule rows shown in the text per grant; a longer schedule is shown at its milestones. */
+const MAX_SCHEDULE_TEXT_ROWS = 60;
+
+/**
+ * The vesting schedule of the option grants (vesting_schedule): the same monthly vesting as cap_table_modeler
+ * (`vestedShares` in core, no math of its own), measured at `asOf` (default today), for every grant or the one
+ * matching `grant` (a holder name or id, or a grant id). Text: a small table per grant (date, vested, unvested,
+ * exercised, % vested) and the vested, unvested and exercised shares at `asOf`; a grant without vesting dates is
+ * reported as not time-based. A long schedule (over 60 monthly dates) is tabled at its milestones (the cliff, each
+ * 12 months and the last date); structuredContent.grants carries every month. Errors become one line.
+ */
+export function vestingScheduleReport(ws: Workspace, opts: VestingScheduleOptions = {}): VestingScheduleReport {
+  const c = ws.company.currency;
+  const asOf = typeof opts.asOf === 'string' && opts.asOf.trim() ? opts.asOf.trim() : isoDate();
+  try {
+    const result = vestingSchedule(ws.capTable, { ...opts, asOf });
+    const anyGrants = (Array.isArray(ws.capTable.optionGrants) ? ws.capTable.optionGrants : []).some((g) => g && typeof g.shares === 'number' && g.shares > 0);
+    if (result.grants.length === 0) {
+      if (anyGrants && opts.grant !== undefined && opts.grant !== null) {
+        return {
+          asOf: result.asOf,
+          grants: [],
+          lines: [`Vesting schedule: no option grant matches ${JSON.stringify(opts.grant.trim())} (use a holder name or id, or a grant id from the cap table).`],
+        };
+      }
+      return { asOf: result.asOf, grants: [], lines: ['Vesting schedule: no option grants on the saved cap table.'] };
+    }
+    const lines = [`Vesting schedule as of ${result.asOf} (${c}; planning model, not legal advice):`];
+    for (const g of result.grants) {
+      lines.push('');
+      lines.push(`${g.holder} — grant ${g.id}:`);
+      const strike = g.strikePrice > 0 ? fmtSharePrice(g.strikePrice, c) : `${c} 0`;
+      if (g.totalMonths === null || g.grantDate === null) {
+        lines.push(`  Not time-based (no vesting schedule): ${fmtNum(g.shares)} options at ${strike} a share; ${fmtNum(g.exercised)} exercised.`);
+        lines.push(`  All ${fmtNum(g.shares)} are vested as of ${result.asOf} (0 unvested).`);
+        continue;
+      }
+      const cliff = g.cliffMonths ?? 0;
+      lines.push(
+        `  Granted ${g.grantDate}; ${g.totalMonths}-month monthly vesting${cliff > 0 ? ` with a ${cliff}-month cliff` : ''}; ${fmtNum(g.shares)} options at ${strike} a share; ${fmtNum(g.exercised)} exercised.`,
+      );
+      const pct = g.shares > 0 ? (g.vestedAtAsOf / g.shares) * 100 : 0;
+      let note = '';
+      if (g.vestedAtAsOf === 0) {
+        if (dayNumber(result.asOf)! < dayNumber(g.grantDate)!) note = ` — the as-of date is before the grant date (${g.grantDate})`;
+        else if (cliff > 0) note = ` — before the ${cliff}-month cliff (${addMonths(g.grantDate, cliff)})`;
+      }
+      lines.push(`  Vested at ${result.asOf}: ${fmtNum(g.vestedAtAsOf)} of ${fmtNum(g.shares)} (${fmtPct(pct)}); unvested ${fmtNum(g.unvestedAtAsOf)}; exercised ${fmtNum(g.exercised)}${note}.`);
+      if (g.exercised > g.vestedAtAsOf) lines.push(`  Note: ${fmtNum(g.exercised)} exercised is more than the ${fmtNum(g.vestedAtAsOf)} vested on ${result.asOf}.`);
+      let shown = g.schedule;
+      if (g.schedule.length > MAX_SCHEDULE_TEXT_ROWS) {
+        const start = Math.max(1, cliff);
+        shown = g.schedule.filter((_, i) => i === 0 || i === g.schedule.length - 1 || (start + i) % 12 === 0);
+        lines.push(`  Showing the cliff, each 12 months and the last vesting date (${shown.length} of ${g.schedule.length} dates); structuredContent has every month.`);
+      }
+      const rows = shown.map((e) => [
+        e.date,
+        fmtNum(e.vested),
+        fmtNum(g.shares - e.vested),
+        fmtNum(g.exercised),
+        fmtPct(g.shares > 0 ? (e.vested / g.shares) * 100 : 0),
+      ]);
+      lines.push(...alignedTable(['Date', 'Vested', 'Unvested', 'Exercised', '% vested'], rows).map((l) => `  ${l}`));
+    }
+    return { asOf: result.asOf, grants: result.grants, lines };
+  } catch (err) {
+    return { asOf, grants: [], lines: [`Vesting schedule: cannot be computed (${err instanceof Error ? err.message : String(err)}).`] };
   }
 }
 

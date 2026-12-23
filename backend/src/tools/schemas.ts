@@ -487,6 +487,20 @@ export const roundForecastRoundsField = z
   .max(MAX_ROUND_FORECAST_ROUNDS, `At most ${MAX_ROUND_FORECAST_ROUNDS} future rounds can be forecast at once.`)
   .describe('Future priced rounds in order, 1 to 5: each { preMoney, raise, poolPct?, investor? }. raise is new money; poolPct (0 to 30) is the unissued option pool after that round as a percent of post-money fully diluted. Each round is priced on the fully diluted shares the round before it leaves.');
 
+/** Option grant filter for vesting_schedule: a holder name or id, or a grant id; omitted = every grant. */
+export const vestingGrantField = z
+  .string()
+  .min(1, 'grant must not be empty')
+  .max(80, 'grant must be at most 80 characters')
+  .refine((v) => v.trim() !== '', 'grant must not be blank')
+  .optional()
+  .describe('Show only this holder\'s (or this grant\'s) schedule: a holder name or id, or a grant id from the cap table (e.g. "Alice" or "grant-1a2b3c4d"). Omit for every grant.');
+
+/** As-of date for vesting_schedule: a calendar date, default today. */
+export const vestingAsOfField = isoDate
+  .optional()
+  .describe('YYYY-MM-DD the schedule is measured at: vested and unvested shares are counted to this date. Default today.');
+
 export const runwayShape = runwayShapeFor(true);
 export const capTableShape = capTableShapeFor(true);
 

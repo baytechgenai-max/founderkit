@@ -928,6 +928,134 @@ export function vestedShares(
   return { vested, unvested: shares - vested, vestedMonths };
 }
 
+/** Today in the local timezone, as FounderKit dates everything. */
+const todayLocal = (): string => {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+};
+
+/** One vesting event of an option grant: the date and the cumulative vested shares on it. */
+export interface VestingEvent {
+  /** YYYY-MM-DD: the cliff date, then each monthly vesting date through the end of the period. */
+  date: string;
+  /** Cumulative vested shares on that date (whole shares; all shares on the last date). */
+  vested: number;
+}
+
+/** One option grant's vesting schedule as of a date (`vestingSchedule`). */
+export interface VestingScheduleGrant {
+  /** Grant id (the saved grant's id, or `grant-N` when it has none). */
+  id: string;
+  holder: string;
+  /** YYYY-MM-DD the options were granted; null when the grant is not time-based (no vesting period). */
+  grantDate: string | null;
+  /** Vesting period in months; null when the grant is not time-based. */
+  totalMonths: number | null;
+  /** Cliff in months; null when the grant is not time-based. */
+  cliffMonths: number | null;
+  /** Options granted. */
+  shares: number;
+  strikePrice: number;
+  /** Shares exercised so far (as entered). */
+  exercised: number;
+  /** Vested shares as of `asOf` (all shares when the grant is not time-based). */
+  vestedAtAsOf: number;
+  /** Shares not vested as of `asOf` (0 when the grant is not time-based). */
+  unvestedAtAsOf: number;
+  /** The vesting dates (the cliff, then each month) and cumulative vested shares; [] when not time-based. */
+  schedule: VestingEvent[];
+}
+
+/** The vesting schedules of the option grants on a cap table as of a date (`vestingSchedule`). */
+export interface VestingSchedule {
+  /** YYYY-MM-DD the vested shares were measured at. */
+  asOf: string;
+  grants: VestingScheduleGrant[];
+}
+
+export interface VestingScheduleOptions {
+  /** A holder name or id, or a grant id: only that holder's (or grant's) schedule. Omitted = every grant. */
+  grant?: string;
+  /** YYYY-MM-DD to measure vesting at; default today (local time). */
+  asOf?: string;
+}
+
+/**
+ * The vesting schedule of the option grants (2026-12-24, round 33), reusing `vestedShares` and `addMonths` (no
+ * vesting math of its own): for each grant (or the one matching `grant`), its terms, the vested and unvested shares
+ * at `asOf`, and the vesting dates from the cliff (or month 1 without a cliff) through the end of the period with
+ * the cumulative vested shares on each. A grant without vesting (`totalMonths`) is not time-based: all its shares
+ * are vested and its schedule is empty. `grant` matches a grant id, a holder name, or a holder row id (by that
+ * holder's name), case-insensitively. Read-only: the input is not mutated.
+ */
+export function vestingSchedule(
+  input: Pick<CapTableInput, 'holders' | 'optionGrants'> | null | undefined,
+  options: VestingScheduleOptions = {},
+): VestingSchedule {
+  let asOf: string;
+  if (options.asOf === undefined || options.asOf === null) asOf = todayLocal();
+  else {
+    if (typeof options.asOf !== 'string' || dayNumber(options.asOf) === null) throw new Error('asOf must be a YYYY-MM-DD date.');
+    if (!plausibleDate(options.asOf)) throw new Error(`asOf ${options.asOf.trim()} is outside ${DATE_MIN} to ${DATE_MAX}. Check the year.`);
+    asOf = options.asOf.trim();
+  }
+  let needle: string | null = null;
+  if (options.grant !== undefined && options.grant !== null) {
+    if (typeof options.grant !== 'string' || options.grant.trim() === '') throw new Error('grant must be a holder name or id, or a grant id.');
+    needle = options.grant.trim().toLowerCase();
+  }
+  // A holder row id given as `grant` matches that holder's grants by name.
+  const holderNamesForId = new Set<string>();
+  if (needle !== null) {
+    for (const h of Array.isArray(input?.holders) ? input.holders : []) {
+      if (!h || typeof h.id !== 'string' || typeof h.name !== 'string') continue;
+      if (h.id.trim().toLowerCase() === needle && h.name.trim() !== '') holderNamesForId.add(h.name.trim().toLowerCase());
+    }
+  }
+  const grants: VestingScheduleGrant[] = [];
+  for (const g of parseOptionGrants(input?.optionGrants)) {
+    const holderKey = g.holder.toLowerCase();
+    if (needle !== null && g.id.toLowerCase() !== needle && holderKey !== needle && !holderNamesForId.has(holderKey)) continue;
+    if (g.vesting === null) {
+      grants.push({
+        id: g.id,
+        holder: g.holder,
+        grantDate: null,
+        totalMonths: null,
+        cliffMonths: null,
+        shares: g.shares,
+        strikePrice: g.strikePrice,
+        exercised: g.exercised,
+        vestedAtAsOf: g.shares,
+        unvestedAtAsOf: 0,
+        schedule: [],
+      });
+      continue;
+    }
+    const v = g.vesting;
+    const at = vestedShares(g.shares, v, asOf);
+    const schedule: VestingEvent[] = [];
+    for (let m = Math.max(1, v.cliffMonths); m <= v.totalMonths; m++) {
+      const date = addMonths(v.grantDate, m);
+      schedule.push({ date, vested: vestedShares(g.shares, v, date).vested });
+    }
+    grants.push({
+      id: g.id,
+      holder: g.holder,
+      grantDate: v.grantDate,
+      totalMonths: v.totalMonths,
+      cliffMonths: v.cliffMonths,
+      shares: g.shares,
+      strikePrice: g.strikePrice,
+      exercised: g.exercised,
+      vestedAtAsOf: at.vested,
+      unvestedAtAsOf: at.unvested,
+      schedule,
+    });
+  }
+  return { asOf, grants };
+}
+
 /**
  * The cash the company receives from option exercises: sum of `exercised x strikePrice` over the valid grants
  * (`CapTableResult.optionCash`). Lenient (a 0-share row is ignored, exercised is capped at shares, the strike at
@@ -962,36 +1090,25 @@ export function optionExerciseCash(input: Pick<CapTableInput, 'optionGrants' | '
   return cash;
 }
 
-export function computeCapTable(raw: CapTableInput): CapTableResult {
-  return capTable(raw, true);
+/** One option grant as parsed (shared by `computeCapTable` and `vestingSchedule`). */
+interface ParsedOptionGrant {
+  id: string;
+  holder: string;
+  shares: number;
+  strikePrice: number;
+  exercised: number;
+  kind: HolderKind;
+  afterRound: boolean;
+  vesting: { grantDate: string; totalMonths: number; cliffMonths: number; priorExercised: number } | null;
 }
 
 /**
- * `withCounterfactuals` lets an MFN note compare against the same cap table with its own clause off (one
- * level only, so the comparison cannot recurse).
+ * Option grants as entered (2026-12-23): holder, shares, strike price, any shares exercised, and vesting
+ * (2026-12-23, round 29: grantDate, totalMonths monthly vesting and cliffMonths). A row with 0 shares is one being
+ * filled in (the view): not a grant. Validation is shared by `computeCapTable` and `vestingSchedule`.
  */
-function capTable(raw: CapTableInput, withCounterfactuals: boolean): CapTableResult {
-  const currency = raw.currency || 'USD';
-  const warnings: string[] = [];
-  const insights: string[] = [];
-
-  const holders = (raw.holders ?? [])
-    .filter((h) => h && num(h.shares) > 0)
-    .map((h, i) => ({
-      id: h.id || `holder-${i + 1}`,
-      name: h.name || `Holder ${i + 1}`,
-      kind: (h.kind ?? 'other') as HolderKind,
-      shares: num(h.shares),
-      preferred: h.preferred && num(h.preferred.invested) > 0 ? h.preferred : undefined,
-      proRataPct: clamp(num(h.proRataPct), 0, 100),
-      proRataGroup: (typeof h.proRataGroup === 'string' && h.proRataGroup) || h.id || `holder-${i + 1}`,
-    }));
-  const grantedPlain = Math.max(0, num(raw.optionsGranted));
-  const available = Math.max(0, num(raw.optionPoolAvailable));
-  // Option grants (2026-12-23): holder, shares, strike price, any shares exercised, and vesting (2026-12-23,
-  // round 29: grantDate, totalMonths monthly vesting and cliffMonths). A row with 0 shares is one being filled in
-  // (the view): not a grant. When grants are listed they are the granted options.
-  const grantsIn = (Array.isArray(raw.optionGrants) ? raw.optionGrants : [])
+function parseOptionGrants(raw: unknown): ParsedOptionGrant[] {
+  return (Array.isArray(raw) ? raw : [])
     .map((entry, gi) => {
       const g = (entry && typeof entry === 'object' && !Array.isArray(entry) ? entry : {}) as Record<string, unknown>;
       const shares = num(g.shares, 0);
@@ -1016,7 +1133,7 @@ function capTable(raw: CapTableInput, withCounterfactuals: boolean): CapTableRes
         throw new Error(`${label}: afterRound must be true or false.`);
       }
       // Vesting: totalMonths (monthly vesting) turns it on; grantDate is then required, cliffMonths defaults to 0.
-      let vesting: { grantDate: string; totalMonths: number; cliffMonths: number; priorExercised: number } | null = null;
+      let vesting: ParsedOptionGrant['vesting'] = null;
       const tm = g.totalMonths;
       if (tm !== undefined && tm !== null && tm !== 0) {
         if (typeof tm !== 'number' || !Number.isInteger(tm) || tm < 1 || tm > 600) {
@@ -1046,11 +1163,40 @@ function capTable(raw: CapTableInput, withCounterfactuals: boolean): CapTableRes
         kind: kindRaw as HolderKind,
         afterRound: g.afterRound === true,
         vesting,
-        vested: undefined as number | undefined,
-        vestedMonths: undefined as number | undefined,
       };
     })
-    .filter((g): g is { id: string; holder: string; shares: number; strikePrice: number; exercised: number; kind: HolderKind; afterRound: boolean; vesting: { grantDate: string; totalMonths: number; cliffMonths: number; priorExercised: number } | null; vested: number | undefined; vestedMonths: number | undefined } => g !== null);
+    .filter((g): g is ParsedOptionGrant => g !== null);
+}
+
+export function computeCapTable(raw: CapTableInput): CapTableResult {
+  return capTable(raw, true);
+}
+
+/**
+ * `withCounterfactuals` lets an MFN note compare against the same cap table with its own clause off (one
+ * level only, so the comparison cannot recurse).
+ */
+function capTable(raw: CapTableInput, withCounterfactuals: boolean): CapTableResult {
+  const currency = raw.currency || 'USD';
+  const warnings: string[] = [];
+  const insights: string[] = [];
+
+  const holders = (raw.holders ?? [])
+    .filter((h) => h && num(h.shares) > 0)
+    .map((h, i) => ({
+      id: h.id || `holder-${i + 1}`,
+      name: h.name || `Holder ${i + 1}`,
+      kind: (h.kind ?? 'other') as HolderKind,
+      shares: num(h.shares),
+      preferred: h.preferred && num(h.preferred.invested) > 0 ? h.preferred : undefined,
+      proRataPct: clamp(num(h.proRataPct), 0, 100),
+      proRataGroup: (typeof h.proRataGroup === 'string' && h.proRataGroup) || h.id || `holder-${i + 1}`,
+    }));
+  const grantedPlain = Math.max(0, num(raw.optionsGranted));
+  const available = Math.max(0, num(raw.optionPoolAvailable));
+  // Option grants (2026-12-23; vesting round 29) are parsed and validated by `parseOptionGrants`, shared with
+  // `vestingSchedule`. When grants are listed they are the granted options.
+  const grantsIn = parseOptionGrants(raw.optionGrants).map((g) => ({ ...g, vested: undefined as number | undefined, vestedMonths: undefined as number | undefined }));
   const granted = grantsIn.length ? sum(grantsIn.map((g) => g.shares)) : grantedPlain;
   const safes = (raw.safes ?? [])
     .filter((s) => s && num(s.amount) > 0)

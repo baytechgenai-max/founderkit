@@ -5,8 +5,8 @@ import { z } from 'zod';
 import { isoDate, sectionRevisions } from '../store';
 import type { ToolDeps } from './deps';
 import { OVERWRITE, READ_ONLY } from './annotations';
-import { capTableShape, defined, exitPricesField, modelInput, offersField, preMoneysField, roundForecastRoundsField, roundInvestorField, roundPoolPctField, roundRaiseField } from './schemas';
-import { compareLines, exitLines, exitScenarioReport, roundForecastReport, roundScenarioReport } from '../summaries';
+import { capTableShape, defined, exitPricesField, modelInput, offersField, preMoneysField, roundForecastRoundsField, roundInvestorField, roundPoolPctField, roundRaiseField, vestingAsOfField, vestingGrantField } from './schemas';
+import { compareLines, exitLines, exitScenarioReport, roundForecastReport, roundScenarioReport, vestingScheduleReport } from '../summaries';
 import { DATE_MAX, DATE_MIN, dayNumber, plausibleDate } from '@founderkit/core';
 
 /** `laterRounds: []`, `notes: []` or `optionGrants: []` removes the key, so the file is the same as one that never had them. */
@@ -220,6 +220,30 @@ export function registerCapTableTools(server: McpServer, deps: ToolDeps): void {
       const ws = await store.load();
       const report = roundForecastReport(ws, { rounds });
       return payload('captable', ws, report.lines.join('\n'), { rounds: report.rounds });
+    },
+  );
+
+  registerAppTool(
+    server,
+    'vesting_schedule',
+    {
+      title: 'Option vesting schedule',
+      description:
+        'Show the vesting schedule of the option grants on the saved cap table: for each grant (or one holder\'s grants, or one grant) its grant date, total months, cliff, shares, strike price and exercised shares, the vested and unvested shares and percent vested at asOf (YYYY-MM-DD, default today), and a month-by-month vesting table (date, vested shares, unvested, exercised and the percent vested at each vesting date). Uses the same monthly vesting as cap_table_modeler: 1/totalMonths vests each month from grantDate, nothing before the cliff, the first cliffMonths all vest on the cliff date, rounded down to whole shares. Pass grant to filter: a holder name or id, or a grant id from the cap table (default all grants). A grant without vesting dates is reported as not time-based (all its shares are vested). Text: a small table per grant; structuredContent is { asOf, grants: [{ holder, id, grantDate, totalMonths, cliffMonths, shares, strikePrice, exercised, vestedAtAsOf, unvestedAtAsOf, schedule: [{ date, vested }] }] } (grantDate, totalMonths and cliffMonths are null and schedule is empty when not time-based). Reads the saved cap table and changes nothing.',
+      inputSchema: modelInput({
+        grant: vestingGrantField,
+        asOf: vestingAsOfField,
+      }),
+      annotations: READ_ONLY,
+      _meta: { ui },
+    },
+    async ({ grant, asOf }) => {
+      const ws = await store.load();
+      const report = vestingScheduleReport(ws, {
+        ...(grant !== undefined ? { grant } : {}),
+        asOf: asOf ?? isoDate(),
+      });
+      return payload('captable', ws, report.lines.join('\n'), { asOf: report.asOf, grants: report.grants });
     },
   );
 }

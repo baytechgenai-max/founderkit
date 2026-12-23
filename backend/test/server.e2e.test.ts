@@ -121,7 +121,7 @@ describe('founderkit server over stdio', () => {
 
   it('annotates every tool accurately: local-only, read-only only where nothing is written, destructive only where data is removed', async () => {
     const { tools } = await rpc('tools/list');
-    expect(tools).toHaveLength(26);
+    expect(tools).toHaveLength(27);
     // [readOnly, destructive, idempotent] per tool. Strict reading (2026-12-11): every tool that can write is
     // destructive; the two read-only tools are not. A proposal to relax this waits for the owner (2026-12-20 record).
     const expected: Record<string, [boolean, boolean, boolean]> = {
@@ -134,6 +134,7 @@ describe('founderkit server over stdio', () => {
       round_scenarios: [true, false, true],
       round_forecast: [true, false, true],
       compare_runway_plans: [true, false, true],
+      vesting_schedule: [true, false, true],
       saas_metrics_scorecard: [false, true, true],
       fundraising_pipeline: [false, true, true],
       set_company_profile: [false, true, true],
@@ -1934,6 +1935,121 @@ describe('compare_runway_plans over stdio (2026-12-24)', () => {
     const extra = await tool('compare_runway_plans', { a: {}, b: {}, save: false });
     expect(extra.isError).toBe(true);
     expect(extra.content[0].text).toContain('Unknown field save.');
+  });
+});
+
+describe('vesting_schedule over stdio (2026-12-24)', () => {
+  const capTable = {
+    holders: [
+      { id: 'h-alice', name: 'Alice', kind: 'founder', shares: 8_000_000 },
+      { id: 'h-bob', name: 'Bob', kind: 'founder', shares: 1_000_000 },
+    ],
+    optionsGranted: 0,
+    optionPoolAvailable: 0,
+    optionGrants: [
+      { id: 'g-alice', holder: 'Alice', shares: 1_000_000, strikePrice: 0.1, grantDate: '2025-01-01', totalMonths: 48, cliffMonths: 12 },
+      { id: 'g-bob', holder: 'Bob', shares: 500_000, strikePrice: 0.5 },
+    ],
+  };
+
+  it('shows every grant by default, with the hand-computed 13-month and 48-month numbers, and changes nothing', async () => {
+    await tool('reset_workspace', { mode: 'empty' });
+    const set = await tool('cap_table_modeler', capTable);
+    expect(set.isError).toBeFalsy();
+    const before = readFileSync(workspaceFile, 'utf8');
+    const res = await tool('vesting_schedule', { asOf: '2026-02-01' });
+    expect(res.isError).toBeFalsy();
+    const text = res.content[0].text as string;
+    expect(text).toContain('Vesting schedule as of 2026-02-01 (USD; planning model, not legal advice):');
+    expect(text).toContain('Alice — grant g-alice:');
+    expect(text).toContain('  Vested at 2026-02-01: 270,833 of 1,000,000 (27.1%); unvested 729,167; exercised 0.');
+    expect(text).toMatch(/ {2}2026-01-01 +250,000 +750,000 +0 +25%/);
+    expect(text).toMatch(/ {2}2026-02-01 +270,833 +729,167 +0 +27\.1%/);
+    expect(text).toMatch(/ {2}2029-01-01 +1,000,000 +0 +0 +100%/);
+    expect(text).toContain('Bob — grant g-bob:');
+    expect(text).toContain('  Not time-based (no vesting schedule): 500,000 options at USD 0.5000 a share; 0 exercised.');
+    const { asOf, grants } = res.structuredContent;
+    expect(asOf).toBe('2026-02-01');
+    expect(grants.map((g: { id: string }) => g.id)).toEqual(['g-alice', 'g-bob']);
+    expect(grants[0]).toMatchObject({
+      holder: 'Alice',
+      grantDate: '2025-01-01',
+      totalMonths: 48,
+      cliffMonths: 12,
+      shares: 1_000_000,
+      strikePrice: 0.1,
+      exercised: 0,
+      vestedAtAsOf: 270_833,
+      unvestedAtAsOf: 729_167,
+    });
+    expect(grants[0].schedule).toHaveLength(37);
+    expect(grants[0].schedule[1]).toEqual({ date: '2026-02-01', vested: 270_833 });
+    expect(grants[0].schedule[36]).toEqual({ date: '2029-01-01', vested: 1_000_000 });
+    expect(grants[1]).toMatchObject({ grantDate: null, totalMonths: null, cliffMonths: null, vestedAtAsOf: 500_000, unvestedAtAsOf: 0, schedule: [] });
+    // The call is a question, not a save: the file is byte for byte the same.
+    expect(readFileSync(workspaceFile, 'utf8')).toBe(before);
+  });
+
+  it('at 48 months all vested; before the cliff 0; before the grant date 0', async () => {
+    const at48 = await tool('vesting_schedule', { grant: 'g-alice', asOf: '2029-01-01' });
+    expect(at48.isError).toBeFalsy();
+    expect(at48.content[0].text).toContain('  Vested at 2029-01-01: 1,000,000 of 1,000,000 (100%); unvested 0; exercised 0.');
+    expect(at48.structuredContent.grants[0]).toMatchObject({ vestedAtAsOf: 1_000_000, unvestedAtAsOf: 0 });
+    const beforeCliff = await tool('vesting_schedule', { grant: 'Alice', asOf: '2025-12-31' });
+    expect(beforeCliff.isError).toBeFalsy();
+    expect(beforeCliff.content[0].text).toContain('  Vested at 2025-12-31: 0 of 1,000,000 (0%); unvested 1,000,000; exercised 0 — before the 12-month cliff (2026-01-01).');
+    expect(beforeCliff.structuredContent.grants[0]).toMatchObject({ vestedAtAsOf: 0, unvestedAtAsOf: 1_000_000 });
+    const beforeGrant = await tool('vesting_schedule', { grant: 'g-alice', asOf: '2024-12-31' });
+    expect(beforeGrant.isError).toBeFalsy();
+    expect(beforeGrant.content[0].text).toContain('  Vested at 2024-12-31: 0 of 1,000,000 (0%); unvested 1,000,000; exercised 0 — the as-of date is before the grant date (2025-01-01).');
+    expect(beforeGrant.structuredContent.grants[0]).toMatchObject({ vestedAtAsOf: 0, unvestedAtAsOf: 1_000_000 });
+  });
+
+  it('filters by holder name or id, or grant id; shows exercised shares; measures at asOf, not the round close date', async () => {
+    // An exercised grant with a round closeDate, so the cap table accepts the exercise; vesting_schedule still
+    // measures at its own asOf (2026-02-01: 270,833 vested), not at the round's closeDate (2026-01-01: 250,000).
+    const set = await tool('cap_table_modeler', {
+      holders: [{ id: 'h-alice', name: 'Alice', kind: 'founder', shares: 8_000_000 }],
+      optionGrants: [{ id: 'g-alice', holder: 'Alice', shares: 1_000_000, strikePrice: 0.1, exercised: 100_000, grantDate: '2025-01-01', totalMonths: 48, cliffMonths: 12 }],
+      round: { name: 'Seed', investor: 'Seed fund', preMoney: 9_000_000, investment: 1_000_000, closeDate: '2026-01-01' },
+    });
+    expect(set.isError).toBeFalsy();
+    const byName = await tool('vesting_schedule', { grant: 'alice', asOf: '2026-02-01' });
+    expect(byName.isError).toBeFalsy();
+    expect(byName.structuredContent.grants.map((g: { id: string }) => g.id)).toEqual(['g-alice']);
+    expect(byName.structuredContent.grants[0]).toMatchObject({ exercised: 100_000, vestedAtAsOf: 270_833, unvestedAtAsOf: 729_167 });
+    expect(byName.content[0].text).toContain('  Vested at 2026-02-01: 270,833 of 1,000,000 (27.1%); unvested 729,167; exercised 100,000.');
+    // Holder row id and grant id filter the same grant.
+    for (const g of ['h-alice', 'g-alice']) {
+      const r = await tool('vesting_schedule', { grant: g, asOf: '2026-01-01' });
+      expect(r.isError).toBeFalsy();
+      expect(r.structuredContent.grants.map((x: { id: string }) => x.id)).toEqual(['g-alice']);
+      expect(r.structuredContent.grants[0]).toMatchObject({ vestedAtAsOf: 250_000, unvestedAtAsOf: 750_000 });
+    }
+    const miss = await tool('vesting_schedule', { grant: 'Zed', asOf: '2026-02-01' });
+    expect(miss.isError).toBeFalsy();
+    expect(miss.content[0].text).toContain('Vesting schedule: no option grant matches "Zed"');
+    expect(miss.structuredContent.grants).toEqual([]);
+  });
+
+  it('on an empty cap table says there are no grants; refuses bad arguments and saves nothing', async () => {
+    await tool('reset_workspace', { mode: 'empty' });
+    const none = await tool('vesting_schedule', { asOf: '2026-02-01' });
+    expect(none.isError).toBeFalsy();
+    expect(none.content[0].text).toContain('Vesting schedule: no option grants on the saved cap table.');
+    expect(none.structuredContent).toMatchObject({ asOf: '2026-02-01', grants: [] });
+    const before = readFileSync(workspaceFile, 'utf8');
+    const badDate = await tool('vesting_schedule', { asOf: '2026-02-30' });
+    expect(badDate.isError).toBe(true);
+    expect(badDate.content[0].text).toContain('asOf');
+    expect(badDate.content[0].text).toContain('Not a calendar date');
+    const badGrant = await tool('vesting_schedule', { grant: '' });
+    expect(badGrant.isError).toBe(true);
+    expect(badGrant.content[0].text).toContain('grant must not be empty');
+    const unknown = await tool('vesting_schedule', { holder: 'Alice' });
+    expect(unknown.isError).toBe(true);
+    expect(unknown.content[0].text).toContain('Unknown field holder');
+    expect(unknown.content[0].text).toContain('Valid fields: grant, asOf');
     expect(readFileSync(workspaceFile, 'utf8')).toBe(before);
   });
 });
