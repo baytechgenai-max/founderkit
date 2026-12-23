@@ -575,12 +575,12 @@ const pct = (part: number, whole: number): number => (whole > 0 ? (part / whole)
 
 /**
  * Every payable row's payout as a function of the exit value, in the order of `result.exit`: the same split as
- * `exitWaterfall(...).payouts`, with the series grouped once, for callers that evaluate many exit values (the
- * term-sheet comparison scans and bisects the payout curves).
+ * `exitWaterfall(...).payouts` (with `opts.dissolution` for a Dissolution Event), with the series grouped once, for
+ * callers that evaluate many exit values (the term-sheet comparison scans and bisects the payout curves).
  */
-export function exitPayoutFn(result: CapTableResult): (exitValue: number) => number[] {
+export function exitPayoutFn(result: CapTableResult, opts: { dissolution?: boolean } = {}): (exitValue: number) => number[] {
   const classes = result.exit;
-  const model = new Model(classes);
+  const model = new Model(classes, opts.dissolution === true);
   const unitOf = new Map<number, number>();
   model.units.forEach((u, ui) => u.members.forEach((m) => unitOf.set(m, ui)));
   const optionOf = new Map<number, number>();

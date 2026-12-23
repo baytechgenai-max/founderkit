@@ -128,6 +128,23 @@ describe('cap table view: option grants and exercise', () => {
     expect(pt).toContain('Options granted options 11.1% 11.1%');
   });
 
+  it('all grants with a strike fully exercised: the exit note says so instead of "Ignores option strike prices"', () => {
+    // Round 27: Founders 8M, Bob 1M options at $2.00, all exercised. Issued 9M, no options left; exit $10M:
+    // p = 10/9 = 1.1111; Founders 8M x 10/9 = 8,888,888.89; Bob 1M x 10/9 = 1,111,111.11. No option row is left,
+    // and the note no longer claims the exit ignores strike prices.
+    const ws = wsOf({ holders: base.holders, optionGrants: [{ id: 'g2', holder: 'Bob', shares: 1_000_000, strikePrice: 2, exercised: 1_000_000 }] });
+    const t = text(render(ws, 10_000_000));
+    expect(t).toContain('All option grants with a strike price are fully exercised, so no unexercised options remain to be paid a spread: the exercised shares are common stock, paid the common price having paid the strike. Taxes, other debt and deal costs are ignored.');
+    expect(t).not.toContain('Ignores option strike prices');
+    expect(t).not.toContain('Bob (options)');
+    expect(t).toContain('Founders 88.9% Common $8.89M');
+    expect(t).toContain('Bob 11.1% Common $1.11M');
+    expect(t).toContain('Total 100% $10M');
+    // A grant at strike 0 still left unexercised has no strike to ignore, so the plain note stays.
+    const zeroOnly = text(render(wsOf({ holders: base.holders, optionGrants: [{ id: 'g3', holder: 'Bob', shares: 1_000_000, strikePrice: 0 }] })));
+    expect(zeroOnly).toContain('Ignores option strike prices, taxes, debt and deal costs.');
+  });
+
   it('an exercise at a loss (strike above the round price): the table shows the loss, and the exit pays the options nothing', () => {
     // QA round 26: code/test/captable.option-exercise.test.ts, case 5 (strike $2.00, Seed $8M pre / $2M):
     // Founders 8M, Bob 1M options at $2.00, 500,000 exercised. Price 8/9 = 0.8889; total 11,250,000;

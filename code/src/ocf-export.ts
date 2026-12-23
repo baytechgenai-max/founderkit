@@ -10,10 +10,12 @@
  * - each preferred series with its terms -> a PREFERRED stock class: liquidation_preference_multiple,
  *   participation_cap_multiple, seniority (FounderKit's order, renumbered from 1), a 1:1 conversion into common;
  *   the money paid is quantity x share_price, exact to the cent (see `pricedIssuances`);
- * - options granted -> one OPTION grant from the stock plan per grant entered (or one placeholder grant for the
- *   plain total); an exercised option is common stock issued from the plan at its strike. The plan reserves granted
- *   + unissued pool, and everything drawn from it (unexercised grants and exercised issuances) names the plan, so
- *   the pool is the plan's reserve less what names it (OCF-Tools' rule, as the importer counts it);
+ * - options granted -> one OPTION grant from the stock plan per grant entered, for the whole grant at its strike
+ *   (or one placeholder grant for the plain total); exercised options are an OCF exercise of the grant
+ *   (`TX_EQUITY_COMPENSATION_EXERCISE`) resulting in common stock issued from the plan at its strike. The plan
+ *   reserves granted + unissued pool, and everything drawn from it (the grants and the stock issued on exercise)
+ *   names the plan, so the pool is the plan's reserve less what names it (OCF-Tools' rule, as the importer counts
+ *   it);
  * - SAFEs -> SAFE convertible issuances (SAFE_CONVERSION: cap, discount, pre- or post-money);
  * - convertible notes -> NOTE convertible issuances (CONVERTIBLE_NOTE_CONVERSION: one simple Actual/365 rate
  *   accruing daily from the issue date, cap, discount).
@@ -334,15 +336,19 @@ export function exportOcf(source: OcfExportSource, options: OcfExportOptions = {
     }
   }
   if (common) assumed.push('Common stock: FounderKit does not record what was paid for it, so its share price is written as 0.');
-  assumed.push(`Issue dates: FounderKit does not record when shares${(cap.safes ?? []).length ? ' and SAFEs' : ''} were issued, so every issuance is dated the as-of date (${asOf})${(cap.notes ?? []).length ? ', except notes with an issue date' : ''}.`);
+  const datedThings = ['shares', ...(grants.length ? ['options'] : []), ...((cap.safes ?? []).length ? ['SAFEs'] : [])];
+  assumed.push(`Issue dates: FounderKit does not record when ${datedThings.length === 1 ? datedThings[0] : `${datedThings.slice(0, -1).join(', ')} and ${datedThings[datedThings.length - 1]}`} were issued, so every issuance is dated the as-of date (${asOf})${(cap.notes ?? []).length ? ', except notes with an issue date' : ''}.`);
   if (splitCertificates) {
     assumed.push(`${splitCertificates} preferred holding${splitCertificates === 1 ? '' : 's'} paid a total that is not a price per share with 10 decimals (OCF stores the price per share, and the preference is a multiple of the money paid): the last share of each is its own certificate at the price that makes the total exact to the cent.`);
   }
 
-  // Options: one grant per grant entered when optionGrants are listed (strike price included); otherwise
-  // FounderKit records only the total granted, written as one placeholder grant at an exercise price of 0.
-  // Exercised shares are common stock issued from the same plan at the strike, so the plan's reserve less what
-  // names the plan (unexercised grants and exercised issuances) is the unissued pool: an import returns it.
+  // Options: one grant per grant entered when optionGrants are listed (the whole grant at its strike, with any
+  // exercised shares written as an OCF exercise of the grant resulting in common stock issued from the plan at the
+  // strike); otherwise FounderKit records only the total granted, written as one placeholder grant at an exercise
+  // price of 0. The plan's reserve less what names the plan (the grants and the stock issued on exercise) is the
+  // unissued pool: an import returns it. OCF 1.2.1's v1 grant shape has no vesting start field (the alpha v2
+  // shape's vesting_start_date, or a TX_VESTING_START transaction, carry one) and FounderKit records none, so the
+  // grant is dated the as-of date and the notes say vesting is not recorded.
   let planId: string | null = null;
   const plans: Array<Record<string, unknown>> = [];
   if (granted > 0 || pool > 0) {
@@ -360,50 +366,62 @@ export function exportOcf(source: OcfExportSource, options: OcfExportOptions = {
         sh = addStakeholder(g.name, 'INDIVIDUAL', REL[g.kind] ?? 'EMPLOYEE');
         grantStakeholder.set(g.name, sh);
       }
+      optionGrantsWritten += 1;
+      const optId = `opt-${optionGrantsWritten}`;
+      let exercisedSecurity: string | null = null;
       if (g.exercised > 0) {
-        // Exercised options: common stock issued from the plan to the holder at the strike price (cash paid to the company).
+        // Exercised options: common stock issued from the plan to the holder at the strike price (cash paid to the
+        // company), resulting from the exercise of the grant below.
         grantExercised += g.exercised;
         common += 1;
         certificates += 1;
-        const id = `cs-${common}`;
+        exercisedSecurity = `cs-${common}`;
         tx.push({
           object_type: 'TX_STOCK_ISSUANCE',
           date: asOf,
           stakeholder_id: sh,
           security_law_exemptions: [],
           stock_legend_ids: [],
-          id: `tx-${id}`,
-          security_id: id,
+          id: `tx-${exercisedSecurity}`,
+          security_id: exercisedSecurity,
           custom_id: `CS-${common}`,
           stock_class_id: 'common',
           ...(planId ? { stock_plan_id: planId } : {}),
           share_price: money(g.strikePrice),
           quantity: String(g.exercised),
+          comments: [`Option exercise: ${g.exercised.toLocaleString('en-US')} of ${g.shares.toLocaleString('en-US')} options exercised at ${g.strikePrice.toLocaleString('en-US')} a share (FounderKit), issued as common stock from the plan; the exercise date is not recorded, so it is dated ${asOf}.`],
+        });
+      }
+      tx.push({
+        object_type: 'TX_EQUITY_COMPENSATION_ISSUANCE',
+        id: `tx-${optId}`,
+        security_id: optId,
+        custom_id: `OPT-${optionGrantsWritten}`,
+        date: asOf,
+        stakeholder_id: sh,
+        stock_plan_id: planId,
+        stock_class_id: 'common',
+        compensation_type: 'OPTION',
+        quantity: String(g.shares),
+        exercise_price: money(g.strikePrice),
+        expiration_date: null,
+        termination_exercise_windows: [],
+        security_law_exemptions: [],
+        comments: [`Option grant: ${g.shares.toLocaleString('en-US')} granted at ${g.strikePrice.toLocaleString('en-US')} a share${g.exercised > 0 ? `, ${g.exercised.toLocaleString('en-US')} exercised (written as an exercise of the grant into common stock)` : ''}; the grant date and any vesting start are not recorded, so it is dated ${asOf}.`],
+      });
+      if (exercisedSecurity) {
+        tx.push({
+          object_type: 'TX_EQUITY_COMPENSATION_EXERCISE',
+          id: `tx-ex-${optionGrantsWritten}`,
+          date: asOf,
+          security_id: optId,
+          quantity: String(g.exercised),
+          resulting_security_ids: [exercisedSecurity],
           comments: [`Option exercise: ${g.exercised.toLocaleString('en-US')} of ${g.shares.toLocaleString('en-US')} options exercised at ${g.strikePrice.toLocaleString('en-US')} a share (FounderKit); the exercise date is not recorded, so it is dated ${asOf}.`],
         });
       }
-      if (g.unexercised > 0) {
-        optionGrantsWritten += 1;
-        tx.push({
-          object_type: 'TX_EQUITY_COMPENSATION_ISSUANCE',
-          id: `tx-opt-${optionGrantsWritten}`,
-          security_id: `opt-${optionGrantsWritten}`,
-          custom_id: `OPT-${optionGrantsWritten}`,
-          date: asOf,
-          stakeholder_id: sh,
-          stock_plan_id: planId,
-          stock_class_id: 'common',
-          compensation_type: 'OPTION',
-          quantity: String(g.unexercised),
-          exercise_price: money(g.strikePrice),
-          expiration_date: null,
-          termination_exercise_windows: [],
-          security_law_exemptions: [],
-          comments: [`Option grant: ${g.shares.toLocaleString('en-US')} granted at ${g.strikePrice.toLocaleString('en-US')} a share${g.exercised > 0 ? `, ${g.exercised.toLocaleString('en-US')} exercised (written as common stock)` : ''}; vesting and expiry are not recorded.`],
-        });
-      }
     }
-    assumed.push(`Option grants: one OPTION grant per grant entered, at its strike, unexercised options only (vesting and expiry are not recorded)${grantExercised > 0 ? `; the ${grantExercised.toLocaleString('en-US')} exercised share${grantExercised === 1 ? '' : 's'} ${grantExercised === 1 ? 'is' : 'are'} written as common stock issued from the plan at the strike price, dated ${asOf}` : ''}.`);
+    assumed.push(`Option grants: one OPTION grant per grant entered, for the whole grant at its strike (vesting and expiry are not recorded)${grantExercised > 0 ? `; the ${grantExercised.toLocaleString('en-US')} exercised share${grantExercised === 1 ? '' : 's'} ${grantExercised === 1 ? 'is' : 'are'} written as an exercise of ${grantExercised === 1 ? 'that grant' : 'their grants'} resulting in common stock issued from the plan at the strike price, dated ${asOf}` : ''}.`);
     if (grantExercised > 0) notCarried.push(`The option exercise dates (${grantExercised.toLocaleString('en-US')} exercised share${grantExercised === 1 ? '' : 's'}): FounderKit does not record them, so the exercised shares are dated ${asOf} and the options as granted on the same date.`);
   } else if (granted > 0) {
     const sh = addStakeholder('Option holders (all grants)', 'INDIVIDUAL', 'EMPLOYEE', ['FounderKit records the total of options granted, not each grant: replace this with the real grants.']);

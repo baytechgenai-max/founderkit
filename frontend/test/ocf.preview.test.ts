@@ -32,7 +32,9 @@ describe('OCF import preview', () => {
     // The convertible note is imported since 2026-12-19 (simple 6%, Actual/365); the warrant and the SAR are not.
     expect(html).toContain('<strong>2</strong> SAFEs ($600K) and <strong>1</strong> convertible note ($150K principal)');
     expect(html).toContain('Not imported</strong> (2, 55,000 shares)');
-    expect(html).toContain('Read this way (7)');
+    // Round 27 adds a note on the three option grants imported with their strikes (two options at $0.10, one RSU at 0).
+    expect(html).toContain('Read this way (8)');
+    expect(html).toContain('Option grants: 3 imported with their holder and strike price');
     expect(html).toContain('Replaces your 3 shareholders, options, pool, SAFEs and notes');
     expect(html).toContain("data-act='import-ocf'");
     expect(html).toContain("data-act='ocf-cancel'");

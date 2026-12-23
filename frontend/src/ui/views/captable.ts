@@ -603,8 +603,16 @@ const captable: ViewDefinition = {
     const debtSentence = preRoundNote
       ? `The convertible notes are debt here: repaid their principal ${exitDate ? `plus interest accrued to ${exitDate} first` : 'first, without interest (set an exit date to include interest accrued to it)'}. `
       : '';
-    // Option grants with a strike: paid their spread when in the money, nothing when out of the money.
+    // Option grants with a strike: paid their spread when in the money, nothing when out of the money. When every
+    // grant with a strike is fully exercised no option is left in the exit, and the note says so instead of
+    // "Ignores option strike prices" (the strikes were used: they were paid on exercise).
     const struck = exitTable.exit.some((x) => (x.strike ?? 0) > 0);
+    const allStrikesExercised = !struck && (ws.capTable.optionGrants ?? []).some((g) => (Number(g.strikePrice) || 0) > 0);
+    const optionsNote = struck
+      ? `Options with a strike are paid their spread (common price less strike) when in the money and nothing when out of the money; the strike is cash to the company on exercise${w.strikeCash > 0 ? ` (${fmtMoney(w.strikeCash, c)} at this exit, not in the payouts)` : ''}. ${debtSentence}Taxes, other debt and deal costs are ignored.`
+      : allStrikesExercised
+        ? `All option grants with a strike price are fully exercised, so no unexercised options remain to be paid a spread: the exercised shares are common stock, paid the common price having paid the strike. ${debtSentence}Taxes, other debt and deal costs are ignored.`
+        : `${debtSentence}Ignores option strike prices, taxes, ${preRoundNote ? 'other debt' : 'debt'} and deal costs.`;
     const takesLabel = (p: (typeof exit)[number]): string => (dissolution && preRoundSafe.has(p.id) ? 'Purchase Amount back' : TAKES[p.takes]);
     // With pay-to-play in any round: the same exit without the provision, as "vs".
     const withoutExit = path?.finalWithoutPayToPlay && path.payToPlay.length ? exitWaterfall(path.finalWithoutPayToPlay, ctx.exitValue, { breakpoints: false, dissolution }) : null;
@@ -662,7 +670,7 @@ const captable: ViewDefinition = {
     <div class='fields'>${field('exit', 'value', dissolution ? 'Amount left to distribute (planning figure, not saved)' : 'Exit value (planning figure, not saved)', ctx.exitValue, c)}<label class='f'><span>Event</span><select data-s='exit' data-k='mode' aria-label='Sale or dissolution'><option value='sale'${dissolution ? '' : ' selected'}>Sale (Liquidity Event)</option><option value='dissolution'${dissolution ? ' selected' : ''}>Dissolution (wind-down)</option></select></label><label class='f'><span>Exit date</span><input type='date' min='${DATE_MIN}' max='${DATE_MAX}' data-s='exit' data-k='date' value='${esc(ctx.exitDate ?? '')}'><em>notes accrue interest to it, before a priced round</em></label></div>
     <p class='muted'>${esc(exitNote)}</p>
     <div class='scroll' tabindex='0' role='region' aria-label='Exit payouts, scrollable'><table><caption class='sr-only'>Exit payouts</caption><tr><th scope='col'>Holder</th><th scope='col'>Ownership</th><th scope='col'>Takes</th><th scope='col'>Payout</th></tr>${payouts}</table></div>
-    <p class='muted'>Ownership is as converted, without the unissued pool.${withoutPayout ? ' The second payout ("vs") is the same exit with no pay-to-play provision.' : ''} ${dissolution ? 'In a dissolution each SAFE holder is paid its Purchase Amount only (YC post-money safe, Dissolution Event), not the as-converted amount a sale can pay. ' : ''}${struck ? `Options with a strike are paid their spread (common price less strike) when in the money and nothing when out of the money; the strike is cash to the company on exercise${w.strikeCash > 0 ? ` (${fmtMoney(w.strikeCash, c)} at this exit, not in the payouts)` : ''}. ${debtSentence}Taxes, other debt and deal costs are ignored.` : `${debtSentence}Ignores option strike prices, taxes, ${preRoundNote ? 'other debt' : 'debt'} and deal costs.`} A planning model, not legal or tax advice.</p>`;
+    <p class='muted'>Ownership is as converted, without the unissued pool.${withoutPayout ? ' The second payout ("vs") is the same exit with no pay-to-play provision.' : ''} ${dissolution ? 'In a dissolution each SAFE holder is paid its Purchase Amount only (YC post-money safe, Dissolution Event), not the as-converted amount a sale can pay. ' : ''}${optionsNote} A planning model, not legal or tax advice.</p>`;
   },
   brief(s: State): Brief | null {
     const ws = s.workspace;

@@ -13,6 +13,14 @@ All notable changes are listed here. Versions follow semantic versioning.
   date). An exit date after the maturity date warns; an exit date before the issue date or no issue date accrues
   nothing; a date outside 1970-01-01 to 2100-12-31 is refused. Without an exit date the debt is the principal only,
   as before. View-only, like the exit value: nothing is saved.
+- **OCF option grants round trip** (round 27): the export writes each grant for its whole shares at its strike and
+  any exercised shares as an OCF exercise of the grant (`TX_EQUITY_COMPENSATION_EXERCISE`) into common stock issued
+  from the plan at the strike; the import reads each outstanding option grant with its holder and exercise price
+  into `optionGrants` (RSUs at strike 0; a package with no struck grant comes back as the plain total). Exporting
+  after an exercise and importing it back now keeps the exit spread of the unexercised options, before and after a
+  priced round. `exitPayoutFn` takes `dissolution` (the payout curve matches the dissolution waterfall); the cap
+  table view's exit note says when every struck grant is fully exercised instead of "Ignores option strike prices".
+  Defaults leave every existing number unchanged.
 - **Option grants and exercise** (`cap_table_modeler`, `compare_term_sheets`, the cap table view and the web demo):
   the cap table takes `optionGrants`: each grant a holder, shares, strike price and any shares exercised (vesting is
   not modelled). When listed the grants are the granted options (their sum replaces `optionsGranted`). Exercising

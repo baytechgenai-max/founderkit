@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { computeCapTable, exitPayouts, exitWaterfall, type CapTableInput } from '../src/captable';
+import { computeCapTable, exitPayoutFn, exitPayouts, exitWaterfall, type CapTableInput } from '../src/captable';
 import { computeRoundPath } from '../src/rounds';
 
 /**
@@ -216,6 +216,32 @@ describe('exitPayouts and exitWaterfall options', () => {
     expect(d.totalPreference).toBeCloseTo(1_000_000, 6);
     expect(d.unallocated).toBe(0);
     expect(exitPayouts(r, 10_000_000, { dissolution: true })).toEqual(d.payouts);
+  });
+
+  it('exitPayoutFn takes the dissolution option too: the payout curve matches the dissolution waterfall, not a sale', () => {
+    // Round 27: the curve (the term-sheet comparison's payout function) had no dissolution mode. YC Example 1 at
+    // $10M: a dissolution pays the SAFEs their $200,000 and $800,000 (and common the $9M left); a sale converts
+    // them for $500,000 and $1,000,000. The curve is in the order of result.exit: Founders, Options granted,
+    // Investor A, Investor B.
+    const r = computeCapTable(ycExample1);
+    const dissolutionCurve = exitPayoutFn(r, { dissolution: true });
+    const saleCurve = exitPayoutFn(r);
+    for (const exit of [0, 500_000, 1_000_000, 3_000_000, 10_000_000, 50_000_000]) {
+      const d = exitWaterfall(r, exit, { dissolution: true, breakpoints: false }).payouts.map((p) => p.payout);
+      const s = exitWaterfall(r, exit, { breakpoints: false }).payouts.map((p) => p.payout);
+      expect(dissolutionCurve(exit).map((x) => Math.round(x * 1e6) / 1e6)).toEqual(d.map((x) => Math.round(x * 1e6) / 1e6));
+      expect(saleCurve(exit).map((x) => Math.round(x * 1e6) / 1e6)).toEqual(s.map((x) => Math.round(x * 1e6) / 1e6));
+    }
+    // $10M: dissolution pays Investor A 200,000 and Investor B 800,000; a sale pays 500,000 and 1,000,000.
+    const names = r.exit.map((c) => c.name);
+    const at10 = dissolutionCurve(10_000_000);
+    expect(at10[names.indexOf('Investor A')]).toBeCloseTo(200_000, 6);
+    expect(at10[names.indexOf('Investor B')]).toBeCloseTo(800_000, 6);
+    const sale10 = saleCurve(10_000_000);
+    expect(sale10[names.indexOf('Investor A')]).toBeCloseTo(500_000, 4);
+    expect(sale10[names.indexOf('Investor B')]).toBeCloseTo(1_000_000, 4);
+    // The dissolution curve's payouts sum to the exit (the SAFEs never convert), and a sale's do too.
+    expect(at10.reduce((a, b) => a + b, 0)).toBeCloseTo(10_000_000, 6);
   });
 });
 

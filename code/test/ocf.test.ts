@@ -126,6 +126,7 @@ describe('OCF tutorial "Getting Started with Issuances" (Aperture Science)', () 
       holders: [{ name: 'Jim Jangles', kind: 'other', shares: 5000, preferred: { invested: 5000, series: 'Preferred Shares', multiple: 1, seniority: 0 } }],
       optionsGranted: 0,
       optionPoolAvailable: 0,
+      optionGrants: [],
       safes: [],
       notes: [],
     });
@@ -263,6 +264,12 @@ describe('FounderKit package: YC safe user guide Example 2 as OCF', () => {
       ],
       optionsGranted: 650_000,
       optionPoolAvailable: 750_000 - 650_000,
+      // Round 27: each grant is imported with its holder and strike price (the fixture has three grants at $0.10).
+      optionGrants: [
+        { holder: 'Employee One', shares: 200_000, strikePrice: 0.1, kind: 'employee' },
+        { holder: 'Employee Two', shares: 100_000, strikePrice: 0.1, kind: 'employee' },
+        { holder: 'Promised Grants', shares: 350_000, strikePrice: 0.1, kind: 'employee' },
+      ],
       safes: [
         { investor: 'Investor A', amount: 200_000, kind: 'pre-money', cap: 3_800_000 },
         { investor: 'Investor B', amount: 800_000, kind: 'post-money', cap: 8_000_000 },

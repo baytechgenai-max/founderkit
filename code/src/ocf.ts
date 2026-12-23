@@ -9,7 +9,8 @@
  *
  * - stock issuances -> one shareholder row per stakeholder and stock class; preferred classes
  *   carry their liquidation terms (multiple, participation cap, seniority) and the money paid;
- * - option and RSU grants -> `optionsGranted`; stock plans -> `optionPoolAvailable`;
+ * - option and RSU grants -> `optionGrants` (each option grant with its holder and exercise price; an RSU at
+ *   strike 0) and their total as `optionsGranted`; stock plans -> `optionPoolAvailable`;
  * - SAFEs (convertible_type SAFE with a SAFE conversion mechanism) -> `safes`, with cap,
  *   discount and pre- or post-money timing.
  * - Convertible notes (a CONVERTIBLE_NOTE_CONVERSION mechanism) -> `notes`, when the interest is one simple
@@ -32,7 +33,7 @@
  *
  * Pure and dependency-free: the view previews an import with it, and the server saves with it.
  */
-import { DATE_MAX, DATE_MIN, dayNumber, plausibleDate, type ConvertibleNote, type Holder, type HolderKind, type Safe } from './captable';
+import { DATE_MAX, DATE_MIN, dayNumber, MAX_OPTION_GRANTS, plausibleDate, type ConvertibleNote, type Holder, type HolderKind, type OptionGrant, type Safe } from './captable';
 
 /** One file of an OCF package: its name (optional, used in messages) and its JSON text or parsed JSON. */
 export interface OcfFileInput {
@@ -74,8 +75,16 @@ export interface OcfHolderLine {
 
 export interface OcfCapTable {
   holders: Holder[];
+  /** The granted options still outstanding: the sum of `optionGrants` (or the plain total when there are none). */
   optionsGranted: number;
   optionPoolAvailable: number;
+  /**
+   * Option grants with their holder and exercise price (2026-12-23), so a round trip keeps the exit spread of
+   * unexercised options. Each grant is the options still outstanding: shares exercised are issued stock in the
+   * package (shareholder rows), so they are not counted again on the grant. Empty when the package has none;
+   * always present, so an import replaces the workspace's grants.
+   */
+  optionGrants: OptionGrant[];
   safes: Safe[];
   /** Convertible notes; always present, so an import replaces the notes too. */
   notes: ConvertibleNote[];
@@ -103,6 +112,8 @@ export interface OcfImport {
     shares: number;
     options: number;
     optionHolders: number;
+    /** Option grants imported (an RSU is a grant at strike 0). */
+    optionGrants: number;
     /** Unissued pool, or null when the package's plans do not say (imported as 0). */
     pool: number | null;
     safes: number;
@@ -231,6 +242,8 @@ interface Security {
   closedOn: string | null;
   /** Created by another security's transaction (balance or result): it carries that security's plan charge. */
   successorOf: Security | null;
+  /** Option shares exercised under this grant (TX_EQUITY_COMPENSATION_EXERCISE). */
+  exercised: bigint;
 }
 
 interface StockClass {
@@ -648,6 +661,7 @@ export function importOcf(files: OcfFileInput[]): OcfImport {
       raw: r,
       closedOn: null,
       successorOf: null,
+      exercised: ZERO,
     });
   }
 
@@ -898,6 +912,7 @@ export function importOcf(files: OcfFileInput[]): OcfImport {
           break;
         }
         successors(tx, sec, ids(r.resulting_security_ids), q, 'stock');
+        if (t === 'TX_EQUITY_COMPENSATION_EXERCISE' && OPTION_TYPES.has(sec.subtype)) sec.exercised += q;
         sec.remaining = rem - q;
         if (sec.remaining === ZERO) sec.closedOn = tx.date;
         break;
@@ -1085,11 +1100,18 @@ export function importOcf(files: OcfFileInput[]): OcfImport {
   if (rounded) ctx.note(`${rounded} holding${rounded === 1 ? ' was' : 's were'} not a whole number of shares and ${rounded === 1 ? 'was' : 'were'} rounded to the nearest share.`);
   if (truncatedNames) ctx.note(`${truncatedNames} name${truncatedNames === 1 ? ' was' : 's were'} longer than ${MAX_NAME} characters and ${truncatedNames === 1 ? 'was' : 'were'} shortened.`);
 
-  // Options and RSUs: FounderKit counts granted awards as fully diluted shares in one total.
+  // Options and RSUs: FounderKit counts granted awards as fully diluted shares. Each outstanding option grant is
+  // imported with its holder and strike price (`optionGrants`, 2026-12-23), so a round trip through OCF keeps the
+  // exit spread of the unexercised options. An RSU has no strike and is a grant at strike 0. A grant is the
+  // options still outstanding: exercised shares are issued stock in the package (shareholder rows), so they are
+  // not counted again on the grant.
   let options = ZERO;
   let rsus = ZERO;
   const optionHolders = new Set<string>();
   const optionsBy = new Map<string, bigint>();
+  const optionGrants: OptionGrant[] = [];
+  let missingStrikes = 0;
+  let clampedStrikes = 0;
   for (const s of open.filter((x) => x.family === 'equity')) {
     const rem = s.remaining ?? ZERO;
     if (OPTION_TYPES.has(s.subtype) || s.subtype === 'RSU') {
@@ -1097,6 +1119,27 @@ export function importOcf(files: OcfFileInput[]): OcfImport {
       if (s.subtype === 'RSU') rsus += rem;
       optionHolders.add(s.stakeholderId);
       optionsBy.set(s.stakeholderId, (optionsBy.get(s.stakeholderId) ?? ZERO) + rem);
+      const who = stakeholderName(s.stakeholderId);
+      const whole = roundWhole(rem);
+      if (whole > ZERO) {
+        let strike = 0;
+        if (OPTION_TYPES.has(s.subtype)) {
+          const ep = s.raw.exercise_price;
+          if (ep === undefined || ep === null) missingStrikes += 1;
+          else if (!isDict(ep)) ctx.error(`Option grant "${s.id}" of ${who}: the exercise price is not a Monetary amount.`);
+          else {
+            // ctx.money records an amount that is not a number; a null here after that is the same problem.
+            const m = ctx.money(ep, `Option grant "${s.id}" of ${who}: exercise price`);
+            if (m === null) continue;
+            if (m < ZERO) ctx.error(`Option grant "${s.id}" of ${who}: the exercise price is negative.`);
+            else if (toNum(m) > MAX_MONEY) {
+              strike = MAX_MONEY;
+              clampedStrikes += 1;
+            } else strike = toNum(m);
+          }
+        }
+        optionGrants.push({ holder: who.slice(0, MAX_NAME), shares: Number(whole), strikePrice: strike, kind: relationshipKind(stakeholders.get(s.stakeholderId) ?? {}) });
+      }
     } else {
       ctx.excluded.push({
         kind: 'sar',
@@ -1107,8 +1150,22 @@ export function importOcf(files: OcfFileInput[]): OcfImport {
     }
   }
   for (const [id, q] of optionsBy) holdings.push({ stakeholderId: id, name: stakeholderName(id), security: 'Options', shares: toNum(q) });
-  if (rsus > ZERO) ctx.note(`${fmtQty(rsus)} of the granted awards are RSUs; FounderKit counts them with options (both are fully diluted shares).`);
+  // A grant at strike 0 pays exactly as the plain total (common stock, no strike cash), and the export writes the
+  // plain total as one placeholder grant at strike 0: when no grant has a strike price the options come back as
+  // the plain total, as they were before grants were imported.
+  const grantsOut = optionGrants.some((g) => g.strikePrice > 0) ? optionGrants : [];
+  if (rsus > ZERO) ctx.note(`${fmtQty(rsus)} of the granted awards are RSUs; FounderKit counts them with options (both are fully diluted shares)${grantsOut.length ? '; imported as option grants at strike 0' : ''}.`);
   if (!isWhole(options)) ctx.note(`Granted options add up to ${fmtQty(options)}; rounded to the nearest share.`);
+  const optionExercised = [...secs.values()].filter((s) => s.family === 'equity' && OPTION_TYPES.has(s.subtype)).reduce((sum, s) => sum + s.exercised, ZERO);
+  if (grantsOut.length) {
+    ctx.note(`Option grants: ${grantsOut.length} imported with ${grantsOut.length === 1 ? 'its' : 'their'} holder and strike price (each is the options still outstanding${optionExercised > ZERO ? `; the ${fmtQty(optionExercised)} shares exercised under them are already shareholder rows` : ''}).`);
+  } else if (optionGrants.length) {
+    ctx.note(`${optionGrants.length} option grant${optionGrants.length === 1 ? ' is' : 's are'} at strike 0; imported as the plain total (strike-0 options pay as common stock in the exit).`);
+  }
+  if (missingStrikes) ctx.note(`${missingStrikes} option grant${missingStrikes === 1 ? ' has' : 's have'} no exercise price (exercise_price); imported at strike 0, paid as common stock in the exit.`);
+  if (clampedStrikes) ctx.note(`${clampedStrikes} option grant${clampedStrikes === 1 ? ' has an exercise price' : 's have exercise prices'} above FounderKit's 1 trillion cap; clamped to 1,000,000,000,000.`);
+  if (grantsOut.length > MAX_OPTION_GRANTS) ctx.error(`The package has ${grantsOut.length} option grants; FounderKit holds up to ${MAX_OPTION_GRANTS}.`);
+  const optionGrantsWhole = grantsOut.reduce((sum, g) => sum + g.shares, 0);
 
   // The unissued pool, by OCF-Tools' rules: a plan's reserve (the last pool adjustment replaces
   // it) less every grant or stock issuance that names the plan, once per security (a balance or
@@ -1218,7 +1275,7 @@ export function importOcf(files: OcfFileInput[]): OcfImport {
     if ((h.preferred?.invested ?? 0) > MAX_MONEY) ctx.error(`${h.name} paid more than 1 trillion for its preferred shares.`);
   }
   for (const s of safes) if (s.amount > MAX_MONEY || (s.cap ?? 0) > MAX_MONEY) ctx.error(`SAFE of ${s.investor}: an amount above 1 trillion.`);
-  const optionsWhole = Number(roundWhole(options));
+  const optionsWhole = grantsOut.length ? optionGrantsWhole : Number(roundWhole(options));
   const poolWhole = pool === null ? 0 : Number(roundWhole(pool));
   if (optionsWhole > MAX_SHARES || poolWhole > MAX_SHARES) ctx.error('Options or the pool are above 10 trillion shares.');
 
@@ -1249,7 +1306,7 @@ export function importOcf(files: OcfFileInput[]): OcfImport {
     asOf,
     version,
     currency,
-    capTable: ok ? { holders, optionsGranted: optionsWhole, optionPoolAvailable: poolWhole, safes, notes } : null,
+    capTable: ok ? { holders, optionsGranted: optionsWhole, optionPoolAvailable: poolWhole, optionGrants: grantsOut, safes, notes } : null,
     totals: {
       stakeholders: stakeholders.size,
       stakeholdersWithHoldings: holdingIds.size,
@@ -1258,6 +1315,7 @@ export function importOcf(files: OcfFileInput[]): OcfImport {
       shares: sharesTotal,
       options: optionsWhole,
       optionHolders: optionHolders.size,
+      optionGrants: grantsOut.length,
       pool: pool === null ? null : poolWhole,
       safes: safes.length,
       safeAmount,
@@ -1284,7 +1342,7 @@ export function describeOcfImport(r: OcfImport): string {
   const t = r.totals;
   lines.push(
     '',
-    `Imports ${t.holderRows} shareholder row${t.holderRows === 1 ? '' : 's'} (${n(t.shares)} shares), ${t.options ? `${n(t.options)} granted options from ${t.optionHolders} holder${t.optionHolders === 1 ? '' : 's'}` : 'no options'}, an unissued pool of ${t.pool === null ? 'unknown (saved as 0)' : n(t.pool)}, ${t.safes ? `${t.safes} SAFE${t.safes === 1 ? '' : 's'} (${money(t.safeAmount)})` : 'no SAFEs'} and ${t.notes ? `${t.notes} convertible note${t.notes === 1 ? '' : 's'} (${money(t.noteAmount)} principal)` : 'no convertible notes'}.`,
+    `Imports ${t.holderRows} shareholder row${t.holderRows === 1 ? '' : 's'} (${n(t.shares)} shares), ${t.options ? `${n(t.options)} granted options${t.optionGrants ? ` in ${t.optionGrants} grant${t.optionGrants === 1 ? '' : 's'}` : ''} from ${t.optionHolders} holder${t.optionHolders === 1 ? '' : 's'}` : 'no options'}, an unissued pool of ${t.pool === null ? 'unknown (saved as 0)' : n(t.pool)}, ${t.safes ? `${t.safes} SAFE${t.safes === 1 ? '' : 's'} (${money(t.safeAmount)})` : 'no SAFEs'} and ${t.notes ? `${t.notes} convertible note${t.notes === 1 ? '' : 's'} (${money(t.noteAmount)} principal)` : 'no convertible notes'}.`,
     `Fully diluted before any SAFE converts: ${n(t.fullyDiluted)} shares.`,
   );
   if (t.classes.length) {
