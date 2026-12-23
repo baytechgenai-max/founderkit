@@ -22,6 +22,7 @@
     "round": { "name": "Seed", "investor": "Harbor Ventures", "preMoney": 18000000, "investment": 4000000, "targetPoolPct": 10 },
     "save": true
   },
+  "term_sheet_draft": { "preMoney": 24000000, "investment": 6000000, "poolTopUp": { "percentOfPost": 10 }, "liquidation": { "multiple": 1, "participating": false }, "antiDilution": "broad-based", "boardSeats": { "total": 3, "investor": 1 }, "proRataPct": 100, "investor": "Lead investor", "roundName": "Series A" },
   "compare_term_sheets": {
     "offers": [
       { "name": "Harbor Ventures", "preMoney": 18000000, "investment": 4000000, "targetPoolPct": 10 },

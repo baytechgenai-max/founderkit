@@ -147,9 +147,28 @@ export function createFounderKitServer({ store, html }: ServerDeps): McpServer {
   /**
    * The full result: the whole workspace for the view, plus a revision per section.
    * `extra.revisions` overrides them (a what-if passes the saved workspace's revisions).
+   * `extra.rawText: true` makes `note` the whole text (a document the founder hands over, such as a term sheet
+   * draft) instead of a note in front of the view's summary; it is not copied into structuredContent.
    */
   const payload: Payload = (view, ws, note, extra = {}) => {
     const today = isoDate();
+    if (extra.rawText === true) {
+      const { rawText: _raw, ...rest } = extra;
+      const raw = note ?? '';
+      const ui = uiSupport();
+      return withBuilder({
+        content: [{ type: 'text' as const, text: raw }],
+        structuredContent: {
+          view,
+          today,
+          month: currentMonth(),
+          workspace: ws,
+          file: store.file,
+          revisions: rest.revisions ?? sectionRevisions(ws),
+          ...rest,
+        },
+      }, { ui, build: () => raw });
+    }
     const { content, builder } = text(view, ws, today, note, extra.dissolution === true, typeof extra.exitDate === 'string' ? extra.exitDate : undefined);
     return withBuilder({
       content,

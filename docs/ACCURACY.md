@@ -5,6 +5,7 @@ compare it with something written independently of the code, and what it leaves 
 read for this page; "not checked" means the formula is a common convention that was not compared with a primary
 source. Nothing here is legal, tax or investment advice.
 
+Last reviewed: 2026-12-24 (round 36: draft term sheet — `buildTermSheetDraft` / `term_sheet_draft` builds the Markdown draft and the structured numbers from `computeCapTable` on the saved cap table (no separate math): the round replaces any saved priced round, SAFEs and notes convert as in the modeler, and later rounds, offers and secondary sales are left out; anti-dilution and board seats are stated terms only (the model does not apply anti-dilution to the round's preferred stock or model board seats); user-supplied names are Markdown-escaped. Code: `code/src/term-sheet.ts`.)
 Last reviewed: 2026-12-24 (round 35: investor returns — `investorReturns` / `investor_returns` runs `exitScenarios` at 1 to 20 sale prices (no separate math) and picks out the investors: anyone with invested > 0 and not an option grant (preferred stock, a SAFE's Purchase Amount, a note's principal, the round investment, a pro-rata purchase). Per investor: invested, proceeds and the multiple (proceeds / invested, rounded to 2 decimals) at each price, and the best and worst multiple with the price where each occurs. Common stock, founders, advisors, employees, option grants (a strike is an exercise cost) and any investor row with 0 invested are summed in "Founders and common" (no invested amount, no multiple). Code: `code/src/waterfall.ts`.)
 Last reviewed: 2026-12-24 (round 35: month-by-month runway table — `runwayTable` / `runway_table` reuses `simulateRunway` month by month (no separate model): each month's starting cash is the month before's ending cash (month 1's is the plan's cash including option exercise cash), and the totals row is the sum of the monthly figures over the whole horizon, with total net burn as cash + total raised - ending cash so it matches the reported cash to the cent; `structuredContent` months carry `costs` = payroll + opex + one-offs + cost of revenue, so `costs - revenue = netBurn`; read-only, nothing saved.)
 Last reviewed: 2026-12-24 (round 34: investor update export — `exportInvestorUpdate`, `export_investor_update` and the investor update view's "Download investor update (HTML)" / "(Markdown)" buttons; no new math: every number and word comes from `buildInvestorUpdate`, the same builder as `investor_update` and the view; HTML text is escaped, Markdown escapes `& < >`; inline CSS only, no scripts or external requests). Code: `code/src/update-export.ts`.
@@ -1056,6 +1057,43 @@ over MCP: attached `text/html` / `text/markdown` resource, structured counts, th
 `investor_update` for the sample and a saved draft, validation, escaping, empty workspace, read-only);
 `frontend/test/update-export.display.test.ts` (the two buttons, the notes after a download, the file from the view
 state).
+
+## Draft term sheet (`code/src/term-sheet.ts`, 2026-12-24, round 36)
+
+`term_sheet_draft` builds a Markdown draft term sheet for the next priced round and the structured numbers behind
+it. It introduces no formula of its own: the round is priced by `computeCapTable` (the same priced-round model as
+`cap_table_modeler`, `round_scenarios` and `compare_term_sheets`), applied to the saved cap table with the round
+the founder gave. The round replaces any saved priced round; later rounds, offers and secondary sales are left
+out, as in `round_scenarios` and `compare_term_sheets`. SAFEs and convertible notes on the cap table convert in
+the round exactly as they do in the modeler (post-money and pre-money caps and discounts, note interest to the
+round's `closeDate` or the saved round's), and the ownership table is the modeler's rows (holders, secondary
+buyers, options granted, converting SAFEs and notes, the unissued option pool, pro-rata purchases and the new
+investor), plus an empty pool row when the cap table has no pool.
+
+| Section | What is shown | Same source as |
+|---|---|---|
+| Header | Company name from the saved profile, `[DATE]` placeholder, "Draft for discussion purposes only — confidential" | `ws.company.name`; `TERM_SHEET_DATE_PLACEHOLDER` |
+| The round | Round name, investor, amount, pre-money, price per share, post-money, fully diluted shares before and after, new shares, option pool top-up | `computeCapTable`'s `preMoney`, `pricePerShare`, `postMoney`, `totalBefore`, `totalAfter`, `newInvestorShares`, `poolTopUp`; the pool row's `sharesAfter` / `pctAfter` |
+| Ownership | Each row's holder, shares before/after and % before/after, plus a Total row | `CapTableResult.rows` (`sharesBefore`, `pctBefore`, `sharesAfter`, `pctAfter`) |
+| Key terms | Liquidation preference (normalised multiple, participation, cap, seniority), option pool, anti-dilution, board seats, pro rata, pay-to-play: one plain-English line and the current value of each | `normalizeTerms`, `offerTermsText`, `payToPlayTermsText`, the round input's `antiDilution` (default broad-based) and `boardSeats`, and the pool top-up |
+| Notes | Saved round replaced; anti-dilution and board seats stated only; modeler warnings | `ws.capTable.round`, `CapTableResult.warnings` (the founder-tracking note is left out) |
+
+**Stated terms, not modelled**: the cap table model applies anti-dilution to convertible notes, not to the round's
+preferred stock, and does not model board seats. `antiDilution` (broad-based default, narrow-based, full ratchet or
+none) and `boardSeats` (`total`, `investor`, optional `founder` / `independent`; founder and independent are filled
+from the total when one is omitted, and the seats must add up) are written into the key terms only and do not
+change the ownership numbers; the draft says so.
+
+**Escaping**: company, round, investor and holder names are collapsed to one line, `& < >` become entities, and
+Markdown punctuation (backslash, backtick, `*`, `_`, `[`, `]`, `|`, `~`, `#`) is backslash-escaped, so a company name such as `Acme *Labs* [Inc.]`
+renders literally and no raw HTML reaches a Markdown renderer. The structured numbers stay raw.
+
+**Tests**: `code/test/term-sheet.test.ts` (the sample company's round and ownership hand-checked and compared
+with `computeCapTable`; SAFEs and a note converting; pool top-up by shares and percent; liquidation, anti-dilution,
+board seats, pro rata and pay-to-play; Markdown escaping; currency; warnings; invalid inputs; input not mutated);
+`backend/test/term-sheet.test.ts` (schema, the report on the sample workspace, escaping, errors);
+`backend/test/server.e2e.test.ts` (over stdio on the sample and on a saved profile with a SAFE, errors, nothing
+saved).
 
 ## Export to the Open Cap Table Format (`code/src/ocf-export.ts`, 2026-12-21)
 

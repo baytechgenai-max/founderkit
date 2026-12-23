@@ -5,8 +5,8 @@ import { z } from 'zod';
 import { isoDate, sectionRevisions } from '../store';
 import type { ToolDeps } from './deps';
 import { OVERWRITE, READ_ONLY } from './annotations';
-import { capTableDiffSchema, capTableShape, defined, dissolutionField, exitDateField, exitPricesField, exitValueField, investorReturnsSchema, modelInput, offersField, preMoneysField, roundForecastRoundsField, roundInvestorField, roundPoolPctField, roundRaiseField, scenarioExitDateField, vestingAsOfField, vestingGrantField } from './schemas';
-import { capTableDiffReport, compareLines, exitLines, exitScenarioReport, investorReturnsReport, roundForecastReport, roundScenarioReport, vestingScheduleReport } from '../summaries';
+import { capTableDiffSchema, capTableShape, defined, dissolutionField, exitDateField, exitPricesField, exitValueField, investorReturnsSchema, modelInput, offersField, preMoneysField, roundForecastRoundsField, roundInvestorField, roundPoolPctField, roundRaiseField, scenarioExitDateField, termSheetDraftSchema, vestingAsOfField, vestingGrantField } from './schemas';
+import { capTableDiffReport, compareLines, exitLines, exitScenarioReport, investorReturnsReport, roundForecastReport, roundScenarioReport, termSheetDraftReport, vestingScheduleReport } from '../summaries';
 
 /** `laterRounds: []`, `notes: []` or `optionGrants: []` removes the key, so the file is the same as one that never had them. */
 function withPatch<T extends { laterRounds?: unknown[]; notes?: unknown[]; optionGrants?: unknown[] }>(saved: T, patch: Record<string, unknown>): T {
@@ -18,7 +18,7 @@ function withPatch<T extends { laterRounds?: unknown[]; notes?: unknown[]; optio
 }
 
 export function registerCapTableTools(server: McpServer, deps: ToolDeps): void {
-  const { store, payload, fromModel, whatIfBase, ui } = deps;
+  const { store, payload, fail, fromModel, whatIfBase, ui } = deps;
 
   registerAppTool(
     server,
@@ -264,6 +264,36 @@ export function registerCapTableTools(server: McpServer, deps: ToolDeps): void {
         removed: report.removed,
         totals: report.totals,
       });
+    },
+  );
+
+  registerAppTool(
+    server,
+    'term_sheet_draft',
+    {
+      title: 'Draft term sheet',
+      description:
+        'Draft a term sheet for the next priced round as a Markdown document the founder can hand to a lawyer, plus the computed numbers. Takes the round inputs of cap_table_modeler (preMoney and investment, the amount; optional poolTopUp { shares } or { percentOfPost }, or targetPoolPct, for the option pool top-up; liquidation: { multiple, participating, participationCap, seniority }; proRataPct for the new investors\' pro rata right in later rounds; payToPlay, {} for the standard provision; investor name; roundName; closeDate for note interest) and two stated term-sheet terms: antiDilution (broad-based default, narrow-based, full-ratchet or none) and boardSeats ({ total, investor, founder?, independent? }). The draft has a header (company name from the saved profile, a [DATE] placeholder), the round (amount, pre-money, price per share, post-money, fully diluted shares before and after, new shares, option pool top-up), the ownership table before and after the round for every holder, options, converting SAFEs and notes, the unissued option pool, pro-rata purchases and the new investor, and a key terms section with one-line plain-English explanations and the current value of each term, ending with a "not legal advice" line. Every number comes from the same priced-round model as cap_table_modeler (computeCapTable; no separate math): the round replaces any saved priced round, SAFEs and notes convert in it as the modeler does, and later rounds, offers and secondary sales are left out. Anti-dilution and board seats are stated terms: the model applies anti-dilution to convertible notes, not to the round\'s preferred stock, and does not model board seats, so neither changes the ownership numbers. structuredContent is { company, round: { name, investor, preMoney, investment, postMoney, pricePerShare, newShares, fullyDilutedSharesBefore, fullyDilutedSharesAfter, poolTopUp, poolAfter, poolPctAfter }, ownership: [{ holder, kind, sharesBefore, pctBefore, sharesAfter, pctAfter }], terms: { liquidation, optionPool, antiDilution, boardSeats, proRataPct, payToPlay, payToPlayText }, warnings, markdown }. Reads the saved cap table and changes nothing (no save field). Bad inputs or a round that cannot be priced return an error.',
+      inputSchema: termSheetDraftSchema,
+      annotations: READ_ONLY,
+      _meta: { ui },
+    },
+    async (fields) => {
+      const ws = await store.load();
+      try {
+        const draft = termSheetDraftReport(ws, fields, { asOf: isoDate() });
+        return payload('captable', ws, draft.markdown, {
+          rawText: true,
+          company: draft.company,
+          round: draft.round,
+          ownership: draft.ownership,
+          terms: draft.terms,
+          warnings: draft.warnings,
+          markdown: draft.markdown,
+        });
+      } catch (err) {
+        return fail(`Term sheet draft: cannot be computed (${err instanceof Error ? err.message : String(err)}).`);
+      }
     },
   );
 }

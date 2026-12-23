@@ -556,6 +556,66 @@ export const capTableDiffSchema = modelInput({
   exitDate: exitDateField,
 });
 
+/** Board composition for term_sheet_draft: total seats, seats the new investors designate, optional founder / independent seats. */
+const boardSeatsField = strictWithHint({
+  total: z.number().int('Use a whole number of directors.').min(1, 'total must be at least 1').max(20, 'total cannot be more than 20').describe('Total board seats (1 to 20).'),
+  investor: z.number().int('Use a whole number of directors.').min(0, 'investor must be 0 or more').max(20, 'investor cannot be more than 20').describe('Seats the new investors designate (e.g. the lead investor\'s seat).'),
+  founder: z.number().int('Use a whole number of directors.').min(0, 'founder must be 0 or more').max(20, 'founder cannot be more than 20').optional().describe('Seats the founders designate. Default: total - investor - independent.'),
+  independent: z.number().int('Use a whole number of directors.').min(0, 'independent must be 0 or more').max(20, 'independent cannot be more than 20').optional().describe('Independent seats. Default: total - investor - founder.'),
+}).superRefine((b, ctx) => {
+  if (b.investor > b.total) {
+    ctx.addIssue({ code: 'custom', message: `investor (${b.investor}) cannot be more than total (${b.total}).`, path: ['investor'] });
+    return;
+  }
+  if (b.founder !== undefined && b.independent !== undefined) {
+    const sum = b.founder + b.investor + b.independent;
+    if (sum !== b.total) ctx.addIssue({ code: 'custom', message: `founder + investor + independent (${sum}) must equal total (${b.total}).`, path: ['total'] });
+  } else if (b.founder !== undefined && b.founder + b.investor > b.total) {
+    ctx.addIssue({ code: 'custom', message: `founder (${b.founder}) + investor (${b.investor}) cannot be more than total (${b.total}).`, path: ['founder'] });
+  } else if (b.independent !== undefined && b.independent + b.investor > b.total) {
+    ctx.addIssue({ code: 'custom', message: `independent (${b.independent}) + investor (${b.investor}) cannot be more than total (${b.total}).`, path: ['independent'] });
+  }
+});
+
+/**
+ * term_sheet_draft input: the cap_table_modeler round fields (preMoney, investment, poolTopUp / targetPoolPct,
+ * liquidation, proRataPct, payToPlay, investor, closeDate) plus the stated term-sheet terms antiDilution and
+ * boardSeats. No save field: nothing is saved.
+ */
+export const termSheetDraftSchema = strictWithHint({
+  preMoney: z.number().gt(0, 'preMoney must be more than 0').max(1e15, 'preMoney must be at most 1e15').describe('Pre-money valuation of the round (more than 0, e.g. 24000000).'),
+  investment: z.number().gt(0, 'investment must be more than 0').max(1e15, 'investment must be at most 1e15').describe('New money the round raises — the amount (more than 0, e.g. 6000000).'),
+  poolTopUp: poolTopUpField(true).optional().describe(poolTopUpFieldDesc),
+  targetPoolPct: z.number().min(0).max(50).optional().describe('Older form of the pool top-up: unissued pool as a percent of post-money fully diluted (0 to 50). Give either poolTopUp or targetPoolPct, not both.'),
+  liquidation: termsObj(true)
+    .optional()
+    .describe("Liquidation preference of the round's preferred stock: multiple (default 1), participating (default false), participationCap and seniority. Omitted means 1x non-participating, pari passu."),
+  antiDilution: z
+    .enum(['none', 'broad-based', 'narrow-based', 'full-ratchet'])
+    .optional()
+    .describe(
+      "Anti-dilution protection of the new preferred stock: 'broad-based' (default, market standard), 'narrow-based', 'full-ratchet' or 'none'. Stated in the term sheet; the cap table model applies anti-dilution to convertible notes, not to this preferred stock, so it does not change the ownership numbers.",
+    ),
+  boardSeats: boardSeatsField
+    .optional()
+    .describe("Proposed board composition: total seats, investor (the new investors' seats), and optional founder / independent seats. Stated in the term sheet; board seats are not modelled in the ownership numbers."),
+  proRataPct: proRataPct.describe("Pro rata right of this round's new investors in later rounds (0 to 100: percent of its pro rata share; 100 = full pro rata). Omitted = none."),
+  payToPlay: payToPlayField(true).describe(
+    "Pay-to-play provision in this round (a down-round term): existing preferred holders that do not participate and are priced down convert to common (or the lesser series in convertTo). Pass {} for the standard provision; omit for none.",
+  ),
+  investor: z
+    .string()
+    .min(1, 'investor must not be empty')
+    .max(80, 'investor must be at most 80 characters')
+    .refine((v) => v.trim() !== '', 'investor must not be blank')
+    .optional()
+    .describe('Name of the new investor in the ownership table and term sheet (e.g. "Acme Ventures"). Default "New investor".'),
+  roundName: label.optional().describe('Name of the round (e.g. "Series A"). Default: the saved round\'s name, else "Priced round".'),
+  closeDate: isoDate.optional().describe('YYYY-MM-DD the round closes: convertible notes accrue interest to this date. Default: the saved round\'s closeDate, if any.'),
+}).superRefine((r, ctx) => {
+  if (!notBothPoolFields(r)) ctx.addIssue({ code: 'custom', message: 'Give either poolTopUp or targetPoolPct, not both.', path: ['poolTopUp'] });
+});
+
 /** One side of compare_runway_plans: the runway simulator's fields, all optional; unknown fields are refused. */
 export const runwayPlanSchema = strictWithHint(runwayShape);
 

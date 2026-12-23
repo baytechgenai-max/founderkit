@@ -4,6 +4,23 @@ All notable changes are listed here. Versions follow semantic versioning.
 
 ## 0.1.0 (unreleased)
 
+- **Draft term sheet** (new read-only tool `term_sheet_draft`; `buildTermSheetDraft` in `@founderkit/core`): a
+  Markdown draft term sheet for the next priced round, to hand to a lawyer, plus the computed numbers. Takes the
+  `cap_table_modeler` round inputs (`preMoney`, `investment`, `poolTopUp` `{ shares }` or `{ percentOfPost }` or
+  `targetPoolPct`, `liquidation`, `proRataPct`, `payToPlay`, `investor`, `roundName`, `closeDate`) and the stated
+  terms `antiDilution` (`broad-based` default, `narrow-based`, `full-ratchet` or `none`) and `boardSeats`
+  (`{ total, investor, founder?, independent? }`). The draft has a header (company name from the saved profile, a
+  `[DATE]` placeholder), the round (amount, pre-money, price per share, post-money, fully diluted shares before and
+  after, new shares, option pool top-up), the ownership table before and after the round (every holder, options,
+  converting SAFEs and notes, the unissued option pool, pro-rata purchases and the new investor) from
+  `computeCapTable` (no separate math: the round replaces any saved priced round, SAFEs and notes convert as in the
+  modeler), and a key terms section with one-line plain-English explanations and the current value of liquidation
+  preference, option pool, anti-dilution, board seats, pro rata and pay-to-play, ending with a "not legal advice"
+  line. Anti-dilution and board seats are stated terms only (the model applies anti-dilution to convertible notes,
+  not to the round's preferred stock, and does not model board seats); the draft says so. User-supplied names are
+  Markdown-escaped; bad inputs or a round that cannot be priced return an error. Text is the Markdown draft itself
+  (`structuredContent` adds `company`, `round`, `ownership`, `terms`, `warnings`, `markdown`). Read-only; no view
+  change.
 - **Investor returns across exit prices** (new read-only tool `investor_returns`; `investorReturns` in
   `@founderkit/core`): what each investor makes at 1 to 20 sale prices, built on `exitScenarios` (the exit waterfall;
   no separate math). Takes `exitPrices` (1 to 20 positive finite numbers) and optional `exitDate`. Investors are

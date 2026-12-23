@@ -5,6 +5,7 @@
 import {
   addMonths,
   buildInvestorUpdate,
+  buildTermSheetDraft,
   COMMON_LABEL,
   capTableDiff,
   type CapTableDiff,
@@ -47,6 +48,8 @@ import {
   type RunwayInput,
   type RunwayPlanSummary,
   type SentUpdate,
+  type TermSheetDraft,
+  type TermSheetRoundInput,
   vestingSchedule,
   type VestingScheduleGrant,
   type VestingScheduleOptions,
@@ -891,6 +894,15 @@ export function capTableDiffReport(ws: Workspace, whatIf: CapTableDiffRequest, o
   } catch (err) {
     return { ...EMPTY_DIFF, lines: [`Cap table diff: cannot be computed (${err instanceof Error ? err.message : String(err)}).`] };
   }
+}
+
+/**
+ * The draft term sheet for the next priced round (term_sheet_draft): the Markdown document and the computed numbers,
+ * built by `buildTermSheetDraft` in core from the saved cap table and the same priced-round model as
+ * `cap_table_modeler` (no separate math). Throws a clear Error when the round cannot be priced.
+ */
+export function termSheetDraftReport(ws: Workspace, input: TermSheetRoundInput, opts: { asOf?: string } = {}): TermSheetDraft {
+  return buildTermSheetDraft({ company: ws.company, capTable: ws.capTable }, input, opts);
 }
 
 /**

@@ -121,7 +121,7 @@ describe('founderkit server over stdio', () => {
 
   it('annotates every tool accurately: local-only, read-only only where nothing is written, destructive only where data is removed', async () => {
     const { tools } = await rpc('tools/list');
-    expect(tools).toHaveLength(31);
+    expect(tools).toHaveLength(32);
     // [readOnly, destructive, idempotent] per tool. Strict reading (2026-12-11): every tool that can write is
     // destructive; the two read-only tools are not. A proposal to relax this waits for the owner (2026-12-20 record).
     const expected: Record<string, [boolean, boolean, boolean]> = {
@@ -138,6 +138,7 @@ describe('founderkit server over stdio', () => {
       runway_table: [true, false, true],
       vesting_schedule: [true, false, true],
       cap_table_diff: [true, false, true],
+      term_sheet_draft: [true, false, true],
       saas_metrics_scorecard: [false, true, true],
       fundraising_pipeline: [false, true, true],
       set_company_profile: [false, true, true],
@@ -2402,6 +2403,135 @@ describe('cap_table_diff over stdio (2026-12-24)', () => {
     expect(empty.content[0].text).toContain('Cap table diff: cannot be computed (The cap table needs at least one holder with shares.).');
     expect(empty.structuredContent.holders).toEqual([]);
     expect(empty.structuredContent.totals).toEqual({ fullyDilutedBefore: 0, fullyDilutedAfter: 0, newSharesIssued: 0 });
+    expect(readFileSync(workspaceFile, 'utf8')).toBe(before);
+  });
+});
+
+describe('term_sheet_draft over stdio (2026-12-24)', () => {
+  const draftArgs = {
+    preMoney: 24_000_000,
+    investment: 6_000_000,
+    poolTopUp: { percentOfPost: 10 },
+    investor: 'Lead investor',
+    roundName: 'Series A',
+    liquidation: { multiple: 1, participating: false },
+    antiDilution: 'broad-based',
+    boardSeats: { total: 3, investor: 1 },
+    proRataPct: 100,
+  };
+
+  it('drafts the Markdown term sheet on the sample and returns the computed numbers, saving nothing', async () => {
+    await tool('reset_workspace', { mode: 'sample' });
+    const before = readFileSync(workspaceFile, 'utf8');
+    const res = await tool('term_sheet_draft', draftArgs);
+    expect(res.isError).toBeFalsy();
+    const text = res.content[0].text;
+    expect(text).toContain('# Term Sheet — Lumen Labs (sample)');
+    expect(text).toContain('**Date:** [DATE]');
+    expect(text).toContain('| Amount | $6M |');
+    expect(text).toContain('| Pre-money valuation | $24M |');
+    expect(text).toContain('| Price per share | USD 2.0480 |');
+    expect(text).toContain('| Post-money valuation | $30M |');
+    expect(text).toContain('| Fully diluted shares after | 14,648,084 |');
+    expect(text).toContain('| Maya (CEO) | 4,500,000 | 49.5% | 4,500,000 | 30.7% |');
+    expect(text).toContain('| Cedar Angels | 0 | 0% | 665,854 | 4.5% |');
+    expect(text).toContain('| Lead investor (Series A) | 0 | 0% | 2,929,617 | 20% |');
+    expect(text).toContain('**Liquidation preference — 1x non-participating:**');
+    expect(text).toContain('**Anti-dilution — Broad-based weighted average:**');
+    expect(text).toContain('**Board seats — 3 directors (1 new investor, 2 founders, 0 independent):**');
+    expect(text).toContain('**Pro rata rights — full pro rata (100% of its pro rata share in later rounds):**');
+    expect(text).toContain('It is not legal advice');
+    const sc = res.structuredContent;
+    expect(sc.company).toBe('Lumen Labs (sample)');
+    expect(sc.round).toMatchObject({
+      name: 'Series A',
+      investor: 'Lead investor',
+      preMoney: 24_000_000,
+      investment: 6_000_000,
+      postMoney: 30_000_000,
+      fullyDilutedSharesBefore: 9_100_000,
+    });
+    expect(sc.round.pricePerShare).toBeCloseTo(2.04804948, 6);
+    expect(sc.round.newShares).toBeCloseTo(2_929_616.72, 2);
+    expect(sc.round.fullyDilutedSharesAfter).toBeCloseTo(14_648_083.62, 2);
+    expect(sc.round.poolTopUp).toBeCloseTo(1_064_808.36, 2);
+    expect(sc.ownership.map((o: any) => o.holder)).toEqual([
+      'Maya (CEO)',
+      'Jonas (CTO)',
+      'Advisors',
+      'Options granted',
+      'Cedar Angels',
+      'Harbor Capital',
+      'Option pool (unissued)',
+      'Lead investor (Series A)',
+    ]);
+    expect(sc.ownership.find((o: any) => o.holder === 'Lead investor (Series A)')).toMatchObject({ kind: 'new-investor', pctAfter: 20 });
+    expect(sc.ownership.find((o: any) => o.holder === 'Cedar Angels')).toMatchObject({ kind: 'safe' });
+    expect(sc.terms).toMatchObject({
+      antiDilution: { type: 'broad-based', label: 'Broad-based weighted average', modelled: false },
+      boardSeats: { total: 3, investor: 1, founder: 2, independent: 0 },
+      proRataPct: 100,
+    });
+    expect(sc.markdown).toBe(text);
+    expect(readFileSync(workspaceFile, 'utf8')).toBe(before);
+  });
+
+  it('uses a saved profile name (escaped) and a SAFE on the saved cap table, and reads the saved round name', async () => {
+    await tool('reset_workspace', { mode: 'empty' });
+    await tool('set_company_profile', { name: 'Acme *Labs* [Inc.]' });
+    await tool('cap_table_modeler', {
+      holders: [
+        { id: 'ann', name: 'Ann', kind: 'founder', shares: 8_000_000 },
+        { id: 'bo', name: 'Bo', kind: 'founder', shares: 2_000_000 },
+      ],
+      safes: [{ investor: 'Northwind Angels', amount: 1_000_000, kind: 'post-money', cap: 10_000_000 }],
+      round: { name: 'Seed', preMoney: 20_000_000, investment: 5_000_000 },
+    });
+    const before = readFileSync(workspaceFile, 'utf8');
+    const res = await tool('term_sheet_draft', { preMoney: 20_000_000, investment: 5_000_000, antiDilution: 'none' });
+    expect(res.isError).toBeFalsy();
+    const text = res.content[0].text;
+    expect(text).toContain('# Term Sheet — Acme \\*Labs\\* \\[Inc.\\]');
+    expect(text).toContain('**Company:** Acme \\*Labs\\* \\[Inc.\\]  ');
+    // Post-money SAFE $1M at a $10M cap: 1/10 of the Company Capitalization C = 10M + C/10 -> C = 11,111,111.11;
+    // SAFE 1,111,111.11 shares; price = 20M / 11,111,111.11 = 1.8; new shares = 5M / 1.8 = 2,777,777.78;
+    // postFD = 13,888,888.89; Ann 57.6%, Bo 14.4%, Northwind 8%, new investor 20%.
+    expect(res.structuredContent.round.name).toBe('Seed');
+    expect(res.structuredContent.round.pricePerShare).toBeCloseTo(1.8, 9);
+    expect(res.structuredContent.round.fullyDilutedSharesAfter).toBeCloseTo(13_888_888.89, 2);
+    const safe = res.structuredContent.ownership.find((o: any) => o.kind === 'safe');
+    expect(safe.holder).toBe('Northwind Angels');
+    expect(safe.sharesAfter).toBeCloseTo(1_111_111.11, 2);
+    expect(safe.pctAfter).toBeCloseTo(8, 6);
+    expect(text).toContain('Northwind Angels (SAFE, 1,111,111 shares)');
+    expect(text).toContain('- **Anti-dilution — None:**');
+    expect(text).toContain('The saved priced round (Seed) is replaced by this draft');
+    expect(readFileSync(workspaceFile, 'utf8')).toBe(before);
+  });
+
+  it('refuses bad arguments and a round that cannot be priced, saving nothing', async () => {
+    await tool('reset_workspace', { mode: 'empty' });
+    const before = readFileSync(workspaceFile, 'utf8');
+    const missing = await tool('term_sheet_draft', {});
+    expect(missing.isError).toBe(true);
+    expect(missing.content[0].text).toContain('preMoney: ');
+    const badPre = await tool('term_sheet_draft', { preMoney: 0, investment: 1_000_000 });
+    expect(badPre.isError).toBe(true);
+    expect(badPre.content[0].text).toContain('preMoney: preMoney must be more than 0');
+    const badSeats = await tool('term_sheet_draft', { preMoney: 4_000_000, investment: 1_000_000, boardSeats: { total: 3, investor: 4 } });
+    expect(badSeats.isError).toBe(true);
+    expect(badSeats.content[0].text).toContain('boardSeats.investor: investor (4) cannot be more than total (3).');
+    const badAnti = await tool('term_sheet_draft', { preMoney: 4_000_000, investment: 1_000_000, antiDilution: 'ratchet' });
+    expect(badAnti.isError).toBe(true);
+    expect(badAnti.content[0].text).toContain('antiDilution: ');
+    const unknown = await tool('term_sheet_draft', { preMoney: 4_000_000, investment: 1_000_000, save: false });
+    expect(unknown.isError).toBe(true);
+    expect(unknown.content[0].text).toContain('Unknown field save. Valid fields: preMoney, investment, poolTopUp, targetPoolPct, liquidation, antiDilution, boardSeats, proRataPct, payToPlay, investor, roundName, closeDate.');
+    expect(readFileSync(workspaceFile, 'utf8')).toBe(before);
+    // An empty cap table cannot be priced: a clear error, not a draft.
+    const empty = await tool('term_sheet_draft', { preMoney: 4_000_000, investment: 1_000_000 });
+    expect(empty.isError).toBe(true);
+    expect(empty.content[0].text).toBe('Term sheet draft: cannot be computed (The cap table needs at least one holder with shares.).');
     expect(readFileSync(workspaceFile, 'utf8')).toBe(before);
   });
 });
