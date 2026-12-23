@@ -7,6 +7,7 @@ import type { ToolDeps } from './deps';
 import { OVERWRITE } from './annotations';
 import { capTableShape, defined, modelInput, offersField } from './schemas';
 import { compareLines, exitLines } from '../summaries';
+import { DATE_MAX, DATE_MIN, dayNumber, plausibleDate } from '@founderkit/core';
 
 /** `laterRounds: []`, `notes: []` or `optionGrants: []` removes the key, so the file is the same as one that never had them. */
 function withPatch<T extends { laterRounds?: unknown[]; notes?: unknown[]; optionGrants?: unknown[] }>(saved: T, patch: Record<string, unknown>): T {
@@ -26,7 +27,7 @@ export function registerCapTableTools(server: McpServer, deps: ToolDeps): void {
     {
       title: 'Cap table and dilution modeler',
       description:
-        'Show an interactive cap table: current ownership, SAFE conversion (post-money and pre-money, caps and discounts), convertible notes (simple or annually compounded interest to the round\'s closeDate, pre-money cap, discount, maturity, MFN: the lowest price of a later note, anti-dilution in later down rounds: broad-based or narrow-based weighted average or full ratchet), a priced round with option pool top-up and pay-to-play (participating preferred holders keep their preferred and buy their full pro rata share; non-participants priced down convert to common or a lesser series), pro rata rights (proRataPct on holders, SAFEs, notes and rounds), secondary sales (secondaries: an existing holder sells shares to a buyer at a price per share, or at the round price: proceeds to the seller, the cap table after, and the buyer carried into later rounds), option grants and exercise (optionGrants: holder, shares, strikePrice and exercised: exercised shares become a common row for the holder and pay exercised x strikePrice cash to the company; issued shares rise, fully diluted ownership does not change; unexercised options are paid their spread in the exit when in the money and nothing when out of the money), founder dilution and exit payouts through the liquidation waterfall (preferences, participation, seniority). Pass exitValue to answer "what do we each get if we sell for X", and exitValue with dissolution: true to answer "if we shut down with $X left, who gets what": a Dissolution Event, where before a priced round each SAFE holder is paid its Purchase Amount back and never converts (YC post-money safe, Dissolution Event) and notes are repaid their principal as debt; after a priced round the SAFEs are Safe Preferred Stock and the notes have converted, so the split is the same as a sale\'s. Preferred takes its preference or converts if that pays more, and common is paid last. Pass holders, SAFEs, notes or round terms the founder mentioned; omitted fields keep their saved values. holders, safes, notes and secondaries each replace the saved list, so include the entries that should stay; optionGrants replaces the saved grants too. Set save=false for a hypothetical term sheet.',
+        'Show an interactive cap table: current ownership, SAFE conversion (post-money and pre-money, caps and discounts), convertible notes (simple or annually compounded interest to the round\'s closeDate, pre-money cap, discount, maturity, MFN: the lowest price of a later note, anti-dilution in later down rounds: broad-based or narrow-based weighted average or full ratchet), a priced round with option pool top-up and pay-to-play (participating preferred holders keep their preferred and buy their full pro rata share; non-participants priced down convert to common or a lesser series), pro rata rights (proRataPct on holders, SAFEs, notes and rounds), secondary sales (secondaries: an existing holder sells shares to a buyer at a price per share, or at the round price: proceeds to the seller, the cap table after, and the buyer carried into later rounds), option grants and exercise (optionGrants: holder, shares, strikePrice and exercised: exercised shares become a common row for the holder and pay exercised x strikePrice cash to the company; issued shares rise, fully diluted ownership does not change; unexercised options are paid their spread in the exit when in the money and nothing when out of the money), founder dilution and exit payouts through the liquidation waterfall (preferences, participation, seniority). Pass exitValue to answer "what do we each get if we sell for X", and exitValue with dissolution: true to answer "if we shut down with $X left, who gets what": a Dissolution Event, where before a priced round each SAFE holder is paid its Purchase Amount back and never converts (YC post-money safe, Dissolution Event) and notes are repaid their principal as debt (plus interest accrued to exitDate when given; principal only without it); after a priced round the SAFEs are Safe Preferred Stock and the notes have converted, so the split is the same as a sale\'s. Preferred takes its preference or converts if that pays more, and common is paid last. Pass holders, SAFEs, notes or round terms the founder mentioned; omitted fields keep their saved values. holders, safes, notes and secondaries each replace the saved list, so include the entries that should stay; optionGrants replaces the saved grants too. Set save=false for a hypothetical term sheet.',
       inputSchema: modelInput({
         ...capTableShape,
         save: z.boolean().optional().describe('Default true. false = what-if only, nothing is saved.'),
@@ -40,11 +41,19 @@ export function registerCapTableTools(server: McpServer, deps: ToolDeps): void {
           .boolean()
           .optional()
           .describe('With exitValue: true = split it as a Dissolution Event (the company shuts down and distributes what is left) instead of a sale: each SAFE before a priced round gets its Purchase Amount back and never converts (YC post-money safe, Dissolution Event). Default false (a sale). Not saved.'),
+        exitDate: z
+          .string()
+          .max(10)
+          .regex(/^\d{4}-\d{2}-\d{2}$/, 'Use YYYY-MM-DD')
+          .refine((v) => dayNumber(v) !== null, 'Not a calendar date')
+          .refine((v) => plausibleDate(v), `Use a date from ${DATE_MIN} to ${DATE_MAX} (check the year)`)
+          .optional()
+          .describe('With exitValue: YYYY-MM-DD the exit closes. Before a priced round a convertible note is debt repaid its principal plus interest accrued to this date (simple, or annual compounding as on the note), ahead of every SAFE and share; without it only the principal is repaid. Ignored after a priced round (the notes have converted). Not saved.'),
       }),
       annotations: OVERWRITE,
       _meta: { ui },
     },
-    async ({ save, exitValue, dissolution, ...fields }) => {
+    async ({ save, exitValue, dissolution, exitDate, ...fields }) => {
       const patch = defined(fields);
       // An exit value is a question about the numbers, not a change: the waterfall goes first in
       // the text, and the view's exit field shows the same value (and the same event: sale or dissolution).
@@ -55,10 +64,10 @@ export function registerCapTableTools(server: McpServer, deps: ToolDeps): void {
             ? windDown
               ? ['Dissolution mode on: pass exitValue (the amount left to distribute) to split the wind-down.']
               : []
-            : exitLines(ws, exitValue, { dissolution: windDown });
+            : exitLines(ws, exitValue, { dissolution: windDown, ...(exitDate ? { exitDate } : {}) });
         return [lines.join('\n'), note].filter(Boolean).join('\n\n') || undefined;
       };
-      const extra = { ...(exitValue === undefined ? {} : { exitValue }), ...(windDown ? { dissolution: true } : {}) };
+      const extra = { ...(exitValue === undefined ? {} : { exitValue }), ...(windDown ? { dissolution: true } : {}), ...(exitDate ? { exitDate } : {}) };
       if (Object.keys(patch).length === 0) {
         const ws = await store.load();
         return payload('captable', ws, exit(ws), extra);

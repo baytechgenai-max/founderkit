@@ -34,7 +34,7 @@ describe('exitLines: a sale and a dissolution at the same value', () => {
     const diss = exitLines(ws(mixed), 15_000_000, { dissolution: true });
     expect(diss[0]).toBe('Dissolution at $15M through the liquidation waterfall: Founders $11.2M (common), Seed fund $2.8M (converts), Safe holder $1M (Purchase Amount back).');
     expect(diss[1]).toBe(
-      '- Dissolution Event: the company shuts down and distributes what is left. Each SAFE holder is paid its Purchase Amount back and never converts (YC post-money safe, Dissolution Event); convertible notes are repaid their principal as debt; preferred stock takes its preference, or converts if that pays more; common last.',
+      '- Dissolution Event: the company shuts down and distributes what is left. Each SAFE holder is paid its Purchase Amount back and never converts (YC post-money safe, Dissolution Event); convertible notes are repaid their principal as debt (interest is not counted without an exit date); preferred stock takes its preference, or converts if that pays more; common last.',
     );
     // The SAFE has no conversion breakpoint in a dissolution.
     expect(diss.join('\n')).not.toContain('Safe holder converts above');
@@ -80,7 +80,48 @@ describe('exitLines: a sale and a dissolution at the same value', () => {
     const w = ws({ holders: [{ id: 'f', name: 'Founders', kind: 'founder', shares: 1_000_000 }], notes: [{ id: 'n', investor: 'Note holder', principal: 300_000 }] });
     const diss = exitLines(w, 500_000, { dissolution: true });
     expect(diss[0]).toBe('Dissolution at $500K through the liquidation waterfall: Note holder $300K (preference), Founders $200K (common).');
-    expect(diss[1]).toBe('- Dissolution Event: the company shuts down and distributes what is left (creditors and debt first). Convertible notes are repaid their principal as debt; preferred stock takes its preference, or converts if that pays more; common last.');
+    expect(diss[1]).toBe('- Dissolution Event: the company shuts down and distributes what is left (creditors and debt first). Convertible notes are repaid their principal as debt (interest is not counted without an exit date); preferred stock takes its preference, or converts if that pays more; common last.');
+  });
+
+  it('with an exitDate the note debt includes interest accrued to it, in a dissolution and a sale', () => {
+    // $300,000 note at 10% from 2025-01-01 to the exit date 2026-01-01 (365 days): 30,000 interest, debt 330,000.
+    // Founders 1,000,000 common; a $500,000 exit pays the note 330,000 and the founders 170,000.
+    const w = ws({
+      holders: [{ id: 'f', name: 'Founders', kind: 'founder', shares: 1_000_000 }],
+      notes: [{ id: 'n', investor: 'Note holder', principal: 300_000, interestRatePct: 10, issueDate: '2025-01-01' }],
+    });
+    const diss = exitLines(w, 500_000, { dissolution: true, exitDate: '2026-01-01' });
+    expect(diss[0]).toBe('Dissolution at $500K through the liquidation waterfall: Note holder $330K (preference), Founders $170K (common).');
+    expect(diss[1]).toBe('- Dissolution Event: the company shuts down and distributes what is left (creditors and debt first). Convertible notes are repaid their principal plus interest accrued to 2026-01-01 as debt; preferred stock takes its preference, or converts if that pays more; common last.');
+    // A sale before a priced round: the same debt, said in one line.
+    const sale = exitLines(w, 500_000, { exitDate: '2026-01-01' });
+    expect(sale[0]).toBe('Exit at $500K through the liquidation waterfall: Note holder $330K (preference), Founders $170K (common).');
+    expect(sale[1]).toBe('- A sale before a priced round: convertible notes are repaid their principal plus interest accrued to 2026-01-01 as debt ahead of every SAFE and share.');
+    // Without an exit date the sale line says interest is not counted.
+    expect(exitLines(w, 500_000)[1]).toBe('- A sale before a priced round: convertible notes are repaid their principal as debt (interest is not counted without an exit date) ahead of every SAFE and share.');
+  });
+
+  it('with a SAFE and a note, an exitDate puts the accrued interest in the note debt paid first', () => {
+    // SAFE $1M at a $10M cap (10% post-money); note $300,000 at 10% from 2025-01-01; exitDate 2026-01-01: debt
+    // 330,000. $15M dissolution: note 330,000, SAFE 1,000,000 back, preferred Seed 2M (converts), founders rest.
+    const w = ws({
+      holders: [
+        { id: 'f', name: 'Founders', kind: 'founder', shares: 8_000_000 },
+        { id: 'seed', name: 'Seed fund', kind: 'investor', shares: 2_000_000, preferred: { invested: 2_000_000, series: 'Seed' } },
+      ],
+      safes: [{ id: 's1', investor: 'Safe holder', amount: 1_000_000, cap: 10_000_000 }],
+      notes: [{ id: 'n', investor: 'Note holder', principal: 300_000, interestRatePct: 10, issueDate: '2025-01-01' }],
+    });
+    const diss = exitLines(w, 15_000_000, { dissolution: true, exitDate: '2026-01-01' });
+    expect(diss[0]).toContain('Note holder $330K (preference)');
+    expect(diss[1]).toContain('convertible notes are repaid their principal plus interest accrued to 2026-01-01 as debt;');
+    // After a priced round the notes have converted: the exit date changes nothing.
+    const after = ws({
+      holders: [{ id: 'f', name: 'Founders', kind: 'founder', shares: 8_000_000 }],
+      notes: [{ id: 'n', investor: 'Note holder', principal: 300_000, interestRatePct: 10, issueDate: '2025-01-01', cap: 5_000_000 }],
+      round: { name: 'Seed', investor: 'Seed fund', preMoney: 12_000_000, investment: 3_000_000, closeDate: '2026-01-01' },
+    });
+    expect(exitLines(after, 15_000_000, { exitDate: '2030-01-01' })).toEqual(exitLines(after, 15_000_000));
   });
 
   it('the discount-only sale warning is left out of a dissolution summary, as in the view', () => {

@@ -8,6 +8,7 @@ import {
   computeCapTable,
   computeMetrics,
   computeRoundPath,
+  dayNumber,
   exitWaterfall,
   type CapTableResult,
   type ExitSeries,
@@ -98,22 +99,27 @@ function preferenceLine(r: CapTableResult, c: string): string[] {
 /**
  * The waterfall at one exit value, for the model (cap_table_modeler's exitValue). `dissolution: true` splits a
  * Dissolution Event (the company shuts down): each SAFE before a priced round is paid its Purchase Amount back
- * and never converts (YC post-money safe, Dissolution Event).
+ * and never converts (YC post-money safe, Dissolution Event). `exitDate` (YYYY-MM-DD): before a priced round a
+ * convertible note is debt repaid its principal plus interest accrued to that date; without it, principal only.
  */
-export function exitLines(ws: Workspace, exitValue: number, opts: { dissolution?: boolean } = {}): string[] {
+export function exitLines(ws: Workspace, exitValue: number, opts: { dissolution?: boolean; exitDate?: string } = {}): string[] {
   const c = ws.company.currency;
   const dissolution = opts.dissolution === true;
+  // A real exit date (YYYY-MM-DD): without a priced round, note interest accrues to it.
+  const exitDate = dayNumber(opts.exitDate) !== null ? opts.exitDate!.trim() : undefined;
   try {
     // With later rounds, a sale is after the last one: every series keeps its own preference.
-    const path = computeRoundPath({ ...ws.capTable, currency: c });
+    const path = computeRoundPath({ ...ws.capTable, currency: c, ...(exitDate ? { exitDate } : {}) });
     const r = path.final;
     const w = exitWaterfall(r, exitValue, { dissolution });
     const how = { common: 'common', preference: 'preference', converted: 'converts', participating: 'preference + share', options: 'options' } as const;
     // A SAFE before any priced round (no shares yet: an uncapped or discount-only SAFE has no `liquidity`):
     // in a dissolution it takes its Purchase Amount only (Cash-Out Amount).
     const preRoundSafe = new Set(r.exit.filter((x) => x.kind === 'safe' && x.shares === 0).map((x) => x.id));
-    // An unconverted note before a priced round: debt, repaid its principal (no interest) in a dissolution.
+    // An unconverted note before a priced round: debt, repaid its principal plus interest accrued to the exit
+    // date (principal only without one).
     const preRoundNotes = r.exit.some((x) => x.kind === 'note' && x.shares === 0);
+    const noteDebt = exitDate ? `their principal plus interest accrued to ${exitDate} as debt` : 'their principal as debt (interest is not counted without an exit date)';
     const takes = (p: (typeof w.payouts)[number]) => (dissolution && preRoundSafe.has(p.id) ? 'Purchase Amount back' : how[p.takes]);
     const sorted = [...w.payouts].sort((a, b) => b.payout - a.payout);
     const shown = sorted.slice(0, 8).map((p) => `${p.name} ${fmtMoney(p.payout, c)} (${takes(p)})`);
@@ -124,11 +130,13 @@ export function exitLines(ws: Workspace, exitValue: number, opts: { dissolution?
     if (dissolution) {
       lines.push(
         preRoundSafe.size
-          ? '- Dissolution Event: the company shuts down and distributes what is left. Each SAFE holder is paid its Purchase Amount back and never converts (YC post-money safe, Dissolution Event); convertible notes are repaid their principal as debt; preferred stock takes its preference, or converts if that pays more; common last.'
+          ? `- Dissolution Event: the company shuts down and distributes what is left. Each SAFE holder is paid its Purchase Amount back and never converts (YC post-money safe, Dissolution Event); convertible notes are repaid ${noteDebt}; preferred stock takes its preference, or converts if that pays more; common last.`
           : preRoundNotes
-            ? '- Dissolution Event: the company shuts down and distributes what is left (creditors and debt first). Convertible notes are repaid their principal as debt; preferred stock takes its preference, or converts if that pays more; common last.'
+            ? `- Dissolution Event: the company shuts down and distributes what is left (creditors and debt first). Convertible notes are repaid ${noteDebt}; preferred stock takes its preference, or converts if that pays more; common last.`
             : '- Dissolution Event: the company shuts down and distributes what is left (creditors and debt first). Preferred stock takes its preference, or converts if that pays more; common last.',
       );
+    } else if (preRoundNotes) {
+      lines.push(`- A sale before a priced round: convertible notes are repaid ${noteDebt} ahead of every SAFE and share.`);
     }
     const waiting = w.series.filter((s) => !s.converts && s.breakpoint !== null).slice(0, 4);
     if (waiting.length) lines.push(`- ${waiting.map((s) => `${seriesName(s)} converts above ${fmtMoney(s.breakpoint!, c)}`).join('; ')}.`);
@@ -208,10 +216,12 @@ function pathLines(ws: Workspace): string[] {
   }
 }
 
-function capTableLines(ws: Workspace, dissolution = false): string[] {
+function capTableLines(ws: Workspace, dissolution = false, exitDate?: string): string[] {
   if (!ws.capTable.holders || ws.capTable.holders.length === 0) return ['Cap table: not set up yet.'];
+  // A real exit date (YYYY-MM-DD): before a priced round, notes accrue interest to it in the summary too.
+  const date = dayNumber(exitDate) !== null ? exitDate!.trim() : undefined;
   try {
-    const r = computeCapTable({ ...ws.capTable, currency: ws.company.currency });
+    const r = computeCapTable({ ...ws.capTable, currency: ws.company.currency, ...(date ? { exitDate: date } : {}) });
     // The six largest holders; rows that round to 0% (say, no options granted yet) add nothing.
     const top = [...r.rows]
       .filter((row) => fmtPct(row.pctAfter) !== '0%')
@@ -331,7 +341,7 @@ export function updateLines(ws: Workspace, today: string): string[] {
   return lines;
 }
 
-export function summarize(view: View, ws: Workspace, today: string, file: string, ui: UiSupport = 'unknown', opts: { dissolution?: boolean } = {}): string {
+export function summarize(view: View, ws: Workspace, today: string, file: string, ui: UiSupport = 'unknown', opts: { dissolution?: boolean; exitDate?: string } = {}): string {
   const month = today.slice(0, 7);
   const lines: string[] = [`FounderKit: ${ws.company.name}`];
   if (ws.isSample) {
@@ -341,7 +351,7 @@ export function summarize(view: View, ws: Workspace, today: string, file: string
   }
   lines.push('');
   if (view === 'overview' || view === 'runway') lines.push(...runwayLines(ws, month), '');
-  if (view === 'overview' || view === 'captable') lines.push(...capTableLines(ws, opts.dissolution === true), '');
+  if (view === 'overview' || view === 'captable') lines.push(...capTableLines(ws, opts.dissolution === true, opts.exitDate), '');
   if (view === 'overview' || view === 'metrics') lines.push(...metricsLines(ws), '');
   if (view === 'overview' || view === 'pipeline') lines.push(...pipelineLines(ws, today), '');
   if (view === 'update') lines.push(...updateLines(ws, today), '');

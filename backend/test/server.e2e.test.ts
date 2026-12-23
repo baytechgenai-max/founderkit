@@ -164,6 +164,8 @@ describe('founderkit server over stdio', () => {
     // QA round 25: the dissolution wording is qualified for before a priced round (after it the split is a sale's).
     expect(byName.get('cap_table_modeler').description).toContain('before a priced round each SAFE holder is paid its Purchase Amount back');
     expect(byName.get('cap_table_modeler').description).toContain("the split is the same as a sale's");
+    // Round 27: before a priced round a note is repaid its principal plus interest accrued to exitDate.
+    expect(byName.get('cap_table_modeler').description).toContain('plus interest accrued to exitDate when given');
     // Round 25: option grants and exercise are named, and optionGrants replaces the saved grants.
     expect(byName.get('cap_table_modeler').description).toContain('option grants and exercise');
     expect(byName.get('cap_table_modeler').description).toContain('optionGrants replaces the saved grants');
@@ -2218,6 +2220,47 @@ describe('Dissolution Event through cap_table_modeler (2026-12-23)', () => {
     // Negative and beyond 1e15 are refused by the schema.
     expect((await tool('cap_table_modeler', { exitValue: -1, dissolution: true })).isError).toBe(true);
     expect((await tool('cap_table_modeler', { exitValue: 1e16, dissolution: true })).isError).toBe(true);
+  });
+
+  it('a note before a round: exitDate accrues interest into the debt paid first, and is not saved', async () => {
+    // code/test/captable.note-debt.test.ts: Founders 9,000,000; a $1,000,000 note at 10% from 2025-01-01.
+    // Exit date 2026-01-01 (365 days): interest $100,000, debt $1,100,000.
+    const set = await tool('cap_table_modeler', {
+      holders: [{ id: 'f', name: 'Founders', kind: 'founder', shares: 9_000_000 }],
+      optionsGranted: 0,
+      optionPoolAvailable: 0,
+      safes: [],
+      notes: [{ id: 'n', investor: 'Note holder', principal: 1_000_000, interestRatePct: 10, issueDate: '2025-01-01' }],
+      laterRounds: [],
+      secondaries: [],
+      round: null,
+    });
+    expect(set.isError).toBeFalsy();
+    const diss = await tool('cap_table_modeler', { exitValue: 8_000_000, dissolution: true, exitDate: '2026-01-01' });
+    expect(diss.isError).toBeFalsy();
+    const body = diss.content[0].text as string;
+    expect(body).toContain('Dissolution at $8M through the liquidation waterfall: Founders $6.9M (common), Note holder $1.1M (preference).');
+    expect(body).toContain('Convertible notes are repaid their principal plus interest accrued to 2026-01-01 as debt');
+    expect(body).toContain('repays its principal plus interest accrued to 2026-01-01 ahead of all stock');
+    expect(diss.structuredContent.exitDate).toBe('2026-01-01');
+    expect(diss.structuredContent.dissolution).toBe(true);
+    // A sale before a priced round: the same debt, said in its own line.
+    const sale = await tool('cap_table_modeler', { exitValue: 8_000_000, exitDate: '2026-01-01' });
+    expect(sale.content[0].text).toContain('Exit at $8M through the liquidation waterfall: Founders $6.9M (common), Note holder $1.1M (preference).');
+    expect(sale.content[0].text).toContain('A sale before a priced round: convertible notes are repaid their principal plus interest accrued to 2026-01-01 as debt ahead of every SAFE and share.');
+    expect(sale.structuredContent.dissolution).toBeUndefined();
+    expect(sale.structuredContent.exitDate).toBe('2026-01-01');
+    // Without an exit date the debt is the principal only.
+    const plain = await tool('cap_table_modeler', { exitValue: 8_000_000, dissolution: true });
+    expect(plain.content[0].text).toContain('Founders $7M (common), Note holder $1M (preference)');
+    expect(plain.content[0].text).toContain('interest is not counted without an exit date');
+    expect(plain.structuredContent.exitDate).toBeUndefined();
+    // The exit question saved nothing: no exitDate on the workspace.
+    expect(onDisk().capTable).not.toHaveProperty('exitDate');
+    expect(onDisk().capTable.notes).toEqual([{ id: 'n', investor: 'Note holder', principal: 1_000_000, interestRatePct: 10, issueDate: '2025-01-01' }]);
+    // A bad or out-of-range exit date is refused by the schema.
+    expect((await tool('cap_table_modeler', { exitValue: 8_000_000, exitDate: '2026-02-30', save: false })).isError).toBe(true);
+    expect((await tool('cap_table_modeler', { exitValue: 8_000_000, exitDate: '0202-01-01', save: false })).isError).toBe(true);
   });
 });
 

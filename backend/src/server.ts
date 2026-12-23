@@ -129,9 +129,10 @@ export function createFounderKitServer({ store, html }: ServerDeps): McpServer {
     )) as unknown as typeof server.registerTool;
 
   // `dissolution`: the request is a Dissolution Event question (cap_table_modeler's dissolution: true), so the
-  // cap table summary leaves out the discount-only SAFE's sale warning (the view filters it too).
-  const text = (view: View, ws: Workspace, today: string, note?: string, dissolution = false) => {
-    const build = (ui: UiSupport) => `${note ? `${note}\n\n` : ''}${summarize(view, ws, today, store.file, ui, { dissolution })}`;
+  // cap table summary leaves out the discount-only SAFE's sale warning (the view filters it too). `exitDate`
+  // (cap_table_modeler's exitDate): before a priced round, notes accrue interest to it in the summary too.
+  const text = (view: View, ws: Workspace, today: string, note?: string, dissolution = false, exitDate?: string) => {
+    const build = (ui: UiSupport) => `${note ? `${note}\n\n` : ''}${summarize(view, ws, today, store.file, ui, { dissolution, ...(exitDate ? { exitDate } : {}) })}`;
     const ui = uiSupport();
     return { content: [{ type: 'text' as const, text: build(ui) }], builder: { ui, build } };
   };
@@ -146,7 +147,7 @@ export function createFounderKitServer({ store, html }: ServerDeps): McpServer {
    */
   const payload: Payload = (view, ws, note, extra = {}) => {
     const today = isoDate();
-    const { content, builder } = text(view, ws, today, note, extra.dissolution === true);
+    const { content, builder } = text(view, ws, today, note, extra.dissolution === true, typeof extra.exitDate === 'string' ? extra.exitDate : undefined);
     return withBuilder({
       content,
       structuredContent: {
@@ -171,7 +172,7 @@ export function createFounderKitServer({ store, html }: ServerDeps): McpServer {
     const today = isoDate();
     const sections: Partial<Pick<Workspace, Section>> = {};
     for (const s of touched.sections) (sections as Record<Section, unknown>)[s] = ws[s];
-    const { content, builder } = text(view, ws, today, note, extra.dissolution === true);
+    const { content, builder } = text(view, ws, today, note, extra.dissolution === true, typeof extra.exitDate === 'string' ? extra.exitDate : undefined);
     return withBuilder({
       content,
       structuredContent: {
