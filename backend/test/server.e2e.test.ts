@@ -651,7 +651,8 @@ describe('OCF import through fk_import_holders', () => {
     expect(res.isError).toBeFalsy();
     const text = res.content[0].text as string;
     expect(text).toContain('Imported from OCF.');
-    expect(text).toContain('Imports 8 shareholder rows (11,687,656 shares), 380,000 granted options from 2 holders, an unissued pool of 1,025,000, 2 SAFEs (USD 600,000) and 1 convertible note (USD 150,000 principal).');
+    // Round 27: the three option grants come in with their holders and strikes (two at $0.10, one RSU at 0).
+    expect(text).toContain('Imports 8 shareholder rows (11,687,656 shares), 380,000 granted options in 3 grants from 2 holders, an unissued pool of 1,025,000, 2 SAFEs (USD 600,000) and 1 convertible note (USD 150,000 principal).');
     expect(text).toContain("Venture Bank's warrant");
     expect(text).toContain('The company is now named Analytical Engines, Inc.');
     const ws = onDisk();
@@ -671,6 +672,11 @@ describe('OCF import through fk_import_holders', () => {
     });
     expect(ws.capTable.optionsGranted).toBe(380_000);
     expect(ws.capTable.optionPoolAvailable).toBe(1_025_000);
+    expect(ws.capTable.optionGrants.map((g: { holder: string; shares: number; strikePrice: number }) => [g.holder, g.shares, g.strikePrice])).toEqual([
+      ['Alan Turing', 250_000, 0.1],
+      ['Alan Turing', 10_000, 0],
+      ['Katherine Johnson', 120_000, 0.1],
+    ]);
     expect(ws.capTable.safes.map((s: { investor: string; kind: string }) => [s.investor, s.kind])).toEqual([
       ['SAFE Fund', 'post-money'],
       ['Seed Angel', 'pre-money'],
