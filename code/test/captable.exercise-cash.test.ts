@@ -14,6 +14,13 @@
  *   pool: the price stays $1.00 (a before-round grant would raise the price denominator to 9.2M: $0.978), the pool
  *   falls to 800,000, the total stays 10,000,000, Founders stay 80% after (86.96% before a before-round grant would
  *   make them 78.26% after), Alice's 200,000 options are 2% fully diluted.
+ *
+ * QA round 29 (hand-computed in the tests):
+ * - Scenarios: the plan with the $40,000 in the bank ($1.04M, $100K payroll, $10K MRR growing 5%, 80% margin) has
+ *   one Base case equal to simulateRunway (11.6 months, -$1.79M lowest cash), not the $40,000 added twice.
+ * - Dissolution: with $1M left to distribute (p = 1/9, strike cash $60,000 withheld, payouts $940,000) the
+ *   $40,000 already paid at exercise is in the pot: optionCash $40,000, companyProceeds $60,000 (a sale: $100,000);
+ *   a $1.5M pot behind a $2M Seed preference leaves the options out of the money: companyProceeds $0.
  */
 import { describe, expect, it } from 'vitest';
 import {
