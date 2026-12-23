@@ -468,6 +468,20 @@ try {
     grantWait === null && /Sam \(engineer\).*200,000.*USD 0\.5000.*100,000.*100,000.*\$50K/.test(grantTable) && /Sam \(engineer\)/.test(grantOwn) && /Options/.test(grantExit) && grantSaved,
     { grantTable: grantTable.slice(0, 300), grantOwn, grantExit, grantSaved, grantWait },
   );
+  // QA round 29: the After round select saves afterRound (its "true" value was parsed as a number and refused).
+  const afterSelect = view().locator("select[data-s='grant'][data-i='0'][data-k='afterRound']");
+  await afterSelect.selectOption('true');
+  await grantIdle();
+  const afterRow = await view().locator("table:has(caption:text('Option grants')) tr", { hasText: 'Sam (engineer)' }).innerText().catch(() => '');
+  const afterSaved = await page.evaluate(() => Object.values(localStorage).some((v) => /"optionGrants":\s*\[/.test(v) && /"afterRound":\s*true/.test(v)));
+  await afterSelect.selectOption('');
+  await grantIdle();
+  const afterCleared = await page.evaluate(() => Object.values(localStorage).some((v) => /"optionGrants":\s*\[/.test(v) && !/"afterRound":\s*true/.test(v)));
+  check(
+    'the After round select marks a grant as made after the round closes and clears it back',
+    /employee, after the round/.test(afterRow) && afterSaved && afterCleared,
+    { afterRow: afterRow.slice(0, 200), afterSaved, afterCleared },
+  );
   await tap(page, view().locator("[data-act='del-grant'][data-i='0']"));
   await grantIdle();
   const grantedField = view().locator("input[data-k='optionsGranted']");

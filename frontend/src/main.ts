@@ -1760,12 +1760,13 @@ root.addEventListener('change', (ev) => {
   if (section === 'notes' && key === 'investor' && value.trim() === '') {
     return refuse(el, "A name can't be empty.", "A name can't be empty. The previous name is kept.");
   }
-  // A note's anti-dilution and MFN selects, a round's pay-to-play select and ids, and a secondary sale's
-  // seller, price basis, buyer name and kind, are words, not numbers.
+  // A note's anti-dilution and MFN selects, a round's pay-to-play select and ids, a secondary sale's
+  // seller, price basis, buyer name and kind, and an option grant's holder, kind and After round select are
+  // words, not numbers.
   const isNoteSelect = section === 'notes' && el instanceof HTMLSelectElement;
   const isP2PField = (section === 'round' || section === 'later' || section === 'offer') && (key === 'payToPlay' || key === 'payToPlayParticipating');
   const isSecondaryText = section === 'secondary' && (key === 'seller' || key === 'atRoundPrice' || key === 'buyerName' || key === 'buyerKind');
-  const isGrantText = section === 'grant' && (key === 'holder' || key === 'kind');
+  const isGrantText = section === 'grant' && (key === 'holder' || key === 'kind' || key === 'afterRound');
   if (!isNoteSelect && !isP2PField && !isSecondaryText && !isGrantText && !(el instanceof HTMLInputElement && (el.type === 'text' || isDate))) {
     const n = numberFrom(el);
     if (n === null && section === 'metrics' && isEmptied(el)) {
