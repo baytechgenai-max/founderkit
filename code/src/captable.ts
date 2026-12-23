@@ -1543,11 +1543,17 @@ function capTable(raw: CapTableInput, withCounterfactuals: boolean): CapTableRes
           `${n.investor}: the exit date (${exitDate}) is after this note's maturity date (${n.maturityDate}). What a note does at maturity (repayment, conversion at a set price, an extension) is in its own terms and is not modelled; it is shown repaid as debt with interest to the exit date, as if extended.`,
         );
       }
-      if (n.compounding === 'annual' && n.rate > 0 && n.days !== null && n.days > 0) {
+      // The debt's figures, so a text-only host (no view) can say what the note is repaid: the interest accrued to
+      // the exit date and the debt (principal + interest). Annual compounding that adds interest gets its own line.
+      if (n.rate > 0 && n.days !== null && n.days > 0) {
         const simple = noteInterest(n.principal, n.rate, n.issueDate, exitDate, 'simple').interest;
-        if (n.interest > simple + 1e-9) {
+        if (n.compounding === 'annual' && n.interest > simple + 1e-9) {
           insights.push(
-            `${n.investor}: interest compounds annually: ${fmtMoney(n.interest, currency)} against ${fmtMoney(simple, currency)} simple over ${fmtNum(n.days)} days, so it is repaid ${fmtMoney(n.amount, currency)} instead of ${fmtMoney(n.principal + simple, currency)}.`,
+            `${n.investor}: interest compounds annually to ${exitDate}: ${fmtMoney(n.interest, currency)} against ${fmtMoney(simple, currency)} simple over ${fmtNum(n.days)} days, so it is repaid ${fmtMoney(n.amount, currency)} instead of ${fmtMoney(n.principal + simple, currency)}.`,
+          );
+        } else {
+          insights.push(
+            `${n.investor}: interest accrued to ${exitDate} is ${fmtMoney(n.interest, currency)} over ${fmtNum(n.days)} days, so the debt repaid ahead of all stock is ${fmtMoney(n.amount, currency)}.`,
           );
         }
       }
