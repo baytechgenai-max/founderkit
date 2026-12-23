@@ -4,6 +4,18 @@ All notable changes are listed here. Versions follow semantic versioning.
 
 ## 0.1.0 (unreleased)
 
+- **Option exercise cash carried into the runway and the exit; grants after a round's close**
+  (`cap_table_modeler`, `runway_simulator`, `investor_update`, the cap table and runway views):
+  - The cash the company receives from option exercises (`exercised x strikePrice`) is added to the cash in the
+    bank today on the Runway view (and the overview and investor update), so runway months, cash-out month and the
+    raise needed are computed from it; the runway says how much of the cash came from exercises.
+  - The exit waterfall reports the company's option proceeds: `optionCash` already paid at exercise plus
+    `strikeCash` withheld from in-the-money options at the exit = `companyProceeds` (the same exercised or not when
+    in the money; after later rounds the exercise cash from the priced round is still included). Payouts plus
+    `strikeCash` still equal the exit value.
+  - Option grants take `afterRound: true`: granted after the priced round's close out of the post-round pool — not
+    in the round's pre-money (price, SAFE/note conversions, pool top-up unchanged), the unissued pool falls by the
+    grant, the fully diluted total after the round is unchanged; refused when the grant exceeds the pool.
 - **Convertible note debt before a priced round: accrued interest** (`cap_table_modeler` with `exitValue` and
   `exitDate`; the cap table view's Exit date field): before a priced round a note is debt, now repaid its principal
   plus interest accrued to the exit date (Actual/365 Fixed, simple or the note's annual compounding), ahead of every

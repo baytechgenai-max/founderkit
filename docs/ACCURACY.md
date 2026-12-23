@@ -301,14 +301,16 @@ modelled. The exercise is modelled when the priced round closes, or today when n
 | Rule | In FounderKit | Source | Status |
 |---|---|---|---|
 | Granted options | When `optionGrants` is listed, the granted total is the sum of the grants (`optionsGranted` is ignored, with a warning when a non-zero total differs). Granted options count in the fully diluted total `S = issued + granted + unissued pool`, as they always did: granting dilutes the existing holders | Standard fully diluted capitalization; YC post-money safe "Company Capitalization" counts "all options ... outstanding" | Definition; checked against YC's capitalization in the SAFE tests |
-| Exercise | `exercised` shares move from Options granted to a new common row for the holder (id `exercise:<grant id>`, kind `employee` unless set). The company receives `exercised x strikePrice` cash. Issued shares rise by `exercised` (the other holders' share of the issued stock becomes `issuedBefore / (issuedBefore + exercised)`); the fully diluted total and every holder's fully diluted ownership are unchanged, because the shares were already counted as granted options | Option mechanics: an option is the right to buy shares at the exercise price; exercising issues the shares and pays the exercise price to the company. No stock plan or option agreement was re-read for this page | **FounderKit's reading**; hand-computed (`code/test/captable.option-exercise.test.ts`). The company's cash is reported (`optionCash`, `cashPaid`), not added to the cap table or to the exit value |
+| Exercise | `exercised` shares move from Options granted to a new common row for the holder (id `exercise:<grant id>`, kind `employee` unless set). The company receives `exercised x strikePrice` cash. Issued shares rise by `exercised` (the other holders' share of the issued stock becomes `issuedBefore / (issuedBefore + exercised)`); the fully diluted total and every holder's fully diluted ownership are unchanged, because the shares were already counted as granted options | Option mechanics: an option is the right to buy shares at the exercise price; exercising issues the shares and pays the exercise price to the company. No stock plan or option agreement was re-read for this page | **FounderKit's reading**; hand-computed (`code/test/captable.option-exercise.test.ts`). The company's cash (`optionCash`, `cashPaid`) is carried into the Runway view's cash in the bank and into the exit's company proceeds (see "Exercise cash in runway and exit") |
 | Timing | At the priced round's close (or today): the round price, SAFE and note conversions, pool top-up, pro rata, anti-dilution and pay-to-play are unchanged (the fully diluted total is the same either way). A holder with the same name as a shareholder gets its own common row, with a warning | As for secondary sales | Hand-computed; a same-name holder tested |
 | Value at the round price | `valueAtRoundPrice = exercised x round price`; `gainAtRoundPrice = value - cashPaid`; `inTheMoney = strike < round price`. An exercise when the strike is above the round price is reported as a loss | Definition | Hand-computed |
 | Exit waterfall: unexercised options | An unexercised grant with a strike is an exit class (`strike`) paid its **spread** `shares x (common price - strike)` when in the money, and nothing when out of the money. Out-of-the-money options are left out of the common split (so common is not diluted by an option no one would exercise). The strike on the in-the-money options is cash to the company: `ExitWaterfall.strikeCash`. **Payouts plus `strikeCash` equal the exit value** (where no common stock exists and every option is out of the money, the rest is left `unallocated`: payouts plus strike cash plus unallocated equal the exit value) | Standard "options in the money are exercised, out of the money are not": the exit value is the price the buyer pays for the equity, and an option holder's share is the spread, the strike going to the company | **FounderKit's reading**; hand-computed. The alternative (adding the strike to the pot, payouts summing to the exit) pays option holders more than the spread and takes it from common; rejected |
 | Solving the common price | `left = p x (units + pure common + in-the-money option shares)` after preferences and participation caps. Options are taken in strike order, each only while the price after including it stays above its strike (an option that would not gain by exercising is out of the money, and so is every dearer one). With no pure common, the cheapest option sets the price (`left / shares`) | Standard water-fill; the stability test is "an option holder exercises only if the price after the exercise is above the strike" | FounderKit's reading; hand-computed and in a seeded sweep |
 | Exercised shares | Common stock: paid the common price (having paid the strike), carried as an ordinary common holder row into the later rounds | Definition | Hand-computed; a later-round path tested |
 | Strike 0, plain total | A grant at strike 0, and the plain `optionsGranted` total (no grants listed), are paid as common stock with no strike cash: exactly the old treatment (`takes: 'common'`) | — | Every existing waterfall test unchanged |
-| Later rounds | Unexercised options carry their strikes into the next round (`optionGrants` with the unexercised shares); the exit after the last round pays their spread. Options granted after a round's close out of the post-round pool are not modelled separately | As `optionsGranted` always carried | Hand-computed (Seed then Series A) |
+| Later rounds | Unexercised options carry their strikes into the next round (`optionGrants` with the unexercised shares); the exit after the last round pays their spread. Each grant carries its `afterRound` flag: a grant made after the priced round's close is a granted option before the first later round (in its pre-money), out of the pool the round before it left | As `optionsGranted` always carried | Hand-computed (Seed then Series A) |
+| Grants after a round's close (`afterRound`) | `afterRound: true` = the grant was made after the priced round closes, **out of the post-round pool**: the shares are not in the round's pre-money (`grantedBefore` = grants without it), so the round price, SAFE and note conversions, pool top-up, pro rata and anti-dilution are those without the grant; after the round the unissued pool falls by the grant (`available + topUp - afterGranted`; refused when the grant exceeds the pool the round leaves) and the granted options rise by the same amount, so the fully diluted total after the round is unchanged (pool shares become options) and existing holders are not diluted until a later round. The "Options granted" row shows sharesBefore = `grantedBefore` (0 for these grants) and sharesAfter = all unexercised options; an exercised after-close grant issues common shares and pays the company as any grant. With no priced round the flag changes nothing (a grant today) | A grant made after a financing comes out of the pool the financing left, not the pre-money; the effective date is the round's close (the cap table has no grant dates, as it has no round close date) | Hand-computed (`code/test/captable.exercise-cash.test.ts`) |
+
 | OCF export | One `OPTION` grant per grant entered for the whole grant at its strike; the exercised shares as an OCF exercise of the grant (`TX_EQUITY_COMPENSATION_EXERCISE`) resulting in common stock issued from the stock plan (`stock_plan_id`) at the strike price, so the importer's pool (the plan's reserve less what names it) comes back the same. Notes say what is assumed (one grant per grant entered, no vesting or expiry) and what is not carried (exercise dates, dated the as-of date). A grant at strike 0 comes back as the plain total when no grant has a strike (same numbers: it pays as common stock) | OCF `exercise_price` on `TX_EQUITY_COMPENSATION_ISSUANCE`; `TX_EQUITY_COMPENSATION_EXERCISE` (`resulting_security_ids`); `TX_STOCK_ISSUANCE` (and `stock_plan_id`) for the shares | Checked against the vendored OCF 1.2.1 schemas (the export tests validate every file) |
 
 ### Independent checks
@@ -346,12 +348,45 @@ modelled. The exercise is modelled when the priced round closes, or today when n
   (`frontend/test/option-exercise.display.test.ts`), the tool's refusals and the view save
   (`backend/test/option-exercise.test.ts`, e2e), and one browser check in `infra/web-demo/check.mjs`.
 
+### Exercise cash in runway and exit (2026-12-23, round 28)
+
+The exercise payments are carried into the company's cash and the exit proceeds:
+
+- **Runway** (`code/src/runway.ts`): `RunwayInput.cashFromExercises` (set by `runwayWithOptionCash(ws.runway,
+  ws.capTable)` = `optionExerciseCash(ws.capTable)`, the same total as `CapTableResult.optionCash`) is added to the
+  cash in the bank today (`NormalizedRunwayInput.cash = cash + cashFromExercises`), so runway months, cash-out
+  month, breakeven, the raise needed and the investor update's cash and runway are computed from it. An insight
+  says how much of the cash came from exercises. The Runway view's "Cash in bank today" field stays the founder's
+  number and a note shows the exercise part added to it. Without exercised options the plan is unchanged.
+- **Exit** (`code/src/waterfall.ts`): `ExitWaterfall.optionCash` is the cash the company already received from
+  exercises before the exit, and `ExitWaterfall.companyProceeds = optionCash + strikeCash` is **the exit proceeds
+  the company receives from options** (the strike on in-the-money options withheld at the exit plus what the
+  exercises already paid). In the money, `companyProceeds` is the same exercised or not: the strike is paid once,
+  at the exercise or at the exit. After later rounds `RoundPath.optionCash` sums the path's exercise cash and is
+  passed to `exitWaterfall(..., { optionCash })` (the final result's own `optionCash` is 0: no new exercise in the
+  later rounds). `companyProceeds` is not part of the payouts; payouts plus `strikeCash` still equal the exit
+  value. The text and the view's exit note name the company proceeds and its two parts.
+- **Hand-computed** (`code/test/captable.exercise-cash.test.ts`): Founders 8M, pool 1M, Alice 1M at $0.10, 400,000
+  exercised: $40,000 cash, 10.0 -> 10.4 months on $1M cash and $100K/month burn (cash-out month 11); $10M exit
+  `optionCash` $40,000 + `strikeCash` $60,000 = `companyProceeds` $100,000, the same as with no exercise ($0 +
+  $100,000) and all exercised ($100,000 + $0); a $2.00 strike above the exit price: $800,000 exercise cash, no
+  strike cash at the exit; after Seed and Series A the exit after Series A carries the $40,000 paid in Seed;
+  after-round grant: Seed $1M at $9M pre, price $1.00, total 10M, pool 1M -> 800,000, Founders 80% after (a
+  before-round grant gives price 9/9.2, total 10.2M, Founders 78.26%), 200,000 options 2% fully diluted, at a
+  $20M exit spread $414,782.61 and strike cash $20,000; exercised 100,000 of 200,000 at $0.50: $50,000 cash,
+  issued 8.1M, fully diluted unchanged; refused above the post-round pool; a non-boolean `afterRound` refused;
+  no round: unchanged; carried into Series A's pre-money (total 10M, price $2.00). `backend/test/exercise-cash.test.ts`:
+  schema, store repair, the exit text's company proceeds line, the runway summary (10.4 vs 10.0 months) and the
+  investor update numbers.
+
 ### Limits
 
 - **Vesting, expiry, early exercise (83(b)), ISO/NSO tax and withholding are not modelled**; an option is
   exercised in full or in part as entered.
-- **The company's cash from exercises is reported, not carried**: `optionCash` (and `cashPaid`) is the cash
-  received; it is not added to the runway, to the exit value or to a later round's pre-money.
+- **The company's cash from exercises is carried into the runway's cash today and the exit's company proceeds,
+  and no further**: it is not added to the exit value pot (payouts plus `strikeCash` still equal the exit value),
+  not to a later round's pre-money, and not netted out of the runway (if the founder's "cash in bank today"
+  already includes the exercise receipts, the exercise cash is counted twice: enter the cash without it).
 - **The exit value is the price paid for the equity**: the strike on in-the-money options is withheld from the
   option holder's share and paid to the company, so payouts plus `strikeCash` equal the exit value. If a buyer
   pays an enterprise value including the company's cash, the numbers differ by that cash.
@@ -360,9 +395,11 @@ modelled. The exercise is modelled when the priced round closes, or today when n
   option grant can therefore be worth nothing at an exit even though the price without it is above its strike.
 - **Grants are the granted options**: entering `optionGrants` replaces `optionsGranted`. A mix ("some options
   with a strike, plus a plain total without one") is not modelled; enter every grant.
-- **Options after a priced round**: grants are part of the pre-round fully diluted count, so options granted
-  after a round's close out of the post-round pool (and options granted between later rounds) are not modelled
-  separately; enter the resulting share counts as holders, or model the grant as entering the round.
+- **Options after a priced round**: a grant marked `afterRound: true` is made after the priced round's close out
+  of the post-round pool (see "Grants after a round's close"); a grant without it is part of the pre-round fully
+  diluted count. Options granted after a later round's close (not just after the first priced round) have no
+  separate date: enter them as `afterRound: true` too (they are in the next later round's pre-money), or model
+  them as holders.
 - **Term-sheet comparison** applies the saved grants to every offer as entered (the exit spread is priced in
   each offer's waterfall); options granted out of an offer's pool top-up are not granted to holders.
 - **OCF import** (round 27) reads each outstanding option grant with its holder and strike price into
@@ -643,7 +680,7 @@ every series pari passu.
 | Other costs in month m | `opex x (1 + opex growth)^(m-1)` | Standard compounding | Own model |
 | Payroll | Today's payroll plus each hire's monthly cost from its start month | Own model | Own model |
 | Net burn | `payroll + other costs - revenue x gross margin + one-off costs` | Own model | Own model |
-| Cash | `cash at start + money raised - net burn`, month by month | Own model | Own model |
+| Cash | `cash at start + money raised - net burn`, month by month; `cash` at start includes `cashFromExercises` (option exercise cash from the cap table, set by `runwayWithOptionCash`) | Own model | Own model; the exercise part hand-computed (`code/test/captable.exercise-cash.test.ts`: $1M + $40,000 at $100K/month burn = 10.4 months) |
 | Runway (months) | Months until cash falls below zero to the cent, with the last month counted as a fraction (`cash available / that month's burn`) | Own model | Own model |
 | Default alive / dead | Alive if operating costs are covered (to the cent) before the cash runs out, within the horizon | Paul Graham, "Default Alive or Default Dead?" (2015) | The question is PG's; see limits |
 | Raise needed for N months | The lowest cash point over N months, as a positive amount (rounded up to a whole unit) | Own model | Own model |
