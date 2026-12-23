@@ -23,6 +23,9 @@ import {
   plausibleDate,
   pipelineStats,
   requiredRaise,
+  roundForecast,
+  type RoundForecastOptions,
+  type RoundForecastRound,
   roundScenarios,
   type RoundScenario,
   type RoundScenarioOptions,
@@ -354,6 +357,85 @@ export function roundScenarioReport(ws: Workspace, opts: RoundScenarioOptions): 
     return { scenarios, lines };
   } catch (err) {
     return { scenarios: [], lines: [`Round scenarios: cannot be computed (${err instanceof Error ? err.message : String(err)}).`] };
+  }
+}
+
+/** The multi-round forecast report (round_forecast): the structured rounds and the model's text. */
+export interface RoundForecastReport {
+  rounds: RoundForecastRound[];
+  lines: string[];
+}
+
+/**
+ * Where ownership goes across 1 to 5 future priced rounds (round_forecast): the same priced-round model as
+ * cap_table_modeler applied in order (SAFEs and notes convert in the first round, each round priced on the shares
+ * the round before it leaves, the pool topped up if `poolPct` is given). Text: a table of each round's terms, a
+ * table of every holder by round (today and after each round) and the founders' total dilution from today to the
+ * last round. Errors become one line.
+ */
+export function roundForecastReport(ws: Workspace, opts: RoundForecastOptions): RoundForecastReport {
+  const c = ws.company.currency;
+  try {
+    const forecast = roundForecast({ ...ws.capTable, currency: c }, opts);
+    const n = forecast.rounds.length;
+    const lines = [`Round forecast: ${plural(n, 'future round')} on the saved cap table (${c}; planning model, not legal advice):`];
+    const termRows = forecast.rounds.map((r, i) => [
+      `Round ${i + 1}`,
+      fmtMoney(r.preMoney, c),
+      fmtMoney(r.raise, c),
+      fmtMoney(r.postMoney, c),
+      fmtSharePrice(r.pricePerShare, c),
+      fmtNum(r.newShares),
+    ]);
+    lines.push(...alignedTable(['Round', 'Pre-money', 'Raise', 'Post-money', 'Price/share', 'New shares'], termRows).map((l) => `  ${l}`));
+    // Every holder that appears in any round, in first-appearance order; ownership is summed by name.
+    const names: string[] = [];
+    for (const r of forecast.rounds) for (const h of r.holders) if (!names.includes(h.holder)) names.push(h.holder);
+    const sum = (r: RoundForecastRound, key: 'before' | 'after'): Map<string, number> => {
+      const m = new Map<string, number>();
+      for (const h of r.holders) m.set(h.holder, (m.get(h.holder) ?? 0) + h[key]);
+      return m;
+    };
+    const first = forecast.rounds[0]!;
+    const firstBefore = sum(first, 'before');
+    const firstNames = new Set(first.holders.map((h) => h.holder));
+    const afterMaps = forecast.rounds.map((r) => sum(r, 'after'));
+    const headers = ['Holder', 'Today', ...forecast.rounds.map((_, i) => `Round ${i + 1}`)];
+    const ownerRows = names.map((name) => [
+      name,
+      firstNames.has(name) ? fmtPct(firstBefore.get(name) ?? 0) : '—',
+      ...forecast.rounds.map((_, i) => (afterMaps[i]!.has(name) ? fmtPct(afterMaps[i]!.get(name)!) : '—')),
+    ]);
+    lines.push('Ownership after each round (% fully diluted):');
+    lines.push(...alignedTable(headers, ownerRows).map((l) => `  ${l}`));
+    const lastLabel = `Round ${n}`;
+    if (forecast.founderPctBefore > 0) {
+      const pts = forecast.founderDilutionPoints;
+      const dir = pts >= 0 ? `down ${pts.toFixed(1)} points` : `up ${Math.abs(pts).toFixed(1)} points`;
+      const rel = forecast.founderDilutionPct;
+      const relBit = rel > 0 ? `, ${fmtPct(rel)} of their stake diluted` : rel < 0 ? `, ${fmtPct(Math.abs(rel))} more than today` : '';
+      lines.push(`- Founders: ${fmtPct(forecast.founderPctBefore)} today → ${fmtPct(forecast.founderPctAfter)} after ${lastLabel} (${dir}${relBit}).`);
+    } else {
+      lines.push('- Founders: no holder is marked as a founder, so founder dilution is not tracked.');
+    }
+    const poolRounds = opts.rounds.map((r, i) => (r.poolPct !== undefined ? { label: `Round ${i + 1}`, pct: r.poolPct } : null)).filter((x): x is { label: string; pct: number } => x !== null);
+    if (poolRounds.length) {
+      if (poolRounds.every((p) => p.pct === 0)) {
+        lines.push('- Option pool target: 0% of post-money fully diluted (no pool top-up).');
+      } else {
+        lines.push(
+          `- Option pool targets: ${poolRounds.map((p) => `${p.label} ${fmtPct(p.pct)}`).join(', ')} of post-money fully diluted; the new pool shares are issued pre-money, so existing holders bear the dilution and that round's new investor is unchanged.`,
+        );
+      }
+    }
+    if (ws.capTable.round) {
+      lines.push(`- A saved priced round (${ws.capTable.round.name || 'Priced round'}) is replaced by the forecast: ownership today is the cap table before any priced round.`);
+    }
+    if ((ws.capTable.laterRounds ?? []).length) lines.push('- Saved later rounds are replaced by the forecast rounds.');
+    for (const w of forecast.warnings) lines.push(`- ${w}`);
+    return { rounds: forecast.rounds, lines };
+  } catch (err) {
+    return { rounds: [], lines: [`Round forecast: cannot be computed (${err instanceof Error ? err.message : String(err)}).`] };
   }
 }
 

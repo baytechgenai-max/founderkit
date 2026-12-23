@@ -121,7 +121,7 @@ describe('founderkit server over stdio', () => {
 
   it('annotates every tool accurately: local-only, read-only only where nothing is written, destructive only where data is removed', async () => {
     const { tools } = await rpc('tools/list');
-    expect(tools).toHaveLength(24);
+    expect(tools).toHaveLength(25);
     // [readOnly, destructive, idempotent] per tool. Strict reading (2026-12-11): every tool that can write is
     // destructive; the two read-only tools are not. A proposal to relax this waits for the owner (2026-12-20 record).
     const expected: Record<string, [boolean, boolean, boolean]> = {
@@ -132,6 +132,7 @@ describe('founderkit server over stdio', () => {
       compare_term_sheets: [false, true, true],
       exit_scenarios: [true, false, true],
       round_scenarios: [true, false, true],
+      round_forecast: [true, false, true],
       saas_metrics_scorecard: [false, true, true],
       fundraising_pipeline: [false, true, true],
       set_company_profile: [false, true, true],
@@ -1693,6 +1694,116 @@ describe('round_scenarios over stdio (2026-12-23)', () => {
     expect(res.isError).toBeFalsy();
     expect(res.content[0].text).toContain('Round scenarios: cannot be computed (');
     expect(res.structuredContent.scenarios).toEqual([]);
+  });
+});
+
+describe('round_forecast over stdio (2026-12-24)', () => {
+  const sample = {
+    holders: [
+      { id: 'founder-1', name: 'Maya (CEO)', kind: 'founder', shares: 4_500_000 },
+      { id: 'founder-2', name: 'Jonas (CTO)', kind: 'founder', shares: 3_500_000 },
+      { id: 'advisor-1', name: 'Advisors', kind: 'advisor', shares: 100_000 },
+    ],
+    optionsGranted: 600_000,
+    optionPoolAvailable: 400_000,
+    safes: [
+      { id: 'safe-1', investor: 'Cedar Angels', amount: 500_000, kind: 'post-money', cap: 8_000_000 },
+      { id: 'safe-2', investor: 'Harbor Capital', amount: 1_000_000, kind: 'post-money', cap: 12_000_000, discountPct: 20 },
+    ],
+    round: { name: 'Series A', investor: 'Lead investor', preMoney: 24_000_000, investment: 6_000_000, targetPoolPct: 10 },
+  };
+
+  it('forecasts two rounds on the saved cap table, returns the structured rounds, and changes nothing', async () => {
+    await tool('reset_workspace', { mode: 'empty' });
+    const set = await tool('cap_table_modeler', sample);
+    expect(set.isError).toBeFalsy();
+    const before = readFileSync(workspaceFile, 'utf8');
+    const res = await tool('round_forecast', {
+      rounds: [
+        { preMoney: 24_000_000, raise: 6_000_000, investor: 'Seed Ventures' },
+        { preMoney: 40_000_000, raise: 10_000_000, investor: 'Growth Ventures' },
+      ],
+    });
+    expect(res.isError).toBeFalsy();
+    const text = res.content[0].text as string;
+    // Hand-computed in code/test/round-forecast.test.ts.
+    expect(text).toContain('Round forecast: 2 future rounds on the saved cap table (USD; planning model, not legal advice):');
+    expect(text).toMatch(/ {2}Round 1 +\$24M +\$6M +\$30M +USD 2\.2527 +2,663,415/);
+    expect(text).toMatch(/ {2}Round 2 +\$40M +\$10M +\$50M +USD 3\.0037 +3,329,268/);
+    expect(text).toContain('Ownership after each round (% fully diluted):');
+    expect(text).toMatch(/ {2}Maya \(CEO\) +49\.5% +33\.8% +27%/);
+    expect(text).toMatch(/ {2}Seed Ventures +0% +20% +16%/);
+    expect(text).toMatch(/ {2}Growth Ventures +— +— +20%/);
+    expect(text).toContain('- Founders: 87.9% today → 48.1% after Round 2 (down 39.9 points, 45.3% of their stake diluted).');
+    const { rounds } = res.structuredContent;
+    expect(rounds.map((r: { preMoney: number; raise: number; postMoney: number }) => [r.preMoney, r.raise, r.postMoney])).toEqual([
+      [24_000_000, 6_000_000, 30_000_000],
+      [40_000_000, 10_000_000, 50_000_000],
+    ]);
+    expect(rounds[0].pricePerShare).toBeCloseTo(2.25274725, 8);
+    expect(rounds[0].newShares).toBeCloseTo(2_663_414.63, 2);
+    expect(rounds[1].pricePerShare).toBeCloseTo(3.003663, 6);
+    expect(rounds[1].newShares).toBeCloseTo(3_329_268.29, 2);
+    const at2 = Object.fromEntries(rounds[1].holders.map((h: { holder: string }) => [h.holder, h]));
+    expect(at2['Maya (CEO)'].before).toBeCloseTo(33.7912, 4);
+    expect(at2['Maya (CEO)'].after).toBeCloseTo(27.033, 4);
+    expect(at2['Growth Ventures'].after).toBeCloseTo(20, 4);
+    expect(rounds[1].holders[rounds[1].holders.length - 1].holder).toBe('Growth Ventures');
+    // The call is a question, not a save: the file is byte for byte the same.
+    expect(readFileSync(workspaceFile, 'utf8')).toBe(before);
+  });
+
+  it('a single round matches round_scenarios; poolPct and investor are applied per round', async () => {
+    const one = await tool('round_forecast', { rounds: [{ preMoney: 24_000_000, raise: 6_000_000 }] });
+    const scen = await tool('round_scenarios', { raise: 6_000_000, preMoneys: [24_000_000] });
+    expect(one.isError).toBeFalsy();
+    expect(one.content[0].text).toContain('- Founders: 87.9% today → 60.1% after Round 1 (down 27.8 points, 31.7% of their stake diluted).');
+    const { raise: _raise, ...rest } = one.structuredContent.rounds[0];
+    expect(rest).toEqual(scen.structuredContent.scenarios[0]);
+    const res = await tool('round_forecast', {
+      rounds: [
+        { preMoney: 24_000_000, raise: 6_000_000, poolPct: 10, investor: 'Acme Ventures' },
+        { preMoney: 50_000_000, raise: 10_000_000 },
+      ],
+    });
+    expect(res.isError).toBeFalsy();
+    const text = res.content[0].text as string;
+    expect(text).toMatch(/ {2}Round 1 +\$24M +\$6M +\$30M +USD 2\.0480 +2,929,617/);
+    expect(text).toMatch(/ {2}Option pool \(unissued\) +4\.4% +10% +8\.3%/);
+    expect(text).toMatch(/ {2}Acme Ventures +0% +20% +16\.7%/);
+    expect(text).toMatch(/ {2}Round 2 investor +— +— +16\.7%/);
+    expect(text).toContain('- Option pool targets: Round 1 10% of post-money fully diluted;');
+  });
+
+  it('refuses bad rounds with a clear message and saves nothing', async () => {
+    const before = readFileSync(workspaceFile, 'utf8');
+    const empty = await tool('round_forecast', { rounds: [] });
+    expect(empty.isError).toBe(true);
+    expect(empty.content[0].text).toContain('Pass at least one future priced round.');
+    const many = await tool('round_forecast', { rounds: new Array(6).fill({ preMoney: 24_000_000, raise: 6_000_000 }) });
+    expect(many.isError).toBe(true);
+    expect(many.content[0].text).toContain('At most 5 future rounds can be forecast at once.');
+    const zero = await tool('round_forecast', { rounds: [{ preMoney: 24_000_000, raise: 0 }] });
+    expect(zero.isError).toBe(true);
+    expect(zero.content[0].text).toContain('rounds.0.raise: raise must be more than 0');
+    const neg = await tool('round_forecast', { rounds: [{ preMoney: 24_000_000, raise: 6_000_000 }, { preMoney: -1, raise: 6_000_000 }] });
+    expect(neg.isError).toBe(true);
+    expect(neg.content[0].text).toContain('rounds.1.preMoney: preMoney must be more than 0');
+    const pool = await tool('round_forecast', { rounds: [{ preMoney: 24_000_000, raise: 6_000_000, poolPct: 31 }] });
+    expect(pool.isError).toBe(true);
+    expect(pool.content[0].text).toContain('rounds.0.poolPct: poolPct cannot be more than 30');
+    const missing = await tool('round_forecast', {});
+    expect(missing.isError).toBe(true);
+    expect(missing.content[0].text).toContain('rounds');
+    expect(readFileSync(workspaceFile, 'utf8')).toBe(before);
+  });
+
+  it('on an empty cap table says it cannot be computed rather than failing', async () => {
+    await tool('reset_workspace', { mode: 'empty' });
+    const res = await tool('round_forecast', { rounds: [{ preMoney: 24_000_000, raise: 6_000_000 }] });
+    expect(res.isError).toBeFalsy();
+    expect(res.content[0].text).toContain('Round forecast: cannot be computed (');
+    expect(res.structuredContent.rounds).toEqual([]);
   });
 });
 

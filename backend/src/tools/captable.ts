@@ -5,8 +5,8 @@ import { z } from 'zod';
 import { isoDate, sectionRevisions } from '../store';
 import type { ToolDeps } from './deps';
 import { OVERWRITE, READ_ONLY } from './annotations';
-import { capTableShape, defined, exitPricesField, modelInput, offersField, preMoneysField, roundInvestorField, roundPoolPctField, roundRaiseField } from './schemas';
-import { compareLines, exitLines, exitScenarioReport, roundScenarioReport } from '../summaries';
+import { capTableShape, defined, exitPricesField, modelInput, offersField, preMoneysField, roundForecastRoundsField, roundInvestorField, roundPoolPctField, roundRaiseField } from './schemas';
+import { compareLines, exitLines, exitScenarioReport, roundForecastReport, roundScenarioReport } from '../summaries';
 import { DATE_MAX, DATE_MIN, dayNumber, plausibleDate } from '@founderkit/core';
 
 /** `laterRounds: []`, `notes: []` or `optionGrants: []` removes the key, so the file is the same as one that never had them. */
@@ -200,6 +200,26 @@ export function registerCapTableTools(server: McpServer, deps: ToolDeps): void {
         ...(investor !== undefined ? { investor } : {}),
       });
       return payload('captable', ws, report.lines.join('\n'), { scenarios: report.scenarios });
+    },
+  );
+
+  registerAppTool(
+    server,
+    'round_forecast',
+    {
+      title: 'Multi-round forecast: ownership across future rounds',
+      description:
+        'Where your ownership goes across several future priced rounds, on the saved cap table, with the same priced-round model as cap_table_modeler (SAFEs and notes convert in the first forecast round; a saved priced round and saved later rounds are replaced by the forecast; offers and secondary sales are left out). Pass rounds: an ordered list of 1 to 5 future priced rounds, each { preMoney, raise, poolPct?, investor? }: raise is the new money (more than 0), preMoney the pre-money valuation (more than 0), optional poolPct (0 to 30) the unissued option pool after that round as a percent of post-money fully diluted (the new pool shares are issued pre-money, so existing holders bear the dilution and that round\'s new investor is unchanged), optional investor the name of that round\'s new money (default "New investor" for one round, "Round N investor" for several). Each round is priced on the fully diluted shares the round before it leaves, so price per share compounds: for each round it returns pricePerShare (pre-money / fully diluted shares before that round), newShares (every share the round issues: raise / price), postMoney (pre-money + raise), and every holder\'s ownership before and after that round (existing holders, converted SAFEs and notes, options, the unissued pool, earlier rounds\' investors and this round\'s new investor). Text: a table of each round\'s terms, a table of every holder by round (today and after each round) and the founders\' total dilution from today to the last round; structuredContent.rounds is [{ preMoney, raise, postMoney, pricePerShare, newShares, holders: [{ holder, before, after }] }]. Reads the saved cap table and changes nothing.',
+      inputSchema: modelInput({
+        rounds: roundForecastRoundsField,
+      }),
+      annotations: READ_ONLY,
+      _meta: { ui },
+    },
+    async ({ rounds }) => {
+      const ws = await store.load();
+      const report = roundForecastReport(ws, { rounds });
+      return payload('captable', ws, report.lines.join('\n'), { rounds: report.rounds });
     },
   );
 }

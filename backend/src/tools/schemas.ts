@@ -8,7 +8,7 @@
  * a field added there must not break saving.
  */
 import { z } from 'zod';
-import { DATE_MAX, DATE_MIN, MAX_EXIT_PRICES, MAX_OPTION_GRANTS, MAX_ROUND_SCENARIO_POOL_PCT, MAX_ROUND_SCENARIOS, MAX_SECONDARIES, STAGES, dayNumber, plausibleDate } from '@founderkit/core';
+import { DATE_MAX, DATE_MIN, MAX_EXIT_PRICES, MAX_OPTION_GRANTS, MAX_ROUND_FORECAST_ROUNDS, MAX_ROUND_SCENARIO_POOL_PCT, MAX_ROUND_SCENARIOS, MAX_SECONDARIES, STAGES, dayNumber, plausibleDate } from '@founderkit/core';
 
 type Shape = Record<string, z.ZodType>;
 
@@ -456,6 +456,35 @@ export const roundInvestorField = z
   .refine((v) => v.trim() !== '', 'investor must not be blank')
   .optional()
   .describe('Name of the new money in the ownership table (e.g. "Acme Ventures"). Default "New investor".');
+
+/** One future priced round for round_forecast: preMoney, raise, optional poolPct and investor. */
+export const roundForecastRoundField = strictWithHint({
+  preMoney: z
+    .number()
+    .gt(0, 'preMoney must be more than 0')
+    .max(1e15, 'preMoney must be at most 1e15')
+    .describe('Pre-money valuation of this round (more than 0, e.g. 24000000).'),
+  raise: z
+    .number()
+    .gt(0, 'raise must be more than 0')
+    .max(1e15, 'raise must be at most 1e15')
+    .describe('New money this round raises (more than 0, e.g. 6000000).'),
+  poolPct: roundPoolPctField,
+  investor: z
+    .string()
+    .min(1, 'investor must not be empty')
+    .max(80, 'investor must be at most 80 characters')
+    .refine((v) => v.trim() !== '', 'investor must not be blank')
+    .optional()
+    .describe('Name of this round\'s new money in the ownership table (e.g. "Acme Ventures"). Default "New investor" for a single round, "Round N investor" for several.'),
+});
+
+/** Future priced rounds for round_forecast: 1 to MAX_ROUND_FORECAST_ROUNDS in order. */
+export const roundForecastRoundsField = z
+  .array(roundForecastRoundField)
+  .min(1, 'Pass at least one future priced round.')
+  .max(MAX_ROUND_FORECAST_ROUNDS, `At most ${MAX_ROUND_FORECAST_ROUNDS} future rounds can be forecast at once.`)
+  .describe('Future priced rounds in order, 1 to 5: each { preMoney, raise, poolPct?, investor? }. raise is new money; poolPct (0 to 30) is the unissued option pool after that round as a percent of post-money fully diluted. Each round is priced on the fully diluted shares the round before it leaves.');
 
 export const runwayShape = runwayShapeFor(true);
 export const capTableShape = capTableShapeFor(true);

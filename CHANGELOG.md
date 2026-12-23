@@ -11,6 +11,18 @@ All notable changes are listed here. Versions follow semantic versioning.
   1m45s every time it got a runner. The job still runs the whole `npm run verify` on macOS and Windows (no test
   removed or skipped) and now has the same 20-minute ceiling as the Linux verify job.
   `backend/test/ci-workflow.test.ts` guards the configuration.
+- **Multi-round forecast** (new read-only tool `round_forecast`; `roundForecast` in `@founderkit/core`): where
+  ownership goes across 1 to 5 future priced rounds, applied in order to the saved cap table with the same
+  priced-round model as `cap_table_modeler` (`rounds`: each `{ preMoney, raise, poolPct?, investor? }`, `raise` new
+  money, `poolPct` 0 to 30 of post-money fully diluted). Each round is priced on the fully diluted shares the round
+  before it leaves (SAFEs and notes convert in the first round; a saved round and saved later rounds are replaced;
+  offers and secondary sales are left out), so price per share compounds. Each round reports pre-money, raise,
+  post-money, price per share, new shares, and every holder's ownership before and after that round (existing
+  holders, converted SAFEs and notes, options, the unissued pool, earlier rounds' investors and that round's new
+  investor), plus the founders' total dilution from today to the last round. Text: a table of each round's terms,
+  a table of every holder by round (Today and after each round) and the founders' dilution line;
+  `structuredContent.rounds` is `[{ preMoney, raise, postMoney, pricePerShare, newShares, holders: [{ holder,
+  before, after }] }]`. A single round matches `round_scenarios`.
 - **Printable one-page company summary (HTML)** (new read-only tool `export_summary`; `exportSummaryHtml` in
   `@founderkit/core`; the overview view's "Download company summary (HTML)" button): writes one self-contained
   HTML file (inline CSS, no scripts, no external requests; opens in any browser or prints to PDF) with the company

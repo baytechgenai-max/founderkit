@@ -20,6 +20,7 @@
 import {
   computeCapTable,
   exitWaterfall,
+  MAX_ROUND_SCENARIO_POOL_PCT,
   type AntiDilution,
   type AntiDilutionAdjustment,
   type CapRowKind,
@@ -480,6 +481,159 @@ export function computeRoundPath(raw: RoundPathInput): RoundPath {
   const finalWithoutPayToPlay = plainP2P ? plainP2P.results[plainP2P.results.length - 1] ?? null : null;
   const optionCash = results.reduce((a, r) => a + r.optionCash, 0);
   return { stages, results, final: results[results.length - 1]!, finalRoundName: results[results.length - 1]!.roundName, antiDilution, payToPlay, finalWithoutPayToPlay, optionCash, warnings, insights };
+}
+
+/** Most future priced rounds `roundForecast` (and the round_forecast tool) chains at once. */
+export const MAX_ROUND_FORECAST_ROUNDS = 5;
+/** Largest option pool target `roundForecast` accepts per round, as a percent of post-money fully diluted. */
+export const MAX_ROUND_FORECAST_POOL_PCT = MAX_ROUND_SCENARIO_POOL_PCT;
+
+/** One future priced round to forecast: new money, pre-money and optional pool target and investor name. */
+export interface RoundForecastRoundInput {
+  /** Pre-money valuation of the round (more than 0). */
+  preMoney: number;
+  /** New money the round raises (more than 0). */
+  raise: number;
+  /** Unissued option pool after the round, in percent of post-money fully diluted (0 to 30). Omitted: no top-up. */
+  poolPct?: number;
+  /** Name of the round's new money. Default "New investor" for one round, "Round N investor" for several. */
+  investor?: string;
+}
+
+/** The rounds to forecast, in order: 1 to `MAX_ROUND_FORECAST_ROUNDS` future priced rounds. */
+export interface RoundForecastOptions {
+  rounds: readonly RoundForecastRoundInput[];
+}
+
+/** One holder's ownership before and after a forecast round, in percent of the fully diluted cap table. */
+export interface RoundForecastHolder {
+  holder: string;
+  /** Percent of the fully diluted cap table entering the round (after the round before it; 0 for that round's new money). */
+  before: number;
+  /** Percent of the post-round fully diluted cap table. */
+  after: number;
+}
+
+/** What one forecast round does: its terms and every holder's ownership before and after it. */
+export interface RoundForecastRound {
+  preMoney: number;
+  raise: number;
+  postMoney: number;
+  /** Pre-money / fully diluted shares before the round (the round before's post-round shares). */
+  pricePerShare: number;
+  /** Every share the round issues: raise / price per share. */
+  newShares: number;
+  /**
+   * One entry per row of the round's cap table, in row order: existing holders, options granted, SAFEs and notes
+   * converting, the unissued pool ("Option pool (unissued)", always present), pro rata purchases, earlier rounds'
+   * investors, and last this round's new investor (named `investor`).
+   */
+  holders: RoundForecastHolder[];
+}
+
+/** Where ownership goes across several future priced rounds, and the founders' total dilution. */
+export interface RoundForecast {
+  rounds: RoundForecastRound[];
+  /** Founders' percent of the fully diluted cap table today (before the first forecast round). */
+  founderPctBefore: number;
+  /** Founders' percent after the last forecast round. */
+  founderPctAfter: number;
+  /** Relative dilution of the founders from today to the last round, in percent of their starting stake. */
+  founderDilutionPct: number;
+  /** Absolute fall in the founders' ownership, in percentage points. */
+  founderDilutionPoints: number;
+  warnings: string[];
+}
+
+/**
+ * Where ownership goes across 1 to 5 future priced rounds, applied in order to the cap table with the same
+ * priced-round model as `computeRoundPath` (no round math of its own): each round is the next priced round on
+ * the cap table the round before it leaves, so its price per share is built on the fully diluted shares after
+ * the previous one. SAFEs and notes convert in the first round; a saved `round` and saved `laterRounds` are
+ * replaced by the forecast, and offers and secondary sales are left out. Each round may top the option pool up
+ * to `poolPct` (0 to 30 percent of post-money fully diluted) and name its new money `investor`. Nothing is saved.
+ */
+export function roundForecast(input: CapTableInput, opts: RoundForecastOptions): RoundForecast {
+  const rounds = opts?.rounds;
+  if (!Array.isArray(rounds) || rounds.length === 0) {
+    throw new Error(`Pass at least one future priced round (1 to ${MAX_ROUND_FORECAST_ROUNDS} rounds).`);
+  }
+  if (rounds.length > MAX_ROUND_FORECAST_ROUNDS) {
+    throw new Error(`At most ${MAX_ROUND_FORECAST_ROUNDS} future rounds can be forecast at once (got ${rounds.length}).`);
+  }
+  rounds.forEach((r, i) => {
+    if (r === null || typeof r !== 'object' || Array.isArray(r)) {
+      throw new Error(`rounds[${i}] must be an object with preMoney and raise.`);
+    }
+    if (typeof r.preMoney !== 'number' || !Number.isFinite(r.preMoney) || !(r.preMoney > 0)) {
+      throw new Error(`rounds[${i}].preMoney must be a positive number (more than 0 and finite); got ${String(r.preMoney)}.`);
+    }
+    if (typeof r.raise !== 'number' || !Number.isFinite(r.raise) || !(r.raise > 0)) {
+      throw new Error(`rounds[${i}].raise must be a positive number (more than 0 and finite); got ${String(r.raise)}.`);
+    }
+    if (r.poolPct !== undefined && (typeof r.poolPct !== 'number' || !Number.isFinite(r.poolPct) || r.poolPct < 0 || r.poolPct > MAX_ROUND_FORECAST_POOL_PCT)) {
+      throw new Error(`rounds[${i}].poolPct must be a number from 0 to ${MAX_ROUND_FORECAST_POOL_PCT} (percent of post-money fully diluted); got ${String(r.poolPct)}.`);
+    }
+    if (r.investor !== undefined && (typeof r.investor !== 'string' || r.investor.trim() === '')) {
+      throw new Error(`rounds[${i}].investor must be a non-empty name when given.`);
+    }
+  });
+  const many = rounds.length > 1;
+  const names = rounds.map((r, i) => r.investor?.trim() || (many ? `Round ${i + 1} investor` : 'New investor'));
+  const priced: PricedRound[] = rounds.map((r, i) => ({
+    name: `Round ${i + 1}`,
+    investor: names[i]!,
+    preMoney: r.preMoney,
+    investment: r.raise,
+    ...(r.poolPct !== undefined ? { targetPoolPct: r.poolPct } : {}),
+    ...(i === 0 && input.round?.closeDate ? { closeDate: input.round.closeDate } : {}),
+  }));
+  const { laterRounds: _later, offers: _offers, secondaries: _secondaries, ...rest } = input as CapTableInput & { offers?: unknown };
+  const path = computeRoundPath({ ...rest, round: priced[0]!, laterRounds: priced.slice(1) });
+  // A round's own new money is named `investor`; an earlier round's new money keeps that name through later rounds
+  // (carryForward gives it id `round-<n>` and a " (Round n)" suffix on its row name).
+  const investorName = (id: string, roundIndex: number): string | undefined => {
+    const m = /^round-(\d+)$/.exec(id);
+    if (!m) return undefined;
+    const k = Number(m[1]);
+    return k >= 1 && k <= roundIndex ? names[k - 1] : undefined;
+  };
+  const outRounds: RoundForecastRound[] = path.results.map((r, i) => {
+    const round = rounds[i]!;
+    const investor = names[i]!;
+    const holders: RoundForecastHolder[] = r.rows.map((row) => ({
+      holder: row.kind === 'new-investor' ? investor : investorName(row.id, i) ?? row.name,
+      before: row.pctBefore,
+      after: row.pctAfter,
+    }));
+    // The unissued pool is always shown, at 0% when there is none; keep it just before the new investor.
+    if (!r.rows.some((row) => row.kind === 'pool')) {
+      const at = r.rows.findIndex((row) => row.kind === 'new-investor');
+      const pool = { holder: 'Option pool (unissued)', before: 0, after: 0 };
+      if (at < 0) holders.push(pool);
+      else holders.splice(at, 0, pool);
+    }
+    return {
+      preMoney: round.preMoney,
+      raise: round.raise,
+      postMoney: r.postMoney!,
+      pricePerShare: r.pricePerShare!,
+      newShares: r.newInvestorShares,
+      holders,
+    };
+  });
+  const first = path.results[0]!;
+  const last = path.results[path.results.length - 1]!;
+  const founderPctBefore = first.founderPctBefore;
+  const founderPctAfter = last.founderPctAfter;
+  return {
+    rounds: outRounds,
+    founderPctBefore,
+    founderPctAfter,
+    founderDilutionPct: founderPctBefore > 0 ? (1 - founderPctAfter / founderPctBefore) * 100 : 0,
+    founderDilutionPoints: founderPctBefore - founderPctAfter,
+    warnings: path.warnings,
+  };
 }
 
 /** Ownership by holder across the stages: one row per id, `pcts[i]` null where the holder is not yet on the table. */
