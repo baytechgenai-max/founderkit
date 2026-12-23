@@ -24,6 +24,8 @@ All notable changes are listed here. Versions follow semantic versioning.
   after a priced round the exit date does not matter (the notes have converted on interest to the round's close
   date). An exit date after the maturity date warns; an exit date before the issue date or no issue date accrues
   nothing; a date outside 1970-01-01 to 2100-12-31 is refused. Without an exit date the debt is the principal only,
+  as before. View-only, like the exit value: nothing is saved. The exit text and the view label a pre-round note's
+  take as debt (not a preference), and the cap table summary states the accrued interest and the debt.
   as before. View-only, like the exit value: nothing is saved.
 - **OCF option grants round trip** (round 27): the export writes each grant for its whole shares at its strike and
   any exercised shares as an OCF exercise of the grant (`TX_EQUITY_COMPENSATION_EXERCISE`) into common stock issued

@@ -615,8 +615,7 @@ const captable: ViewDefinition = {
       : allStrikesExercised
         ? `All option grants with a strike price are fully exercised, so no unexercised options remain to be paid a spread: the exercised shares are common stock, paid the common price having paid the strike. ${debtSentence}Taxes, other debt and deal costs are ignored.`
         : `${debtSentence}Ignores option strike prices, taxes, ${preRoundNote ? 'other debt' : 'debt'} and deal costs.`;
-    const takesLabel = (p: (typeof exit)[number]): string => (dissolution && preRoundSafe.has(p.id) ? 'Purchase Amount back' : TAKES[p.takes]);
-        const strikeGrants = (ws.capTable.optionGrants ?? []).some((g) => (Number(g.strikePrice) || 0) > 0);
+    const strikeGrants = (ws.capTable.optionGrants ?? []).some((g) => (Number(g.strikePrice) || 0) > 0);
     const takesLabel = (p: (typeof exit)[number]): string =>
       dissolution && preRoundSafe.has(p.id) ? 'Purchase Amount back' : preRoundNoteIds.has(p.id) ? 'Debt' : TAKES[p.takes];
     // With pay-to-play in any round: the same exit without the provision, as "vs".
