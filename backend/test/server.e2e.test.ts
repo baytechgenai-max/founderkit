@@ -121,7 +121,7 @@ describe('founderkit server over stdio', () => {
 
   it('annotates every tool accurately: local-only, read-only only where nothing is written, destructive only where data is removed', async () => {
     const { tools } = await rpc('tools/list');
-    expect(tools).toHaveLength(29);
+    expect(tools).toHaveLength(30);
     // [readOnly, destructive, idempotent] per tool. Strict reading (2026-12-11): every tool that can write is
     // destructive; the two read-only tools are not. A proposal to relax this waits for the owner (2026-12-20 record).
     const expected: Record<string, [boolean, boolean, boolean]> = {
@@ -131,6 +131,7 @@ describe('founderkit server over stdio', () => {
       cap_table_modeler: [false, true, true],
       compare_term_sheets: [false, true, true],
       exit_scenarios: [true, false, true],
+      investor_returns: [true, false, true],
       round_scenarios: [true, false, true],
       round_forecast: [true, false, true],
       compare_runway_plans: [true, false, true],
@@ -1605,6 +1606,100 @@ describe('exit_scenarios over stdio (2026-12-23)', () => {
     expect(res.isError).toBeFalsy();
     expect(res.content[0].text).toContain('Exit scenarios: cannot be computed (');
     expect(res.structuredContent.scenarios).toEqual([]);
+  });
+});
+
+describe('investor_returns over stdio (2026-12-24)', () => {
+  const capTable = {
+    holders: [{ name: 'Alice', kind: 'founder', shares: 8_000_000 }],
+    safes: [{ investor: 'Northwind Angels', amount: 1_000_000, cap: 10_000_000 }],
+    notes: [{ investor: 'Bridge Fund', principal: 500_000, interestRatePct: 10, issueDate: '2025-01-01' }],
+    optionGrants: [{ holder: 'Carol', shares: 1_000_000, strikePrice: 0.1, grantDate: '2025-01-01', totalMonths: 48, cliffMonths: 12 }],
+  };
+
+  it('on the sample company: tables each investor\'s invested, proceeds and multiple at four prices with the common row and best/worst summary', async () => {
+    await tool('reset_workspace', { mode: 'sample' });
+    const before = readFileSync(workspaceFile, 'utf8');
+    const res = await tool('investor_returns', { exitPrices: [5_000_000, 10_000_000, 25_000_000, 50_000_000] });
+    expect(res.isError).toBeFalsy();
+    const text = res.content[0].text as string;
+    // Hand-computed in code/test/investor-returns.test.ts.
+    expect(text).toContain('Investor returns at 4 sale prices through the liquidation waterfall (USD; planning model, not legal advice):');
+    expect(text).toMatch(/ {2}Cedar Angels +\$500K +\$333K \(0\.67x\) +\$500K \(1x\) +\$1\.23M \(2\.47x\) +\$2\.53M \(5\.05x\)/);
+    expect(text).toMatch(/ {2}Harbor Capital +\$1M +\$667K \(0\.67x\) +\$1M \(1x\) +\$1\.65M \(1\.65x\) +\$3\.37M \(3\.37x\)/);
+    expect(text).toMatch(/ {2}Lead investor \(Series A\) +\$6M +\$4M \(0\.67x\) +\$6M \(1x\) +\$6M \(1x\) +\$11\.1M \(1\.85x\)/);
+    expect(text).toMatch(/ {2}Founders and common +– +\$0 +\$2\.5M +\$16\.1M +\$33M/);
+    expect(text).toContain('- Founders and common (Maya (CEO), Jonas (CTO), Advisors, Options granted): no invested amount and no multiple;');
+    expect(text).toContain('Summary: best 5.05x (Cedar Angels at $50M); worst 0.67x (3 investors at $5M).');
+    const sc = res.structuredContent;
+    expect(sc.exitPrices).toEqual([5_000_000, 10_000_000, 25_000_000, 50_000_000]);
+    expect(sc.investors.map((i: { holder: string }) => i.holder)).toEqual(['Cedar Angels', 'Harbor Capital', 'Lead investor (Series A)']);
+    expect(sc.investors[0]).toMatchObject({ holder: 'Cedar Angels', kind: 'safe', invested: 500_000, multiples: [0.67, 1, 2.47, 5.05], bestMultiple: 5.05, bestAt: 50_000_000, worstMultiple: 0.67, worstAt: 5_000_000 });
+    expect(sc.investors[0].proceeds[2]).toBeCloseTo(1_233_824.93, 2);
+    expect(sc.investors[2]).toMatchObject({ holder: 'Lead investor (Series A)', kind: 'new-investor', invested: 6_000_000, multiples: [0.67, 1, 1, 1.85] });
+    expect(sc.common).toMatchObject({ label: 'Founders and common', holders: ['Maya (CEO)', 'Jonas (CTO)', 'Advisors', 'Options granted'] });
+    expect(sc.common.proceeds[2]).toBeCloseTo(16_121_075.17, 2);
+    // The call is a question, not a save: the file is byte for byte the same.
+    expect(readFileSync(workspaceFile, 'utf8')).toBe(before);
+  });
+
+  it('includes a SAFE and a note investor, puts the option holder in the common total, and changes nothing', async () => {
+    await tool('reset_workspace', { mode: 'empty' });
+    const set = await tool('cap_table_modeler', { ...capTable, optionsGranted: 0, optionPoolAvailable: 0 });
+    expect(set.isError).toBeFalsy();
+    const before = readFileSync(workspaceFile, 'utf8');
+    const res = await tool('investor_returns', { exitPrices: [2_000_000, 5_000_000, 20_000_000], exitDate: '2026-01-01' });
+    expect(res.isError).toBeFalsy();
+    const text = res.content[0].text as string;
+    expect(text).toContain('Investor returns at 3 sale prices through the liquidation waterfall (USD; planning model, not legal advice):');
+    expect(text).toMatch(/ {2}Northwind Angels +\$1M +\$1M \(1x\) +\$1M \(1x\) +\$1\.95M \(1\.95x\)/);
+    expect(text).toMatch(/ {2}Bridge Fund +\$500K +\$550K \(1\.1x\) +\$550K \(1\.1x\) +\$550K \(1\.1x\)/);
+    expect(text).toMatch(/ {2}Founders and common +– +\$450K +\$3\.42M +\$17\.5M/);
+    expect(text).toContain("- Convertible notes' invested is their principal; proceeds include interest accrued to 2026-01-01.");
+    expect(text).toContain('Summary: best 1.95x (Northwind Angels at $20M); worst 1x (Northwind Angels at $2M).');
+    const sc = res.structuredContent;
+    expect(sc.investors.map((i: { holder: string }) => i.holder)).toEqual(['Northwind Angels', 'Bridge Fund']);
+    expect(sc.investors[0]).toMatchObject({ holder: 'Northwind Angels', kind: 'safe', invested: 1_000_000, multiples: [1, 1, 1.95], bestMultiple: 1.95, bestAt: 20_000_000, worstMultiple: 1, worstAt: 2_000_000 });
+    expect(sc.investors[1]).toMatchObject({ holder: 'Bridge Fund', kind: 'note', invested: 500_000, multiples: [1.1, 1.1, 1.1], bestMultiple: 1.1, bestAt: 2_000_000, worstMultiple: 1.1, worstAt: 2_000_000 });
+    expect(sc.investors[1].proceeds[0]).toBeCloseTo(550_000, 2);
+    expect(sc.common).toMatchObject({ label: 'Founders and common', holders: ['Alice', 'Carol (options)'] });
+    expect(sc.common.proceeds[1]).toBeCloseTo(3_425_000, 2);
+    expect(readFileSync(workspaceFile, 'utf8')).toBe(before);
+  });
+
+  it('refuses bad exit prices and dates with a clear message and saves nothing', async () => {
+    const before = readFileSync(workspaceFile, 'utf8');
+    const empty = await tool('investor_returns', { exitPrices: [] });
+    expect(empty.isError).toBe(true);
+    expect(empty.content[0].text).toContain('Pass at least one exit price.');
+    const zero = await tool('investor_returns', { exitPrices: [5_000_000, 0] });
+    expect(zero.isError).toBe(true);
+    expect(zero.content[0].text).toContain('exitPrices.1: An exit price must be more than 0');
+    const negative = await tool('investor_returns', { exitPrices: [-1] });
+    expect(negative.isError).toBe(true);
+    expect(negative.content[0].text).toContain('exitPrices.0: An exit price must be more than 0');
+    const many = await tool('investor_returns', { exitPrices: new Array(21).fill(1_000_000) });
+    expect(many.isError).toBe(true);
+    expect(many.content[0].text).toContain('At most 20 exit prices can be compared at once.');
+    const missing = await tool('investor_returns', {});
+    expect(missing.isError).toBe(true);
+    expect(missing.content[0].text).toContain('exitPrices');
+    const badDate = await tool('investor_returns', { exitPrices: [5_000_000], exitDate: '2026-02-30' });
+    expect(badDate.isError).toBe(true);
+    expect(badDate.content[0].text).toContain('Not a calendar date');
+    const unknown = await tool('investor_returns', { exitPrices: [5_000_000], prices: [1] });
+    expect(unknown.isError).toBe(true);
+    expect(unknown.content[0].text).toContain('Unknown field prices');
+    expect(readFileSync(workspaceFile, 'utf8')).toBe(before);
+  });
+
+  it('on an empty cap table says it cannot be computed rather than failing', async () => {
+    await tool('reset_workspace', { mode: 'empty' });
+    const res = await tool('investor_returns', { exitPrices: [5_000_000] });
+    expect(res.isError).toBeFalsy();
+    expect(res.content[0].text).toContain('Investor returns: cannot be computed (');
+    expect(res.structuredContent.investors).toEqual([]);
+    expect(res.structuredContent.common).toEqual({ label: 'Founders and common', holders: [], proceeds: [] });
   });
 });
 

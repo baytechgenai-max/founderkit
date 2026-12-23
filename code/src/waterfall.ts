@@ -715,3 +715,109 @@ export function exitScenarios(result: CapTableResult, exitPrices: readonly numbe
     };
   });
 }
+
+/** Label of the common-stock total in `investorReturns` (founders, common holders, options and zero-invested rows). */
+export const COMMON_LABEL = 'Founders and common';
+
+/** One investor's return across the exit prices: money in, proceeds and multiple at each price, and the best and worst. */
+export interface InvestorReturn {
+  /** The holder's name (as in the exit scenarios: a preferred holder, SAFE, note, round investor or pro-rata buyer). */
+  holder: string;
+  /** The holder's class: investor (preferred), safe, note, new-investor (the round) or pro-rata. */
+  kind: CapRowKind;
+  /** Money the holder put in: preferred stock, a SAFE's Purchase Amount, a note's principal or round money. */
+  invested: number;
+  /** Proceeds at each exit price, in the order of `exitPrices`. */
+  proceeds: number[];
+  /** Proceeds / invested at each exit price, rounded to 2 decimals (e.g. 0.67, 1, 2.47). */
+  multiples: number[];
+  /** Highest multiple across the range, rounded like `multiples`, and the exit price where it occurs (the first on a tie). */
+  bestMultiple: number;
+  bestAt: number;
+  /** Lowest multiple across the range, rounded like `multiples`, and the exit price where it occurs (the first on a tie). */
+  worstMultiple: number;
+  worstAt: number;
+}
+
+/** The common-stock total: everyone without money invested in the cap table, summed at each exit price. */
+export interface CommonReturn {
+  label: string;
+  /** Holders summed in the total: common stock (founders, advisors, employees), option grants, and investor rows with 0 invested. */
+  holders: string[];
+  /** Total proceeds of those holders at each exit price, in the order of `exitPrices`. */
+  proceeds: number[];
+}
+
+/** What investors make at several exit prices (see `investorReturns`). */
+export interface InvestorReturns {
+  exitPrices: number[];
+  investors: InvestorReturn[];
+  common: CommonReturn;
+}
+
+/** A multiple rounded to 2 decimals: 0.6667 -> 0.67, 1.945 -> 1.95. */
+const roundMultiple = (m: number): number => Math.round(m * 100) / 100;
+
+/**
+ * What each investor makes at several exit prices: money invested, proceeds and the multiple of invested capital at
+ * each price, and the best and worst multiple across the range. Reuses `exitScenarios` (the exit waterfall; no math
+ * of its own): an investor is any holder who put money in — preferred stock, a SAFE, a convertible note (its
+ * principal, not its interest), a priced round or a pro-rata purchase. Common stock, founders, advisors, employees,
+ * option grants (their strike is an exercise cost, not an investment) and investor rows with 0 invested are summed
+ * in `common` ("Founders and common"), which has no invested amount and no multiple. Validates the prices like
+ * `exitScenarios` (1 to `MAX_EXIT_PRICES` positive finite numbers).
+ */
+export function investorReturns(result: CapTableResult, exitPrices: readonly number[], opts: { dissolution?: boolean } = {}): InvestorReturns {
+  const scenarios = exitScenarios(result, exitPrices, opts);
+  const prices = scenarios.map((s) => s.exitPrice);
+  // Classify each holder name once across all prices: a holder can be an investor at one price and look like common
+  // at another only when a name mixes classes (e.g. an option grant out of the money), so any price with a
+  // non-option class and invested > 0 makes the whole name an investor.
+  const names: string[] = [];
+  const investorKind = new Map<string, CapRowKind>();
+  const investorInvested = new Map<string, number>();
+  for (const s of scenarios) {
+    for (const h of s.holders) {
+      if (!names.includes(h.holder)) names.push(h.holder);
+      if (h.kind !== 'options' && (h.invested ?? 0) > 0 && !investorKind.has(h.holder)) {
+        investorKind.set(h.holder, h.kind);
+        investorInvested.set(h.holder, h.invested!);
+      }
+    }
+  }
+  const investors: InvestorReturn[] = [];
+  const commonHolders: string[] = [];
+  for (const name of names) {
+    if (!investorKind.has(name)) {
+      commonHolders.push(name);
+      continue;
+    }
+    const invested = investorInvested.get(name)!;
+    const proceeds = scenarios.map((s) => s.holders.find((h) => h.holder === name)?.proceeds ?? 0);
+    const exact = proceeds.map((p) => p / invested);
+    const multiples = exact.map(roundMultiple);
+    let best = 0;
+    let worst = 0;
+    exact.forEach((m, i) => {
+      if (m > exact[best]!) best = i;
+      if (m < exact[worst]!) worst = i;
+    });
+    investors.push({
+      holder: name,
+      kind: investorKind.get(name)!,
+      invested,
+      proceeds,
+      multiples,
+      bestMultiple: multiples[best]!,
+      bestAt: prices[best]!,
+      worstMultiple: multiples[worst]!,
+      worstAt: prices[worst]!,
+    });
+  }
+  const commonProceeds = scenarios.map((s) => s.holders.filter((h) => !investorKind.has(h.holder)).reduce((a, h) => a + h.proceeds, 0));
+  return {
+    exitPrices: prices,
+    investors,
+    common: { label: COMMON_LABEL, holders: commonHolders, proceeds: commonProceeds },
+  };
+}

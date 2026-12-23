@@ -2663,5 +2663,5 @@ export function capTableDiff(saved: CapTableInput, whatIf: CapTableDiffRequest =
   };
 }
 
-export { MAX_EXIT_PRICES, exitPayoutFn, exitPayouts, exitScenarios, exitWaterfall, payingTerms } from './waterfall';
-export type { ExitOptions, ExitPayout, ExitScenario, ExitScenarioHolder, ExitSeries, ExitTake, ExitWaterfall } from './waterfall';
+export { COMMON_LABEL, MAX_EXIT_PRICES, exitPayoutFn, exitPayouts, exitScenarios, exitWaterfall, investorReturns, payingTerms } from './waterfall';
+export type { CommonReturn, ExitOptions, ExitPayout, ExitScenario, ExitScenarioHolder, ExitSeries, ExitTake, ExitWaterfall, InvestorReturn, InvestorReturns } from './waterfall';

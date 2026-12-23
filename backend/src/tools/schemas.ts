@@ -420,12 +420,28 @@ export const offersField = (strict: boolean) =>
         .describe('Two to four term sheets for the next priced round, in the order to show them. Replaces the saved list.')
     : z.array(offerRow(false)).max(4);
 
-/** Sale prices for exit_scenarios: 1 to MAX_EXIT_PRICES positive finite numbers. */
+/** Sale prices for exit_scenarios and investor_returns: 1 to MAX_EXIT_PRICES positive finite numbers. */
 export const exitPricesField = z
   .array(z.number().gt(0, 'An exit price must be more than 0').max(1e15, 'An exit price must be at most 1e15'))
   .min(1, 'Pass at least one exit price.')
   .max(MAX_EXIT_PRICES, `At most ${MAX_EXIT_PRICES} exit prices can be compared at once.`)
   .describe('Sale prices to split through the liquidation waterfall, 1 to 20 positive numbers (e.g. [5e6, 10e6, 20e6]).');
+
+/** Optional exit date for exit_scenarios and investor_returns. */
+export const scenarioExitDateField = z
+  .string()
+  .max(10)
+  .regex(/^\d{4}-\d{2}-\d{2}$/, 'Use YYYY-MM-DD')
+  .refine((v) => dayNumber(v) !== null, 'Not a calendar date')
+  .refine((v) => plausibleDate(v), `Use a date from ${DATE_MIN} to ${DATE_MAX} (check the year)`)
+  .optional()
+  .describe('YYYY-MM-DD the exit closes: before a priced round a convertible note is repaid its principal plus interest accrued to this date, and option vesting is measured at this date (when the round has no closeDate). Not saved.');
+
+/** investor_returns input: exitPrices (1 to 20) and an optional exitDate. */
+export const investorReturnsSchema = modelInput({
+  exitPrices: exitPricesField,
+  exitDate: scenarioExitDateField,
+});
 
 /** New money for round_scenarios: more than 0. */
 export const roundRaiseField = z

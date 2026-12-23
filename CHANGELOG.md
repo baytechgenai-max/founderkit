@@ -4,6 +4,19 @@ All notable changes are listed here. Versions follow semantic versioning.
 
 ## 0.1.0 (unreleased)
 
+- **Investor returns across exit prices** (new read-only tool `investor_returns`; `investorReturns` in
+  `@founderkit/core`): what each investor makes at 1 to 20 sale prices, built on `exitScenarios` (the exit waterfall;
+  no separate math). Takes `exitPrices` (1 to 20 positive finite numbers) and optional `exitDate`. Investors are
+  anyone who put money in: preferred holders, SAFE holders (Purchase Amount), note holders (principal, not
+  interest), the round investor and pro-rata buyers. For each: `invested`, `proceeds` at each price, `multiples`
+  (proceeds / invested, rounded to 2 decimals) at each price, and the best and worst multiple across the range with
+  the price where each occurs (`bestMultiple`, `bestAt`, `worstMultiple`, `worstAt`). Common stock, founders,
+  advisors, employees, option grants (a strike is an exercise cost) and any investor row with 0 invested are summed
+  in a separate "Founders and common" total with no invested amount and no multiple. Text: a table (investor,
+  invested, one column per exit price with the proceeds and multiple in parentheses, then the founders-and-common
+  row), notes and a one-line best/worst summary; `structuredContent` is `{ exitPrices, investors: [{ holder, kind,
+  invested, proceeds: [...], multiples: [...], bestMultiple, bestAt, worstMultiple, worstAt }], common: { label,
+  holders, proceeds: [...] } }`. Read-only; no view change.
 - **Export the investor update as a file** (new read-only tool `export_investor_update`; `exportInvestorUpdate` in
   `@founderkit/core`; the investor update view's "Download investor update (HTML)" and "Download investor update
   (Markdown)" buttons): writes this month's investor update as one self-contained HTML file (inline CSS, no

@@ -5,9 +5,8 @@ import { z } from 'zod';
 import { isoDate, sectionRevisions } from '../store';
 import type { ToolDeps } from './deps';
 import { OVERWRITE, READ_ONLY } from './annotations';
-import { capTableDiffSchema, capTableShape, defined, dissolutionField, exitDateField, exitPricesField, exitValueField, modelInput, offersField, preMoneysField, roundForecastRoundsField, roundInvestorField, roundPoolPctField, roundRaiseField, vestingAsOfField, vestingGrantField } from './schemas';
-import { capTableDiffReport, compareLines, exitLines, exitScenarioReport, roundForecastReport, roundScenarioReport, vestingScheduleReport } from '../summaries';
-import { DATE_MAX, DATE_MIN, dayNumber, plausibleDate } from '@founderkit/core';
+import { capTableDiffSchema, capTableShape, defined, dissolutionField, exitDateField, exitPricesField, exitValueField, investorReturnsSchema, modelInput, offersField, preMoneysField, roundForecastRoundsField, roundInvestorField, roundPoolPctField, roundRaiseField, scenarioExitDateField, vestingAsOfField, vestingGrantField } from './schemas';
+import { capTableDiffReport, compareLines, exitLines, exitScenarioReport, investorReturnsReport, roundForecastReport, roundScenarioReport, vestingScheduleReport } from '../summaries';
 
 /** `laterRounds: []`, `notes: []` or `optionGrants: []` removes the key, so the file is the same as one that never had them. */
 function withPatch<T extends { laterRounds?: unknown[]; notes?: unknown[]; optionGrants?: unknown[] }>(saved: T, patch: Record<string, unknown>): T {
@@ -141,14 +140,7 @@ export function registerCapTableTools(server: McpServer, deps: ToolDeps): void {
         'What every holder gets at several sale prices through the same liquidation waterfall as cap_table_modeler. Pass exitPrices (1 to 20 positive numbers): for each price it returns the total paid to holders and each holder\'s proceeds (preferred stock takes its preference or converts, participation caps and seniority; SAFEs before or after a priced round; convertible notes repaid as debt with interest accrued to exitDate; option grants paid their spread on the vested unexercised options only, out of the money paid nothing, exercised shares as common), plus the multiple of invested capital where there is one (proceeds over money invested; for an in-the-money option grant, over the strike paid to exercise) — common stock has none. The text is a compact aligned table of exit prices by holder and of multiples; structuredContent.scenarios is [{ exitPrice, total, holders: [{ holder, proceeds, kind, invested?, multiple? }] }]. Reads the saved cap table and changes nothing. Pass exitDate (YYYY-MM-DD, the date the exit closes) to accrue a note\'s interest to it and to measure option vesting at it when the round has no closeDate.',
       inputSchema: modelInput({
         exitPrices: exitPricesField,
-        exitDate: z
-          .string()
-          .max(10)
-          .regex(/^\d{4}-\d{2}-\d{2}$/, 'Use YYYY-MM-DD')
-          .refine((v) => dayNumber(v) !== null, 'Not a calendar date')
-          .refine((v) => plausibleDate(v), `Use a date from ${DATE_MIN} to ${DATE_MAX} (check the year)`)
-          .optional()
-          .describe('YYYY-MM-DD the exit closes: before a priced round a convertible note is repaid its principal plus interest accrued to this date, and option vesting is measured at this date (when the round has no closeDate). Not saved.'),
+        exitDate: scenarioExitDateField,
       }),
       annotations: READ_ONLY,
       _meta: { ui },
@@ -157,6 +149,24 @@ export function registerCapTableTools(server: McpServer, deps: ToolDeps): void {
       const ws = await store.load();
       const report = exitScenarioReport(ws, exitPrices, { exitDate, asOf: isoDate() });
       return payload('captable', ws, report.lines.join('\n'), { scenarios: report.scenarios });
+    },
+  );
+
+  registerAppTool(
+    server,
+    'investor_returns',
+    {
+      title: 'What investors make at exit prices',
+      description:
+        'What each investor makes at several sale prices: the money they put in, what they get and the multiple of invested capital (proceeds / invested, rounded to 2 decimals) at each exit price, and their best and worst multiple across the range, through the same liquidation waterfall as cap_table_modeler and exit_scenarios. Pass exitPrices (1 to 20 positive numbers). Investors are anyone who put money in the cap table: preferred holders, SAFE holders (Purchase Amount), note holders (principal, not interest), the round investor and pro-rata buyers. Common stock, founders, advisors, employees, option grants (their strike is an exercise cost, not an investment) and any investor row with 0 invested are summed in a separate "Founders and common" total with no invested amount and no multiple. Text: a table (investor, invested, then one column per exit price with the proceeds and the multiple in parentheses), the founders-and-common row, and a one-line best/worst summary; structuredContent is { exitPrices, investors: [{ holder, kind, invested, proceeds: [...], multiples: [...], bestMultiple, bestAt, worstMultiple, worstAt }], common: { label, holders, proceeds: [...] } }. Reads the saved cap table and changes nothing. Pass exitDate (YYYY-MM-DD, the date the exit closes) to accrue a note\'s interest to it and to measure option vesting at it when the round has no closeDate.',
+      inputSchema: investorReturnsSchema,
+      annotations: READ_ONLY,
+      _meta: { ui },
+    },
+    async ({ exitPrices, exitDate }) => {
+      const ws = await store.load();
+      const report = investorReturnsReport(ws, exitPrices, { exitDate, asOf: isoDate() });
+      return payload('captable', ws, report.lines.join('\n'), { exitPrices: report.exitPrices, investors: report.investors, common: report.common });
     },
   );
 

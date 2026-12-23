@@ -5,6 +5,7 @@
 import {
   addMonths,
   buildInvestorUpdate,
+  COMMON_LABEL,
   capTableDiff,
   type CapTableDiff,
   type CapTableDiffChange,
@@ -17,7 +18,9 @@ import {
   dayNumber,
   exitScenarios,
   exitWaterfall,
+  investorReturns,
   type CapTableResult,
+  type CommonReturn,
   type ExitScenario,
   type ExitSeries,
   fmtAmount,
@@ -26,6 +29,7 @@ import {
   fmtNum,
   fmtPct,
   fmtSharePrice,
+  type InvestorReturn,
   plausibleDate,
   pipelineStats,
   requiredRaise,
@@ -392,6 +396,89 @@ export function exitScenarioReport(
     return { scenarios, lines };
   } catch (err) {
     return { scenarios: [], lines: [`Exit scenarios: cannot be computed (${err instanceof Error ? err.message : String(err)}).`] };
+  }
+}
+
+/** The investor returns report (investor_returns): the structured returns and the model's text. */
+export interface InvestorReturnsReport {
+  exitPrices: number[];
+  investors: InvestorReturn[];
+  common: CommonReturn;
+  lines: string[];
+}
+
+/**
+ * What each investor makes at several sale prices (investor_returns): money invested, proceeds and the multiple of
+ * invested capital (proceeds / invested, rounded to 2 decimals) at each price, and the best and worst multiple
+ * across the range, from `investorReturns` (the exit waterfall; no separate math). Investors are anyone who put
+ * money in (preferred stock, SAFEs, convertible notes' principal, the priced round and pro-rata buyers); common
+ * stock, founders, options and zero-invested rows are summed in the "Founders and common" row with no invested
+ * amount. `exitDate` (YYYY-MM-DD): before a priced round a note accrues interest to it and option vesting is
+ * measured at it (without a round close date); `asOf` (today) is the date vesting is measured at otherwise.
+ */
+export function investorReturnsReport(
+  ws: Workspace,
+  exitPrices: number[],
+  opts: { exitDate?: string; asOf?: string } = {},
+): InvestorReturnsReport {
+  const c = ws.company.currency;
+  const exitDate = dayNumber(opts.exitDate) !== null ? opts.exitDate!.trim() : undefined;
+  const asOf = plausibleDate(opts.asOf) ? opts.asOf!.trim() : undefined;
+  try {
+    const path = computeRoundPath({ ...ws.capTable, currency: c, ...(exitDate ? { exitDate } : {}), ...(asOf ? { asOf } : {}) });
+    const r = path.final;
+    const returns = investorReturns(r, exitPrices);
+    const after = path.results.length > 1 ? ` after ${path.finalRoundName}` : '';
+    const lines = [
+      `Investor returns at ${plural(returns.exitPrices.length, 'sale price')}${after} through the liquidation waterfall (${c}; planning model, not legal advice):`,
+    ];
+    const headers = ['Investor', 'Invested', ...returns.exitPrices.map((p) => fmtMoney(p, c))];
+    const rows = returns.investors.map((inv) => [
+      inv.holder,
+      fmtMoney(inv.invested, c),
+      ...inv.proceeds.map((p, i) => `${fmtMoney(p, c)} (${fmtMultiple(inv.multiples[i]!)})`),
+    ]);
+    rows.push([returns.common.label, '–', ...returns.common.proceeds.map((p) => fmtMoney(p, c))]);
+    lines.push(...alignedTable(headers, rows).map((l) => `  ${l}`));
+    lines.push('- Multiples are proceeds / invested, rounded to 2 decimals; invested is the money put in (a note\'s principal, not its interest).');
+    if (returns.common.holders.length) {
+      const shown = returns.common.holders.slice(0, 12).join(', ');
+      const more = returns.common.holders.length > 12 ? ` and ${returns.common.holders.length - 12} more` : '';
+      lines.push(
+        `- ${returns.common.label} (${shown}${more}): no invested amount and no multiple; common stock, founders, advisors, employees, option grants and any investor row with 0 invested are summed in this row.`,
+      );
+    } else {
+      lines.push(`- ${returns.common.label}: no common stock or option holders.`);
+    }
+    if (r.exit.some((x) => x.kind === 'note')) {
+      lines.push(`- Convertible notes' invested is their principal; proceeds include interest accrued${exitDate ? ` to ${exitDate}` : ' only when an exit date is given'}.`);
+    }
+    const unstable = exitScenarios(r, exitPrices).filter((s) => !s.stable).map((s) => fmtMoney(s.exitPrice, c));
+    if (unstable.length) {
+      lines.push(`- No conversion choice is stable at ${unstable.join(', ')} (SAFEs next to earlier preferred, before a new round); shown: each series converts if it gains, in order. Say a lawyer may split it differently.`);
+    }
+    if (!returns.investors.length) {
+      lines.push('Summary: no investor money in the cap table; founders and common take the whole exit.');
+    } else {
+      // One line: the highest multiple any investor reaches and the lowest, with who and at which price(s).
+      const at = (who: InvestorReturn[], key: 'bestAt' | 'worstAt'): string => {
+        const prices = [...new Set(who.map((i) => i[key]))].map((p) => fmtMoney(p, c)).join(', ');
+        return who.length <= 2 ? `${who.map((i) => i.holder).join(' and ')} at ${prices}` : `${who.length} investors at ${prices}`;
+      };
+      const bestM = Math.max(...returns.investors.map((i) => i.bestMultiple));
+      const worstM = Math.min(...returns.investors.map((i) => i.worstMultiple));
+      const best = returns.investors.filter((i) => i.bestMultiple === bestM);
+      const worst = returns.investors.filter((i) => i.worstMultiple === worstM);
+      lines.push(`Summary: best ${fmtMultiple(bestM)} (${at(best, 'bestAt')}); worst ${fmtMultiple(worstM)} (${at(worst, 'worstAt')}).`);
+    }
+    return { exitPrices: returns.exitPrices, investors: returns.investors, common: returns.common, lines };
+  } catch (err) {
+    return {
+      exitPrices: [],
+      investors: [],
+      common: { label: COMMON_LABEL, holders: [], proceeds: [] },
+      lines: [`Investor returns: cannot be computed (${err instanceof Error ? err.message : String(err)}).`],
+    };
   }
 }
 
