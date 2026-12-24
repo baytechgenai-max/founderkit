@@ -5,8 +5,8 @@ import { z } from 'zod';
 import { isoDate, sectionRevisions } from '../store';
 import type { ToolDeps } from './deps';
 import { OVERWRITE, READ_ONLY } from './annotations';
-import { capTableDiffSchema, capTableShape, defined, dissolutionField, exitDateField, exitPricesField, exitValueField, investorReturnsSchema, modelInput, offersField, preMoneysField, roundForecastRoundsField, roundInvestorField, roundPoolPctField, roundRaiseField, scenarioExitDateField, termSheetDraftSchema, vestingAsOfField, vestingGrantField } from './schemas';
-import { capTableDiffReport, compareLines, exitLines, exitScenarioReport, investorReturnsReport, roundForecastReport, roundScenarioReport, termSheetDraftReport, vestingScheduleReport } from '../summaries';
+import { capTableAuditSchema, capTableDiffSchema, capTableShape, defined, dissolutionField, exitDateField, exitPricesField, exitValueField, investorReturnsSchema, modelInput, offersField, preMoneysField, roundForecastRoundsField, roundInvestorField, roundPoolPctField, roundRaiseField, scenarioExitDateField, termSheetDraftSchema, vestingAsOfField, vestingGrantField } from './schemas';
+import { capTableAuditReport, capTableDiffReport, compareLines, exitLines, exitScenarioReport, investorReturnsReport, roundForecastReport, roundScenarioReport, termSheetDraftReport, vestingScheduleReport } from '../summaries';
 
 /** `laterRounds: []`, `notes: []` or `optionGrants: []` removes the key, so the file is the same as one that never had them. */
 function withPatch<T extends { laterRounds?: unknown[]; notes?: unknown[]; optionGrants?: unknown[] }>(saved: T, patch: Record<string, unknown>): T {
@@ -294,6 +294,29 @@ export function registerCapTableTools(server: McpServer, deps: ToolDeps): void {
       } catch (err) {
         return fail(`Term sheet draft: cannot be computed (${err instanceof Error ? err.message : String(err)}).`);
       }
+    },
+  );
+
+  registerAppTool(
+    server,
+    'cap_table_audit',
+    {
+      title: 'Cap table audit',
+      description:
+        'A read-only health check of the saved cap table: lists the problems a founder should fix before an investor sees it, each with a severity (error, warning or info), a short message, and the holder or field it concerns. Checks: holders with zero, negative or invalid shares; duplicate holder names (info); optionsGranted not matching the sum of the option grants; the model\'s fully diluted total and ownership percentages against the sum of its rows (percentages are flagged only when the model\'s own numbers disagree, never for display rounding); a priced round whose numbers do not reconcile (post-money, price per share, new investor shares, the new-investor and pro-rata rows, and the option pool against its percent target — a target the existing pool already exceeds is a warning); option grants whose strike is above the round price (warning), grants already fully vested (info), and exercised shares that are a separate row from a holder of the same name in the holdings list (warning); SAFEs and notes whose valuation cap is below the current pre-money (info), a valuation cap and discount both set (info), and a note whose maturity date has passed (warning); and an unissued option pool below 1% of fully diluted shares (warning). Text: findings grouped by severity (Errors, Warnings, Info) with a one-line summary ("2 errors, 1 warning, 3 info — fix the errors before sharing"), "No problems found" when clean, and a clear message on an empty cap table. structuredContent is { ok, counts: { error, warning, info }, findings: [{ severity, code, message, holder?, field? }] }; ok is true when there are no errors. Pass asOf (YYYY-MM-DD, default today) for note maturity and option vesting. Reads the saved cap table and changes nothing (no save field).',
+      inputSchema: capTableAuditSchema,
+      annotations: READ_ONLY,
+      _meta: { ui },
+    },
+    async ({ asOf }) => {
+      const ws = await store.load();
+      const report = capTableAuditReport(ws, { asOf: asOf ?? isoDate() });
+      return payload('captable', ws, report.lines.join('\n'), {
+        rawText: true,
+        ok: report.ok,
+        counts: report.counts,
+        findings: report.findings,
+      });
     },
   );
 }

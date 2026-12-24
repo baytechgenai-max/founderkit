@@ -121,7 +121,7 @@ describe('founderkit server over stdio', () => {
 
   it('annotates every tool accurately: local-only, read-only only where nothing is written, destructive only where data is removed', async () => {
     const { tools } = await rpc('tools/list');
-    expect(tools).toHaveLength(32);
+    expect(tools).toHaveLength(33);
     // [readOnly, destructive, idempotent] per tool. Strict reading (2026-12-11): every tool that can write is
     // destructive; the two read-only tools are not. A proposal to relax this waits for the owner (2026-12-20 record).
     const expected: Record<string, [boolean, boolean, boolean]> = {
@@ -138,6 +138,7 @@ describe('founderkit server over stdio', () => {
       runway_table: [true, false, true],
       vesting_schedule: [true, false, true],
       cap_table_diff: [true, false, true],
+      cap_table_audit: [true, false, true],
       term_sheet_draft: [true, false, true],
       saas_metrics_scorecard: [false, true, true],
       fundraising_pipeline: [false, true, true],
@@ -2532,6 +2533,88 @@ describe('term_sheet_draft over stdio (2026-12-24)', () => {
     const empty = await tool('term_sheet_draft', { preMoney: 4_000_000, investment: 1_000_000 });
     expect(empty.isError).toBe(true);
     expect(empty.content[0].text).toBe('Term sheet draft: cannot be computed (The cap table needs at least one holder with shares.).');
+    expect(readFileSync(workspaceFile, 'utf8')).toBe(before);
+  });
+});
+
+describe('cap_table_audit over stdio (2026-12-24)', () => {
+  it('audits the sample cap table: three info items, no errors, nothing saved', async () => {
+    await tool('reset_workspace', { mode: 'sample' });
+    const before = readFileSync(workspaceFile, 'utf8');
+    const res = await tool('cap_table_audit', { asOf: '2026-12-24' });
+    expect(res.isError).toBeFalsy();
+    const text = res.content[0].text;
+    expect(text.startsWith('Cap table audit (USD; planning model, not legal advice):')).toBe(true);
+    expect(text).toContain('Info (3):');
+    expect(text).toContain('  - [cap_below_premoney] Cedar Angels: the post-money SAFE cap ($8M) is below the Series A pre-money ($24M)');
+    expect(text).toContain('  - [cap_and_discount_both_set] Harbor Capital: both a valuation cap ($12M) and a 20% discount are set on this SAFE.');
+    expect(text).toContain('0 errors, 0 warnings, 3 info — no errors or warnings');
+    expect(text).not.toContain('Errors (');
+    expect(text).not.toContain('Warnings (');
+    const sc = res.structuredContent;
+    expect(sc.ok).toBe(true);
+    expect(sc.counts).toEqual({ error: 0, warning: 0, info: 3 });
+    expect(sc.findings.map((f: any) => f.code)).toEqual(['cap_below_premoney', 'cap_below_premoney', 'cap_and_discount_both_set']);
+    expect(sc.findings.map((f: any) => f.holder)).toEqual(['Cedar Angels', 'Harbor Capital', 'Harbor Capital']);
+    for (const f of sc.findings) expect(text).toContain(`  - [${f.code}] ${f.message}`);
+    expect(readFileSync(workspaceFile, 'utf8')).toBe(before);
+  });
+
+  it('says "No problems found" on a clean saved cap table and keeps it ok', async () => {
+    await tool('reset_workspace', { mode: 'empty' });
+    await tool('cap_table_modeler', {
+      holders: [
+        { name: 'Maya Chen', kind: 'founder', shares: 6_000_000 },
+        { name: 'Jonas Park', kind: 'founder', shares: 4_000_000 },
+      ],
+      optionPoolAvailable: 1_000_000,
+      round: { name: 'Seed', investor: 'Harbor Ventures', preMoney: 10_000_000, investment: 2_500_000 },
+    });
+    const before = readFileSync(workspaceFile, 'utf8');
+    const res = await tool('cap_table_audit', { asOf: '2026-12-24' });
+    expect(res.isError).toBeFalsy();
+    expect(res.content[0].text).toBe('Cap table audit (USD; planning model, not legal advice):\n\nNo problems found');
+    expect(res.structuredContent.ok).toBe(true);
+    expect(res.structuredContent.counts).toEqual({ error: 0, warning: 0, info: 0 });
+    expect(res.structuredContent.findings).toEqual([]);
+    expect(readFileSync(workspaceFile, 'utf8')).toBe(before);
+  });
+
+  it('reports an empty workspace, a zero-share holder error, and bad arguments as errors, saving nothing', async () => {
+    await tool('reset_workspace', { mode: 'empty' });
+    const empty = await tool('cap_table_audit', {});
+    expect(empty.isError).toBeFalsy();
+    expect(empty.content[0].text).toContain('The cap table is empty: no holders, SAFEs, notes, option grants, option pool or priced round to audit.');
+    expect(empty.structuredContent.ok).toBe(true);
+    expect(empty.structuredContent.counts).toEqual({ error: 0, warning: 0, info: 0 });
+    expect(empty.structuredContent.findings).toEqual([]);
+
+    await tool('cap_table_modeler', {
+      holders: [
+        { name: 'Maya Chen', kind: 'founder', shares: 10_000_000 },
+        { name: 'Ghost', kind: 'founder', shares: 0 },
+      ],
+      optionPoolAvailable: 1_000_000,
+    });
+    const before = readFileSync(workspaceFile, 'utf8');
+    const dirty = await tool('cap_table_audit', { asOf: '2026-12-24' });
+    expect(dirty.isError).toBeFalsy();
+    expect(dirty.structuredContent.ok).toBe(false);
+    expect(dirty.structuredContent.counts).toEqual({ error: 1, warning: 0, info: 0 });
+    expect(dirty.structuredContent.findings[0]).toMatchObject({ severity: 'error', code: 'holder_zero_shares', holder: 'Ghost', field: 'shares' });
+    expect(dirty.content[0].text).toContain('Errors (1):');
+    expect(dirty.content[0].text).toContain('1 error, 0 warnings, 0 info — fix the error before sharing');
+    expect(readFileSync(workspaceFile, 'utf8')).toBe(before);
+
+    const unknown = await tool('cap_table_audit', { save: false });
+    expect(unknown.isError).toBe(true);
+    expect(unknown.content[0].text).toContain('Unknown field save. Valid fields: asOf.');
+    const badDate = await tool('cap_table_audit', { asOf: '2026-2-1' });
+    expect(badDate.isError).toBe(true);
+    expect(badDate.content[0].text).toContain('asOf: Use YYYY-MM-DD');
+    const outOfRange = await tool('cap_table_audit', { asOf: '2200-01-01' });
+    expect(outOfRange.isError).toBe(true);
+    expect(outOfRange.content[0].text).toContain('asOf: Use a date from 1970-01-01 to 2100-12-31 (check the year)');
     expect(readFileSync(workspaceFile, 'utf8')).toBe(before);
   });
 });

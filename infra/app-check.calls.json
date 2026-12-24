@@ -41,6 +41,7 @@
   "runway_table": { "cash": 1450000, "monthlyRevenue": 42000, "revenueGrowthPct": 9, "grossMarginPct": 82, "monthlyPayroll": 118000, "monthlyOpex": 27000, "opexGrowthPct": 1, "hires": [{ "month": 3, "title": "Senior engineer", "monthlyCost": 16000 }, { "month": 5, "title": "Account executive", "monthlyCost": 13000 }], "oneOffs": [{ "month": 2, "amount": 18000, "label": "SOC 2 audit" }], "horizonMonths": 36, "months": 12 },
   "vesting_schedule": { "asOf": "2026-12-01" },
   "cap_table_diff": { "round": { "name": "Series B", "investor": "Harbor Ventures", "preMoney": 40000000, "investment": 12000000, "targetPoolPct": 10 } },
+  "cap_table_audit": { "asOf": "2026-12-01" },
   "saas_metrics_scorecard": {
     "mrr": 42000,
     "newMrr": 5200,

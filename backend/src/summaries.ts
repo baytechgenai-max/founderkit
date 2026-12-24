@@ -4,6 +4,11 @@
  */
 import {
   addMonths,
+  auditCapTable,
+  type AuditCounts,
+  type AuditFinding,
+  type CapTableAudit,
+  type CapTableAuditOptions,
   buildInvestorUpdate,
   buildTermSheetDraft,
   COMMON_LABEL,
@@ -903,6 +908,68 @@ export function capTableDiffReport(ws: Workspace, whatIf: CapTableDiffRequest, o
  */
 export function termSheetDraftReport(ws: Workspace, input: TermSheetRoundInput, opts: { asOf?: string } = {}): TermSheetDraft {
   return buildTermSheetDraft({ company: ws.company, capTable: ws.capTable }, input, opts);
+}
+
+/** The cap table audit report (cap_table_audit): the findings and counts, plus the text for the model. */
+export interface CapTableAuditReport extends CapTableAudit {
+  lines: string[];
+}
+
+/** The one-line summary of an audit: "2 errors, 1 warning, 3 info — fix the errors before sharing". */
+export function auditSummaryLine(counts: AuditCounts): string {
+  const head = `${plural(counts.error, 'error')}, ${plural(counts.warning, 'warning')}, ${counts.info} info`;
+  if (counts.error > 0) return `${head} — fix the ${counts.error === 1 ? 'error' : 'errors'} before sharing`;
+  if (counts.warning > 0) return `${head} — review the ${counts.warning === 1 ? 'warning' : 'warnings'} before sharing`;
+  return `${head} — no errors or warnings`;
+}
+
+const AUDIT_GROUPS: ReadonlyArray<[AuditFinding['severity'], string]> = [
+  ['error', 'Errors'],
+  ['warning', 'Warnings'],
+  ['info', 'Info'],
+];
+
+/**
+ * The health check of the saved cap table (cap_table_audit): findings grouped by severity (errors, warnings,
+ * info), each `[code] message`, and a one-line summary; "No problems found" when clean, and a clear message on
+ * an empty cap table. Every finding comes from `auditCapTable` in core (the model's own numbers; no separate
+ * math). An audit that cannot run (an invalid asOf) becomes one error finding and line.
+ */
+export function capTableAuditReport(ws: Workspace, opts: CapTableAuditOptions = {}): CapTableAuditReport {
+  const c = ws.company.currency || 'USD';
+  let audit: CapTableAudit;
+  try {
+    audit = auditCapTable({ company: ws.company, capTable: ws.capTable }, opts);
+  } catch (err) {
+    const message = `Cap table audit: cannot be run (${err instanceof Error ? err.message : String(err)}).`;
+    return {
+      ok: false,
+      counts: { error: 1, warning: 0, info: 0 },
+      findings: [{ severity: 'error', code: 'audit_error', message }],
+      empty: false,
+      lines: [message],
+    };
+  }
+  const lines: string[] = [`Cap table audit (${c}; planning model, not legal advice):`];
+  if (audit.empty) {
+    lines.push(
+      '',
+      'The cap table is empty: no holders, SAFEs, notes, option grants, option pool or priced round to audit. Add the cap table in cap_table_modeler first.',
+    );
+    return { ...audit, lines };
+  }
+  if (audit.findings.length === 0) {
+    lines.push('', 'No problems found');
+    return { ...audit, lines };
+  }
+  for (const [severity, label] of AUDIT_GROUPS) {
+    const group = audit.findings.filter((f) => f.severity === severity);
+    if (group.length === 0) continue;
+    lines.push('', `${label} (${group.length}):`);
+    for (const f of group) lines.push(`  - [${f.code}] ${f.message}`);
+  }
+  lines.push('', auditSummaryLine(audit.counts));
+  return { ...audit, lines };
 }
 
 /**

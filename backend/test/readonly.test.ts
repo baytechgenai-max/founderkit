@@ -66,8 +66,8 @@ async function readEverything(home: string): Promise<string[]> {
   try {
     const { tools } = await client.listTools();
     const readOnly = tools.filter((t) => t.annotations?.readOnlyHint === true);
-    // The five there are today; a new one is picked up by the loop below.
-    expect(readOnly.map((t) => t.name).sort()).toEqual(expect.arrayContaining(['cap_table_diff', 'compare_runway_plans', 'exit_scenarios', 'export_investor_update', 'export_ocf', 'export_summary', 'fk_get_state', 'founder_dashboard', 'investor_returns', 'round_forecast', 'round_scenarios', 'runway_table', 'term_sheet_draft', 'vesting_schedule']));
+    // The read-only tools there are today; a new one is picked up by the loop below.
+    expect(readOnly.map((t) => t.name).sort()).toEqual(expect.arrayContaining(['cap_table_audit', 'cap_table_diff', 'compare_runway_plans', 'exit_scenarios', 'export_investor_update', 'export_ocf', 'export_summary', 'fk_get_state', 'founder_dashboard', 'investor_returns', 'round_forecast', 'round_scenarios', 'runway_table', 'term_sheet_draft', 'vesting_schedule']));
     const argsFor: Record<string, Record<string, unknown>> = {
       exit_scenarios: { exitPrices: [10_000_000] },
       investor_returns: { exitPrices: [10_000_000] },

@@ -4,6 +4,24 @@ All notable changes are listed here. Versions follow semantic versioning.
 
 ## 0.1.0 (unreleased)
 
+- **Cap table audit** (new read-only tool `cap_table_audit`; `auditCapTable` in `@founderkit/core`): a health
+  check of the saved cap table that lists the problems a founder should fix before an investor sees it, each
+  with a severity (`error`, `warning` or `info`), a code, a short message and the holder or field it concerns.
+  Checks: holders with zero, negative or invalid shares; duplicate holder names (info); `optionsGranted` not
+  matching the sum of the option grants; the model's fully diluted total and ownership percentages against the
+  sum of its rows (percentages only when the model's own numbers disagree; differences of 0.05 points or less are
+  display rounding); a priced round whose post-money, price per share, new investor shares or new-investor and
+  pro-rata rows do not reconcile, or whose pool does not reach its percent target (a target the existing pool
+  already exceeds is a warning); option grants whose strike is above the round price (warning), grants already
+  fully vested (info), and exercised shares that are a separate row from a holder of the same name in the
+  holdings list (warning); SAFEs and notes whose valuation cap is below the current pre-money (info), a valuation
+  cap and discount both set (info), and a note whose maturity date has passed (warning); and an unissued option
+  pool below 1% of fully diluted shares (warning). A cap table the model cannot price is a `model_error` error
+  and the raw checks still run. Optional `asOf` (YYYY-MM-DD, default today) for note maturity and option vesting.
+  Text: findings grouped by severity with a one-line summary ("2 errors, 1 warning, 3 info — fix the errors
+  before sharing"), "No problems found" when clean, and a clear message on an empty cap table.
+  `structuredContent` is `{ ok, counts: { error, warning, info }, findings }`; `ok` is true when there are no
+  errors. Read-only (no `save` field); no view change.
 - **Draft term sheet** (new read-only tool `term_sheet_draft`; `buildTermSheetDraft` in `@founderkit/core`): a
   Markdown draft term sheet for the next priced round, to hand to a lawyer, plus the computed numbers. Takes the
   `cap_table_modeler` round inputs (`preMoney`, `investment`, `poolTopUp` `{ shares }` or `{ percentOfPost }` or

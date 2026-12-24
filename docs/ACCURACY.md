@@ -5,6 +5,7 @@ compare it with something written independently of the code, and what it leaves 
 read for this page; "not checked" means the formula is a common convention that was not compared with a primary
 source. Nothing here is legal, tax or investment advice.
 
+Last reviewed: 2026-12-24 (round 37: cap table audit — `auditCapTable` / `cap_table_audit` is a read-only health check of the saved cap table; every number it compares comes from `computeCapTable` (no separate math): holders with zero/negative/invalid shares, duplicate names, `optionsGranted` vs the grants, the model's totals and percentages (only when the model's own numbers disagree; 0.05 points or less is display rounding), round reconciliation and the pool target, option strike/vesting/exercise, SAFE and note caps, discounts and maturity, and an unissued pool below 1% of fully diluted; `ok` means no errors. Code: `code/src/cap-table-audit.ts`.)
 Last reviewed: 2026-12-24 (round 36: draft term sheet — `buildTermSheetDraft` / `term_sheet_draft` builds the Markdown draft and the structured numbers from `computeCapTable` on the saved cap table (no separate math): the round replaces any saved priced round, SAFEs and notes convert as in the modeler, and later rounds, offers and secondary sales are left out; anti-dilution and board seats are stated terms only (the model does not apply anti-dilution to the round's preferred stock or model board seats); user-supplied names are Markdown-escaped. Code: `code/src/term-sheet.ts`.)
 Last reviewed: 2026-12-24 (round 35: investor returns — `investorReturns` / `investor_returns` runs `exitScenarios` at 1 to 20 sale prices (no separate math) and picks out the investors: anyone with invested > 0 and not an option grant (preferred stock, a SAFE's Purchase Amount, a note's principal, the round investment, a pro-rata purchase). Per investor: invested, proceeds and the multiple (proceeds / invested, rounded to 2 decimals) at each price, and the best and worst multiple with the price where each occurs. Common stock, founders, advisors, employees, option grants (a strike is an exercise cost) and any investor row with 0 invested are summed in "Founders and common" (no invested amount, no multiple). Code: `code/src/waterfall.ts`.)
 Last reviewed: 2026-12-24 (round 35: month-by-month runway table — `runwayTable` / `runway_table` reuses `simulateRunway` month by month (no separate model): each month's starting cash is the month before's ending cash (month 1's is the plan's cash including option exercise cash), and the totals row is the sum of the monthly figures over the whole horizon, with total net burn as cash + total raised - ending cash so it matches the reported cash to the cent; `structuredContent` months carry `costs` = payroll + opex + one-offs + cost of revenue, so `costs - revenue = netBurn`; read-only, nothing saved.)
@@ -1094,6 +1095,49 @@ board seats, pro rata and pay-to-play; Markdown escaping; currency; warnings; in
 `backend/test/term-sheet.test.ts` (schema, the report on the sample workspace, escaping, errors);
 `backend/test/server.e2e.test.ts` (over stdio on the sample and on a saved profile with a SAFE, errors, nothing
 saved).
+
+## Cap table audit (`code/src/cap-table-audit.ts`, 2026-12-24, round 37)
+
+`cap_table_audit` is a read-only health check of the saved cap table. It computes no cap table math of its own:
+every number it compares comes from `computeCapTable` on the saved cap table (with `asOf` for option vesting),
+and the raw checks read only the fields the workspace stores. Findings are sorted errors, warnings, info; `ok`
+is true when there are no errors; `counts` is `{ error, warning, info }`; each finding is `{ severity, code,
+message, holder?, field? }`. Text: findings grouped by severity as `[code] message` with a one-line summary
+(`2 errors, 1 warning, 3 info — fix the errors before sharing`), `No problems found` when there are none, and a
+clear message on an empty cap table.
+
+| Check (code) | Severity | What it compares | Source |
+|---|---|---|---|
+| Zero, negative or invalid holder shares (`holder_zero_shares`, `holder_negative_shares`, `holder_invalid_shares`) | error | Each saved holder row's `shares` against 0 (the model leaves a row with 0 or less out) | raw `holders` |
+| Duplicate holder names (`duplicate_holder_name`) | info | Holder names trimmed and lower-cased: two or more rows with the same name | raw `holders` |
+| `optionsGranted` vs the grants (`options_total_mismatch`) | error | `optionsGranted` against the sum of the listed `optionGrants` shares (the model ignores `optionsGranted` while grants are listed) | raw fields |
+| Total shares vs rows (`total_shares_mismatch`) | error | `CapTableResult.totalBefore` / `totalAfter` against the sum of the rows' `sharesBefore` / `sharesAfter` (within 1 part in 10^12, at least 1e-6 shares) | `computeCapTable` |
+| Ownership percentages (`ownership_pct_sum`) | error | Sum of the rows' `pctBefore` / `pctAfter` against 100%, only when it is more than 0.05 percentage points away (display rounding is never a finding) | `computeCapTable` |
+| Saved round the model ignores (`round_invalid`) | error | `round.preMoney` and `round.investment` above 0 | raw `round` |
+| Round numbers (`round_reconciliation`) | error | post-money = pre-money + investment; price per share = pre-money / (totalAfter − newInvestorShares); newInvestorShares = investment / price; newInvestorShares / totalAfter = investment / post-money; new-investor + pro-rata rows = newInvestorShares; `poolTopUp.shares` applied; with a percent target, the pool after the round within 0.05 points of the target when a top-up was applied | `computeCapTable` |
+| Pool target not reached (`round_pool_target_unmet`) | warning | A round target (`targetPoolPct` or `poolTopUp.percentOfPost`) above 0, no top-up added because the existing pool is already larger, and the pool after the round above the target | `computeCapTable` |
+| Option strike above the round price (`option_strike_above_round`) | warning | Each grant's `strikePrice` against `pricePerShare` when a priced round exists | `computeCapTable` |
+| Grant fully vested (`option_fully_vested`) | info | Vested shares at the vesting date (the round's `closeDate`, else `asOf`) equal the grant's shares (a grant without vesting is fully vested) | `computeCapTable` |
+| Exercised shares not merged (`option_exercise_not_in_holdings`) | warning | A grant with `exercised` above 0 whose holder name (trimmed, case-insensitive) matches a holder row with shares; the model adds the exercised shares as a separate common row | raw `optionGrants`, `holders` |
+| Cap below the pre-money (`cap_below_premoney`) | info | A SAFE's or note's valuation `cap` above 0 and below the saved round's `preMoney` (post-money SAFE, pre-money SAFE and note are labelled in the message) | raw `safes`, `notes`, `round` |
+| Cap and discount both set (`cap_and_discount_both_set`) | info | A SAFE or note with `cap` above 0 and `discountPct` above 0; the message says which gave the lower price from the model's conversion basis when the model computed | raw `safes`, `notes`; `safeConversions` / `noteConversions` |
+| Note matured (`note_matured`) | warning | A note's `maturityDate` before `asOf` (default today), or before the saved round's `closeDate` | raw `notes`, `round` |
+| Pool below the floor (`pool_below_floor`) | warning | The unissued option pool (`optionPoolAvailable`, after the round when there is one) as a percent of fully diluted shares below `POOL_FLOOR_PCT` (1%) | `computeCapTable` rows |
+| Model cannot price (`model_error`) | error | `computeCapTable` threw (e.g. SAFEs converting into 95% or more, an exercise above the vested shares, a note maturing before it was issued); the raw checks still run | `computeCapTable` |
+
+**Not checked**: the workspace stores no separate issued-share total, so "total shares vs the sum of holders" is
+not a stored-field comparison; the total-vs-sum checks are `optionsGranted` against the sum of the grants and the
+model's total against the sum of its rows. 409A valuations, board seats, option expiry, early exercise and tax are
+not modelled or kept, so nothing checks them.
+
+**Tests**: `code/test/cap-table-audit.test.ts` (clean fixture and hand-checked round numbers; empty; every check
+fires on a fixture that breaks it and stays quiet on the clean one; severities, counts and ordering; `asOf` for
+maturity and vesting; currency; input not mutated; tampered results for the model's totals, percentages and round
+reconciliation); `backend/test/cap-table-audit.test.ts` (schema, report text and structured findings agreeing,
+sample, clean, empty, dirty 2/1/3 fixture, warnings-only and info-only `ok`, currency, bad `asOf`);
+`backend/test/server.e2e.test.ts` (over stdio: the sample, a saved clean cap table, an empty workspace, a
+zero-share error, bad arguments, nothing saved); `backend/test/readonly.test.ts` and
+`infra/app-check.calls.json` include the tool.
 
 ## Export to the Open Cap Table Format (`code/src/ocf-export.ts`, 2026-12-21)
 

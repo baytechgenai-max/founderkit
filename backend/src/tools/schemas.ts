@@ -556,6 +556,11 @@ export const capTableDiffSchema = modelInput({
   exitDate: exitDateField,
 });
 
+/** cap_table_audit input: optional asOf (default today). No save field: nothing is saved. */
+export const capTableAuditSchema = modelInput({
+  asOf: isoDate.optional().describe('YYYY-MM-DD the audit is run as of: note maturity dates and option vesting are measured to it. Default today.'),
+});
+
 /** Board composition for term_sheet_draft: total seats, seats the new investors designate, optional founder / independent seats. */
 const boardSeatsField = strictWithHint({
   total: z.number().int('Use a whole number of directors.').min(1, 'total must be at least 1').max(20, 'total cannot be more than 20').describe('Total board seats (1 to 20).'),
