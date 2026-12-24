@@ -2443,6 +2443,10 @@ describe('term_sheet_draft over stdio (2026-12-24)', () => {
     expect(text).toContain('**Pro rata rights — full pro rata (100% of its pro rata share in later rounds):**');
     expect(text).toContain('It is not legal advice');
     const sc = res.structuredContent;
+    // The view draws the draft panel on the cap table view from this payload (round 37): it carries the workspace
+    // and opens the captable view, plus the draft fields the panel reads.
+    expect(sc.view).toBe('captable');
+    expect(sc.workspace.company.name).toBe('Lumen Labs (sample)');
     expect(sc.company).toBe('Lumen Labs (sample)');
     expect(sc.round).toMatchObject({
       name: 'Series A',

@@ -42,7 +42,9 @@ Two modes, chosen at the top of the page and remembered in the browser: the **sa
 fictional) with the simulated assistant, and **Use my own company**, for a founder with no AI host. That one starts
 blank in its own Store folder (`my-company/`, so neither mode's reset touches the other), has no assistant, and
 offers buttons that call the same tools an assistant would (open the runway, metrics, cap table, pipeline and the
-investor update; set the company name). The founder types the numbers and the update's words in the view, copies the
+investor update; set the company name). The canned questions also include a draft term sheet (`term_sheet_draft`): the
+cap table view shows the draft panel (round numbers, ownership before and after, key terms with plain-English
+notes, warnings and the Markdown, with Copy Markdown); `app.html?demo&termsheet` loads the same panel directly. The founder types the numbers and the update's words in the view, copies the
 email and records it as sent. **Export** downloads the workspace file exactly as an install keeps it
 (`~/.founderkit/workspace.json`); **Import** reads one back through the store's own repair. The page says plainly
 that it is stored only in this browser and that clearing site data deletes it. A link can open it directly:
@@ -56,7 +58,7 @@ so neither is copied into the other by itself; when one is empty and the other i
 
 ```bash
 npm run build && npm run demo:build      # writes infra/web-demo/dist/ (npm run verify does both)
-PLAYWRIGHT_CORE=/path/to/playwright-core npm run demo:check   # 58 checks in headless Chrome
+PLAYWRIGHT_CORE=/path/to/playwright-core npm run demo:check   # 80 checks in headless Chrome
 ```
 
 The build refuses to write if the output contains a local path, a personal email address or anything that looks

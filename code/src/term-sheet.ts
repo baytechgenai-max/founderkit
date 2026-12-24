@@ -226,6 +226,63 @@ function liquidationExplanation(t: ReturnType<typeof normalizeTerms>): string {
   return text;
 }
 
+/** One key term of the draft: its name, its current value and the plain-English note that explains it. */
+export interface TermSheetKeyTermNote {
+  name: string;
+  value: string;
+  note: string;
+}
+
+/**
+ * The key terms in the order the draft states them, each with its plain-English note. Shared by the Markdown draft
+ * and the view's draft panel, so both say the same thing (structured `terms` carries the values, not the notes).
+ */
+export function termSheetKeyTermNotes(terms: TermSheetKeyTerms): TermSheetKeyTermNote[] {
+  const liquidation = {
+    multiple: terms.liquidation.multiple,
+    participating: terms.liquidation.participating,
+    capMultiple: terms.liquidation.participationCap ?? Infinity,
+    seniority: terms.liquidation.seniority,
+  };
+  const poolNote =
+    terms.optionPool.topUpShares > 0
+      ? "New unallocated option shares are reserved for future hires before the round closes; existing holders bear the dilution and the new investor's ownership is unchanged."
+      : 'No new option shares are created before this round; the unissued pool stays as it is on the cap table.';
+  const plural = (n: number, one: string, many = `${one}s`): string => `${n} ${n === 1 ? one : many}`;
+  const bs = terms.boardSeats;
+  const boardValue = bs
+    ? `${plural(bs.total, 'director')} (${plural(bs.investor, 'new investor')}, ${plural(bs.founder, 'founder')}, ${bs.independent} independent)`
+    : 'not specified';
+  const boardNote = bs
+    ? `The board hires and fires the CEO and approves major decisions; the new investors designate ${bs.investor} of ${bs.total} seats.`
+    : 'The board hires and fires the CEO and approves major decisions; state the board size and who designates each seat in the term sheet.';
+  const proRataPct = terms.proRataPct;
+  const proRataValue =
+    proRataPct === null
+      ? 'none'
+      : proRataPct === 100
+        ? 'full pro rata (100% of its pro rata share in later rounds)'
+        : `${fmtPct(proRataPct)} of its pro rata share in later rounds`;
+  const proRataNote =
+    proRataPct === null || proRataPct === 0
+      ? 'The right to buy a share of later priced rounds to keep one\'s ownership percentage; this draft gives the new investor no pro rata right.'
+      : proRataPct === 100
+        ? 'The investor may buy its full pro rata share of each later priced round to keep its ownership percentage.'
+        : `The investor may buy ${fmtPct(proRataPct)} of its pro rata share of each later priced round.`;
+  const payToPlayNote =
+    terms.payToPlay === null
+      ? 'No pay-to-play provision: existing preferred holders keep their liquidation preference even if they do not participate in a down round.'
+      : 'In a down round, existing preferred holders who do not buy their pro rata share lose their liquidation preference and convert; those who participate keep their preferred stock and buy their share.';
+  return [
+    { name: 'Liquidation preference', value: terms.liquidation.text, note: liquidationExplanation(liquidation) },
+    { name: 'Option pool', value: terms.optionPool.text, note: poolNote },
+    { name: 'Anti-dilution', value: terms.antiDilution.label, note: ANTI_DILUTION_TEXT[terms.antiDilution.type] ?? '' },
+    { name: 'Board seats', value: boardValue, note: boardNote },
+    { name: 'Pro rata rights', value: proRataValue, note: proRataNote },
+    { name: 'Pay-to-play', value: terms.payToPlayText, note: payToPlayNote },
+  ];
+}
+
 /**
  * Builds the draft term sheet for a priced round on the saved cap table: the round numbers and ownership table from
  * `computeCapTable` (no separate math), the key terms with one-line plain-English explanations and their current
@@ -307,12 +364,6 @@ export function buildTermSheetDraft(ws: TermSheetWorkspace, input: TermSheetRoun
         : `${fmtNum(result.poolTopUp)} new shares (${fmtPct(poolRow.pctAfter)} of post-money fully diluted)`
       : 'none';
   const payToPlayText = payToPlayTermsText(input.payToPlay);
-  const proRataText =
-    proRataPct === undefined
-      ? 'none'
-      : proRataPct === 100
-        ? 'full pro rata (100% of its pro rata share in later rounds)'
-        : `${fmtPct(proRataPct)} of its pro rata share in later rounds`;
 
   const roundNumbers: TermSheetRoundNumbers = {
     name: roundName,
@@ -379,36 +430,8 @@ export function buildTermSheetDraft(ws: TermSheetWorkspace, input: TermSheetRoun
   if (converting.length) lines.push(`- SAFEs and notes converting in this round: ${converting.join('; ')}.`, '');
 
   lines.push('## Key terms', '');
-  lines.push(`- **Liquidation preference — ${mdCell(liquidationText)}:** ${liquidationExplanation(terms)}`);
-  const poolExplanation =
-    result.poolTopUp > 0
-      ? "New unallocated option shares are reserved for future hires before the round closes; existing holders bear the dilution and the new investor's ownership is unchanged."
-      : 'No new option shares are created before this round; the unissued pool stays as it is on the cap table.';
-  lines.push(`- **Option pool — ${mdCell(poolValueText)}:** ${poolExplanation}`);
-  lines.push(`- **Anti-dilution — ${antiDilutionLabel(antiDilution)}:** ${ANTI_DILUTION_TEXT[antiDilution]}`);
-  if (boardSeats) {
-    const plural = (n: number, one: string, many = `${one}s`): string => `${n} ${n === 1 ? one : many}`;
-    const value = `${plural(boardSeats.total, 'director')} (${plural(boardSeats.investor, 'new investor')}, ${plural(boardSeats.founder, 'founder')}, ${boardSeats.independent} independent)`;
-    lines.push(
-      `- **Board seats — ${value}:** The board hires and fires the CEO and approves major decisions; the new investors designate ${boardSeats.investor} of ${boardSeats.total} seats.`,
-    );
-  } else {
-    lines.push(
-      '- **Board seats — not specified:** The board hires and fires the CEO and approves major decisions; state the board size and who designates each seat in the term sheet.',
-    );
-  }
-  const proRataExplanation =
-    proRataPct === undefined || proRataPct === 0
-      ? 'The right to buy a share of later priced rounds to keep one\'s ownership percentage; this draft gives the new investor no pro rata right.'
-      : proRataPct === 100
-        ? 'The investor may buy its full pro rata share of each later priced round to keep its ownership percentage.'
-        : `The investor may buy ${fmtPct(proRataPct)} of its pro rata share of each later priced round.`;
-  lines.push(`- **Pro rata rights — ${mdCell(proRataText)}:** ${proRataExplanation}`);
-  const payToPlayExplanation =
-    input.payToPlay === undefined
-      ? 'No pay-to-play provision: existing preferred holders keep their liquidation preference even if they do not participate in a down round.'
-      : 'In a down round, existing preferred holders who do not buy their pro rata share lose their liquidation preference and convert; those who participate keep their preferred stock and buy their share.';
-  lines.push(`- **Pay-to-play — ${mdCell(payToPlayText)}:** ${payToPlayExplanation}`, '');
+  for (const t of termSheetKeyTermNotes(keyTerms)) lines.push(`- **${mdCell(t.name)} — ${mdCell(t.value)}:** ${t.note}`);
+  lines.push('');
 
   const notes: string[] = [];
   if (savedRound) {

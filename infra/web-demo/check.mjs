@@ -192,7 +192,7 @@ if (!url) {
 const origin = new URL(url).origin;
 const browser = await chromium.launch({ channel: 'chrome', headless: true });
 try {
-  const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, permissions: ['clipboard-read', 'clipboard-write'] });
   const page = await context.newPage();
   const errors = [];
   const foreign = [];
@@ -253,7 +253,7 @@ try {
   check('a canned question runs the tool and shows the what-if', /runway_simulator/.test(reply), reply);
   await page.screenshot({ path: path.join(SHOTS, 'whatif-1280.png'), fullPage: true });
 
-  await ask(page, 'Series A');
+  await ask(page, 'Model a $6M Series A');
   const capH = await view().locator('h2', { hasText: /Ownership/ }).first().innerText();
   check('the cap table what-if shows the Series A', /Series A/i.test(capH), capH);
 
@@ -280,6 +280,32 @@ try {
   );
   await view().locator('#compare-term-sheets').scrollIntoViewIfNeeded().catch(() => undefined);
   await page.screenshot({ path: path.join(SHOTS, 'term-sheets-1280.png'), fullPage: true });
+
+  // Draft term sheet (round 37): the cap table view shows the draft panel — round numbers, ownership before and
+  // after, key terms with their plain-English notes, warnings, and the Markdown in a copyable block whose
+  // Copy Markdown button copies the exact Markdown the tool returned.
+  const draftReply = await ask(page, 'Draft a term sheet');
+  const tsPanel = view().locator('#term-sheet-draft');
+  const tsWait = await soft('waiting for the draft term sheet panel', tsPanel.waitFor({ timeout: 20000 }));
+  const tsText = await tsPanel.innerText().catch(() => '');
+  const tsMd = await view().locator('#ts-markdown').inputValue().catch(() => '');
+  await tap(page, view().locator('#ts-copy'));
+  const tsCopyWait = await soft('waiting for the copy status', view().locator('[data-status]').filter({ hasText: /Copied the term sheet Markdown/ }).waitFor({ timeout: 10000 }));
+  const tsStatus = await view().locator('[data-status]').innerText().catch(() => '');
+  const tsClip = await page.evaluate(() => navigator.clipboard.readText()).catch((e) => `unreadable: ${e?.message ?? e}`);
+  check(
+    'a term sheet draft shows in the cap table view: round numbers, ownership, key terms, warnings, and Copy Markdown copies the exact Markdown',
+    /term_sheet_draft/.test(draftReply) &&
+      /Draft term sheet: Lumen Labs \(sample\)/i.test(tsText) &&
+      /\$6M/.test(tsText) && /\$24M/.test(tsText) && /USD 2\.0480/.test(tsText) && /\$30M/.test(tsText) &&
+      /Maya \(CEO\)/.test(tsText) && /30\.7%/.test(tsText) && /Lead investor \(Series A\)/.test(tsText) &&
+      /Liquidation preference — 1x non-participating/.test(tsText) && /takes the greater of 1x its money back/.test(tsText) &&
+      /Anti-dilution — Broad-based weighted average/.test(tsText) && /None from the cap table model/.test(tsText) &&
+      /# Term Sheet — Lumen Labs \(sample\)/.test(tsMd) && /## Key terms/.test(tsMd) && /It is not legal advice/.test(tsMd) &&
+      /Copied the term sheet Markdown/.test(tsStatus) && tsClip === tsMd,
+    { tsWait, tsCopyWait, tsText: tsText.slice(0, 500), tsStatus, mdLen: tsMd.length, clipLen: typeof tsClip === 'string' ? tsClip.length : -1, clipMatch: tsClip === tsMd },
+  );
+  await page.screenshot({ path: path.join(SHOTS, 'term-sheet-draft-1280.png'), fullPage: true });
 
   // Reset clears the visitor's copy and brings the sample back. Reset reloads the page; until the new
   // document has loaded, the old one still says data-ready="1", so mark the old one first.
@@ -570,7 +596,7 @@ try {
   await fp.goto(url);
   await fp.waitForSelector('body[data-ready="1"]', { timeout: 60000 });
   await fp.frameLocator('#view').locator('#app header h1').waitFor({ timeout: 30000 });
-  const firstReply = await ask(fp, 'Series A').catch(() => '');
+  const firstReply = await ask(fp, 'Model a $6M Series A').catch(() => '');
   const firstWait = await soft('waiting for the what-if', fp.frameLocator('#view').locator('.banner', { hasText: /What-if/ }).waitFor({ timeout: 20000 }));
   const firstNames = await fp.frameLocator('#view').locator("input[data-l='holders'][data-k='name']").evaluateAll((els) => els.map((e) => e.value)).catch(() => []);
   check("a first visitor's what-if runs on the sample company", firstNames.includes('Maya (CEO)') && !/blank numbers/.test(firstReply), { firstNames, firstReply: firstReply.slice(0, 200), firstWait });
@@ -784,6 +810,19 @@ try {
   check('the view alone fits 390 px on every tab (tables scroll inside their box)', wideTabs.length === 0, viewWide);
   check('a convertible note row wraps to fit 390 px', noteRowOverflow !== null && noteRowOverflow <= 0, noteRowOverflow);
   check('two term sheets added in the view show the comparison, and their rows wrap to fit 390 px', offersShown && offerRowOverflow !== null && offerRowOverflow <= 0, { offersShown, offerRowOverflow });
+  // The draft term sheet panel at 390 px (round 37): the demo's ?termsheet path loads it; the view fits and the
+  // Markdown block stays inside the panel.
+  await vp.goto(new URL('app.html?demo&termsheet', url).href);
+  const tsShown = await vp.locator('#term-sheet-draft').waitFor({ timeout: 20000 }).then(() => true, () => false);
+  await openAll();
+  const tsWide = await vp.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+  const tsMdBox = await vp.evaluate(() => {
+    const el = document.getElementById('ts-markdown');
+    if (!el) return null;
+    const r = el.getBoundingClientRect();
+    return { left: Math.round(r.left), right: Math.round(r.right), vw: innerWidth };
+  });
+  check('the draft term sheet panel fits 390 px', tsShown && tsWide <= 0 && tsMdBox !== null && tsMdBox.left >= 0 && tsMdBox.right <= tsMdBox.vw, { tsShown, tsWide, tsMdBox });
   await phone.close();
 
   // Dark mode.

@@ -4,7 +4,7 @@
  * out by hand in the comment next to it, or checked against `computeCapTable` on the same input.
  */
 import { describe, expect, it } from 'vitest';
-import { buildTermSheetDraft, normalizeBoardSeats, TERM_SHEET_DATE_PLACEHOLDER, type BoardSeatsInput, type TermSheetRoundInput } from '../src/term-sheet';
+import { buildTermSheetDraft, normalizeBoardSeats, termSheetKeyTermNotes, TERM_SHEET_DATE_PLACEHOLDER, type BoardSeatsInput, type TermSheetRoundInput } from '../src/term-sheet';
 import { computeCapTable, type CapTableInput } from '../src/captable';
 
 const near = (got: number, want: number, what = '', tol = 0.01): void => {
@@ -487,5 +487,61 @@ describe('Markdown escaping, currency, warnings and bad inputs', () => {
     const before = structuredClone({ ws, input });
     buildTermSheetDraft(ws, input, OPTS);
     expect({ ws, input }).toEqual(before);
+  });
+});
+
+describe('key term notes (shared by the Markdown draft and the view panel, round 37)', () => {
+  const ws = {
+    company: { name: 'Notes Co', currency: 'USD' },
+    capTable: { holders: [{ name: 'Ann', kind: 'founder' as const, shares: 1_000_000 }] },
+  };
+
+  /** The "- **Name — value:** note" lines of the Markdown's Key terms section. */
+  const markdownTerms = (md: string): Array<{ name: string; value: string; note: string }> => {
+    const section = md.split('## Key terms\n')[1]?.split('\n\n')[0] ?? '';
+    return section.split('\n').filter(Boolean).map((line) => {
+      const m = /^- \*\*(.+?) — (.+?):\*\* (.*)$/.exec(line);
+      if (!m) throw new Error(`not a key term line: ${line}`);
+      return { name: m[1]!, value: m[2]!, note: m[3]! };
+    });
+  };
+
+  it('lists the six key terms in the order the Markdown states them, with the same notes', () => {
+    const d = buildTermSheetDraft(sampleWs, { preMoney: 24_000_000, investment: 6_000_000, poolTopUp: { percentOfPost: 10 }, investor: 'Lead investor', roundName: 'Series A', liquidation: { multiple: 1, participating: false }, antiDilution: 'broad-based', boardSeats: { total: 3, investor: 1 }, proRataPct: 100 }, OPTS);
+    const notes = termSheetKeyTermNotes(d.terms);
+    expect(notes.map((n) => n.name)).toEqual(['Liquidation preference', 'Option pool', 'Anti-dilution', 'Board seats', 'Pro rata rights', 'Pay-to-play']);
+    expect(notes).toEqual(markdownTerms(d.markdown));
+    expect(notes[0]).toEqual({ name: 'Liquidation preference', value: '1x non-participating', note: 'In a sale or wind-up the investor takes the greater of 1x its money back or its as-converted common share, so it does not double-dip.' });
+    expect(notes[2].note).toContain('broad-based weighted-average basis');
+    expect(notes[4].value).toBe('full pro rata (100% of its pro rata share in later rounds)');
+    expect(notes[5].value).toBe('none');
+  });
+
+  it('matches the Markdown for every term variant: no board seats, no top-up, pro rata, liquidation, pay-to-play', () => {
+    const cases: Array<[string, TermSheetRoundInput]> = [
+      ['defaults', { preMoney: 4_000_000, investment: 1_000_000 }],
+      ['pro rata 0', { preMoney: 4_000_000, investment: 1_000_000, proRataPct: 0 }],
+      ['pro rata 50', { preMoney: 4_000_000, investment: 1_000_000, proRataPct: 50 }],
+      ['2x participating capped at 3x, seniority 2', { preMoney: 4_000_000, investment: 1_000_000, liquidation: { multiple: 2, participating: true, participationCap: 3, seniority: 2 } }],
+      ['uncapped participating', { preMoney: 4_000_000, investment: 1_000_000, liquidation: { multiple: 2, participating: true } }],
+      ['no preference', { preMoney: 4_000_000, investment: 1_000_000, liquidation: { multiple: 0 } }],
+      ['narrow-based, board 5 seats', { preMoney: 4_000_000, investment: 1_000_000, antiDilution: 'narrow-based', boardSeats: { total: 5, investor: 2, founder: 1 } }],
+      ['pay-to-play common', { preMoney: 4_000_000, investment: 1_000_000, payToPlay: {} }],
+      ['pay-to-play lesser series', { preMoney: 4_000_000, investment: 1_000_000, payToPlay: { convertTo: { name: 'Shadow', multiple: 0.5 }, appliesTo: ['Seed'] } }],
+    ];
+    for (const [what, input] of cases) {
+      const d = buildTermSheetDraft(ws, input, OPTS);
+      expect(termSheetKeyTermNotes(d.terms), what).toEqual(markdownTerms(d.markdown));
+    }
+    const plain = buildTermSheetDraft(ws, { preMoney: 4_000_000, investment: 1_000_000 }, OPTS);
+    const notes = termSheetKeyTermNotes(plain.terms);
+    expect(notes[1].note).toBe('No new option shares are created before this round; the unissued pool stays as it is on the cap table.');
+    expect(notes[3].value).toBe('not specified');
+    expect(notes[4].value).toBe('none');
+    expect(notes[5].note).toContain('No pay-to-play provision');
+    expect(notes[5].note).not.toContain('In a down round');
+    const zero = termSheetKeyTermNotes(buildTermSheetDraft(ws, { preMoney: 4_000_000, investment: 1_000_000, proRataPct: 0 }, OPTS).terms)[4];
+    expect(zero.value).toBe('0% of its pro rata share in later rounds');
+    expect(zero.note).toContain('no pro rata right');
   });
 });

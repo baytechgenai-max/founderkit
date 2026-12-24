@@ -1,5 +1,6 @@
 /** Contracts for the pluggable UI layer: views, profiles, config and shell input. */
 import type { CapTableInput, Investor, MetricsInput, RunwayInput, SentUpdate, UpdateNarrative } from '@founderkit/core';
+import type { TermSheetDraftView } from './term-sheet';
 
 /** The built-in views. */
 export type KnownView = 'overview' | 'runway' | 'captable' | 'metrics' | 'pipeline' | 'update';
@@ -82,6 +83,8 @@ export interface UiContext {
   compareMatchAt?: number;
   /** Compare the sale after the saved later rounds, not just after the offer's round. */
   compareAfterLater?: boolean;
+  /** The draft term sheet the assistant last showed (`term_sheet_draft`); view-only, like the exit value. */
+  termSheet?: TermSheetDraftView;
 }
 
 export interface BriefStat {

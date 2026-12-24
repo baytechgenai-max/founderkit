@@ -378,6 +378,26 @@ const PROMPTS = [
       },
     ],
   },
+  {
+    // Round 37: the draft term sheet panel in the cap table view (numbers, ownership, key terms, warnings, Markdown).
+    q: 'Draft a term sheet for a $6M Series A at $24M pre with a 10% pool, 1x non-participating, broad-based anti-dilution, a 3-person board with 1 investor seat and full pro rata, for my lawyer to review.',
+    run: () => [
+      'term_sheet_draft',
+      {
+        preMoney: 24000000,
+        investment: 6000000,
+        poolTopUp: { percentOfPost: 10 },
+        investor: 'Lead investor',
+        roundName: 'Series A',
+        liquidation: { multiple: 1, participating: false },
+        antiDilution: 'broad-based',
+        boardSeats: { total: 3, investor: 1 },
+        proRataPct: 100,
+      },
+    ],
+    say: () =>
+      'I opened the draft term sheet at the top of the cap table view: the round numbers, the ownership table before and after, each key term in plain English and any warnings. Copy the Markdown or download it as a .md file to send to your lawyer (it is a draft, not legal advice).',
+  },
   { q: 'Grade my SaaS metrics.', run: () => ['saas_metrics_scorecard', {}] },
   { q: 'Who do I need to follow up with?', run: () => ['fundraising_pipeline', {}] },
 ];

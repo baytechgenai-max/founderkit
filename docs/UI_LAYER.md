@@ -18,8 +18,10 @@ that registers itself; `frontend/src/main.ts` composes whatever is registered.
 Shared helpers: `ui/components.ts` (see below), `ui/config.ts` (preferences),
 `ui/bounds.ts` (input bounds mirrored from the server schemas), `ui/event-lists.ts`,
 `ui/field-errors.ts` (inline field messages), `ui/whatif.ts` (what-if Keep / Discard,
-built on the action registry) and `ui/sync.ts` (section revisions and compact save
-replies; see [Staying in sync](#staying-in-sync-with-the-saved-workspace-uisyncts)).
+built on the action registry), `ui/term-sheet.ts` (the draft term sheet panel: reads the
+`term_sheet_draft` result, renders the draft on the cap table view, Copy Markdown) and
+`ui/sync.ts` (section revisions and compact save replies; see
+[Staying in sync](#staying-in-sync-with-the-saved-workspace-uisyncts)).
 
 The contract every view implements:
 
@@ -210,7 +212,10 @@ stored values are type-checked. UI preferences stay out of the workspace JSON.
 ## What `main.ts` owns
 
 - State and drafts: `state`, `status`, `exitValue`, `csvDraft`, `csvMode`,
-  `investorDraft`, open `details[data-keep]` panels (a `Map` fed by a capture-phase
+  `investorDraft`, the draft term sheet the assistant last showed (`termSheetDraft`,
+  from a `term_sheet_draft` result: cleared by any other model result, kept across the
+  view's own saves, ignored for a text-only result; demo `?termsheet` loads one), open
+  `details[data-keep]` panels (a `Map` fed by a capture-phase
   `toggle` listener, so panels keep their state across view switches), the last
   deletion for Undo. (The interim `sampleEdited` flag is gone: the server now adopts the
   sample on the first view save and the reply says `adopted: true`, which the status line

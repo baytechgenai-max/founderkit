@@ -7,6 +7,7 @@
  */
 import { App } from '@modelcontextprotocol/ext-apps';
 import {
+  buildTermSheetDraft,
   encodeSnapshot,
   fmtMoney,
   fmtNum,
@@ -78,6 +79,7 @@ import {
 } from './ui/sync';
 import { ocfBlocker, ocfExportHtml, ocfPreviewHtml } from './ui/ocf';
 import { summaryExportHtml } from './ui/summary';
+import { termSheetAfterResult, termSheetFileName, type TermSheetDraftView } from './ui/term-sheet';
 import { updateExportNotes } from './ui/update-export';
 import { financialsPreviewHtml } from './ui/financials';
 import { renderSubscriptionPreview, subscriptionPreviewModel, SUBSCRIPTION_HELP, SUBSCRIPTION_SOURCES_MENU } from './ui/subscriptions';
@@ -108,6 +110,8 @@ let compareFocus = '';
 let compareExits: number[] | undefined;
 let compareMatchAt: number | undefined;
 let compareAfterLater = false;
+/** The draft term sheet the assistant last showed (`term_sheet_draft`), drawn at the top of the cap table view. */
+let termSheetDraft: TermSheetDraftView | null = null;
 let contextTimer: ReturnType<typeof setTimeout> | undefined;
 /** Half-typed CSV survives tab switches and re-renders. */
 let csvDraft = '';
@@ -298,6 +302,11 @@ let reveal: string | null = null;
 function accept(payload: unknown, fromView = false): string | null {
   const p = payload as Reply | null | undefined;
   if (!p) return null;
+  // term_sheet_draft: a valid draft replaces the panel's copy, any other model result clears it, a text-only
+  // result is ignored; the view's own saves never touch it.
+  const nextTermSheet = termSheetAfterResult(termSheetDraft, p, fromView);
+  const termSheetChanged = nextTermSheet !== termSheetDraft;
+  termSheetDraft = nextTermSheet;
   let workspace: Workspace;
   let revisions: Revisions | undefined;
   let stale: Section[] = [];
@@ -310,6 +319,8 @@ function accept(payload: unknown, fromView = false): string | null {
     workspace = mergeDelta(state.workspace, p.delta);
     ({ revisions, stale } = absorbRevisions(state.revisions, p.revisions, touchedSections(p.delta)));
   } else {
+    // A draft result without a workspace still opens the panel; nothing else changes.
+    if (termSheetChanged && state) render();
     return null;
   }
   const now = new Date();
@@ -748,7 +759,7 @@ function hostCanAsk(): boolean | undefined {
 }
 
 function uiContext(): UiContext {
-  return { config: uiConfig, exitValue, exitMode, exitDate: exitDate || undefined, demo, canAsk: hostCanAsk(), undoLabel: undo?.label, shareLink: shareLink ?? undefined, compareFocus: compareFocus || undefined, compareExits, compareMatchAt, compareAfterLater };
+  return { config: uiConfig, exitValue, exitMode, exitDate: exitDate || undefined, demo, canAsk: hostCanAsk(), undoLabel: undo?.label, shareLink: shareLink ?? undefined, compareFocus: compareFocus || undefined, compareExits, compareMatchAt, compareAfterLater, termSheet: termSheetDraft ?? undefined };
 }
 
 /** Where read-only links open: the public web demo, which reads the numbers from the link in the reader's browser. */
@@ -1474,6 +1485,31 @@ async function downloadUpdate(format: 'html' | 'markdown'): Promise<void> {
   setStatus(`Downloaded ${result.fileName}: the ${result.period} investor update (${result.counts.numbers} key numbers).`, 'ok');
 }
 
+/**
+ * "Download .md" on the draft term sheet panel: the exact Markdown the assistant drafted (structuredContent.markdown),
+ * handed to the host to save when the host offers file downloads and saved from the page otherwise.
+ */
+async function downloadTermSheet(): Promise<void> {
+  if (!state || !termSheetDraft) return;
+  const fileName = termSheetFileName(termSheetDraft.company);
+  const bytes = new TextEncoder().encode(termSheetDraft.markdown);
+  const caps = demo ? undefined : app.getHostCapabilities();
+  if (caps?.downloadFile !== undefined) {
+    try {
+      const res = await app.downloadFile({ contents: [{ type: 'resource', resource: { uri: `file:///${fileName}`, mimeType: 'text/markdown', blob: bytesToBase64(bytes) } }] });
+      if (res.isError) {
+        setStatus('The download was cancelled or refused by the host. Nothing was saved.', 'warn');
+        return;
+      }
+    } catch {
+      saveFromPage(bytes, fileName, 'text/markdown');
+    }
+  } else {
+    saveFromPage(bytes, fileName, 'text/markdown');
+  }
+  setStatus(`Downloaded ${fileName}: the draft term sheet in Markdown.`, 'ok');
+}
+
 function saveFromPage(bytes: Uint8Array, name: string, type = 'application/zip'): void {
   const url = URL.createObjectURL(new Blob([bytes as BlobPart], { type }));
   const a = document.createElement('a');
@@ -1613,6 +1649,7 @@ root.addEventListener('click', (ev) => {
   if (act === 'export-summary') return void downloadSummary();
   if (act === 'export-update-html') return void downloadUpdate('html');
   if (act === 'export-update-md') return void downloadUpdate('markdown');
+  if (act === 'export-term-sheet') return void downloadTermSheet();
   if (act === 'import-financials') return applyFinancials();
   if (act === 'import-subscriptions') return applySubscriptions();
   if (act === 'subscriptions-cancel') {
@@ -2192,6 +2229,21 @@ if (demo) {
     const whatIf = demoWorkspace();
     whatIf.runway.hires = [...(whatIf.runway.hires ?? []), { month: 2, title: 'Two engineers (what-if)', monthlyCost: 36_000 }];
     accept({ view: 'runway', workspace: whatIf, draft: true });
+  } else if (params.has('termsheet')) {
+    // ?termsheet: the draft term sheet panel, as after a `term_sheet_draft` call (the web demo's canned question).
+    const ws = demoWorkspace();
+    const draft = buildTermSheetDraft(ws, {
+      preMoney: 24_000_000,
+      investment: 6_000_000,
+      poolTopUp: { percentOfPost: 10 },
+      investor: 'Lead investor',
+      roundName: 'Series A',
+      liquidation: { multiple: 1, participating: false },
+      antiDilution: 'broad-based',
+      boardSeats: { total: 3, investor: 1 },
+      proRataPct: 100,
+    });
+    accept({ view: 'captable', workspace: ws, company: draft.company, round: draft.round, ownership: draft.ownership, terms: draft.terms, warnings: draft.warnings, markdown: draft.markdown });
   } else {
     accept({
       view: viewRegistry.has(hash) ? hash : 'overview',

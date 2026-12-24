@@ -336,3 +336,18 @@ table.upd-follow td:last-child { width: 45%; }
 table.upd-follow input { width: 100%; min-width: 14em; box-sizing: border-box; }
 .upd-flags li { margin: 4px 0; }
 .ocf-export .csv-bar { align-items: flex-end; }
+
+/* Draft term sheet panel (term_sheet_draft): the draft at the top of the cap table view. */
+.ts-panel { border: 1px solid var(--line-strong); border-radius: 10px; padding: 10px 12px; margin: 0 0 12px; background: var(--panel); }
+.ts-panel h2 { margin-top: 0; color: var(--text); }
+.ts-panel h3 { font-size: 12px; margin: 12px 0 4px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
+.ts-panel .tile { background: var(--bg); }
+.ts-panel .tiles.ts-round b { font-size: 17px; overflow-wrap: anywhere; }
+.ts-terms { list-style: none; padding-left: 0; margin: 6px 0; }
+.ts-terms li { margin: 6px 0; }
+.ts-terms li span { display: block; color: var(--muted); }
+.ts-warnings li { border-left: 3px solid var(--poor); padding-left: 8px; margin: 4px 0; }
+textarea.ts-markdown { width: 100%; box-sizing: border-box; font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; resize: vertical; }
+@media print {
+  .ts-panel .csv-bar { display: none !important; }
+}

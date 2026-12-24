@@ -22,6 +22,18 @@ All notable changes are listed here. Versions follow semantic versioning.
   before sharing"), "No problems found" when clean, and a clear message on an empty cap table.
   `structuredContent` is `{ ok, counts: { error, warning, info }, findings }`; `ok` is true when there are no
   errors. Read-only (no `save` field); no view change.
+- **Draft term sheet panel in the cap table view**: when the assistant calls `term_sheet_draft`, the cap table view
+  shows the draft at the top — the round numbers (round, investor, amount, pre-money, price per share, post-money,
+  new shares, fully diluted shares before and after, option pool after), the ownership table before and after with a
+  Total row, the key terms with their plain-English notes (from `termSheetKeyTermNotes`, the same function that
+  writes the Markdown), any modeler warnings, and the whole Markdown in a read-only block with **Copy Markdown**
+  (clipboard API, falling back to select + `execCommand`; copies `structuredContent.markdown` exactly) and
+  **Download .md** (saved through the host or from the page). A text-only result (no `structuredContent`) is
+  ignored and a malformed payload never reaches the panel; any other model result clears it and the view's own
+  saves keep it. The web demo has a canned "Draft a term sheet…" question and `app.html?demo&termsheet`; the demo
+  check covers the panel and its Copy Markdown button and the panel at 390 px. Tests:
+  `frontend/test/term-sheet-panel.test.ts` (10), `code/test/term-sheet.test.ts` (+2 for the shared key-term notes),
+  `backend/test/server.e2e.test.ts` (the result carries the workspace and opens the captable view).
 - **Draft term sheet** (new read-only tool `term_sheet_draft`; `buildTermSheetDraft` in `@founderkit/core`): a
   Markdown draft term sheet for the next priced round, to hand to a lawyer, plus the computed numbers. Takes the
   `cap_table_modeler` round inputs (`preMoney`, `investment`, `poolTopUp` `{ shares }` or `{ percentOfPost }` or
@@ -37,8 +49,8 @@ All notable changes are listed here. Versions follow semantic versioning.
   line. Anti-dilution and board seats are stated terms only (the model applies anti-dilution to convertible notes,
   not to the round's preferred stock, and does not model board seats); the draft says so. User-supplied names are
   Markdown-escaped; bad inputs or a round that cannot be priced return an error. Text is the Markdown draft itself
-  (`structuredContent` adds `company`, `round`, `ownership`, `terms`, `warnings`, `markdown`). Read-only; no view
-  change.
+  (`structuredContent` adds `company`, `round`, `ownership`, `terms`, `warnings`, `markdown`). Read-only; the cap
+  table view shows the draft as a panel.
 - **Investor returns across exit prices** (new read-only tool `investor_returns`; `investorReturns` in
   `@founderkit/core`): what each investor makes at 1 to 20 sale prices, built on `exitScenarios` (the exit waterfall;
   no separate math). Takes `exitPrices` (1 to 20 positive finite numbers) and optional `exitDate`. Investors are
