@@ -328,6 +328,30 @@ try {
     { auditReply: auditReply.slice(0, 200), auditWait, auditText: auditText.slice(0, 500), auditCounts, draftCleared, auditClosed },
   );
   await page.screenshot({ path: path.join(SHOTS, 'cap-table-audit-1280.png'), fullPage: true });
+  // Investor returns (round 38): the cap table view shows what each investor makes at three exit prices — money
+  // in, proceeds and multiple at each price, the best and worst exit and the totals — and a new result replaces
+  // the draft term sheet panel above it.
+  const irReply = await ask(page, 'If we sell for $5M');
+  const irPanel = view().locator('#investor-returns');
+  const irWait = await soft('waiting for the investor returns panel', irPanel.waitFor({ timeout: 20000 }));
+  const irText = (await irPanel.innerText().catch(() => '')).replace(/\s+/g, ' ');
+  const tsCleared = (await view().locator('#term-sheet-draft').count()) === 0;
+  check(
+    'investor_returns shows a proceeds-by-investor panel in the cap table view: invested, proceeds and multiple at each exit, best and worst exit, totals',
+    /investor_returns/.test(irReply) &&
+      /Investor returns at exit/i.test(irText) &&
+      /Exit \$5M/.test(irText) && /Exit \$10M/.test(irText) && /Exit \$25M/.test(irText) &&
+      /Cedar Angels SAFE \$500K \$333K 0\.67x \$500K 1x \$1\.23M 2\.47x 2\.47x at \$25M 0\.67x at \$5M/.test(irText) &&
+      /Harbor Capital SAFE \$1M \$667K 0\.67x \$1M 1x \$1\.65M 1\.65x 1\.65x at \$25M 0\.67x at \$5M/.test(irText) &&
+      /Lead investor \(Series A\) new investor \$6M \$4M 0\.67x \$6M 1x \$6M 1x 1x at \$10M 0\.67x at \$5M/.test(irText) &&
+      /Investors total \$7\.5M \$5M 0\.67x \$7\.5M 1x \$8\.88M 1\.18x/.test(irText) &&
+      /Founders and common – \$0 \$2\.5M \$16\.1M/.test(irText) &&
+      /All holders \$7\.5M \$5M \$10M \$25M/.test(irText) &&
+      /Best exit 2\.47x \(Cedar Angels at \$25M\)/.test(irText) && /Worst exit 0\.67x \(3 investors at \$5M\)/.test(irText) &&
+      tsCleared,
+    { irWait, tsCleared, irText: irText.slice(0, 500) },
+  );
+  await page.screenshot({ path: path.join(SHOTS, 'investor-returns-1280.png'), fullPage: true });
 
   // Reset clears the visitor's copy and brings the sample back. Reset reloads the page; until the new
   // document has loaded, the old one still says data-ready="1", so mark the old one first.
@@ -858,6 +882,21 @@ try {
     return { left: Math.round(r.left), right: Math.round(r.right), vw: innerWidth };
   });
   check('the cap table audit panel fits 390 px', auditShown && auditWide <= 0 && auditBox !== null && auditBox.left >= 0 && auditBox.right <= auditBox.vw, { auditShown, auditWide, auditBox });
+  // The investor returns panel at 390 px (round 38): ?investorreturns loads it; the view fits and the table scrolls
+  // sideways inside its own box, not the page.
+  await vp.goto(new URL('app.html?demo&investorreturns', url).href);
+  const irShown = await vp.locator('#investor-returns').waitFor({ timeout: 20000 }).then(() => true, () => false);
+  await openAll();
+  const irWide = await vp.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+  const irBox = await vp.evaluate(() => {
+    const panel = document.getElementById('investor-returns');
+    const box = panel?.querySelector('.scroll');
+    const table = panel?.querySelector('table.ir-table');
+    if (!panel || !box || !table) return null;
+    const r = box.getBoundingClientRect();
+    return { left: Math.round(r.left), right: Math.round(r.right), vw: innerWidth, scrollable: box.scrollWidth > box.clientWidth, tableW: Math.round(table.getBoundingClientRect().width) };
+  });
+  check('the investor returns panel fits 390 px and its table scrolls inside its own box', irShown && irWide <= 0 && irBox !== null && irBox.left >= 0 && irBox.right <= irBox.vw && irBox.scrollable, { irShown, irWide, irBox });
   await phone.close();
 
   // Dark mode.

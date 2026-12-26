@@ -47,6 +47,11 @@ cap table view shows the draft panel (round numbers, ownership before and after,
 notes, warnings and the Markdown, with Copy Markdown); `app.html?demo&termsheet` loads the same panel directly. A cap
 table audit question (`cap_table_audit`) shows the audit panel at the top of the cap table view (counts, findings
 by severity with holder/field, Close); `app.html?demo&audit` loads it directly. The founder types the numbers and the update's words in the view, copies the
+notes, warnings and the Markdown, with Copy Markdown); `app.html?demo&termsheet` loads the same panel directly.
+Another asks what each investor makes at a $5M, $10M or $25M sale (`investor_returns`): the cap table view shows
+the investor returns panel (invested, proceeds and multiple at each exit price, best and worst exit, and the totals),
+and its table scrolls sideways inside its own box on a phone; `app.html?demo&investorreturns` loads a four-price
+panel directly. The founder types the numbers and the update's words in the view, copies the
 email and records it as sent. **Export** downloads the workspace file exactly as an install keeps it
 (`~/.founderkit/workspace.json`); **Import** reads one back through the store's own repair. The page says plainly
 that it is stored only in this browser and that clearing site data deletes it. A link can open it directly:

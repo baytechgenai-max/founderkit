@@ -366,3 +366,14 @@ textarea.ts-markdown { width: 100%; box-sizing: border-box; font: 12px/1.5 ui-mo
   .ts-panel .csv-bar { display: none !important; }
   .audit-head button { display: none !important; }
 }
+
+/* Investor returns panel (investor_returns): what each investor makes at each exit price, at the top of the cap
+   table view. The table scrolls sideways inside its own box on a phone; colours come from the light/dark tokens. */
+.ir-panel { border: 1px solid var(--line-strong); border-radius: 10px; padding: 10px 12px; margin: 0 0 12px; background: var(--panel); }
+.ir-panel h2 { margin-top: 0; color: var(--text); }
+.ir-table { font-size: 12px; min-width: 560px; }
+.ir-table th, .ir-table td { padding: 4px 6px; }
+.ir-table th[scope='row'] { font-weight: 500; white-space: normal; }
+.ir-x { display: inline-block; margin-left: 2px; font-size: 11px; color: var(--muted); }
+.ir-summary { margin: 8px 0 4px; }
+.ir-notes { color: var(--muted); font-size: 12px; }

@@ -22,6 +22,8 @@ built on the action registry), `ui/term-sheet.ts` (the draft term sheet panel: r
 `term_sheet_draft` result, renders the draft on the cap table view, Copy Markdown),
 `ui/cap-table-audit.ts` (the cap table audit panel: reads the `cap_table_audit` result,
 renders the counts and findings by severity at the top of the cap table view, Close) and
+`ui/investor-returns.ts` (the investor returns panel: reads the `investor_returns` result,
+renders the proceeds-by-investor table on the cap table view) and
 `ui/sync.ts` (section revisions and compact save replies; see
 [Staying in sync](#staying-in-sync-with-the-saved-workspace-uisyncts)).
 
@@ -220,6 +222,9 @@ stored values are type-checked. UI preferences stay out of the workspace JSON.
   cap table audit the assistant last ran (`capTableAudit`, from a `cap_table_audit`
   result: the same lifetime, and the `audit-dismiss` shell action clears it; demo
   `?audit` loads one), open
+  investor returns the assistant last showed (`investorReturnsView`, from an
+  `investor_returns` result: the same clearing and keeping rules; demo `?investorreturns`
+  loads one), open
   `details[data-keep]` panels (a `Map` fed by a capture-phase
   `toggle` listener, so panels keep their state across view switches), the last
   deletion for Undo. (The interim `sampleEdited` flag is gone: the server now adopts the

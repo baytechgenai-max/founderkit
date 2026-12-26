@@ -9,7 +9,9 @@ import { App } from '@modelcontextprotocol/ext-apps';
 import {
   auditCapTable,
   buildTermSheetDraft,
+  computeRoundPath,
   encodeSnapshot,
+  investorReturns,
   fmtMoney,
   fmtNum,
   financialsPlan,
@@ -81,6 +83,7 @@ import {
 import { ocfBlocker, ocfExportHtml, ocfPreviewHtml } from './ui/ocf';
 import { summaryExportHtml } from './ui/summary';
 import { capTableAuditAfterResult, CAP_TABLE_AUDIT_DISMISS_ACTION, type CapTableAuditView } from './ui/cap-table-audit';
+import { investorReturnsAfterResult, type InvestorReturnsView } from './ui/investor-returns';
 import { termSheetAfterResult, termSheetFileName, type TermSheetDraftView } from './ui/term-sheet';
 import { updateExportNotes } from './ui/update-export';
 import { financialsPreviewHtml } from './ui/financials';
@@ -116,6 +119,8 @@ let compareAfterLater = false;
 let termSheetDraft: TermSheetDraftView | null = null;
 /** The cap table audit the assistant last ran (`cap_table_audit`), drawn at the top of the cap table view. */
 let capTableAudit: CapTableAuditView | null = null;
+/** The investor returns the assistant last showed (`investor_returns`), drawn at the top of the cap table view. */
+let investorReturnsView: InvestorReturnsView | null = null;
 let contextTimer: ReturnType<typeof setTimeout> | undefined;
 /** Half-typed CSV survives tab switches and re-renders. */
 let csvDraft = '';
@@ -316,6 +321,11 @@ function accept(payload: unknown, fromView = false): string | null {
   const nextAudit = capTableAuditAfterResult(capTableAudit, p, fromView);
   const auditChanged = nextAudit !== capTableAudit;
   capTableAudit = nextAudit;
+  // investor_returns: the same rules for the investor returns panel: a valid result replaces it, any other
+  // structured result clears it, a text-only result is ignored, and the view's own saves never touch it.
+  const nextReturns = investorReturnsAfterResult(investorReturnsView, p, fromView);
+  const returnsChanged = nextReturns !== investorReturnsView;
+  investorReturnsView = nextReturns;
   let workspace: Workspace;
   let revisions: Revisions | undefined;
   let stale: Section[] = [];
@@ -328,8 +338,8 @@ function accept(payload: unknown, fromView = false): string | null {
     workspace = mergeDelta(state.workspace, p.delta);
     ({ revisions, stale } = absorbRevisions(state.revisions, p.revisions, touchedSections(p.delta)));
   } else {
-    // A draft or audit result without a workspace still opens its panel; nothing else changes.
-    if ((termSheetChanged || auditChanged) && state) render();
+    // A draft, audit or investor returns result without a workspace still opens its panel; nothing else changes.
+    if ((termSheetChanged || auditChanged || returnsChanged) && state) render();
     return null;
   }
   const now = new Date();
@@ -768,7 +778,7 @@ function hostCanAsk(): boolean | undefined {
 }
 
 function uiContext(): UiContext {
-  return { config: uiConfig, exitValue, exitMode, exitDate: exitDate || undefined, demo, canAsk: hostCanAsk(), undoLabel: undo?.label, shareLink: shareLink ?? undefined, compareFocus: compareFocus || undefined, compareExits, compareMatchAt, compareAfterLater, termSheet: termSheetDraft ?? undefined, capTableAudit: capTableAudit ?? undefined };
+  return { config: uiConfig, exitValue, exitMode, exitDate: exitDate || undefined, demo, canAsk: hostCanAsk(), undoLabel: undo?.label, shareLink: shareLink ?? undefined, compareFocus: compareFocus || undefined, compareExits, compareMatchAt, compareAfterLater, termSheet: termSheetDraft ?? undefined, capTableAudit: capTableAudit ?? undefined, investorReturns: investorReturnsView ?? undefined };
 }
 
 /** Where read-only links open: the public web demo, which reads the numbers from the link in the reader's browser. */
@@ -2245,6 +2255,14 @@ if (demo) {
     const whatIf = demoWorkspace();
     whatIf.runway.hires = [...(whatIf.runway.hires ?? []), { month: 2, title: 'Two engineers (what-if)', monthlyCost: 36_000 }];
     accept({ view: 'runway', workspace: whatIf, draft: true });
+  } else if (params.has('investorreturns')) {
+    // ?investorreturns: the investor returns panel, as after an `investor_returns` call (the web demo's canned
+    // question): the sample company at $5M, $10M, $25M and $50M.
+    const ws = demoWorkspace();
+    const prices = [5_000_000, 10_000_000, 25_000_000, 50_000_000];
+    const path = computeRoundPath({ ...ws.capTable, currency: ws.company.currency, asOf: localIso(new Date()) });
+    const returns = investorReturns(path.final, prices);
+    accept({ view: 'captable', workspace: ws, exitPrices: returns.exitPrices, investors: returns.investors, common: returns.common });
   } else if (params.has('termsheet')) {
     // ?termsheet: the draft term sheet panel, as after a `term_sheet_draft` call (the web demo's canned question).
     const ws = demoWorkspace();

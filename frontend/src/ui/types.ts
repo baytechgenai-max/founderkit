@@ -1,6 +1,7 @@
 /** Contracts for the pluggable UI layer: views, profiles, config and shell input. */
 import type { CapTableInput, Investor, MetricsInput, RunwayInput, SentUpdate, UpdateNarrative } from '@founderkit/core';
 import type { CapTableAuditView } from './cap-table-audit';
+import type { InvestorReturnsView } from './investor-returns';
 import type { TermSheetDraftView } from './term-sheet';
 
 /** The built-in views. */
@@ -88,6 +89,8 @@ export interface UiContext {
   termSheet?: TermSheetDraftView;
   /** The cap table audit the assistant last ran (`cap_table_audit`); view-only, like the term sheet. */
   capTableAudit?: CapTableAuditView;
+  /** The investor returns the assistant last showed (`investor_returns`); view-only, like the exit value. */
+  investorReturns?: InvestorReturnsView;
 }
 
 export interface BriefStat {

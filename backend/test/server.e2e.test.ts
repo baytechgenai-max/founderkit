@@ -1637,6 +1637,10 @@ describe('investor_returns over stdio (2026-12-24)', () => {
     expect(text).toContain('- Founders and common (Maya (CEO), Jonas (CTO), Advisors, Options granted): no invested amount and no multiple;');
     expect(text).toContain('Summary: best 5.05x (Cedar Angels at $50M); worst 0.67x (3 investors at $5M).');
     const sc = res.structuredContent;
+    // The view draws the investor returns panel on the cap table view from this payload (round 38): it carries
+    // the saved workspace and opens the captable view, plus the fields the panel reads.
+    expect(sc.view).toBe('captable');
+    expect(sc.workspace.company.name).toBe('Lumen Labs (sample)');
     expect(sc.exitPrices).toEqual([5_000_000, 10_000_000, 25_000_000, 50_000_000]);
     expect(sc.investors.map((i: { holder: string }) => i.holder)).toEqual(['Cedar Angels', 'Harbor Capital', 'Lead investor (Series A)']);
     expect(sc.investors[0]).toMatchObject({ holder: 'Cedar Angels', kind: 'safe', invested: 500_000, multiples: [0.67, 1, 2.47, 5.05], bestMultiple: 5.05, bestAt: 50_000_000, worstMultiple: 0.67, worstAt: 5_000_000 });
@@ -1655,6 +1659,7 @@ describe('investor_returns over stdio (2026-12-24)', () => {
     const before = readFileSync(workspaceFile, 'utf8');
     const res = await tool('investor_returns', { exitPrices: [2_000_000, 5_000_000, 20_000_000], exitDate: '2026-01-01' });
     expect(res.isError).toBeFalsy();
+    expect(res.structuredContent.view).toBe('captable');
     const text = res.content[0].text as string;
     expect(text).toContain('Investor returns at 3 sale prices through the liquidation waterfall (USD; planning model, not legal advice):');
     expect(text).toMatch(/ {2}Northwind Angels +\$1M +\$1M \(1x\) +\$1M \(1x\) +\$1\.95M \(1\.95x\)/);

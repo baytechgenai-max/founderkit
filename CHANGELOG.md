@@ -38,6 +38,19 @@ All notable changes are listed here. Versions follow semantic versioning.
   whole horizon. Plain-text aligned table plus summary lines; `structuredContent` is `{ months, summary, totals }`.
   Invalid salaries, start months (including a `YYYY-MM` date before the current month or more than 24 months away),
   months or raises return a clear error. Read-only; nothing is saved.
+- **Investor returns panel in the cap table view**: when the assistant calls `investor_returns` (round 35), the
+  cap table view now shows the result at the top as an **Investor returns at exit** panel: a compact table with each
+  investor's holder name and kind, the invested amount, the proceeds and multiple at every exit price, and its best
+  and worst exit (multiple and price); then the totals rows (investors total with summed invested, proceeds and
+  multiple; founders and common with no invested amount or multiple; all holders with the total proceeds at each
+  price), a one-line best/worst exit summary and the notes. The table scrolls sideways inside its own box on a phone
+  (390 px), and every colour comes from the light/dark tokens. New `frontend/src/ui/investor-returns.ts` validates
+  the payload strictly (`investorReturnsFromPayload` / `investorReturnsAfterResult`): arrays must match the exit
+  prices, numbers must be finite and in range, investor kinds must be known; a malformed payload never reaches the
+  panel, a text-only result (no `structuredContent`) is ignored, any other structured result clears the panel, and
+  the view's own saves keep it; `UiContext.investorReturns` carries it. Every value is escaped (no `innerHTML`). The
+  demo has a canned question ("If we sell for $5M, $10M or $25M, what does each investor make on their money?") and
+  `app.html?demo&investorreturns`; the demo check runs the question and checks the panel at 390 px (82 checks).
 - **Cap table audit** (new read-only tool `cap_table_audit`; `auditCapTable` in `@founderkit/core`): a health
   check of the saved cap table that lists the problems a founder should fix before an investor sees it, each
   with a severity (`error`, `warning` or `info`), a code, a short message and the holder or field it concerns.
