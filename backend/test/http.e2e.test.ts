@@ -1,7 +1,8 @@
-/** Drives the real server over Streamable HTTP, including the Host header guard. */
+/** Drives the real server over Streamable HTTP, including the Host and Origin guards and the CLI flags. */
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { mkdtempSync } from 'node:fs';
 import http from 'node:http';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -11,24 +12,42 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.join(here, '..', '..');
 const entry = path.join(here, '..', 'src', 'index.ts');
 const home = mkdtempSync(path.join(os.tmpdir(), 'fk-http-'));
-const port = 34_000 + Math.floor(Math.random() * 1000);
-const base = `http://127.0.0.1:${port}`;
 
 let child: ChildProcessWithoutNullStreams;
+let port = 0;
+let base = '';
 
 /**
- * Resolves when the server says it is listening (index.ts prints that after listen() returns), or
- * fails at once if it exits first. No deadline of its own: starting from source (tsx) is slow on a
- * loaded machine, and a server that hangs is caught by the hook timeout in vitest.config.mjs.
+ * Resolves with the bound port when the server says it is listening (index.ts prints the port after
+ * listen() returns), or fails at once if it exits first. No deadline of its own: starting from source
+ * (tsx) is slow on a loaded machine, and a server that hangs is caught by the hook timeout in
+ * vitest.config.mjs.
  */
-function listening(proc: ChildProcessWithoutNullStreams): Promise<void> {
+function listening(proc: ChildProcessWithoutNullStreams): Promise<number> {
   return new Promise((resolve, reject) => {
     let err = '';
     proc.stderr.on('data', (chunk: Buffer) => {
       err = (err + chunk.toString('utf8')).slice(-4000);
-      if (/listening on http:\/\//.test(err)) resolve();
+      const match = err.match(/listening on http:\/\/[^:\s]+:(\d+)\/mcp/);
+      if (match) resolve(Number(match[1]));
     });
     proc.on('exit', (code, signal) => reject(new Error(`the HTTP server exited (${signal ?? code}) before listening. stderr: ${err.trim()}`)));
+  });
+}
+
+function start(args: string[], env: NodeJS.ProcessEnv = {}): ChildProcessWithoutNullStreams {
+  return spawn(process.execPath, ['--import', 'tsx', entry, '--http', ...args], {
+    cwd: repoRoot,
+    env: { ...process.env, FOUNDERKIT_HOME: home, ...env },
+  });
+}
+
+/** Waits for a server expected to fail at startup; resolves with its exit code and stderr. */
+function exited(proc: ChildProcessWithoutNullStreams): Promise<{ code: number | null; stderr: string }> {
+  return new Promise((resolve) => {
+    let stderr = '';
+    proc.stderr.on('data', (chunk: Buffer) => (stderr += chunk.toString('utf8')));
+    proc.on('exit', (code) => resolve({ code, stderr }));
   });
 }
 
@@ -85,27 +104,49 @@ async function modernCall(name: string, args: unknown, capabilities: unknown): P
   return { status: res.status, ...JSON.parse(frame ? frame.slice(6) : text) };
 }
 
-/** fetch() treats Host as a forbidden header, so the guard is tested with a raw request. */
-function rawPost(hostHeader: string): Promise<number> {
+interface RawReply {
+  status: number;
+  headers: http.IncomingHttpHeaders;
+  text: string;
+}
+
+/**
+ * fetch() treats Host and Origin as forbidden headers, so those guards are tested with a raw request.
+ * `host: ''` sends the request with no Host header (http.request otherwise fills it in).
+ */
+function raw(
+  method: string,
+  reqPath: string,
+  opts: { headers?: http.OutgoingHttpHeaders; body?: string; targetPort?: number } = {},
+): Promise<RawReply> {
   return new Promise((resolve, reject) => {
     const req = http.request(
-      { host: '127.0.0.1', port, path: '/mcp', method: 'POST', headers: { host: hostHeader, 'content-type': 'application/json', accept: 'application/json, text/event-stream' } },
+      { hostname: '127.0.0.1', port: opts.targetPort ?? port, path: reqPath, method, headers: opts.headers },
       (res) => {
-        res.resume();
-        resolve(res.statusCode ?? 0);
+        let text = '';
+        res.setEncoding('utf8');
+        res.on('data', (chunk: string) => (text += chunk));
+        res.on('end', () => resolve({ status: res.statusCode ?? 0, headers: res.headers, text }));
       },
     );
     req.on('error', reject);
-    req.end('{}');
+    if (opts.body !== undefined) req.write(opts.body);
+    req.end();
   });
 }
 
+const JSON_HEADERS = { 'content-type': 'application/json', accept: 'application/json, text/event-stream' };
+const LIST_BODY = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} });
+
+function rawPost(hostHeader: string): Promise<number> {
+  return raw('POST', '/mcp', { headers: { ...JSON_HEADERS, host: hostHeader }, body: '{}' }).then((r) => r.status);
+}
+
 beforeAll(async () => {
-  child = spawn(process.execPath, ['--import', 'tsx', entry, '--http', '--port', String(port)], {
-    cwd: repoRoot,
-    env: { ...process.env, FOUNDERKIT_HOME: home },
-  });
-  await listening(child);
+  // --port 0: the OS picks a free port, so parallel test runs never collide.
+  child = start(['--port', '0']);
+  port = await listening(child);
+  base = `http://127.0.0.1:${port}`;
   const health = await fetch(`${base}/health`);
   expect(health.ok).toBe(true);
 });
@@ -198,8 +239,141 @@ describe('founderkit over HTTP', () => {
     expect(Object.keys(without.result).sort()).toEqual(['content', 'structuredContent']);
   });
 
-  it('rejects a foreign Host header', async () => {
+  it('rejects a foreign Host header on /mcp and /health', async () => {
     await expect(rawPost('evil.example.com')).resolves.toBe(403);
     await expect(rawPost(`127.0.0.1:${port}`)).resolves.not.toBe(403);
+    const health = await raw('GET', '/health', { headers: { host: 'evil.example.com' } });
+    expect(health.status).toBe(403);
+    expect(health.headers['access-control-allow-origin']).toBeUndefined();
+  });
+
+  it('allows local browser origins with CORS, and refuses a foreign Origin without running the tool', async () => {
+    const local = await raw('POST', '/mcp', { headers: { ...JSON_HEADERS, origin: 'http://localhost:3400' }, body: LIST_BODY });
+    expect(local.status).toBe(200);
+    expect(local.headers['access-control-allow-origin']).toBe('http://localhost:3400');
+    expect(local.headers.vary).toBe('Origin');
+
+    const preflight = await raw('OPTIONS', '/mcp', { headers: { origin: 'http://127.0.0.1:3400', 'access-control-request-method': 'POST', 'access-control-request-headers': 'content-type, mcp-protocol-version' } });
+    expect(preflight.status).toBe(204);
+    expect(preflight.headers['access-control-allow-origin']).toBe('http://127.0.0.1:3400');
+    expect(preflight.headers['access-control-allow-headers']).toBe('content-type, mcp-protocol-version');
+
+    const before = await rpc('tools/call', { name: 'founder_dashboard', arguments: {} });
+    const resetBody = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'reset_workspace', arguments: { mode: 'empty' } } });
+    const evil = await raw('POST', '/mcp', { headers: { ...JSON_HEADERS, origin: 'https://evil.example' }, body: resetBody });
+    expect(evil.status).toBe(403);
+    expect(evil.headers['access-control-allow-origin']).toBeUndefined();
+    expect(JSON.parse(evil.text).error.message).toBe('Invalid Origin: evil.example');
+    const evilPreflight = await raw('OPTIONS', '/mcp', { headers: { origin: 'https://evil.example', 'access-control-request-method': 'POST' } });
+    expect(evilPreflight.status).toBe(403);
+    expect(evilPreflight.headers['access-control-allow-origin']).toBeUndefined();
+    // The refused call did not reset the workspace.
+    const after = await rpc('tools/call', { name: 'founder_dashboard', arguments: {} });
+    expect(after.result.structuredContent.workspace.company.name).toBe(before.result.structuredContent.workspace.company.name);
+    expect(after.result.structuredContent.workspace.isSample).toBe(before.result.structuredContent.workspace.isSample);
+  });
+
+  it('is stateless: no session id, DELETE and GET on /mcp are 405', async () => {
+    const init = await fetch(`${base}/mcp`, {
+      method: 'POST',
+      headers: { ...JSON_HEADERS, 'mcp-protocol-version': '2025-06-18' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 't', version: '0' } } }),
+    });
+    expect(init.status).toBe(200);
+    expect(init.headers.get('mcp-session-id')).toBeNull();
+    await init.text();
+    const del = await raw('DELETE', '/mcp');
+    expect(del.status).toBe(405);
+    const get = await raw('GET', '/mcp', { headers: { accept: 'text/event-stream' } });
+    expect(get.status).toBe(405);
+  });
+
+  it('answers bad JSON with 400 -32700, a missing Content-Type with 415 and a 5 MB body with 413', async () => {
+    const bad = await raw('POST', '/mcp', { headers: JSON_HEADERS, body: '{bad' });
+    expect(bad.status).toBe(400);
+    expect(JSON.parse(bad.text).error.code).toBe(-32_700);
+    const noType = await raw('POST', '/mcp', { headers: { accept: JSON_HEADERS.accept }, body: LIST_BODY });
+    expect(noType.status).toBe(415);
+    const noAccept = await raw('POST', '/mcp', { headers: { 'content-type': 'application/json' }, body: LIST_BODY });
+    expect(noAccept.status).toBe(406);
+    const huge = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list', params: { pad: 'x'.repeat(5 * 1024 * 1024) } });
+    const big = await raw('POST', '/mcp', { headers: JSON_HEADERS, body: huge });
+    expect(big.status).toBe(413);
+    expect(big.headers.connection).toBe('close');
+    expect(JSON.parse(big.text).error.message).toContain('4194304');
+    // Still serving after all of them.
+    expect((await fetch(`${base}/health`)).status).toBe(200);
+  });
+});
+
+describe('HTTP CLI flags', () => {
+  it('--allowed-hosts accepts a tunnel host (normalized) for both Host and Origin, and nothing else', async () => {
+    // Passed as a full URL with a port: normalized to the hostname.
+    const tunnel = start(['--port', '0', '--allowed-hosts', 'https://Tunnel.Example:443/']);
+    try {
+      const tunnelPort = await listening(tunnel);
+      const viaHost = await raw('POST', '/mcp', { targetPort: tunnelPort, headers: { ...JSON_HEADERS, host: 'tunnel.example' }, body: LIST_BODY });
+      expect(viaHost.status).toBe(200);
+      const viaHostPort = await raw('POST', '/mcp', { targetPort: tunnelPort, headers: { ...JSON_HEADERS, host: `tunnel.example:${tunnelPort}` }, body: LIST_BODY });
+      expect(viaHostPort.status).toBe(200);
+      const viaOrigin = await raw('POST', '/mcp', { targetPort: tunnelPort, headers: { ...JSON_HEADERS, origin: 'https://tunnel.example' }, body: LIST_BODY });
+      expect(viaOrigin.status).toBe(200);
+      expect(viaOrigin.headers['access-control-allow-origin']).toBe('https://tunnel.example');
+      // Localhost still works alongside the tunnel host.
+      expect((await raw('GET', '/health', { targetPort: tunnelPort })).status).toBe(200);
+      // Other hosts and origins stay refused.
+      expect((await raw('POST', '/mcp', { targetPort: tunnelPort, headers: { ...JSON_HEADERS, host: 'other.example' }, body: LIST_BODY })).status).toBe(403);
+      expect((await raw('POST', '/mcp', { targetPort: tunnelPort, headers: { ...JSON_HEADERS, origin: 'https://other.example' }, body: LIST_BODY })).status).toBe(403);
+    } finally {
+      tunnel.kill();
+    }
+  });
+
+  it('exits 1 with a plain message when the port is already in use', async () => {
+    const second = start(['--port', String(port)]);
+    const result = await exited(second);
+    expect(result.code).toBe(1);
+    expect(result.stderr).toContain('could not start the HTTP server');
+    expect(result.stderr).toContain(`port ${port} on 127.0.0.1 is already in use`);
+    expect(result.stderr).not.toContain('EADDRINUSE');
+  });
+
+  it('exits 1 with a plain message for an invalid --port', async () => {
+    for (const bad of ['99999', 'abc']) {
+      const result = await exited(start(['--port', bad]));
+      expect(result.code).toBe(1);
+      expect(result.stderr).toContain('--port must be a whole number from 0 to 65535');
+    }
+  });
+
+  it('exits cleanly on SIGTERM even when a stalled request holds a connection open', async () => {
+    const proc = start(['--port', '0']);
+    const procPort = await listening(proc);
+    let socket: net.Socket | undefined;
+    try {
+      // Headers sent, body never finished: this connection is active, not idle, so close() alone would wait for it.
+      await new Promise<void>((resolve, reject) => {
+        socket = net.connect(procPort, '127.0.0.1', () => {
+          socket!.write(
+            `POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:${procPort}\r\nContent-Type: application/json\r\nAccept: application/json, text/event-stream\r\nContent-Length: 100\r\n\r\n{"jsonrpc":`,
+            (err) => (err ? reject(err) : resolve()),
+          );
+        });
+        socket.on('error', reject);
+      });
+      const exit = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve) => proc.on('exit', (code, signal) => resolve({ code, signal })));
+      let clearGuard = () => {};
+      const guard = new Promise<never>((_, reject) => {
+        const timer = setTimeout(() => reject(new Error('the server did not exit after SIGTERM')), 15_000);
+        clearGuard = () => clearTimeout(timer);
+      });
+      proc.kill('SIGTERM');
+      const result = await Promise.race([exit, guard]);
+      clearGuard();
+      expect(result.code).toBe(0);
+    } finally {
+      socket?.destroy();
+      proc.kill('SIGKILL');
+    }
   });
 });
