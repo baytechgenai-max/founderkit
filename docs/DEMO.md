@@ -64,7 +64,7 @@ so neither is copied into the other by itself; when one is empty and the other i
 
 ```bash
 npm run build && npm run demo:build      # writes infra/web-demo/dist/ (npm run verify does both)
-PLAYWRIGHT_CORE=/path/to/playwright-core npm run demo:check   # 82 checks in headless Chrome
+PLAYWRIGHT_CORE=/path/to/playwright-core npm run demo:check   # 84 checks in headless Chrome
 ```
 
 The build refuses to write if the output contains a local path, a personal email address or anything that looks
