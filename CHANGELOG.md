@@ -30,6 +30,20 @@ All notable changes are listed here. Versions follow semantic versioning.
   from another machine or a shared drive is not trusted). A save whose lock is within 250 ms of the 10 s stale
   time is refused (`LockLost`) instead of renaming where another process could take the lock over; and the lock
   is checked before an unreadable workspace file is moved aside, so a newer save is never moved to a backup.
+- **Cofounder equity split** (new read-only tool `cofounder_split`; `cofounderSplit` in `@founderkit/core`):
+  split founder equity among 2 to 12 cofounders from weighted factor scores. Each cofounder gives `scores` 0 to
+  10 on `role`, `commitment`, `idea` and `capital` (a factor left out counts as 0), and `factorWeights` sets how
+  much each factor counts as relative weights (e.g. `{ role: 40, commitment: 35, idea: 25 }`); omitted, every
+  factor someone scored above 0 weighs 1, and a factor left out of `factorWeights` weighs 0. Points are the sum
+  of (weight x score); each share is rounded to 0.01% by largest remainder (`apportion`, ties to the earlier
+  cofounder) so the percentages add up to exactly 100 (`basisPoints` sum to 10000). Shared vesting (`startDate`
+  default today, `cliffMonths` default 12, `totalMonths` default 48) gives the cliff date, the first vest date,
+  the fully vested date and a monthly schedule of each cofounder's cumulative vested percent of the company.
+  Warnings cover a 0% cofounder, a 50/50 split or exact 50% stake, a stake of 85% or more, a stake under 5%, a
+  weighted factor nobody scored, scored factors given no weight, a missing score, no cliff, a cliff equal to the
+  period and a period under 12 months. Text: a split table, factor weights, vesting terms, the monthly table and
+  the warnings; `structuredContent` is `{ cofounders, totalPoints, factorWeights, vesting, schedule, warnings }`.
+  Reads nothing from the saved workspace and changes nothing (read-only, no `save` field); no view change.
 - **SAFE and note scenarios** (new read-only tool `safe_scenarios`; `safeScenarios` in `@founderkit/core`): what
   one SAFE or convertible note converts to at 1 to 10 next-round pre-money valuations (default 0.5x, 0.75x, 1x,
   1.5x and 2x its valuation cap). Pick a saved SAFE or note by `id` or 0-based `index` (SAFEs first, then notes;

@@ -88,10 +88,10 @@ Publish checklist:
       replies should shrink (`key_decisions/2026-12-11-response-shape.md`, decision 4)
 - [ ] `CHANGELOG.md`: give the 0.1.0 entry its release date
 - [ ] Install the packed tarball in a throwaway directory; `founderkit-mcp --version` and a stdio `tools/list`
-      must work (36 tools: 32 for the model, 4 visible only to the view; 5 prompts)
+      must work (37 tools: 33 for the model, 4 visible only to the view; 5 prompts)
 - [ ] The packed tarball serves the HTTP transport: `npm run check:pack` (CI `pack` job) unpacks it in a temp
       folder, starts `node package/dist/index.js --http` on a free port, gets `/health` (200, `{ ok: true,
-      version }`) and `founder_dashboard` over HTTP (36 tools), and stops it
+      version }`) and `founder_dashboard` over HTTP (37 tools), and stops it
 - [ ] `VERSION` in `backend/src/server.ts` matches `backend/package.json`
 - [ ] README: replace "not on npm yet" with `npx -y founderkit-mcp`
 - [ ] Tag the release (`v0.1.0`)
