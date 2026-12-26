@@ -53,6 +53,22 @@ All notable changes are listed here. Versions follow semantic versioning.
   fraction and a state change use the same message. The ownership percentages stay rounded per row to match the
   assistant's summary (`apportion()` is still not used by the view; call 12, review 2026-12-13). No tool or
   server change.
+- **Frontend view QA hardening** (accessibility, long text, empty states, themes, rounding display): 80-character
+  names with no spaces (company, holder, investor, SAFE, round, offer) wrap instead of widening the page
+  (`overflow-wrap: anywhere` inherited from `#app`, `min-width: 0` on the header title and pipeline columns,
+  overview cards single-column at 360 px and below), and the secondary sale and option grant editors get the
+  wrapping row layout the notes editor has. The term sheet comparison chart axis names the payout difference
+  instead of a mislabelled "sale price from -$… to +$…"; metric grades on the overview card carry their grade word
+  (`(great)`), so colour never carries it alone; a tiny real founder stake reads "<0.1%" on the overview as on
+  the cap table. The empty cap table keeps its editor open and focused after its first shareholder, and opens it
+  when no holder has shares; closing the cap table audit returns focus to the cap table tab; the overview's
+  "Nothing entered yet" banner now shows only when nothing has been entered anywhere it reports on (payroll,
+  hires, SAFEs, notes, grants, the pool, a round, later rounds, offers, secondaries, a pipeline target or round
+  name, a non-MRR metric or an update all count). New `frontend/test/accessibility.display.test.ts` (named
+  controls, scoped tables with captions, focusable named scroll boxes, labelled SVGs, unique ids, resolving ARIA
+  references, heading order, roving tabs, no negative zero, light/dark CSS token parity, no hard-coded colour)
+  and `frontend/test/overview.display.test.ts`; the browser check adds the update view, the three cap-table
+  panels, the what-if banner and the empty workspace to its responsive/a11y/axe sweeps, plus a long-text suite.
 - **SAFE and note scenarios** (new read-only tool `safe_scenarios`; `safeScenarios` in `@founderkit/core`): what
   one SAFE or convertible note converts to at 1 to 10 next-round pre-money valuations (default 0.5x, 0.75x, 1x,
   1.5x and 2x its valuation cap). Pick a saved SAFE or note by `id` or 0-based `index` (SAFEs first, then notes;
