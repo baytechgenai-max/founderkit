@@ -36,7 +36,7 @@ inlines every dependency, so the tarball is five files (`dist/index.js`, `dist/a
 `README.md`, `LICENSE`) and declares no runtime dependencies, so it installs offline.
 
 ```bash
-npm run verify                 # typecheck, tests, both builds
+npm run verify                 # typecheck, tests, both builds and the web demo build
 npm pack -w backend            # writes founderkit-mcp-<version>.tgz
 npm run check:pack             # pack, unpack in a temp folder, serve HTTP from the tarball, call it
 npm publish -w backend         # publishes the server package (owner only)
@@ -126,7 +126,7 @@ part of the post.]
 > - Local only: your workspace is one JSON file, no account, no telemetry.
 > - The math is a dependency-free TypeScript library with hand-checked tests. The server and the view share one
 >   engine, and tests check that the model's summary and the UI agree.
-> - Cap tables import from a Carta-style stockholder CSV.
+> - Cap tables import from an Open Cap Table Format export (`.ocf.zip`, as Carta and Pulley write) or a CSV.
 > - It also drafts the monthly investor update from the same numbers, each with the change since the update you
 >   last recorded as sent, and follows up last month's goals and asks.
 > - MIT. Built for MCP Apps hosts such as Claude and VS Code. So far it is tested in a local test host built on
@@ -176,7 +176,7 @@ Title: `Show HN: FounderKit – compare term sheets on your own cap table, insid
 >
 > It is a planning model, not legal advice; board seats, protective provisions and anti-dilution are not compared.
 
-First comment: the honest limits (one priced round at a time, exit payouts ignore taxes and option vesting, benchmarks
+First comment: the honest limits (taxes, option expiry and early exercise are not modelled; benchmarks
 are rules of thumb), plus a short explanation of how post-money SAFEs are modeled.
 
 ## X thread

@@ -184,7 +184,7 @@ stable element ids, so a view can be rearranged without touching `main.ts`.
 ## Why a single-file view
 
 MCP Apps hosts render one HTML resource; relative script and CSS URLs would 404. Vite's single-file plugin inlines
-everything; the resource is about 343 kB (97 kB gzipped, 2026-12-15). The MCP SDK's client and core modules are marked side-effect
+everything; the resource is about 735 kB (214 kB gzipped, 2026-12-26). The MCP SDK's client and core modules are marked side-effect
 free in `frontend/vite.config.ts`; `frontend/scripts/sdk-treeshake-smoke.mjs` checks that the protocol still works
 with that setting (rerun it after an SDK upgrade). The same file opens directly in a
 browser for design work, where it runs in demo mode on bundled sample data.
@@ -204,6 +204,6 @@ browser for design work, where it runs in demo mode on bundled sample data.
 ## Deliberate limits
 
 - No cloud sync, accounts or telemetry.
-- Option grants carry a strike price and exercise (spread in the exit, strike cash to the company: `code/src/waterfall.ts`); the plain `optionsGranted` total has no strike. Taxes, vesting and expiry are not modelled.
+- Option grants carry a strike price, optional monthly vesting (grant date, months, cliff; only vested shares are exercisable and paid at an exit) and exercise (spread in the exit, strike cash to the company: `code/src/waterfall.ts`); the plain `optionsGranted` total has no strike. Taxes, option expiry and early exercise are not modelled.
 - The option pool is a single unissued bucket; grants are `optionGrants` rows when entered, else one `optionsGranted` total.
 - Invoices, bank feeds and live accounting integrations are out of scope; this is a planning tool.
