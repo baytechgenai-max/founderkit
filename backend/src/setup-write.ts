@@ -1203,6 +1203,51 @@ export function backup(file: string, date: Date): string {
   return copy;
 }
 
+/** Windows rename contention codes: another process (an editor, antivirus, the indexer) has the file open. */
+const WINDOWS_RENAME_CONTENTION = new Set(['EPERM', 'EACCES', 'EBUSY']);
+/** How long a Windows replace of a config file keeps retrying before the error is reported (ms). */
+const WINDOWS_RENAME_RETRY_MS = 10_000;
+
+/** Sleeps this thread without spinning: Node's main thread has no synchronous sleep. */
+function sleepSync(ms: number): void {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+/** Knobs for the sync rename retry; production uses the defaults, tests inject fakes. */
+export interface RenameSyncRetryHooks {
+  platform?: NodeJS.Platform;
+  rename?: (from: string, to: string) => void;
+  sleep?: (ms: number) => void;
+  now?: () => number;
+  retryMs?: number;
+}
+
+/**
+ * `fs.renameSync`, retried briefly on Windows, as the store's `renameReplacing` does for the
+ * workspace: replacing a config file that an editor (VS Code watching its mcp.json), antivirus scan
+ * or the search indexer has open fails there with EPERM, EACCES or EBUSY for a few milliseconds, or
+ * longer while a busy reader keeps reopening it. Here: up to about 10 s, then the error. Elsewhere
+ * it is a plain rename.
+ */
+export function renameSyncReplacing(from: string, to: string, hooks: RenameSyncRetryHooks = {}): void {
+  const platform = hooks.platform ?? process.platform;
+  const rename = hooks.rename ?? fs.renameSync;
+  const sleep = hooks.sleep ?? sleepSync;
+  const now = hooks.now ?? Date.now;
+  const retryMs = hooks.retryMs ?? WINDOWS_RENAME_RETRY_MS;
+  const started = now();
+  for (let attempt = 0; ; attempt++) {
+    try {
+      rename(from, to);
+      return;
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code ?? '';
+      if (platform !== 'win32' || !WINDOWS_RENAME_CONTENTION.has(code) || now() - started > retryMs) throw err;
+      sleep(Math.min(10 * 2 ** attempt, 250));
+    }
+  }
+}
+
 /** Writes through a temporary file in the same folder and a rename, keeping the file's permissions. */
 function writeAtomic(file: string, text: string, newMode?: number): void {
   fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -1215,7 +1260,7 @@ function writeAtomic(file: string, text: string, newMode?: number): void {
   const temp = `${file}.founderkit-${process.pid}.tmp`;
   fs.writeFileSync(temp, text, mode === undefined ? undefined : { mode });
   if (mode !== undefined) fs.chmodSync(temp, mode);
-  fs.renameSync(temp, file);
+  renameSyncReplacing(temp, file);
 }
 
 /** Claude Code entries for one project (local scope), which win over the user entry there. */

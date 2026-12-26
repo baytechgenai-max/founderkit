@@ -945,23 +945,44 @@ export class WorkspaceNotWritable extends Error {
   }
 }
 
+/** Windows rename contention codes: another process (a reader, antivirus, the indexer) has the file open. */
+const WINDOWS_RENAME_CONTENTION = new Set(['EPERM', 'EACCES', 'EBUSY']);
+/** How long a Windows replace keeps retrying before the error is reported (ms). */
+const WINDOWS_RENAME_RETRY_MS = 10_000;
+
+/** Knobs for the rename retry; production uses the defaults, tests inject fakes. */
+export interface RenameRetryHooks {
+  rename?: (from: string, to: string) => Promise<void>;
+  sleep?: (ms: number) => Promise<void>;
+  now?: () => number;
+  retryMs?: number;
+}
+
 /**
  * `fs.rename`, retried briefly on Windows. There, replacing a file that another process has open
  * (a reader, an antivirus scan, the search indexer) fails with EPERM, EACCES or EBUSY for a few
  * milliseconds, or longer while a busy reader keeps reopening it; graceful-fs retries the same way (for
  * up to a minute). Here: up to about 10 s, then the error. Elsewhere it is a plain rename.
  */
-export async function renameReplacing(from: string, to: string, platform: NodeJS.Platform = process.platform): Promise<void> {
-  const transient = new Set(['EPERM', 'EACCES', 'EBUSY']);
-  const started = Date.now();
+export async function renameReplacing(
+  from: string,
+  to: string,
+  platform: NodeJS.Platform = process.platform,
+  hooks: RenameRetryHooks = {},
+): Promise<void> {
+  const rename = hooks.rename ?? ((a: string, b: string) => fs.rename(a, b).then(() => undefined));
+  const sleep = hooks.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+  const now = hooks.now ?? Date.now;
+  const retryMs = hooks.retryMs ?? WINDOWS_RENAME_RETRY_MS;
+  const started = now();
   for (let attempt = 0; ; attempt++) {
     try {
-      await fs.rename(from, to);
+      await rename(from, to);
       return;
     } catch (err) {
       const code = (err as NodeJS.ErrnoException).code ?? '';
-      if (platform !== 'win32' || !transient.has(code) || Date.now() - started > 10_000) throw err;
-      await new Promise((resolve) => setTimeout(resolve, Math.min(10 * 2 ** attempt, 250)));
+      if (platform !== 'win32' || !WINDOWS_RENAME_CONTENTION.has(code) || now() - started > retryMs) throw err;
+      await sleep(Math.min(10 * 2 ** attempt, 250));
     }
   }
 }
@@ -1319,7 +1340,8 @@ export class Store {
   private async keepCorrupt(): Promise<void> {
     const backup = `${this.file}.corrupt-${Date.now()}-${process.pid}-${(corruptBackupSeq += 1)}`;
     try {
-      await fs.rename(this.file, backup);
+      // Same Windows retry as the save's rename: another reader may still have the corrupt file open.
+      await renameReplacing(this.file, backup);
     } catch (err) {
       // Gone already (deleted by hand meanwhile): nothing to keep.
       if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw asWriteError(err, this.dir);
