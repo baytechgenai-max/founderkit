@@ -7,6 +7,10 @@
  * standard Intel runner (`macos-15-intel`, 4 CPU, listed with the free public-repo runners)
  * instead of the arm64 pool, the whole `npm run verify` still runs on macOS and Windows (no
  * test is skipped or removed), and the job has the same 20-minute ceiling as the Linux verify.
+ *
+ * Windows also has its own job on Node 24 (the release workflow's and the dev machines' Node,
+ * as in the sibling repos' windows-latest jobs), so a Windows-only failure is easy to spot and
+ * Node 24 is covered on Windows; the `os` matrix keeps Windows on Node 22.
  */
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -68,5 +72,28 @@ describe('CI workflow: the macOS runner and the gate', () => {
 
   it('the script the macOS job runs is the full gate: typecheck, tests, builds and the web demo build', () => {
     expect(pkg.scripts.verify).toBe('npm run typecheck && npm test && npm run build && npm run demo:build');
+  });
+});
+
+describe('CI workflow: the Windows job on Node 24', () => {
+  const windows = job('windows');
+  const text = windows.join('\n');
+
+  it('runs on windows-latest with Node 24 and npm ci, as a single job (no matrix)', () => {
+    expect(text).toMatch(/^\s+runs-on: windows-latest$/m);
+    expect(text).toContain('node-version: 24');
+    expect(text).toContain('run: npm ci');
+    expect(text).not.toContain('${{ matrix.');
+  });
+
+  it('runs the whole gate, one step each (typecheck, builds, tests, web demo build), with no continue-on-error', () => {
+    const steps = [...text.matchAll(/^\s+- run: (.+)$/gm)].map((m) => m[1]!.trim());
+    const verifySteps = pkg.scripts.verify!.split('&&').map((s) => s.trim());
+    expect(steps).toEqual(['npm ci', 'npm run typecheck', 'npm run build', 'npm test', 'npm run demo:build']);
+    // Every command `npm run verify` runs is run here too; the order differs only so typecheck
+    // fails fast before the builds and both get their own step in the log.
+    expect(new Set(steps)).toEqual(new Set(['npm ci', ...verifySteps]));
+    expect(text).not.toContain('continue-on-error');
+    expect(text).toMatch(/^\s+timeout-minutes: 20$/m);
   });
 });

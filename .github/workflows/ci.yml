@@ -76,6 +76,28 @@ jobs:
       - run: npm ci
       - run: npm run verify
 
+  # Windows on Node 24: the Node the release workflow and the dev machines run, and the Node the
+  # sibling repos' windows-latest jobs use (the `os` matrix keeps Windows on Node 22, as on macOS).
+  # Its own job so a Windows-only failure is easy to spot; the steps are the whole `verify` gate
+  # (typecheck, both builds, every test, the web demo build), one per step for a clear log.
+  # Checkouts stay LF through .gitattributes (backend/test/install.test.ts checks it), and the
+  # Windows-only branches of the lock, rename retry and setup path tests run here.
+  windows:
+    name: verify (windows, Node 24)
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run build
+      - run: npm test
+      - run: npm run demo:build
+
   # mcp-app-check, the MCP App checker (run from TripCanvas, pinned to a full commit SHA): the
   # tools and the view against the MCP Apps spec and host rules, the view loaded in the official
   # AppBridge in headless Chrome; warnings fail too. Every model-facing tool is called once with
