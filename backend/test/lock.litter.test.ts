@@ -12,7 +12,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, utimesSy
 import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
-import { LockLost, Store, lockMachine, saveTempFile } from '../src/store';
+import { LockLost, Store, lockMachine, renameReplacing, saveTempFile } from '../src/store';
 
 const tmp = (): string => mkdtempSync(path.join(os.tmpdir(), 'fk-tmplitter-'));
 /** A pid no process has (pids are far below 2^30 on macOS and Linux). */
@@ -200,6 +200,66 @@ describe('the fence before the rename (closer to atomic)', () => {
     });
     expect((await store.load()).runway.cash).toBe(21);
     expect(readdirSync(dir)).toEqual(['workspace.json']);
+  });
+
+  it('on Windows a rename retried while another process holds the file stops when the fence fails, instead of overwriting a newer save', async () => {
+    // The fence check happens before the rename starts. On Windows the rename itself can be retried for up to
+    // 10 s (WINDOWS_RENAME_RETRY_MS, the same as the lock's stale time) while a reader keeps the file open; a
+    // save that kept retrying could rename after another process had taken the lock over and saved. The fence
+    // runs again before every retry.
+    let calls = 0;
+    const waits: number[] = [];
+    let t = 0;
+    let checks = 0;
+    const eperm = (): NodeJS.ErrnoException => Object.assign(new Error('EPERM: simulated reader'), { code: 'EPERM' });
+    await expect(
+      renameReplacing('workspace.json.1.tmp', 'workspace.json', 'win32', {
+        rename: async () => {
+          calls++;
+          throw eperm();
+        },
+        sleep: async (ms) => {
+          waits.push(ms);
+          t += ms;
+        },
+        now: () => t,
+        beforeRetry: async () => {
+          checks++;
+          if (checks === 2) throw new LockLost('workspace.json.lock');
+        },
+      }),
+    ).rejects.toBeInstanceOf(LockLost);
+    // Attempt 1 fails; the fence passes before retry 1 (10 ms wait); attempt 2 fails; the fence refuses before
+    // retry 2, so there is no third attempt and no second wait.
+    expect(calls).toBe(2);
+    expect(waits).toEqual([10]);
+  });
+
+  it('a Windows save whose rename keeps meeting a reader re-checks its fence between retries, stops with LockLost and keeps the workspace', async () => {
+    const dir = tmp();
+    const store = new Store(dir, { lockStaleMs: 200 });
+    await store.update((w) => void (w.runway.cash = 1));
+    const before = readFileSync(store.file, 'utf8');
+    const { promises } = await import('node:fs');
+    let renames = 0;
+    const rename = vi.spyOn(promises, 'rename').mockImplementation(async () => {
+      renames++;
+      throw Object.assign(new Error('EPERM: simulated reader'), { code: 'EPERM' });
+    });
+    const platform = Object.getOwnPropertyDescriptor(process, 'platform')!;
+    Object.defineProperty(process, 'platform', { value: 'win32', configurable: true });
+    try {
+      await expect(store.update((w) => void (w.runway.cash = 99))).rejects.toBeInstanceOf(LockLost);
+    } finally {
+      Object.defineProperty(process, 'platform', platform);
+      rename.mockRestore();
+    }
+    expect(renames).toBeGreaterThan(0);
+    expect(readFileSync(store.file, 'utf8')).toBe(before);
+    expect(readdirSync(dir).filter((f) => f.endsWith('.tmp') || f.endsWith('.lock'))).toEqual([]);
+    // The next save works.
+    await store.update((w) => void (w.runway.cash = 7));
+    expect((await store.load()).runway.cash).toBe(7);
   });
 
   it('checks its lock before moving an unreadable workspace aside, so a newer save is not moved to a backup', async () => {

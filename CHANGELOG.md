@@ -4,6 +4,21 @@ All notable changes are listed here. Versions follow semantic versioning.
 
 ## 0.1.0 (unreleased)
 
+- **QA round 40 fixes** (no tool or UI change):
+  - The dilution path (`computeRoundPath`) looks each carried row back up by the unique holder id
+    `computeCapTable` gave it (new shared `resolveHolders`), instead of the id the raw holder was sent with. After
+    round 39's unique ids, a repeated holder id found the last holder sent with it (the first holder took the
+    other's pro-rata right and preferred terms in later rounds and in the exit after them) and a holder whose id
+    collides with a reserved row id (`new-investors`, `option-pool`, `options-granted`) was not found at all
+    (losing its preferred terms and pro-rata right from the second round on). Same table, same later rounds and
+    exit payouts as with distinct ids.
+  - The save fence is checked again before every Windows rename retry (`renameReplacing`'s `beforeRetry`): a
+    Windows replace retried for up to 10 s while a reader holds the file open could outlive the lock's 10 s stale
+    time and rename over a newer save; it now stops with `LockLost`.
+  - `cofounder_split`: a cofounder whose weighted points are positive but round below 0.01% is warned that their
+    share rounds to 0.00% (it said "no points from the weighted factors"); a positive factor weight too small for
+    the display reads `<0.01%` / `<0.000001` instead of 0; and `totalPoints` (and the table's Total row) is the
+    sum of the rounded cofounder `points`, so the Points column adds up.
 - **Founder split panel in the cap table view**: when the assistant calls `cofounder_split` (round 39), the cap
   table view now shows the result at the top as a **Founder split** panel: tiles (cofounders, total points,
   vesting months with the cliff, fully vested date); the split table with each cofounder's title, weighted factor

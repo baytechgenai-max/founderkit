@@ -11,7 +11,8 @@
  * - Each cofounder's share is points / total points as a percent, rounded to 0.01% by largest remainder
  *   (`apportion`, 2 decimals): the largest fractional remainders get the leftover hundredths first, ties to the
  *   earlier cofounder in the list. The percentages add up to exactly 100 (basis points to exactly 10000), and
- *   each part moves by less than 0.01 from the exact share.
+ *   each part moves by less than 0.01 from the exact share. A cofounder's `points` are rounded to 4 decimals and
+ *   `totalPoints` is the sum of those rounded points, so a table's Points column adds up to its total.
  *
  * Vesting (shared by every cofounder): nothing vests before `cliffMonths` (default 12); at the cliff month
  * `cliffMonths / totalMonths` of each cofounder's grant vests, then 1/totalMonths each month through
@@ -149,10 +150,11 @@ const round = (n: number, digits: number): number => {
   return Math.round(n * u) / u || 0;
 };
 
-/** A number as compact text: 40, 2.5, 0.25 (no trailing zeros). */
+/** A number as compact text: 40, 2.5, 0.25 (no trailing zeros); a positive weight too small for 6 decimals reads "<0.000001", not 0. */
 const trimNum = (n: number): string => {
   const s = n.toFixed(6);
-  return s.includes('.') ? s.replace(/0+$/, '').replace(/[.]$/, '') : s;
+  const t = s.includes('.') ? s.replace(/0+$/, '').replace(/[.]$/, '') : s;
+  return n > 0 && t === '0' ? '<0.000001' : t;
 };
 
 /** Today in the local timezone, as FounderKit dates everything. */
@@ -259,6 +261,9 @@ export function cofounderSplit(input: CofounderSplitInput, options: CofounderSpl
     percentage: shares[i]!,
     basisPoints: basisPoints[i]!,
   }));
+  // The total is the sum of the cofounders' points as returned (4 decimals each), so the table's Points column
+  // adds up to its Total row (QA round 40; rates and shares are computed from the exact raw points above).
+  const totalPoints = round(allocations.reduce((s, a) => s + a.points, 0), 4);
 
   // Vesting terms and the monthly schedule.
   const rawVest = input.vesting === undefined || input.vesting === null ? {} : (input.vesting as unknown);
@@ -301,8 +306,15 @@ export function cofounderSplit(input: CofounderSplitInput, options: CofounderSpl
       if (a.basisPoints === 5000) warnings.push(`${a.name} holds exactly 50%: agree a tie-breaker in case of a deadlock.`);
     }
   }
-  for (const a of allocations) {
-    if (a.basisPoints === 0) warnings.push(`${a.name} gets 0%: no points from the weighted factors.`);
+  for (const [i, a] of allocations.entries()) {
+    if (a.basisPoints === 0) {
+      // Positive points can still be under 0.01% of the total: say so, rather than "no points" (QA round 40).
+      warnings.push(
+        rawPoints[i]! > 0
+          ? `${a.name} gets 0%: their points are positive, but their share is under 0.01% and rounds to 0.00%.`
+          : `${a.name} gets 0%: no points from the weighted factors.`,
+      );
+    }
     if (dominated && a.percentage >= 85) {
       warnings.push(`${a.name} holds ${a.percentage.toFixed(2)}%: the other cofounders together hold ${(100 - a.percentage).toFixed(2)}% (under 15%); check the split reflects what each will contribute.`);
     }
@@ -337,7 +349,7 @@ export function cofounderSplit(input: CofounderSplitInput, options: CofounderSpl
 
   return {
     cofounders: allocations,
-    totalPoints: round(rawTotal, 4),
+    totalPoints,
     factorWeights,
     vesting,
     schedule,

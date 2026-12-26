@@ -20,6 +20,7 @@
 import {
   computeCapTable,
   exitWaterfall,
+  resolveHolders,
   MAX_ROUND_SCENARIO_POOL_PCT,
   type AntiDilution,
   type AntiDilutionAdjustment,
@@ -152,7 +153,10 @@ export function laterRoundsOf(input: Pick<RoundPathInput, 'laterRounds'>): Price
  * their conversion price into the next round (the current price after any earlier adjustment).
  */
 function carryForward(prev: CapTableResult, prevInput: CapTableInput, roundNo: number, antiDilution: boolean): CapTableInput {
-  const original = new Map((prevInput.holders ?? []).map((h, i) => [h.id || `holder-${i + 1}`, h]));
+  // The rows carry the unique holder ids computeCapTable gave them (a repeated id or a reserved row id was
+  // prefixed `holder:`), so the raw holders are keyed by those same ids; otherwise a renamed holder is not found
+  // (its preferred terms and pro-rata right are dropped) and a repeated id finds the last holder sent with it.
+  const original = new Map(resolveHolders(prevInput.holders).map(({ id, holder }) => [id, holder]));
   const round = prevInput.round!;
   const roundName = prev.roundName ?? `Round ${roundNo}`;
   const terms = round.liquidation ?? {};

@@ -956,6 +956,11 @@ export interface RenameRetryHooks {
   sleep?: (ms: number) => Promise<void>;
   now?: () => number;
   retryMs?: number;
+  /**
+   * Called after a contention error and before each retry's backoff sleep; throw to stop retrying (the save
+   * checks its lock fence here, so a retried rename on Windows cannot outlive the lock's stale time).
+   */
+  beforeRetry?: () => Promise<void> | void;
 }
 
 /**
@@ -982,6 +987,7 @@ export async function renameReplacing(
     } catch (err) {
       const code = (err as NodeJS.ErrnoException).code ?? '';
       if (platform !== 'win32' || !WINDOWS_RENAME_CONTENTION.has(code) || now() - started > retryMs) throw err;
+      await hooks.beforeRetry?.();
       await sleep(Math.min(10 * 2 ** attempt, 250));
     }
   }
@@ -1181,7 +1187,7 @@ export class Store {
       // Only here, under the lock: a read never moves it.
       if (corrupt) await this.keepCorrupt();
       if (!(await stillHeld())) throw new LockLost(`${this.file}.lock`);
-    });
+    }, stillHeld);
     return ws;
   }
 
@@ -1252,9 +1258,11 @@ export class Store {
     };
     const margin = Math.min(LOCK_FENCE_MARGIN_MS, this.staleMs / 10);
     // The fence: the lock is still ours and the rename that follows starts at least `margin`
-    // before the stale time, so no waiter can take the lock over before it completes. POSIX
-    // rename has no compare-and-swap: a pause longer than `margin` between this check and the
-    // rename is the one window left (documented in logs/2026-12-26-r39-founder-tmp-litter.md).
+    // before the stale time, so no waiter can take the lock over before it completes. On
+    // Windows the replace is retried for up to 10 s (WINDOWS_RENAME_RETRY_MS); write() calls the
+    // fence again before every retry, so a retried rename cannot outlive the stale time either
+    // (QA round 40). POSIX rename has no compare-and-swap: a pause longer than `margin`
+    // between this check and the rename is the one window left (logs/2026-12-26-r39-founder-tmp-litter.md).
     const fence = async (): Promise<boolean> => {
       if (monoNow() - acquired + margin >= this.staleMs) return false;
       return stillHeld();
@@ -1348,13 +1356,20 @@ export class Store {
     }
   }
 
-  private async write(ws: Workspace, beforeRename?: () => Promise<void>): Promise<void> {
+  private async write(ws: Workspace, beforeRename?: () => Promise<void>, fence?: () => Promise<boolean>): Promise<void> {
     await fs.mkdir(this.dir, { recursive: true });
     const tmp = saveTempFile(this.file, process.pid, lockMachine(), randomUUID().slice(0, 8));
     try {
       await fs.writeFile(tmp, `${JSON.stringify(ws, null, 2)}\n`, { mode: 0o600 });
       await beforeRename?.();
-      await renameReplacing(tmp, this.file);
+      // On Windows the replace is retried for up to 10 s while another process (a reader, antivirus) holds the
+      // file open — as long as the lock's stale time. The fence is checked again before every retry, so a save
+      // whose lock went stale (or was taken over) stops here instead of renaming over a newer save later.
+      await renameReplacing(tmp, this.file, process.platform, {
+        beforeRetry: async () => {
+          if (fence && !(await fence())) throw new LockLost(`${this.file}.lock`);
+        },
+      });
     } catch (err) {
       // A full disk or a vanished directory must not leave a half-written temp file behind.
       await fs.rm(tmp, { force: true }).catch(() => undefined);
