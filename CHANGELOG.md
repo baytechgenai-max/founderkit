@@ -44,6 +44,15 @@ All notable changes are listed here. Versions follow semantic versioning.
   period and a period under 12 months. Text: a split table, factor weights, vesting terms, the monthly table and
   the warnings; `structuredContent` is `{ cofounders, totalPoints, factorWeights, vesting, schedule, warnings }`.
   Reads nothing from the saved workspace and changes nothing (read-only, no `save` field); no view change.
+- **Share rounding in the view follows the workspace state** (`frontend/src/ui/share-rounding.ts`): share counts
+  are whole numbers from 0 to 10^13, and the view used to round only a fraction typed in a share field. A workspace
+  that arrives with a fractional share count (a host result from an older server, a hand-made result, the demo
+  `?fractional` state) is now rounded on arrival — holders, options granted, unissued pool, option grants and
+  their exercises, secondary sales, a round's and later rounds' pool top-up shares — with the same message under
+  each field and the rounded counts in the status line ("Share counts are whole numbers: … 2.5 → 3."). A typed
+  fraction and a state change use the same message. The ownership percentages stay rounded per row to match the
+  assistant's summary (`apportion()` is still not used by the view; call 12, review 2026-12-13). No tool or
+  server change.
 - **SAFE and note scenarios** (new read-only tool `safe_scenarios`; `safeScenarios` in `@founderkit/core`): what
   one SAFE or convertible note converts to at 1 to 10 next-round pre-money valuations (default 0.5x, 0.75x, 1x,
   1.5x and 2x its valuation cap). Pick a saved SAFE or note by `id` or 0-based `index` (SAFEs first, then notes;

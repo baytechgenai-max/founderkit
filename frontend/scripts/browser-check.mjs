@@ -708,6 +708,32 @@ async function recentViews(page) {
 }
 
 /**
+ * Whole share counts react to state, not only to a typed edit (optimize call 9; 2026-12-26):
+ * a typed fraction in a shareholder's Shares field is rounded and explained; a workspace that
+ * arrives with fractions (`?fractional`) is rounded on arrival with its notes in the status.
+ */
+async function shareRounding(page) {
+  await page.viewport(1000);
+  const shares = "input[data-l='holders'][data-i='0'][data-k='shares']";
+  await page.goto('?ui=classic', '#captable');
+  await page.eval(`document.querySelector("details[data-keep='cap-editors']").open = true`);
+  await page.flush();
+  const before = await page.eval(`document.querySelector(${JSON.stringify(shares)}).value`);
+  await page.click(shares);
+  await page.selectAll(shares);
+  await page.type('4500000.5');
+  await page.key('Tab', 'Tab', 9);
+  await page.flush();
+  const typed = await page.eval(`({ value: document.querySelector(${JSON.stringify(shares)}).value, note: document.querySelector(${JSON.stringify(shares)}).closest('.row')?.nextElementSibling?.textContent ?? '', status: document.querySelector('[data-status]')?.textContent ?? '' })`);
+  check('share rounding: a typed fraction in a shareholder\'s shares is rounded and explained', typed.value === '4500001' && /Shares are whole numbers; saved 4500001\./.test(typed.note) && /4500001/.test(typed.status), { before, typed });
+
+  await page.goto('?ui=classic&fractional');
+  const arrived = await page.eval(`({ value: document.querySelector(${JSON.stringify(shares)})?.value ?? null, status: document.querySelector('[data-status]')?.textContent ?? '', note: document.querySelector(${JSON.stringify(shares)})?.closest('.row')?.nextElementSibling?.textContent ?? '', optionValue: document.querySelector("input[data-s='capTable'][data-k='optionsGranted']")?.value ?? null })`);
+  check('share rounding: a state with fractional shares is rounded when it arrives', arrived.value === '4500001' && arrived.optionValue === '600000', arrived);
+  check('share rounding: the state rounding is in the status line and under the field', arrived.status === "Share counts are whole numbers: Maya (CEO)'s shares 4500000.5 → 4500001; Options already granted 600000.4 → 600000." && /Shares are whole numbers; saved 4500001\./.test(arrived.note), arrived);
+}
+
+/**
  * `--host http://127.0.0.1:3491`: the real save path through infra/dev-host (an MCP Apps
  * host that proxies the view's tool calls to a running FounderKit HTTP server). Run the
  * server against a throwaway FOUNDERKIT_HOME: this suite edits and resets the workspace.
@@ -781,7 +807,7 @@ async function hostSave(page) {
   check('host: the second click starts an empty workspace', !/^Sample company/.test(second.banner) && /Nothing entered yet/.test(second.banner) && /empty workspace/i.test(second.status), second);
 }
 
-const suites = { clickSwallow, tabFlow, liveRegion, keyboard, layouts, responsive, a11y, axe, fieldErrors, whatIf, recentViews, hostSave };
+const suites = { clickSwallow, tabFlow, liveRegion, keyboard, layouts, responsive, a11y, axe, fieldErrors, whatIf, recentViews, shareRounding, hostSave };
 
 const browser = await launch();
 try {

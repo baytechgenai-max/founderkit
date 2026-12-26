@@ -17,7 +17,8 @@ that registers itself; `frontend/src/main.ts` composes whatever is registered.
 
 Shared helpers: `ui/components.ts` (see below), `ui/config.ts` (preferences),
 `ui/bounds.ts` (input bounds mirrored from the server schemas), `ui/event-lists.ts`,
-`ui/field-errors.ts` (inline field messages), `ui/whatif.ts` (what-if Keep / Discard,
+`ui/share-rounding.ts` (whole share counts as a function of the workspace state, with a
+note per field rounded), `ui/field-errors.ts` (inline field messages), `ui/whatif.ts` (what-if Keep / Discard,
 built on the action registry), `ui/term-sheet.ts` (the draft term sheet panel: reads the
 `term_sheet_draft` result, renders the draft on the cap table view, Copy Markdown),
 `ui/cap-table-audit.ts` (the cap table audit panel: reads the `cap_table_audit` result,
@@ -249,6 +250,10 @@ stored values are type-checked. UI preferences stay out of the workspace JSON.
     "Saving..." is shown but not spoken; view switches announce "<Label> view".
 - Validation: empty or unreadable numbers are refused (old value kept, reason announced,
   focus returned); numbers are clamped to `ui/bounds.ts`, with a note when clamped.
+  Share counts are whole numbers from 0 to 10^13: a fraction typed in a share field is
+  rounded and saved, and a workspace that arrives with a fraction (a host result, a reload,
+  a demo state) is rounded by `roundWorkspaceShares()` in `accept()`, with the same message
+  under each field and in the status line (`ui/share-rounding.ts`).
 - Inline field messages (`ui/field-errors.ts`): every refusal, clamp and server
   rejection is also written under the field, linked with `aria-describedby`. Errors set
   `aria-invalid`; notes (a clamped value that was saved) do not. A field inside a
@@ -394,8 +399,9 @@ node --experimental-websocket frontend/scripts/browser-check.mjs   # headless Ch
 The browser check runs click-swallow, Tab flow, live-region, keyboard, layout,
 responsive (320/390/768, light/dark, screenshots in `$TMPDIR/fk-ui-shots`), a
 built-in contrast/structure audit that proves itself against planted defects, inline
-field messages (read back from Chrome's accessibility tree) and what-if Keep / Discard
-on `?whatif`. `--port` picks the CDP port (default 9513).
+field messages (read back from Chrome's accessibility tree), what-if Keep / Discard
+on `?whatif` and share rounding (a typed fraction; the `?fractional` state). `--port`
+picks the CDP port (default 9513).
 `--axe /path/to/axe.min.js` adds axe-core; `--host http://127.0.0.1:3400/` drives the
 real save path through `infra/dev-host` (use a throwaway `FOUNDERKIT_HOME`). The dev
 host's own `?selftest` also covers Keep / Discard through the real view-only tools.
