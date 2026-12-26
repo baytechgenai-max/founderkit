@@ -50,18 +50,24 @@ h1 { font-size: 16px; margin: 0; }
 h2 { font-size: 13px; margin: 16px 0 6px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
 .muted { color: var(--muted); }
 header { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; margin-bottom: 10px; }
+/* A company name up to 80 characters with no spaces must wrap, not widen the page (a flex item's
+   default min-width is its min-content, so a long word would push the whole header past a phone). */
+header h1, header .title { min-width: 0; overflow-wrap: anywhere; }
 nav { display: flex; flex-wrap: wrap; gap: 4px; }
 button { font: inherit; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 5px 10px; cursor: pointer; }
 button:hover { border-color: var(--accent); }
 button.on { background: var(--accent); border-color: var(--accent); color: var(--bg); }
-.banner { background: var(--panel); border: 1px dashed var(--ok); border-radius: 8px; padding: 6px 10px; margin-bottom: 10px; font-size: 13px; }
+.banner { background: var(--panel); border: 1px dashed var(--ok); border-radius: 8px; padding: 6px 10px; margin-bottom: 10px; font-size: 13px; overflow-wrap: anywhere; }
 .banner button { margin-left: 6px; padding: 2px 8px; }
 .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 8px; }
 .tile, .card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 10px; }
-.tile span { display: block; font-size: 12px; color: var(--muted); }
-.tile b { font-size: 20px; }
-.tile small { display: block; color: var(--muted); }
+.tile span { display: block; font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+.tile b { font-size: 20px; overflow-wrap: anywhere; }
+.tile small { display: block; color: var(--muted); overflow-wrap: anywhere; }
+/* User text (names up to 80 characters with no spaces) wraps instead of widening the page or a grid track. */
 .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 8px; }
+@media (max-width: 360px) { .cards { grid-template-columns: 1fr; } }
+.card { overflow-wrap: anywhere; }
 .card[data-view] { cursor: pointer; }
 .card[data-view]:hover { border-color: var(--accent); }
 .card[data-view]:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
@@ -78,7 +84,7 @@ button.on { background: var(--accent); border-color: var(--accent); color: var(-
 }
 .card h2 { margin: 0 0 4px; font-size: 14px; text-transform: none; letter-spacing: 0; color: var(--text); }
 .card ul, .insights { margin: 6px 0 0; padding-left: 18px; }
-.card li, .insights li { margin: 2px 0; }
+.card li, .insights li { margin: 2px 0; overflow-wrap: anywhere; }
 .g-great { color: var(--great); }
 .g-good { color: var(--good); }
 .g-ok { color: var(--ok); }
@@ -92,7 +98,7 @@ input[aria-invalid='true'],
 textarea[aria-invalid='true'],
 select[aria-invalid='true'] { border-color: var(--poor); }
 /* Inline field messages (ui/field-errors.ts): errors keep the old value, notes say a value was clamped. */
-.field-msg { display: block; font-size: 12px; line-height: 1.35; margin-top: 3px; white-space: normal; }
+.field-msg { display: block; font-size: 12px; line-height: 1.35; margin-top: 3px; white-space: normal; overflow-wrap: anywhere; }
 .field-msg.error { color: var(--poor); font-weight: 600; }
 .field-msg.note { color: var(--ok); }
 .list > .field-msg { margin-top: -2px; }
@@ -120,8 +126,10 @@ tr.total th, tr.total td { border-top: 1px solid var(--line-strong); font-weight
 table.formulas td { text-align: left; white-space: normal; }
 .bar { display: inline-block; height: 8px; border-radius: 4px; background: var(--accent); vertical-align: middle; }
 .board { display: grid; grid-template-columns: repeat(auto-fill, minmax(165px, 1fr)); gap: 12px 8px; }
-.col h3 { margin: 0 0 6px; font-size: 12px; color: var(--muted); }
-.inv { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 8px; margin-bottom: 6px; font-size: 13px; }
+/* A column is a grid item: without min-width: 0 a long investor name sets the column's minimum width. */
+.col { min-width: 0; }
+.col h3 { margin: 0 0 6px; font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+.inv { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 8px; margin-bottom: 6px; font-size: 13px; overflow-wrap: anywhere; }
 .inv.stale { border-color: var(--ok); }
 .inv small { display: block; color: var(--muted); }
 .inv select { width: 100%; margin-top: 6px; font-size: 12px; }
@@ -149,6 +157,12 @@ details.detail[open] summary { margin-bottom: 6px; }
 .noterow .f.wide { flex: 2 1 180px; }
 .noterow input, .noterow select { width: 100%; box-sizing: border-box; min-width: 0; }
 .noterow button { padding: 4px 8px; }
+/* Secondary sale and option grant editors: like notes, fields wrap onto lines (390 px phones too) and the
+   controls fill their cell, so a long holder name in a menu never widens the row. */
+.secondrow, .grantrow { display: flex; flex-wrap: wrap; gap: 6px; align-items: flex-end; width: 100%; padding: 6px 0; border-bottom: 1px solid var(--line); }
+.secondrow .f, .grantrow .f { flex: 1 1 130px; min-width: 0; }
+.secondrow input, .secondrow select, .grantrow input, .grantrow select { width: 100%; box-sizing: border-box; min-width: 0; }
+.secondrow button, .grantrow button { padding: 4px 8px; }
 .saferow input, .saferow select { width: 100%; }
 .saferow button { padding: 4px 8px; }
 .saferow.row-h { font-size: 12px; color: var(--muted); }
@@ -157,13 +171,13 @@ details.detail[open] summary { margin-bottom: 6px; }
 }
 .row button { padding: 4px 8px; }
 .row input { width: 100%; }
-footer { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-top: 14px; font-size: 12px; color: var(--muted); }
+footer { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-top: 14px; font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
 .footer-actions { display: flex; gap: 6px; flex-wrap: wrap; }
-.share-box { margin-top: 8px; padding: 8px 10px; border: 1px dashed var(--ok); border-radius: 8px; background: var(--panel); }
+.share-box { margin-top: 8px; padding: 8px 10px; border: 1px dashed var(--ok); border-radius: 8px; background: var(--panel); overflow-wrap: anywhere; }
 .share-box .f { display: block; }
 .share-box input { width: 100%; box-sizing: border-box; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
 .share-actions { display: flex; gap: 6px; margin: 6px 0; }
-.status-line { display: inline-flex; align-items: center; gap: 8px; min-height: 1.45em; }
+.status-line { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; min-height: 1.45em; min-width: 0; overflow-wrap: anywhere; }
 .status-line button { font-size: 12px; padding: 2px 10px; }
 [data-status][data-tone='ok'] { color: var(--good); }
 [data-status][data-tone='warn'] { color: var(--ok); font-weight: 600; }
@@ -171,7 +185,7 @@ footer { display: flex; justify-content: space-between; align-items: center; gap
 .csv-bar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 6px 0; }
 .csv-bar input[type='file'] { font-size: 12px; max-width: 260px; }
 .csv-bar button { padding: 6px 12px; }
-.ocf-preview { border-top: 1px solid var(--line); margin-top: 8px; padding-top: 6px; }
+.ocf-preview { border-top: 1px solid var(--line); margin-top: 8px; padding-top: 6px; overflow-wrap: anywhere; }
 .ocf-preview ul { margin: 4px 0 8px; padding-left: 20px; }
 .ocf-preview li { margin: 2px 0; overflow-wrap: anywhere; }
 .ocf-alert { color: var(--poor); font-weight: 600; }
@@ -199,7 +213,7 @@ body.autoplay-waiting #app { opacity: 0; }
 .ui-layout select { font-size: 12px; padding: 3px 6px; }
 nav .tabs { display: flex; flex-wrap: wrap; gap: 4px; }
 /* One-pager layout: every brief on one page, printable. */
-.op-section { border-top: 1px solid var(--line); padding: 10px 0 4px; break-inside: avoid; }
+.op-section { border-top: 1px solid var(--line); padding: 10px 0 4px; break-inside: avoid; overflow-wrap: anywhere; }
 .op-section:first-child { border-top: 0; }
 .op-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
 .op-head h2 { margin: 0; }
@@ -214,7 +228,7 @@ body[data-ui='one-pager'] header .title small { display: block; }
 }
 header .title small { display: block; }
 nav.chips { margin-bottom: 10px; }
-.brief-head { font-size: 17px; margin: 4px 0 10px; line-height: 1.35; }
+.brief-head { font-size: 17px; margin: 4px 0 10px; line-height: 1.35; overflow-wrap: anywhere; }
 .brief-head b { font-weight: 650; }
 .tiles.brief b { font-size: 22px; }
 details.full-view { margin-top: 12px; }
@@ -242,6 +256,12 @@ textarea:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
   border-color: var(--accent);
+}
+/* A scroll box is focusable (tabindex=0) so arrows scroll it; inset the ring so the overflow clip keeps it. */
+.scroll:focus-visible,
+.list.cap[tabindex='0']:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
 }
 /* An accent ring on a filled (active) tab would blur into the fill. */
 button.on:focus-visible {
@@ -276,7 +296,7 @@ button.on:focus-visible {
   .saferow { grid-template-columns: minmax(120px, 1.4fr) 110px 125px 100px 100px 90px 44px; }
   .saferow.laterrow { grid-template-columns: minmax(120px, 1.4fr) 110px 125px 100px 100px 44px; }
   button[data-act='del-row'], button[data-act='del-note'] { min-height: 44px; min-width: 44px; }
-  .noterow .f { flex-basis: 140px; }
+  .noterow .f, .secondrow .f, .grantrow .f { flex-basis: 140px; }
   /* Touch targets: 44 px (WCAG 2.5.5); checkboxes and radios are reached through their labels. */
   button, select, input:not([type='checkbox']):not([type='radio']) { min-height: 44px; }
   button { min-width: 44px; }
@@ -329,6 +349,7 @@ table.upd-table td { white-space: normal; }
   table.upd-compare td::before { content: attr(data-col); display: block; font-size: 11px; color: var(--muted); }
 }
 .upd-flags { list-style: none; padding-left: 0; }
+.upd-flags li { overflow-wrap: anywhere; }
 table.upd-follow { min-width: 560px; }
 table.upd-follow th[scope='row'] { white-space: normal; font-weight: normal; }
 table.upd-follow tr.upd-open th[scope='row'] { border-left: 3px solid var(--poor); padding-left: 8px; }
@@ -338,7 +359,7 @@ table.upd-follow input { width: 100%; min-width: 14em; box-sizing: border-box; }
 .ocf-export .csv-bar { align-items: flex-end; }
 
 /* Draft term sheet panel (term_sheet_draft): the draft at the top of the cap table view. */
-.ts-panel { border: 1px solid var(--line-strong); border-radius: 10px; padding: 10px 12px; margin: 0 0 12px; background: var(--panel); }
+.ts-panel { border: 1px solid var(--line-strong); border-radius: 10px; padding: 10px 12px; margin: 0 0 12px; background: var(--panel); overflow-wrap: anywhere; }
 .ts-panel h2 { margin-top: 0; color: var(--text); }
 .ts-panel h3 { font-size: 12px; margin: 12px 0 4px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
 .ts-panel .tile { background: var(--bg); }
@@ -348,7 +369,7 @@ table.upd-follow input { width: 100%; min-width: 14em; box-sizing: border-box; }
 .ts-terms li span { display: block; color: var(--muted); }
 .ts-warnings li { border-left: 3px solid var(--poor); padding-left: 8px; margin: 4px 0; }
 textarea.ts-markdown { width: 100%; box-sizing: border-box; font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; resize: vertical; }
-.audit-panel { border: 1px solid var(--line-strong); border-radius: 10px; padding: 10px 12px; margin: 0 0 12px; background: var(--panel); }
+.audit-panel { border: 1px solid var(--line-strong); border-radius: 10px; padding: 10px 12px; margin: 0 0 12px; background: var(--panel); overflow-wrap: anywhere; }
 .audit-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
 .audit-panel h2 { margin-top: 0; color: var(--text); }
 .audit-panel h3 { font-size: 12px; margin: 12px 0 4px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
@@ -369,7 +390,7 @@ textarea.ts-markdown { width: 100%; box-sizing: border-box; font: 12px/1.5 ui-mo
 
 /* Investor returns panel (investor_returns): what each investor makes at each exit price, at the top of the cap
    table view. The table scrolls sideways inside its own box on a phone; colours come from the light/dark tokens. */
-.ir-panel { border: 1px solid var(--line-strong); border-radius: 10px; padding: 10px 12px; margin: 0 0 12px; background: var(--panel); }
+.ir-panel { border: 1px solid var(--line-strong); border-radius: 10px; padding: 10px 12px; margin: 0 0 12px; background: var(--panel); overflow-wrap: anywhere; }
 .ir-panel h2 { margin-top: 0; color: var(--text); }
 .ir-table { font-size: 12px; min-width: 560px; }
 .ir-table th, .ir-table td { padding: 4px 6px; }
