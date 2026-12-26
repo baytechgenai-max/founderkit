@@ -80,11 +80,16 @@ const ym = (y: number, m: number): string => `${y}-${String(m).padStart(2, '0')}
 const year = (s: string): number => (s.length === 2 ? 2000 + Number(s) : Number(s));
 const monthIndex = (name: string): number => MONTHS.indexOf(name.slice(0, 3).toLowerCase()) + 1;
 
-/** Long form for messages: "Dec 2026". */
+/** Long form for messages: "Dec 2026". Anything that is not a YYYY-MM month is returned as given (never throws). */
 export function monthName(m: string): string {
-  const [y, mm] = m.split('-');
-  return `${MONTHS[Number(mm) - 1]!.replace(/^./, (c) => c.toUpperCase())} ${y}`;
+  const [y, mm] = String(m).split('-');
+  const i = Number(mm);
+  if (!Number.isInteger(i) || i < 1 || i > 12) return String(m);
+  return `${MONTHS[i - 1]!.replace(/^./, (c) => c.toUpperCase())} ${y}`;
 }
+
+/** A calendar month YYYY-MM (`opts.month`, `opts.currentMonth`); '' or undefined means not given. */
+const MONTH_ARG = /^\d{4}-(0[1-9]|1[0-2])$/;
 
 /**
  * A column heading or cell as one calendar month: "Jan 2026", "January 2026", "Jan-26" (Xero), "2026-01",
@@ -486,6 +491,15 @@ export function readFinancials(files: Array<{ name?: string; text: string }>, op
     warnings: read.flatMap((f) => f.warnings),
     notImported: read.flatMap((f) => f.notImported),
   };
+  // An unreadable month is refused with a sentence, not read into monthName (it threw) (QA round 39).
+  if (opts.month !== undefined && opts.month !== null && opts.month !== '' && (typeof opts.month !== 'string' || !MONTH_ARG.test(opts.month))) {
+    result.errors.push(`month "${String(opts.month)}" is not a YYYY-MM month (e.g. 2026-12); nothing was imported.`);
+    return result;
+  }
+  if (opts.currentMonth !== undefined && opts.currentMonth !== null && (typeof opts.currentMonth !== 'string' || !MONTH_ARG.test(opts.currentMonth))) {
+    result.errors.push(`currentMonth "${String(opts.currentMonth)}" is not a YYYY-MM month (e.g. 2026-12); nothing was imported.`);
+    return result;
+  }
   if (result.errors.length) return result;
 
   // Merge by month; two files that disagree on a figure are refused.

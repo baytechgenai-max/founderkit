@@ -402,6 +402,17 @@ export function readSubscriptions(profile: SubscriptionProfile, text: string, na
     out.errors.push(`${name} is empty.`);
     return out;
   }
+  // The month options are checked before the month loop below: an unreadable month compared as text ran the loop
+  // past every real month forever (or threw in monthName) (QA round 39).
+  const MONTH_ARG = /^\d{4}-(0[1-9]|1[0-2])$/;
+  if (opts.month !== undefined && opts.month !== null && opts.month !== '' && (typeof opts.month !== 'string' || !MONTH_ARG.test(opts.month))) {
+    out.errors.push(`${name}: month "${String(opts.month)}" is not a YYYY-MM month (e.g. 2026-12); nothing was imported.`);
+    return out;
+  }
+  if (opts.currentMonth !== undefined && opts.currentMonth !== null && (typeof opts.currentMonth !== 'string' || !MONTH_ARG.test(opts.currentMonth))) {
+    out.errors.push(`${name}: currentMonth "${String(opts.currentMonth)}" is not a YYYY-MM month (e.g. 2026-12); nothing was imported.`);
+    return out;
+  }
   if (opts.amountIs && !profile.askAmountIs) {
     out.errors.push(`${name}: amountIs applies to Stripe exports only: ${profile.amountNote} Nothing was imported.`);
     return out;
