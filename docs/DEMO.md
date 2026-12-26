@@ -4,8 +4,9 @@ For a launch post, a screen recording or a quick try. Everything below runs on t
 you can rehearse it before you have your own numbers.
 
 **Setup:** `npm install && npm run build`, connect a host to `backend/dist/index.js`, start a chat. (FounderKit is
-built for MCP Apps hosts but so far tested only in our own AppBridge host, `npm run dev:host`; a live host such as
-Claude or VS Code has not been tried, so rehearse there first.) Recording
+built for MCP Apps hosts; it has run in our own AppBridge host, `npm run dev:host`, and by a robot in MCP Inspector,
+Open WebUI and DeepSeek Harness (`docs/HOST_RUNS.md`), but not yet in Claude, ChatGPT or VS Code, so rehearse there
+first.) Recording
 instead of presenting? Open `frontend/dist/app.html?autoplay&theme=dark` — it types the opening question and walks
 the views in about 15 seconds by itself.
 

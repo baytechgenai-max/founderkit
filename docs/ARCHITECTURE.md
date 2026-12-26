@@ -3,7 +3,7 @@
 FounderKit is an [MCP App](https://github.com/modelcontextprotocol/ext-apps): a Model Context Protocol server
 whose tools point at a `ui://` resource. The host (an MCP Apps host such as Claude, VS Code or Goose) fetches that
 resource, renders it in a sandboxed iframe next to the conversation, and connects the view to the server's tools.
-So far it has run only in the local dev host built on the official SDK's AppBridge, not yet in a live host.
+It has run in the local dev host built on the official SDK's AppBridge and, driven by a robot, in MCP Inspector, Open WebUI and DeepSeek Harness (see `docs/HOST_RUNS.md`); not yet in Claude, ChatGPT or VS Code.
 
 ```
 ┌──────────── host (Claude, VS Code, Goose, dev host) ────────────┐
@@ -14,7 +14,7 @@ So far it has run only in the local dev host built on the official SDK's AppBrid
 │     │                                              ▼           │
 │   view (iframe) ◄── ui:// resource ──────── store: workspace.json
 │     │  ▲                                                       │
-│     └──┴── app-only tools (fk_save_section, fk_save_investor)  │
+│     └──┴── app-only tools (fk_get_state, fk_save_section, …)   │
 └────────────────────────────────────────────────────────────────┘
 ```
 
@@ -185,7 +185,7 @@ stable element ids, so a view can be rearranged without touching `main.ts`.
 ## Why a single-file view
 
 MCP Apps hosts render one HTML resource; relative script and CSS URLs would 404. Vite's single-file plugin inlines
-everything; the resource is about 735 kB (214 kB gzipped, 2026-12-26). The MCP SDK's client and core modules are marked side-effect
+everything; the resource is about 742 kB (215 kB gzipped, 2026-12-27 build). The MCP SDK's client and core modules are marked side-effect
 free in `frontend/vite.config.ts`; `frontend/scripts/sdk-treeshake-smoke.mjs` checks that the protocol still works
 with that setting (rerun it after an SDK upgrade). The same file opens directly in a
 browser for design work, where it runs in demo mode on bundled sample data.

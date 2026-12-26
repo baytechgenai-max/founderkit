@@ -163,7 +163,7 @@ All notable changes are listed here. Versions follow semantic versioning.
   panel, a text-only result (no `structuredContent`) is ignored, any other structured result clears the panel, and
   the view's own saves keep it; `UiContext.investorReturns` carries it. Every value is escaped (no `innerHTML`). The
   demo has a canned question ("If we sell for $5M, $10M or $25M, what does each investor make on their money?") and
-  `app.html?demo&investorreturns`; the demo check runs the question and checks the panel at 390 px (82 checks).
+  `app.html?demo&investorreturns`; the demo check runs the question and checks the panel at 390 px (84 checks after the round-38 merge; 82 on the branch).
 - **Cap table audit** (new read-only tool `cap_table_audit`; `auditCapTable` in `@founderkit/core`): a health
   check of the saved cap table that lists the problems a founder should fix before an investor sees it, each
   with a severity (`error`, `warning` or `info`), a code, a short message and the holder or field it concerns.

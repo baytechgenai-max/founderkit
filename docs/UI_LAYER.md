@@ -375,10 +375,12 @@ view, so `rowChanges()` does not express order.
 - **Single-file bundle.** Registration happens at import time; no runtime plugin
   loading, and every new view or profile means a rebuild.
 - **Event contracts are `data-*` attributes**, read by delegation inside `#app` only:
-  `data-view` (navigate; with `data-ui`, also switch layout), `data-act` (shell:
-  `ui-profile` on a select, `ui-density`, `ask`, `sample`, `fresh`, `import-csv`,
-  `add-row`, `del-row`, `add`, `undo`; registered: `whatif-keep`, `whatif-discard` and
-  any id from `registerAction`), `data-tool` (toolbar item id, for focus restore),
+  `data-view` (navigate; with `data-ui`, also switch layout), `data-act` (shell: the ids in
+  `RESERVED_ACTIONS` in `ui/actions.ts` — `ui-profile` on a select, `ui-density`, `ask`,
+  `sample`, `fresh`, `import-csv`, `import-ocf`, `ocf-cancel`, `add-row`, `del-row`, `add`,
+  `undo`, `add-later`, `del-later`, `share`, `share-copy`, `share-close`, `audit-dismiss`;
+  registered: `whatif-keep`, `whatif-discard` and any id from `registerAction`), `data-tool`
+  (toolbar item id, for focus restore),
   `data-s`/`data-k` (single field), `data-l`/`data-i`/`data-k`
   (row field), `data-inv` (investor stage select), and the ids `#csv-text`, `#csv-mode`,
   `#csv-file`, `#nv-name|firm|check` (Enter in any of them adds the investor).
