@@ -102,7 +102,7 @@ function chart(ws: Workspace, offers: TermSheetOffer[], cmp: OfferComparison, fo
   const aria = `Difference in payout to ${who} against ${first}, by sale price from 0 to ${fmtMoney(top, c)}: ${diffs.map((_, k) => peak(k)).filter(Boolean).join('; ')}${cross.length ? `; crossovers at ${cross.map((v) => fmtMoney(v, c)).join(', ')}` : ''}`;
   return `<p class='muted'>How much more (above the line) or less (below) ${esc(who)} get than under ${esc(first)}, by sale price.</p>
     <svg viewBox='0 0 ${W} ${H}' preserveAspectRatio='none' class='chart offers-chart' role='img' aria-label='${esc(aria)}'><line x1='0' x2='${W}' y1='${zero}' y2='${zero}' class='zero'/>${marks}${lines}</svg>
-    <div class='axis'><span>${esc(fmtMoney(0, c))}</span><span>Sale price · from ${esc(fmtMoney(lo, c))} to +${esc(fmtMoney(hi, c))}${cross.length ? ' · vertical lines: crossovers' : ''}</span><span>${esc(fmtMoney(top, c))}</span></div>
+    <div class='axis'><span>${esc(fmtMoney(0, c))}</span><span>Payout difference · ${esc(fmtMoney(lo, c))} to +${esc(fmtMoney(hi, c))}${cross.length ? ' · vertical lines: crossovers' : ''}</span><span>${esc(fmtMoney(top, c))}</span></div>
     <div class='legend'>${legend}</div>
     ${beyond.length ? `<p class='muted'>Also a crossover beyond the chart: ${esc(beyond.map((v) => `${fmtMoney(v.exitValue, c)} (${cmp.offers[v.above]!.name} overtakes ${cmp.offers[v.below]!.name})`).join('; '))}.</p>` : ''}`;
 }

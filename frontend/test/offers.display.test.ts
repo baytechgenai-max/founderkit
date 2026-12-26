@@ -73,6 +73,9 @@ describe('cap table view: compare term sheets', () => {
     // The chart names its crossover ($261M is beyond 4x the post-money, so the chart widens to show it).
     expect(html).toContain('Difference in payout to the founders against Acme, by sale price from 0 to $500M: Beta pays the founders up to $');
     expect(html).toContain('; crossovers at $261M');
+    // The axis ends are sale prices ($0 to $500M); the middle names the vertical range, the payout difference.
+    expect(html).toContain("<div class='axis'><span>$0</span><span>Payout difference · -$6.98M to +$7.06M · vertical lines: crossovers</span><span>$500M</span></div>");
+    expect(html).not.toContain('Sale price · from');
     expect(html).toContain('What each term costs');
   });
 
