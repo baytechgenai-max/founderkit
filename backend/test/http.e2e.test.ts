@@ -370,7 +370,10 @@ describe('HTTP CLI flags', () => {
       proc.kill('SIGTERM');
       const result = await Promise.race([exit, guard]);
       clearGuard();
-      expect(result.code).toBe(0);
+      // Windows has no SIGTERM: Node terminates the process outright (signal 'SIGTERM', code null), so the
+      // graceful shutdown path this checks only exists on POSIX. There, the promise proves it did not hang.
+      if (process.platform === 'win32') expect(result.signal).toBe('SIGTERM');
+      else expect(result.code).toBe(0);
     } finally {
       socket?.destroy();
       proc.kill('SIGKILL');
