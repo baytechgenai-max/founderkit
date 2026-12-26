@@ -45,7 +45,10 @@
 }
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.45 system-ui, -apple-system, 'Segoe UI', sans-serif; }
-#app { padding: 12px; max-width: 920px; margin: 0 auto; }
+/* User text runs up to 80 characters with no spaces (company, holder, investor, SAFE, round and offer names).
+   Inherited by every view and layout, so paragraphs, headings, list items and cards wrap a long word instead of
+   widening the page; `anywhere` also lets a flex or grid item shrink below the word's length. */
+#app { padding: 12px; max-width: 920px; margin: 0 auto; overflow-wrap: anywhere; }
 h1 { font-size: 16px; margin: 0; }
 h2 { font-size: 13px; margin: 16px 0 6px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
 .muted { color: var(--muted); }
