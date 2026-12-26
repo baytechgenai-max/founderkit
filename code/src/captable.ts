@@ -1181,17 +1181,33 @@ function capTable(raw: CapTableInput, withCounterfactuals: boolean): CapTableRes
   const warnings: string[] = [];
   const insights: string[] = [];
 
+  // Holder ids are made unique here too (a what-if calls computeCapTable directly, without the store's withRowIds):
+  // two holders sent with the same id were merged into one pro-rata claim, so the second holder's shares took the
+  // first holder's pro-rata right, and their rows and exit classes collided (QA round 39). The first row keeps its
+  // id; a repeated one gets the list prefix, as a SAFE or note id does below ("holder:1").
+  const takenIds = new Set<string>(['options-granted', 'option-pool', 'new-investors']);
+  const uniqueHolderId = (id: string): string => {
+    let out = id;
+    for (let n = 1; takenIds.has(out); n++) out = n === 1 ? `holder:${id}` : `holder:${id}#${n}`;
+    takenIds.add(out);
+    return out;
+  };
   const holders = (raw.holders ?? [])
     .filter((h) => h && num(h.shares) > 0)
-    .map((h, i) => ({
-      id: h.id || `holder-${i + 1}`,
-      name: h.name || `Holder ${i + 1}`,
-      kind: (h.kind ?? 'other') as HolderKind,
-      shares: num(h.shares),
-      preferred: h.preferred && num(h.preferred.invested) > 0 ? h.preferred : undefined,
-      proRataPct: clamp(num(h.proRataPct), 0, 100),
-      proRataGroup: (typeof h.proRataGroup === 'string' && h.proRataGroup) || h.id || `holder-${i + 1}`,
-    }));
+    .map((h, i) => {
+      const id = uniqueHolderId(h.id || `holder-${i + 1}`);
+      // A row without a group of its own is its own group, keyed by its (unique) id.
+      const group = typeof h.proRataGroup === 'string' && h.proRataGroup ? h.proRataGroup : id;
+      return {
+        id,
+        name: h.name || `Holder ${i + 1}`,
+        kind: (h.kind ?? 'other') as HolderKind,
+        shares: num(h.shares),
+        preferred: h.preferred && num(h.preferred.invested) > 0 ? h.preferred : undefined,
+        proRataPct: clamp(num(h.proRataPct), 0, 100),
+        proRataGroup: group,
+      };
+    });
   const grantedPlain = Math.max(0, num(raw.optionsGranted));
   const available = Math.max(0, num(raw.optionPoolAvailable));
   // Option grants (2026-12-23; vesting round 29) are parsed and validated by `parseOptionGrants`, shared with
