@@ -43,6 +43,7 @@ import { registerOcfTools } from './tools/ocf';
 import { registerCapTableCsvTools } from './tools/captable-csv';
 import { registerFinancialsCsvTools } from './tools/financials-csv';
 import { registerSummaryTools } from './tools/summary';
+import { registerCofounderTools } from './tools/cofounder';
 
 export type { View };
 
@@ -274,6 +275,7 @@ export function createFounderKitServer({ store, html }: ServerDeps): McpServer {
   registerCapTableCsvTools(server, deps);
   registerFinancialsCsvTools(server, deps);
   registerSummaryTools(server, deps);
+  registerCofounderTools(server, deps);
   registerViewTools(server, deps);
 
   // ---- Prompts (shown in the host's prompt menu) ----------------------------

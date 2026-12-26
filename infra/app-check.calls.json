@@ -44,6 +44,15 @@
   "cap_table_diff": { "round": { "name": "Series B", "investor": "Harbor Ventures", "preMoney": 40000000, "investment": 12000000, "targetPoolPct": 10 } },
   "cap_table_audit": { "asOf": "2026-12-01" },
   "safe_scenarios": { "preMoneys": [6000000, 9000000, 12000000, 18000000] },
+  "cofounder_split": {
+    "cofounders": [
+      { "name": "Maya Chen", "title": "CEO", "scores": { "role": 9, "commitment": 10, "idea": 8 } },
+      { "name": "Leo Park", "title": "CTO", "scores": { "role": 8, "commitment": 9, "idea": 7 } },
+      { "name": "Priya Raman", "title": "Design", "scores": { "role": 5, "commitment": 5, "idea": 4 } }
+    ],
+    "factorWeights": { "role": 40, "commitment": 35, "idea": 25 },
+    "vesting": { "startDate": "2026-12-01", "cliffMonths": 12, "totalMonths": 48 }
+  },
   "saas_metrics_scorecard": {
     "mrr": 42000,
     "newMrr": 5200,

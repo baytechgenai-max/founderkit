@@ -121,7 +121,7 @@ describe('founderkit server over stdio', () => {
 
   it('annotates every tool accurately: local-only, read-only only where nothing is written, destructive only where data is removed', async () => {
     const { tools } = await rpc('tools/list');
-    expect(tools).toHaveLength(36);
+    expect(tools).toHaveLength(37);
     // [readOnly, destructive, idempotent] per tool. Strict reading (2026-12-11): every tool that can write is
     // destructive; the two read-only tools are not. A proposal to relax this waits for the owner (2026-12-20 record).
     const expected: Record<string, [boolean, boolean, boolean]> = {
@@ -141,6 +141,7 @@ describe('founderkit server over stdio', () => {
       cap_table_diff: [true, false, true],
       cap_table_audit: [true, false, true],
       safe_scenarios: [true, false, true],
+      cofounder_split: [true, false, true],
       term_sheet_draft: [true, false, true],
       saas_metrics_scorecard: [false, true, true],
       fundraising_pipeline: [false, true, true],
@@ -2897,6 +2898,108 @@ describe('safe_scenarios over stdio (2026-12-26)', () => {
     const uncapped = await tool('safe_scenarios', { type: 'safe post-money', amount: 500_000 });
     expect(uncapped.isError).toBe(true);
     expect(uncapped.content[0].text).toContain('Pass preMoneys: this SAFE has no valuation cap');
+    expect(readFileSync(workspaceFile, 'utf8')).toBe(before);
+  });
+});
+
+describe('cofounder_split over stdio (2026-12-26)', () => {
+  const three = [
+    { name: 'Ana', title: 'CEO', scores: { role: 9, commitment: 10, idea: 8 } },
+    { name: 'Ben', title: 'CTO', scores: { role: 7, commitment: 8, idea: 6 } },
+    { name: 'Cy', title: 'Design', scores: { role: 5, commitment: 6, idea: 4 } },
+  ];
+
+  it('splits three cofounders by weighted scores with vesting and a monthly schedule, and changes nothing', async () => {
+    await tool('reset_workspace', { mode: 'empty' });
+    const before = readFileSync(workspaceFile, 'utf8');
+    const res = await tool('cofounder_split', {
+      cofounders: three,
+      factorWeights: { role: 40, commitment: 35, idea: 25 },
+      vesting: { startDate: '2026-01-01', cliffMonths: 12, totalMonths: 48 },
+    });
+    expect(res.isError).toBeFalsy();
+    const text = res.content[0].text as string;
+    expect(text.startsWith('Cofounder equity split (planning model, not legal or tax advice):')).toBe(true);
+    expect(text).toMatch(/ {2}Ana +CEO +9 +10 +8 +910 +42\.72%/);
+    expect(text).toMatch(/ {2}Ben +CTO +7 +8 +6 +710 +33\.33%/);
+    expect(text).toMatch(/ {2}Cy +Design +5 +6 +4 +510 +23\.95%/);
+    expect(text).toMatch(/ {2}Total +2,130 +100\.00%/);
+    expect(text).toContain(
+      'Vesting: 48 months in total with a 12-month cliff, starting 2026-01-01; cliff date 2027-01-01; fully vested 2030-01-01.',
+    );
+    expect(text).toMatch(/ {2}12 +2027-01-01 +10\.68% +8\.3325% +5\.9875% +25%/);
+    expect(text).toMatch(/ {2}48 +2030-01-01 +42\.72% +33\.33% +23\.95% +100%/);
+    const sc = res.structuredContent;
+    expect(sc.cofounders.map((c: { percentage: number }) => c.percentage)).toEqual([42.72, 33.33, 23.95]);
+    expect(sc.cofounders.map((c: { basisPoints: number }) => c.basisPoints)).toEqual([4272, 3333, 2395]);
+    expect(sc.cofounders.reduce((sum: number, c: { basisPoints: number }) => sum + c.basisPoints, 0)).toBe(10000);
+    expect(sc.totalPoints).toBe(2130);
+    expect(sc.factorWeights).toEqual([
+      { factor: 'role', weight: 40, weightPct: 40 },
+      { factor: 'commitment', weight: 35, weightPct: 35 },
+      { factor: 'idea', weight: 25, weightPct: 25 },
+    ]);
+    expect(sc.vesting).toEqual({
+      startDate: '2026-01-01',
+      cliffMonths: 12,
+      totalMonths: 48,
+      cliffDate: '2027-01-01',
+      firstVestDate: '2027-01-01',
+      fullyVestedDate: '2030-01-01',
+    });
+    expect(sc.schedule).toHaveLength(48);
+    expect(sc.schedule[11]).toMatchObject({ month: 12, vestedMonths: 12, totalVestedPct: 25 });
+    expect(sc.schedule[47]).toMatchObject({ month: 48, vestedFraction: 1, totalVestedPct: 100 });
+    expect(sc.warnings).toEqual([]);
+    expect(readFileSync(workspaceFile, 'utf8')).toBe(before);
+  });
+
+  it('defaults the vesting start date to today and warns on a 0% cofounder, a dominant stake and a small stake', async () => {
+    const before = readFileSync(workspaceFile, 'utf8');
+    const res = await tool('cofounder_split', {
+      cofounders: [
+        { name: 'Ana', scores: { role: 10 } },
+        { name: 'Ben', scores: { role: 0.4 } },
+        { name: 'Cy', scores: { role: 0 } },
+      ],
+    });
+    expect(res.isError).toBeFalsy();
+    const sc = res.structuredContent;
+    expect(sc.cofounders.map((c: { percentage: number }) => c.percentage)).toEqual([96.15, 3.85, 0]);
+    expect(sc.vesting.startDate).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    expect(sc.vesting).toMatchObject({ cliffMonths: 12, totalMonths: 48 });
+    expect(sc.schedule).toHaveLength(48);
+    expect(sc.warnings).toHaveLength(3);
+    expect(sc.warnings[0]).toContain('Ana holds 96.15%');
+    expect(sc.warnings[2]).toBe('Cy gets 0%: no points from the weighted factors.');
+    const text = res.content[0].text as string;
+    expect(text).toContain('Warnings:\n- Ana holds 96.15%');
+    expect(text).toContain('Factor weights: role 100% (relative;');
+    expect(readFileSync(workspaceFile, 'utf8')).toBe(before);
+  });
+
+  it('refuses bad arguments with a clear error and saves nothing', async () => {
+    await tool('reset_workspace', { mode: 'empty' });
+    const before = readFileSync(workspaceFile, 'utf8');
+    const unknown = await tool('cofounder_split', { cofounders: three, save: false });
+    expect(unknown.isError).toBe(true);
+    expect(unknown.content[0].text).toContain('Unknown field save. Valid fields: cofounders, factorWeights, vesting.');
+    const one = await tool('cofounder_split', { cofounders: [three[0]] });
+    expect(one.isError).toBe(true);
+    expect(one.content[0].text).toContain('cofounders: Give at least 2 cofounders.');
+    const dupe = await tool('cofounder_split', { cofounders: [{ name: 'Ana', scores: { role: 1 } }, { name: 'ana', scores: { role: 2 } }] });
+    expect(dupe.isError).toBe(true);
+    expect(dupe.content[0].text).toContain('cofounders.1.name: Cofounder names must be unique: "ana" appears twice.');
+    const badCliff = await tool('cofounder_split', { cofounders: three, vesting: { cliffMonths: 18, totalMonths: 12 } });
+    expect(badCliff.isError).toBe(true);
+    expect(badCliff.content[0].text).toContain('vesting.cliffMonths: cliffMonths (18) cannot be more than totalMonths (12).');
+    // Weights only on idea, which nobody scored: the role scores are unweighted, so there are no points.
+    const noPoints = await tool('cofounder_split', {
+      cofounders: [{ name: 'Ana', scores: { role: 1 } }, { name: 'Ben', scores: { role: 1 } }],
+      factorWeights: { idea: 1 },
+    });
+    expect(noPoints.isError).toBe(true);
+    expect(noPoints.content[0].text).toContain('cofounders: At least one cofounder needs a positive score for a weighted factor.');
     expect(readFileSync(workspaceFile, 'utf8')).toBe(before);
   });
 });

@@ -16,6 +16,10 @@ import {
   type CapTableDiff,
   type CapTableDiffChange,
   type CapTableDiffRequest,
+  cofounderSplit,
+  type CofounderSplitInput,
+  type CofounderSplitOptions,
+  type CofounderSplitResult,
   compareOffers,
   compareRunwayPlans,
   computeCapTable,
@@ -41,6 +45,7 @@ import {
   fmtNum,
   fmtPct,
   fmtSharePrice,
+  FACTOR_LABELS,
   type InvestorReturn,
   monthLabel,
   plausibleDate,
@@ -1107,6 +1112,61 @@ export function safeScenariosReport(ws: Workspace, opts: SafeScenariosOptions = 
     for (const n of res.notes) lines.push(`- ${n}`);
   }
   return { instrument: res.instrument, scenarios: res.scenarios, notes: res.notes, lines };
+}
+
+/** The cofounder equity split report (cofounder_split): the split, factor weights, vesting, monthly schedule and warnings. */
+export interface CofounderSplitReport extends CofounderSplitResult {
+  lines: string[];
+}
+
+/**
+ * Founder equity split among cofounders from weighted factor scores and a vesting schedule (cofounder_split):
+ * `cofounderSplit` in core does the math (no separate model here). Text: a split table (title, each factor's
+ * score, weighted points, share; the total adds up to 100.00%), the factor weights, a note on the largest
+ * remainder rounding, the vesting terms (cliff date, fully vested date), the monthly schedule (cumulative %
+ * of the company vested) and the warnings. Bad inputs throw a clear Error.
+ */
+export function cofounderSplitReport(input: CofounderSplitInput, opts: CofounderSplitOptions = {}): CofounderSplitReport {
+  const res = cofounderSplit(input, opts);
+  const factors = res.factorWeights.map((f) => f.factor);
+  const lines: string[] = ['Cofounder equity split (planning model, not legal or tax advice):', ''];
+  const num = (n: number): string => (Number.isInteger(n) ? fmtNum(n) : String(Number(n.toFixed(4))));
+  const headers = ['Cofounder', 'Title', ...factors.map((f) => FACTOR_LABELS[f]), 'Points', 'Share'];
+  const rows = res.cofounders.map((c) => [
+    c.name,
+    c.title ?? '–',
+    ...factors.map((f) => num(c.scores[f])),
+    num(c.points),
+    fmtPct(c.percentage, 2),
+  ]);
+  rows.push(['Total', '', ...factors.map(() => ''), num(res.totalPoints), '100.00%']);
+  lines.push(...alignedTable(headers, rows).map((l) => `  ${l}`));
+  lines.push('');
+  lines.push(
+    `Factor weights: ${res.factorWeights.map((f) => `${f.factor} ${fmtPct(f.weightPct, 2)}`).join(', ')} (relative; points = weight x score, scores 0 to 10; a missing score counts as 0).`,
+  );
+  lines.push('Rounding: shares are rounded to 0.01% by largest remainder (ties go to the earlier cofounder), so they add up to exactly 100.00%.');
+  lines.push('');
+  const v = res.vesting;
+  if (v.cliffMonths > 0) {
+    lines.push(
+      `Vesting: ${v.totalMonths} months in total with a ${v.cliffMonths}-month cliff, starting ${v.startDate}; cliff date ${v.cliffDate}; fully vested ${v.fullyVestedDate}. Nothing vests before the cliff; at the cliff ${v.cliffMonths}/${v.totalMonths} of each grant vests, then 1/${v.totalMonths} each month.`,
+    );
+  } else {
+    lines.push(
+      `Vesting: ${v.totalMonths} months in total with no cliff, starting ${v.startDate}; first vest ${v.firstVestDate}; fully vested ${v.fullyVestedDate}. 1/${v.totalMonths} of each grant vests each month.`,
+    );
+  }
+  lines.push('');
+  lines.push('Monthly vesting schedule (cumulative % of the company vested):');
+  const schedHeaders = ['Month', 'Date', ...res.cofounders.map((c) => c.name), 'Total'];
+  const schedRows = res.schedule.map((m) => [String(m.month), m.date, ...m.cofounders.map((c) => fmtPct(c.vestedPct, 4)), fmtPct(m.totalVestedPct, 4)]);
+  lines.push(...alignedTable(schedHeaders, schedRows).map((l) => `  ${l}`));
+  if (res.warnings.length) {
+    lines.push('', 'Warnings:');
+    for (const w of res.warnings) lines.push(`- ${w}`);
+  }
+  return { ...res, lines };
 }
 
 /**

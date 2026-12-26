@@ -9,7 +9,7 @@
  */
 import { z } from 'zod';
 import type { StandardSchemaWithJSON } from '@modelcontextprotocol/server';
-import { DATE_MAX, DATE_MIN, MAX_EXIT_PRICES, MAX_OPTION_GRANTS, MAX_ROUND_FORECAST_ROUNDS, MAX_ROUND_SCENARIO_POOL_PCT, MAX_ROUND_SCENARIOS, MAX_SAFE_SCENARIO_PREMONEYS, MAX_SECONDARIES, STAGES, dayNumber, plausibleDate } from '@founderkit/core';
+import { COFOUNDER_FACTORS, DATE_MAX, DATE_MIN, MAX_COFOUNDERS, MAX_COFOUNDER_SCORE, MAX_EXIT_PRICES, MAX_FACTOR_WEIGHT, MAX_OPTION_GRANTS, MAX_ROUND_FORECAST_ROUNDS, MAX_ROUND_SCENARIO_POOL_PCT, MAX_ROUND_SCENARIOS, MAX_SAFE_SCENARIO_PREMONEYS, MAX_SECONDARIES, MAX_VESTING_MONTHS, MIN_COFOUNDERS, STAGES, dayNumber, plausibleDate, type FounderFactor } from '@founderkit/core';
 
 type Shape = Record<string, z.ZodType>;
 
@@ -622,6 +622,101 @@ export const safeScenariosSchema = modelInput({
     }
     if (v.id !== undefined && v.index !== undefined) ctx.addIssue({ code: 'custom', message: 'Give id or index, not both.', path: ['index'] });
   }
+});
+
+/** A factor score of cofounder_split: 0 to MAX_COFOUNDER_SCORE (fractions allowed, e.g. 7.5). */
+const cofounderScore = z
+  .number()
+  .min(0, 'A score must be 0 or more')
+  .max(MAX_COFOUNDER_SCORE, `A score must be at most ${MAX_COFOUNDER_SCORE}`);
+/** A factor weight of cofounder_split: 0 to MAX_FACTOR_WEIGHT (relative; need not add to 100). */
+const cofounderFactorWeight = z
+  .number()
+  .min(0, 'A factor weight must be 0 or more')
+  .max(MAX_FACTOR_WEIGHT, `A factor weight must be at most ${MAX_FACTOR_WEIGHT}`);
+
+/** One cofounder of cofounder_split: name, optional title and factor scores (role, commitment, idea, capital). */
+const cofounderRow = strictWithHint({
+  name: z
+    .string()
+    .min(1, 'A name is needed.')
+    .max(80, 'A name must be at most 80 characters.')
+    .refine((v) => v.trim() !== '', 'A name is needed.')
+    .describe('Name of the cofounder (e.g. "Ana"). Names must be unique (case-insensitive).'),
+  title: z
+    .string()
+    .min(1, 'title must not be empty')
+    .max(60, 'title must be at most 60 characters')
+    .refine((v) => v.trim() !== '', 'title must not be blank')
+    .optional()
+    .describe('Role or title, e.g. "CEO" or "CTO". A label only; the role score is in scores.role.'),
+  scores: strictWithHint({
+    role: cofounderScore.optional().describe('Score for the role (the job and responsibility they take on), 0 to 10.'),
+    commitment: cofounderScore.optional().describe('Score for commitment (time and stake they put in, e.g. full-time vs part-time), 0 to 10.'),
+    idea: cofounderScore.optional().describe('Score for the idea and its origin (who came up with it and shaped it), 0 to 10.'),
+    capital: cofounderScore.optional().describe('Score for capital or assets brought in (cash, equipment, IP), 0 to 10.'),
+  }).describe('Factor scores, each 0 to 10 (e.g. { role: 9, commitment: 10, idea: 8 }). A factor left out counts as 0.'),
+});
+
+/** cofounder_split input: 2 to 12 scored cofounders, optional relative factor weights and optional vesting terms. No save field: nothing is saved. */
+export const cofounderSplitSchema = modelInput({
+  cofounders: z
+    .array(cofounderRow)
+    .min(MIN_COFOUNDERS, `Give at least ${MIN_COFOUNDERS} cofounders.`)
+    .max(MAX_COFOUNDERS, `At most ${MAX_COFOUNDERS} cofounders can be split at once.`)
+    .describe('2 to 12 cofounders in the order ties are broken: name, optional title, and scores for role, commitment, idea and capital (each 0 to 10; a missing score counts as 0).'),
+  factorWeights: strictWithHint({
+    role: cofounderFactorWeight.optional().describe('Weight of the role score (e.g. 40).'),
+    commitment: cofounderFactorWeight.optional().describe('Weight of the commitment score (e.g. 35).'),
+    idea: cofounderFactorWeight.optional().describe('Weight of the idea score (e.g. 25).'),
+    capital: cofounderFactorWeight.optional().describe('Weight of the capital score.'),
+  })
+    .optional()
+    .describe('How much each factor counts: relative weights, 0 to 1000 (e.g. { role: 40, commitment: 35, idea: 25 }; they need not add to 100). Omit for equal weight across the factors someone scored above 0; a factor left out here has weight 0.'),
+  vesting: strictWithHint({
+    startDate: isoDate.optional().describe('YYYY-MM-DD vesting starts: the cliff date and every schedule date count from it. Default today.'),
+    cliffMonths: z
+      .number()
+      .int('cliffMonths must be a whole number')
+      .min(0, 'cliffMonths must be 0 or more')
+      .max(MAX_VESTING_MONTHS, `cliffMonths must be at most ${MAX_VESTING_MONTHS}`)
+      .optional()
+      .describe('Months before anything vests, 0 to 120 (0 = no cliff). Default 12 (a 1-year cliff).'),
+    totalMonths: z
+      .number()
+      .int('totalMonths must be a whole number')
+      .min(1, 'totalMonths must be at least 1')
+      .max(MAX_VESTING_MONTHS, `totalMonths must be at most ${MAX_VESTING_MONTHS}`)
+      .optional()
+      .describe('Vesting period in months, 1 to 120. Default 48 (4 years).'),
+  })
+    .superRefine((v, ctx) => {
+      if (v.cliffMonths !== undefined && v.totalMonths !== undefined && v.cliffMonths > v.totalMonths) {
+        ctx.addIssue({ code: 'custom', message: `cliffMonths (${v.cliffMonths}) cannot be more than totalMonths (${v.totalMonths}).`, path: ['cliffMonths'] });
+      }
+    })
+    .optional()
+    .describe('Vesting terms shared by all cofounders. Defaults: a 12-month cliff, a 48-month period, starting today.'),
+}).superRefine((v, ctx) => {
+  const seen = new Map<string, number>();
+  v.cofounders.forEach((c, i) => {
+    const key = c.name.trim().toLowerCase();
+    if (seen.has(key)) ctx.addIssue({ code: 'custom', message: `Cofounder names must be unique: "${c.name.trim()}" appears twice.`, path: ['cofounders', i, 'name'] });
+    else seen.set(key, i);
+  });
+  const factors: FounderFactor[] = [...COFOUNDER_FACTORS];
+  const fw = v.factorWeights;
+  if (fw !== undefined && !factors.some((f) => (fw[f] ?? 0) > 0)) {
+    ctx.addIssue({ code: 'custom', message: 'factorWeights must give at least one factor a weight more than 0.', path: ['factorWeights'] });
+    return;
+  }
+  if (fw === undefined && !factors.some((f) => v.cofounders.some((c) => (c.scores[f] ?? 0) > 0))) {
+    ctx.addIssue({ code: 'custom', message: `At least one cofounder needs a score for a factor (${factors.join(', ')}).`, path: ['cofounders'] });
+    return;
+  }
+  const weightOf = (f: FounderFactor): number => (fw ? (fw[f] ?? 0) : v.cofounders.some((c) => (c.scores[f] ?? 0) > 0) ? 1 : 0);
+  const total = v.cofounders.reduce((sum, c) => sum + factors.reduce((t, f) => t + weightOf(f) * (c.scores[f] ?? 0), 0), 0);
+  if (!(total > 0)) ctx.addIssue({ code: 'custom', message: 'At least one cofounder needs a positive score for a weighted factor.', path: ['cofounders'] });
 });
 
 /** Board composition for term_sheet_draft: total seats, seats the new investors designate, optional founder / independent seats. */
