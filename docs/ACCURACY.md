@@ -933,7 +933,8 @@ text says when LTV or payback rests on that default.
   use a quarter or a trailing average, and cohort-based NRR over 12 months, not one month compounded.
 - **Magic number** is usually quarterly with the previous quarter's spend; FounderKit uses one month and the same
   month's spend.
-- **LTV** with very low churn is very large (1 / churn); a cap or a discount rate is not applied.
+- **LTV** with very low churn is very large (1 / churn); a cap or a discount rate is not applied. On screen the
+  LTV:CAC ratio and payback are shown capped at "over 1,000x" / "over 1,000 mo" (the value itself is uncapped).
 - The grade cut points are rules of thumb that vary by stage, price point and market. They are shown as context, not
   targets.
 
@@ -953,8 +954,12 @@ Stale and overdue are checked against a calendar-day reference across month ends
 ## Number display (`code/src/format.ts`)
 
 Money is rounded for display only ("$1.45M", "<$0.01", "<¥1" for zero-decimal currencies); values past 10^18 read
-"over ..." instead of an exponent. Stored and model-facing numbers are not rounded. Covered by `money.prop.test.ts`
-and the display suites.
+"over ..." instead of an exponent. Percentages, multiples and payback share pipeline coverage's ceiling: past 1,000
+(or below -1,000) they read "over 1,000%" / "over 1,000x" / "over 1,000 mo" (and "below -1,000..."), so a sub-cent
+CAC against trillions never prints "1199999999999987.75x". That covers the metrics scorecard and overview, the
+investor update, the company summary, exit and investor-returns multiples, the round price step and subscription
+NRR; the computed values and grades are unchanged. Stored and model-facing numbers are not rounded. Covered by
+`money.prop.test.ts` and the display suites.
 
 ## Import from the Open Cap Table Format (`code/src/ocf.ts`)
 

@@ -662,6 +662,12 @@ of it.
   share counts no longer give a price like "USD 1e+23". A cap table with an option pool but no holder with shares
   is refused with "needs at least one holder with shares" instead of showing "Option pool 100%" and an exit that
   pays no one.
+- **Ratio display**: metrics and other ratios from nonsense inputs (a sub-cent CAC against trillions) printed long
+  but correct numbers such as "Magic number 1199999999999987.75x" or "MoM growth 10000009536652.3%". Percentages,
+  multiples and payback now share pipeline coverage's ceiling: past 1,000 they read "over 1,000%", "over 1,000x" or
+  "over 1,000 mo" (and "below -1,000..." below 1,000). This covers the metrics scorecard and overview, the investor
+  update (growth, burn multiple, points and percent changes), the company summary, exit and investor-returns
+  multiples, subscription NRR and the round price step. Computed values and grades are unchanged.
 - **Pipeline coverage**: 99.6% of the target read "covers 100%" next to "does not cover the target yet"; it now
   reads 99%. A target of a few cents printed "Infinity%" or "7.07e+21%"; past 1,000% it now reads "over 1,000%".
 - **Whole share counts**: a fractional share count (0.001 shares) was accepted, and a round on it was priced at
