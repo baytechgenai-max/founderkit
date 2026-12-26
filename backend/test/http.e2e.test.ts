@@ -120,16 +120,30 @@ function raw(
   opts: { headers?: http.OutgoingHttpHeaders; body?: string; targetPort?: number } = {},
 ): Promise<RawReply> {
   return new Promise((resolve, reject) => {
+    let responded = false;
+    const reply = (res: http.IncomingMessage, text: string) => ({ status: res.statusCode ?? 0, headers: res.headers, text });
     const req = http.request(
       { hostname: '127.0.0.1', port: opts.targetPort ?? port, path: reqPath, method, headers: opts.headers },
       (res) => {
+        responded = true;
         let text = '';
         res.setEncoding('utf8');
         res.on('data', (chunk: string) => (text += chunk));
-        res.on('end', () => resolve({ status: res.statusCode ?? 0, headers: res.headers, text }));
+        res.on('end', () => resolve(reply(res, text)));
+        // A reset once the server's reply has started (the 413 closes the connection while the
+        // oversized body is still being written, and Windows sends RST with unread data) is not a
+        // different answer: keep what the server already sent.
+        res.on('error', (err) => (text.length > 0 ? resolve(reply(res, text)) : reject(err)));
       },
     );
-    req.on('error', reject);
+    req.on('error', (err: NodeJS.ErrnoException) => {
+      if (responded) return;
+      // A 413 with `connection: close` closes the socket while a large body is still being written:
+      // the reply may already be on its way (slowly, on a loaded machine), so give it a moment before
+      // treating the write error as the answer (same grace as http.server.test.ts).
+      if (err.code === 'EPIPE' || err.code === 'ECONNRESET') setTimeout(() => !responded && reject(err), 3000);
+      else reject(err);
+    });
     if (opts.body !== undefined) req.write(opts.body);
     req.end();
   });
