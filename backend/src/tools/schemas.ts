@@ -754,6 +754,7 @@ export const financialsCsvSchema = modelInput({
     .max(120)
     .optional()
     .describe('For kind "runway" (and the runway section of "all"): how many months to show from month 1. Default 12; capped at the plan\'s horizonMonths.'),
+});
 
 /** A calendar month YYYY-MM (the target of a string start month in hiring_plan). */
 const calendarMonth = /^\d{4}-(0[1-9]|1[0-2])$/;
