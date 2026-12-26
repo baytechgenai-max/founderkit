@@ -691,6 +691,47 @@ export const financialsCsvSchema = modelInput({
     .max(120)
     .optional()
     .describe('For kind "runway" (and the runway section of "all"): how many months to show from month 1. Default 12; capped at the plan\'s horizonMonths.'),
+
+/** A calendar month YYYY-MM (the target of a string start month in hiring_plan). */
+const calendarMonth = /^\d{4}-(0[1-9]|1[0-2])$/;
+/** One planned hire of hiring_plan: role, fully loaded monthly salary, and a start month (1-24 from now, or YYYY-MM). */
+const hiringPlanHireRow = strictWithHint({
+  role: z
+    .string()
+    .min(1, 'A role (or title) is needed.')
+    .max(80)
+    .refine((v) => v.trim() !== '', 'A role (or title) is needed.')
+    .describe('Role or title, e.g. "Senior engineer".'),
+  salary: z
+    .number()
+    .gt(0, 'salary must be more than 0 (the fully loaded monthly cost); to leave a hire out, omit it from hires')
+    .max(1e12)
+    .describe('Fully loaded monthly salary: the monthly cost the runway simulator adds from the start month.'),
+  start: z
+    .union(
+      [
+        z.number().int('Use a whole month from 1 to 24.').min(1).max(24),
+        z.string().max(7).regex(calendarMonth, 'Use a calendar month YYYY-MM'),
+      ],
+      { error: 'Use a whole month from 1 to 24 (1 = the current month), or a YYYY-MM calendar month in that window.' },
+    )
+    .describe('Start month: a whole number 1 to 24 months from now (1 = the current month), or a YYYY-MM date 1 to 24 months from now.'),
+});
+
+/** hiring_plan input: planned hires (0 to 20), optional months (1 to 36, default 18) and an optional raise. */
+export const hiringPlanSchema = modelInput({
+  hires: z
+    .array(hiringPlanHireRow)
+    .max(20)
+    .optional()
+    .describe('Planned hires to add on top of the saved runway plan (0 to 20; empty or omitted = the saved plan alone). Each: role, salary (fully loaded monthly cost) and start (month 1-24 from now, or YYYY-MM). Saved hires stay.'),
+  months: z.number().int().min(1).max(36).optional().describe('Months to project (the horizon), 1 to 36. Default 18.'),
+  raise: strictWithHint({
+    amount: z.number().gt(0, 'raise.amount must be more than 0').max(1e12).describe('Money raised (cash in).'),
+    month: z.number().int().min(1).max(24).optional().describe('Month 1 to 24 (1 = the current month). Default 1.'),
+  })
+    .optional()
+    .describe('One planned fundraise (cash in), added to the saved plan\'s raises. It applies to both the plan and the no-hires comparison.'),
 });
 
 /** `null` clears an entered metric input back to "not entered" (`patchMetrics`). */

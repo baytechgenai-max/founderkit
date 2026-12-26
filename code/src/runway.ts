@@ -607,3 +607,236 @@ export function runwayTable(raw: RunwayInput, opts: { months?: number } = {}): R
   };
   return { simulation, months: months.slice(0, shownMonths), shownMonths, totals };
 }
+
+// ---------------------------------------------------------------------------
+// Hiring plan (hiring_plan): a list of planned hires applied to the saved runway plan, and what
+// they do to runway compared with the same plan without them. Same simulateRunway, no new model.
+// ---------------------------------------------------------------------------
+
+export const HIRING_PLAN_MAX_HIRES = 20;
+export const HIRING_PLAN_MAX_START_MONTH = 24;
+export const HIRING_PLAN_DEFAULT_MONTHS = 18;
+export const HIRING_PLAN_MAX_MONTHS = 36;
+
+/** One planned hire as the founder gives it: role, fully loaded monthly salary, and when it starts. */
+export interface HiringPlanHire {
+  /** Role or title, e.g. "Senior engineer". */
+  role: string;
+  /** Fully loaded monthly salary (the cost the runway simulator adds each month). */
+  salary: number;
+  /** Start month: 1 to 24 months from now (1 = the current month), or a YYYY-MM calendar month in that window. */
+  start: number | string;
+}
+
+/** One planned fundraise (cash in), on top of the saved plan's raises. */
+export interface HiringPlanRaise {
+  amount: number;
+  /** Month 1 to 24 (1 = the current month). Default 1. */
+  month?: number;
+}
+
+export interface HiringPlanOptions {
+  /** 0 to 20 hires, added on top of any hires already saved on the runway plan. */
+  hires?: HiringPlanHire[];
+  /** Months to project (1 to 36). Default 18. Overrides the saved plan's horizon. */
+  months?: number;
+  /** A planned fundraise, included in both the plan and the no-hires comparison. */
+  raise?: HiringPlanRaise;
+}
+
+/** A hire after validation: its start month is a resolved 1-based month from now. */
+export interface ResolvedHiringPlanHire {
+  role: string;
+  salary: number;
+  month: number;
+}
+
+/** One month of the hiring plan: the simulator's month plus headcount and the payroll the new hires add. */
+export interface HiringPlanMonth {
+  month: number;
+  label: string;
+  /** Planned hires (from this list) on payroll by this month. */
+  headcount: number;
+  /** Monthly payroll added by those hires. */
+  addedPayroll: number;
+  /** Payroll (including all hires) + opex + one-offs + cost of revenue (revenue less gross profit); costs - revenue = netBurn. */
+  costs: number;
+  netBurn: number;
+  endCash: number;
+}
+
+/** With the hires vs the same plan without them. Runway difference is with minus without (negative = shorter). */
+export interface HiringPlanSummary {
+  cashOutMonth: number | null;
+  cashOutLabel: string | null;
+  runwayMonths: number | null;
+  /** The same plan without the new hires (the raise, if any, still applies). */
+  baselineCashOutMonth: number | null;
+  baselineCashOutLabel: string | null;
+  baselineRunwayMonths: number | null;
+  /** With-the-hires runway minus the without-hires runway, in months; null when only one side has a runway. */
+  runwayDifferenceMonths: number | null;
+}
+
+/** Hiring plan totals over the whole horizon. */
+export interface HiringPlanTotals {
+  /** Payroll added by the new hires over the whole horizon (sum of each month's addedPayroll). */
+  addedPayroll: number;
+  /** Payroll the new hires add in the last month of the horizon (once all hires that started inside it are on payroll). */
+  monthlyAddedPayroll: number;
+  /** Number of hires in the plan. */
+  hires: number;
+}
+
+export interface HiringPlanResult {
+  /** The simulation with the new hires (and the raise, if any). */
+  simulation: RunwayResult;
+  /** The same plan without the new hires (the raise, if any, still applies). */
+  baseline: RunwayResult;
+  /** The hires after validation, with start months resolved to 1-based months from now. */
+  resolvedHires: ResolvedHiringPlanHire[];
+  /** Every month of the horizon. */
+  months: HiringPlanMonth[];
+  summary: HiringPlanSummary;
+  totals: HiringPlanTotals;
+}
+
+const monthIndex = (label: string): number | null => {
+  const m = /^(\d{4})-(0[1-9]|1[0-2])$/.exec(label);
+  return m ? Number(m[1]) * 12 + (Number(m[2]) - 1) : null;
+};
+
+/**
+ * Resolve a hire's start to a 1-based month from now: a number 1..24, or a YYYY-MM calendar month within that
+ * window of `startMonth` (the plan's month 1). Throws a clear Error for anything else.
+ */
+export function resolveHireStart(start: number | string, startMonth: string | undefined, label = 'start'): number {
+  if (typeof start === 'number') {
+    if (!Number.isInteger(start) || start < 1 || start > HIRING_PLAN_MAX_START_MONTH) {
+      throw new Error(`${label} must be a whole month from 1 to ${HIRING_PLAN_MAX_START_MONTH} (1 = the current month), or a YYYY-MM date.`);
+    }
+    return start;
+  }
+  if (typeof start === 'string') {
+    const target = monthIndex(start);
+    if (target === null) throw new Error(`${label} ${JSON.stringify(start)} is not a YYYY-MM month.`);
+    const base = startMonth ? monthIndex(startMonth) : null;
+    if (base === null) throw new Error(`${label} ${start} cannot be resolved without the plan's start month (YYYY-MM).`);
+    const month = target - base + 1;
+    if (month < 1) throw new Error(`${label} ${start} is before the current month (${startMonth}). Use a month from ${startMonth} to ${HIRING_PLAN_MAX_START_MONTH} months from now.`);
+    if (month > HIRING_PLAN_MAX_START_MONTH) {
+      throw new Error(`${label} ${start} is ${month} months from the current month (${startMonth}); the latest is month ${HIRING_PLAN_MAX_START_MONTH}.`);
+    }
+    return month;
+  }
+  throw new Error(`${label} must be a whole month from 1 to ${HIRING_PLAN_MAX_START_MONTH} (1 = the current month), or a YYYY-MM date.`);
+}
+
+/**
+ * A month-by-month hiring plan on top of the saved runway plan (same simulateRunway as runway_simulator, no
+ * separate model): the hires (0 to 20; added on top of any saved hires) start their salary on their start month,
+ * and an optional planned raise (cash in) is added to the saved raises. For each month of the horizon (1 to 36,
+ * default 18) it reports the headcount of these hires, the payroll they add, total monthly costs (payroll, opex,
+ * one-offs and cost of revenue), net burn and ending cash; and compares the runway with the hires against the
+ * same plan without them (the raise still applies to both): cash-out month, runway months and the difference.
+ * Nothing is saved. Invalid input throws a clear Error.
+ */
+export function hiringPlan(raw: RunwayInput, opts: HiringPlanOptions = {}): HiringPlanResult {
+  const startMonth = raw.startMonth;
+  const monthsAsked = opts.months === undefined ? HIRING_PLAN_DEFAULT_MONTHS : opts.months;
+  if (!Number.isInteger(monthsAsked) || monthsAsked < 1 || monthsAsked > HIRING_PLAN_MAX_MONTHS) {
+    throw new Error(`months must be a whole number from 1 to ${HIRING_PLAN_MAX_MONTHS}.`);
+  }
+  const horizon = monthsAsked;
+
+  const hiresIn = opts.hires ?? [];
+  if (!Array.isArray(hiresIn)) throw new Error('hires must be a list of planned hires (role, salary, start).');
+  if (hiresIn.length > HIRING_PLAN_MAX_HIRES) {
+    throw new Error(`hires takes at most ${HIRING_PLAN_MAX_HIRES} planned hires (got ${hiresIn.length}).`);
+  }
+  const resolvedHires: ResolvedHiringPlanHire[] = hiresIn.map((h, i) => {
+    const at = `Hire ${i + 1}`;
+    if (!h || typeof h !== 'object') throw new Error(`${at}: give a role, salary and start month.`);
+    const role = typeof h.role === 'string' ? h.role.trim() : '';
+    if (!role) throw new Error(`${at}: role must not be blank.`);
+    if (role.length > 80) throw new Error(`${at}: role must be at most 80 characters.`);
+    if (typeof h.salary !== 'number' || !Number.isFinite(h.salary) || h.salary <= 0) {
+      throw new Error(`${at} (${role}): salary must be a number more than 0 (the fully loaded monthly cost).`);
+    }
+    if (h.salary > 1e12) throw new Error(`${at} (${role}): salary is too large; check the amount.`);
+    const month = resolveHireStart(h.start, startMonth, `${at} (${role}): start`);
+    return { role, salary: h.salary, month };
+  });
+
+  let raise: { amount: number; month: number } | null = null;
+  if (opts.raise !== undefined && opts.raise !== null) {
+    const amount = opts.raise.amount;
+    if (typeof amount !== 'number' || !Number.isFinite(amount) || amount <= 0) {
+      throw new Error('raise.amount must be a number more than 0 (the money raised).');
+    }
+    if (amount > 1e12) throw new Error('raise.amount is too large; check the amount.');
+    const month = opts.raise.month === undefined ? 1 : opts.raise.month;
+    if (!Number.isInteger(month) || month < 1 || month > HIRING_PLAN_MAX_START_MONTH) {
+      throw new Error(`raise.month must be a whole month from 1 to ${HIRING_PLAN_MAX_START_MONTH} (1 = the current month).`);
+    }
+    raise = { amount, month };
+  }
+
+  const savedHires = raw.hires ?? [];
+  const savedRaises = raw.raises ?? [];
+  const newHires: Hire[] = resolvedHires.map((h) => ({ month: h.month, title: h.role, monthlyCost: h.salary }));
+  const raises: CashEvent[] = raise ? [...savedRaises, { month: raise.month, amount: raise.amount, label: 'Planned raise' }] : savedRaises;
+
+  // With the hires (and the raise) vs the same plan without the new hires (the raise applies to both).
+  const simulation = simulateRunway({ ...raw, hires: [...savedHires, ...newHires], raises, horizonMonths: horizon });
+  const baseline = simulateRunway({ ...raw, raises, horizonMonths: horizon });
+
+  const months: HiringPlanMonth[] = simulation.months.map((m) => {
+    const active = resolvedHires.filter((h) => h.month <= m.month);
+    return {
+      month: m.month,
+      label: m.label,
+      headcount: active.length,
+      addedPayroll: r2(active.reduce((a, h) => a + h.salary, 0)),
+      // Cash costs: payroll (including all hires), opex and one-offs plus cost of revenue, so costs - revenue = netBurn.
+      costs: r2(m.payroll + m.opex + m.oneOffs + (m.revenue - m.grossProfit)),
+      netBurn: m.netBurn,
+      endCash: m.cashEnd,
+    };
+  });
+
+  let runwayDifferenceMonths: number | null;
+  if (simulation.runwayMonths !== null && baseline.runwayMonths !== null) {
+    runwayDifferenceMonths = r2(simulation.runwayMonths - baseline.runwayMonths);
+  } else if (simulation.runwayMonths !== null || baseline.runwayMonths !== null) {
+    runwayDifferenceMonths = null;
+  } else {
+    // Neither runs out inside the horizon. Both blank (no hires, no numbers) is no change (0); when only one plan
+    // has numbers (a hire or a raise on a blank plan), there is nothing comparable.
+    const simBlank = simulation.status === 'not-started';
+    const baseBlank = baseline.status === 'not-started';
+    runwayDifferenceMonths = simBlank === baseBlank ? 0 : null;
+  }
+
+  const last = months[months.length - 1]!;
+  return {
+    simulation,
+    baseline,
+    resolvedHires,
+    months,
+    summary: {
+      cashOutMonth: simulation.cashOutMonth,
+      cashOutLabel: simulation.cashOutLabel,
+      runwayMonths: simulation.runwayMonths,
+      baselineCashOutMonth: baseline.cashOutMonth,
+      baselineCashOutLabel: baseline.cashOutLabel,
+      baselineRunwayMonths: baseline.runwayMonths,
+      runwayDifferenceMonths,
+    },
+    totals: {
+      addedPayroll: r2(months.reduce((a, m) => a + m.addedPayroll, 0)),
+      monthlyAddedPayroll: last.addedPayroll,
+      hires: resolvedHires.length,
+    },
+  };
+}

@@ -136,6 +136,7 @@ describe('founderkit server over stdio', () => {
       round_forecast: [true, false, true],
       compare_runway_plans: [true, false, true],
       runway_table: [true, false, true],
+      hiring_plan: [true, false, true],
       vesting_schedule: [true, false, true],
       cap_table_diff: [true, false, true],
       cap_table_audit: [true, false, true],
@@ -2157,6 +2158,136 @@ describe('runway_table over stdio (2026-12-24)', () => {
     expect(unknown.content[0].text).toContain('Unknown field monthlyBurn.');
     expect(unknown.content[0].text).toContain('Valid fields: cash, monthlyRevenue, revenueGrowthPct, grossMarginPct, monthlyPayroll, monthlyOpex, opexGrowthPct, hires, raises, oneOffs, horizonMonths, months.');
     const save = await tool('runway_table', { save: false });
+    expect(save.isError).toBe(true);
+    expect(save.content[0].text).toContain('Unknown field save.');
+    expect(readFileSync(workspaceFile, 'utf8')).toBe(before);
+  });
+});
+
+describe('hiring_plan over stdio (2026-12-26)', () => {
+  /** YYYY-MM of this month plus n months, local time as the server sees it. */
+  const monthPlus = (n: number): string => {
+    const d = new Date();
+    const t = d.getFullYear() * 12 + d.getMonth() + n;
+    return `${Math.floor(t / 12)}-${String((t % 12) + 1).padStart(2, '0')}`;
+  };
+
+  it('on the untouched sample: no hires equals the saved runway; a new hire shortens it; nothing is saved', async () => {
+    await tool('reset_workspace', { mode: 'sample' });
+    const before = readFileSync(workspaceFile, 'utf8');
+    const bare = await tool('hiring_plan', {});
+    expect(bare.isError).toBeFalsy();
+    const bareText = bare.content[0].text as string;
+    expect(bareText).toContain(`Hiring plan (USD; planning model, month 1 = ${monthPlus(0)}, 18-month horizon):`);
+    // Hand-checked in code/test/hiring-plan.test.ts: the sample's month 1 ends at $1,339,440.
+    expect(bareText).toMatch(new RegExp(` {2}1 +${monthPlus(0)} +0 +\\$0 +\\$153K +\\$111K +\\$1\\.34M`));
+    expect(bareText).toContain(`- Saved runway plan (no hires added): cash runs out in month 14 (${monthPlus(13)}); runway 13.3 months.`);
+    expect(bareText).toContain('- No hires: the runway is unchanged.');
+    expect(bareText).toContain('- Total payroll added over the 18-month horizon: $0.');
+    const sc = bare.structuredContent;
+    expect(sc.view).toBe('runway');
+    expect(sc.months).toHaveLength(18);
+    expect(sc.months[0]).toEqual({ month: 1, label: monthPlus(0), headcount: 0, addedPayroll: 0, costs: 152_560, netBurn: 110_560, endCash: 1_339_440 });
+    expect(sc.summary).toEqual({
+      cashOutMonth: 14,
+      cashOutLabel: monthPlus(13),
+      runwayMonths: 13.31,
+      baselineCashOutMonth: 14,
+      baselineCashOutLabel: monthPlus(13),
+      baselineRunwayMonths: 13.31,
+      runwayDifferenceMonths: 0,
+    });
+    expect(sc.totals).toEqual({ addedPayroll: 0, monthlyAddedPayroll: 0, hires: 0 });
+
+    // A new $20K hire from month 4, on top of the sample's saved hires: runway 11.29 vs 13.31 months.
+    const hired = await tool('hiring_plan', { hires: [{ role: 'Product designer', salary: 20_000, start: 4 }] });
+    expect(hired.isError).toBeFalsy();
+    const text = hired.content[0].text as string;
+    expect(text).toContain(`- Product designer: $20K/month from month 4 (${monthPlus(3)}).`);
+    expect(text).toMatch(new RegExp(` {2}4 +${monthPlus(3)} +1 +\\$20K +\\$192K +\\$137K +\\$956K`));
+    expect(text).toContain(`- With the 1 hire: cash runs out in month 12 (${monthPlus(11)}); runway 11.3 months.`);
+    expect(text).toContain(`- Without the hires (same plan): cash runs out in month 14 (${monthPlus(13)}); runway 13.3 months.`);
+    expect(text).toContain('- Runway difference: -2.0 months (shorter with the hires).');
+    expect(text).toContain('- Total payroll added over the 18-month horizon: $300K (1 hire; $20K/month by the last month).');
+    const hs = hired.structuredContent;
+    expect(hs.months[3]).toEqual({ month: 4, label: monthPlus(3), headcount: 1, addedPayroll: 20_000, costs: 191_608.55, netBurn: 137_217.33, endCash: 955_867.74 });
+    expect(hs.summary).toMatchObject({ cashOutMonth: 12, runwayMonths: 11.29, baselineCashOutMonth: 14, baselineRunwayMonths: 13.31, runwayDifferenceMonths: -2.02 });
+    expect(hs.totals).toEqual({ addedPayroll: 300_000, monthlyAddedPayroll: 20_000, hires: 1 });
+    // A question, not a save: the file is byte for byte the same.
+    expect(readFileSync(workspaceFile, 'utf8')).toBe(before);
+  });
+
+  it('on a saved base plan: keeps the saved plan, resolves YYYY-MM starts, a raise, months truncation; nothing saved', async () => {
+    await tool('reset_workspace', { mode: 'empty' });
+    const BASE = { cash: 600_000, monthlyRevenue: 0, revenueGrowthPct: 0, grossMarginPct: 100, monthlyPayroll: 50_000, monthlyOpex: 10_000, opexGrowthPct: 0, hires: [], raises: [], oneOffs: [], horizonMonths: 24 };
+    const saved = await tool('runway_simulator', BASE);
+    expect(saved.isError).toBeFalsy();
+    const before = readFileSync(workspaceFile, 'utf8');
+
+    // No hires: the saved plan itself, $600K at $60K/month: 10.0 months, out in month 11.
+    const bare = await tool('hiring_plan', {});
+    expect(bare.isError).toBeFalsy();
+    const bareText = bare.content[0].text as string;
+    expect(bareText).toMatch(new RegExp(` {2}1 +${monthPlus(0)} +0 +\\$0 +\\$60K +\\$60K +\\$540K`));
+    expect(bareText).toMatch(new RegExp(` {2}10 +${monthPlus(9)} +0 +\\$0 +\\$60K +\\$60K +\\$0`));
+    expect(bare.structuredContent.summary).toMatchObject({ cashOutMonth: 11, runwayMonths: 10, baselineRunwayMonths: 10, runwayDifferenceMonths: 0 });
+
+    // One $10K hire in month 3, given as a YYYY-MM date two months from now.
+    const hired = await tool('hiring_plan', { hires: [{ role: 'Engineer', salary: 10_000, start: monthPlus(2) }] });
+    expect(hired.isError).toBeFalsy();
+    const text = hired.content[0].text as string;
+    expect(text).toContain(`- Engineer: $10K/month from month 3 (${monthPlus(2)}).`);
+    expect(text).toMatch(new RegExp(` {2}2 +${monthPlus(1)} +0 +\\$0 +\\$60K +\\$60K +\\$480K`));
+    expect(text).toMatch(new RegExp(` {2}3 +${monthPlus(2)} +1 +\\$10K +\\$70K +\\$70K +\\$410K`));
+    expect(text).toContain(`- With the 1 hire: cash runs out in month 9 (${monthPlus(8)}); runway 8.9 months.`);
+    expect(text).toContain(`- Without the hires (same plan): cash runs out in month 11 (${monthPlus(10)}); runway 10.0 months.`);
+    expect(hired.structuredContent.summary).toMatchObject({ cashOutMonth: 9, runwayMonths: 8.86, baselineCashOutMonth: 11, baselineRunwayMonths: 10, runwayDifferenceMonths: -1.14 });
+    expect(hired.structuredContent.totals).toEqual({ addedPayroll: 160_000, monthlyAddedPayroll: 10_000, hires: 1 });
+
+    // A raise in month 6 applies to both sides; months 6 truncates the horizon.
+    const raised = await tool('hiring_plan', { months: 6, raise: { amount: 300_000, month: 6 }, hires: [{ role: 'Engineer', salary: 10_000, start: 3 }] });
+    expect(raised.isError).toBeFalsy();
+    const raisedText = raised.content[0].text as string;
+    expect(raisedText).toMatch(new RegExp(` {2}6 +${monthPlus(5)} +1 +\\$10K +\\$70K +\\$70K +\\$500K`));
+    expect(raisedText).toContain(`- Includes a planned raise of $300K in month 6 (${monthPlus(5)}), in both plans.`);
+    expect(raised.structuredContent.months).toHaveLength(6);
+    expect(raised.structuredContent.summary.cashOutMonth).toBeNull();
+    expect(readFileSync(workspaceFile, 'utf8')).toBe(before);
+  });
+
+  it('refuses invalid hires, start months, months, raise and unknown fields, saving nothing', async () => {
+    await tool('reset_workspace', { mode: 'empty' });
+    const before = readFileSync(workspaceFile, 'utf8');
+    const salary = await tool('hiring_plan', { hires: [{ role: 'Dev', salary: 0, start: 1 }] });
+    expect(salary.isError).toBe(true);
+    expect(salary.content[0].text).toContain('hires.0.salary: salary must be more than 0');
+    const start0 = await tool('hiring_plan', { hires: [{ role: 'Dev', salary: 10_000, start: 0 }] });
+    expect(start0.isError).toBe(true);
+    expect(start0.content[0].text).toContain('hires.0.start: ');
+    const start25 = await tool('hiring_plan', { hires: [{ role: 'Dev', salary: 10_000, start: 25 }] });
+    expect(start25.isError).toBe(true);
+    expect(start25.content[0].text).toContain('hires.0.start: ');
+    const past = await tool('hiring_plan', { hires: [{ role: 'Dev', salary: 10_000, start: monthPlus(-1) }] });
+    expect(past.isError).toBe(true);
+    expect(past.content[0].text).toContain('Hire 1 (Dev): start');
+    expect(past.content[0].text).toContain('is before the current month');
+    const far = await tool('hiring_plan', { hires: [{ role: 'Dev', salary: 10_000, start: monthPlus(25) }] });
+    expect(far.isError).toBe(true);
+    expect(far.content[0].text).toContain('Hire 1 (Dev): start');
+    expect(far.content[0].text).toContain('the latest is month 24');
+    const many = await tool('hiring_plan', { hires: Array.from({ length: 21 }, () => ({ role: 'Dev', salary: 1_000, start: 1 })) });
+    expect(many.isError).toBe(true);
+    expect(many.content[0].text).toContain('hires: Too big');
+    const months = await tool('hiring_plan', { months: 37 });
+    expect(months.isError).toBe(true);
+    expect(months.content[0].text).toContain('months: Too big: expected number to be <=36');
+    const raise = await tool('hiring_plan', { raise: { amount: 0 } });
+    expect(raise.isError).toBe(true);
+    expect(raise.content[0].text).toContain('raise.amount: raise.amount must be more than 0');
+    const unknown = await tool('hiring_plan', { burn: 5_000 });
+    expect(unknown.isError).toBe(true);
+    expect(unknown.content[0].text).toContain('Unknown field burn. Valid fields: hires, months, raise.');
+    const save = await tool('hiring_plan', { save: false });
     expect(save.isError).toBe(true);
     expect(save.content[0].text).toContain('Unknown field save.');
     expect(readFileSync(workspaceFile, 'utf8')).toBe(before);

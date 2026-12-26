@@ -25,6 +25,19 @@ All notable changes are listed here. Versions follow semantic versioning.
   `{ kind, rows, columns, csv }` (`rows` the data row count, `columns` the column names; for `all` the three
   sections added up and the columns without repeats). A bad `kind` is a clear error; an empty workspace (nothing
   saved for the requested kind) returns a short message per kind instead of a CSV. Read-only; no view change.
+- **Hiring plan** (new read-only tool `hiring_plan`; `hiringPlan` in `@founderkit/core`): a month-by-month hiring
+  plan on top of the saved runway plan and what it does to runway. Takes `hires` (0 to 20, each `{ role, salary,
+  start }`: role or title, fully loaded monthly salary, and a start month 1 to 24 months from now or a `YYYY-MM`
+  date in that window), optional `months` (1 to 36, default 18, overriding the saved horizon) and an optional `raise`
+  (`{ amount, month? }`, a planned fundraise, month defaults to 1). The hires are added on top of the saved hires
+  and the raise to the saved raises; the same `simulateRunway` as `runway_simulator` (no separate model) with
+  option exercise cash from the cap table in cash today. Each month reports headcount (these hires on payroll),
+  added monthly payroll, total monthly costs (payroll, opex and one-offs plus cost of revenue), net burn and ending
+  cash; the summary gives the cash-out month and runway months with the hires, the same without the hires (the
+  raise still applies to both) and the runway difference in months, and the totals give the payroll added over the
+  whole horizon. Plain-text aligned table plus summary lines; `structuredContent` is `{ months, summary, totals }`.
+  Invalid salaries, start months (including a `YYYY-MM` date before the current month or more than 24 months away),
+  months or raises return a clear error. Read-only; nothing is saved.
 - **Cap table audit** (new read-only tool `cap_table_audit`; `auditCapTable` in `@founderkit/core`): a health
   check of the saved cap table that lists the problems a founder should fix before an investor sees it, each
   with a severity (`error`, `warning` or `info`), a code, a short message and the holder or field it concerns.

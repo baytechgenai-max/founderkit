@@ -67,13 +67,14 @@ async function readEverything(home: string): Promise<string[]> {
     const { tools } = await client.listTools();
     const readOnly = tools.filter((t) => t.annotations?.readOnlyHint === true);
     // The read-only tools there are today; a new one is picked up by the loop below.
-    expect(readOnly.map((t) => t.name).sort()).toEqual(expect.arrayContaining(['cap_table_audit', 'cap_table_diff', 'compare_runway_plans', 'exit_scenarios', 'export_financials_csv', 'export_investor_update', 'export_ocf', 'export_summary', 'fk_get_state', 'founder_dashboard', 'investor_returns', 'round_forecast', 'round_scenarios', 'runway_table', 'term_sheet_draft', 'vesting_schedule']));
+    expect(readOnly.map((t) => t.name).sort()).toEqual(expect.arrayContaining(['cap_table_audit', 'cap_table_diff', 'compare_runway_plans', 'exit_scenarios', 'export_financials_csv', 'export_investor_update', 'export_ocf', 'export_summary', 'fk_get_state', 'founder_dashboard', 'hiring_plan', 'investor_returns', 'round_forecast', 'round_scenarios', 'runway_table', 'term_sheet_draft', 'vesting_schedule']));
     const argsFor: Record<string, Record<string, unknown>> = {
       exit_scenarios: { exitPrices: [10_000_000] },
       investor_returns: { exitPrices: [10_000_000] },
       round_scenarios: { raise: 6_000_000, preMoneys: [24_000_000] },
       round_forecast: { rounds: [{ preMoney: 24_000_000, raise: 6_000_000 }] },
       compare_runway_plans: { a: {}, b: { hires: [{ month: 1, monthlyCost: 10_000 }] } },
+      hiring_plan: { hires: [{ role: 'Engineer', salary: 10_000, start: 2 }], months: 6 },
       runway_table: { months: 6, hires: [{ month: 2, monthlyCost: 10_000 }] },
       term_sheet_draft: { preMoney: 24_000_000, investment: 6_000_000 },
       export_financials_csv: { kind: 'all' },

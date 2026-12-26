@@ -24,6 +24,11 @@ import {
   dayNumber,
   exitScenarios,
   exitWaterfall,
+  hiringPlan,
+  type HiringPlanMonth,
+  type HiringPlanOptions,
+  type HiringPlanSummary,
+  type HiringPlanTotals,
   investorReturns,
   type CapTableResult,
   type CommonReturn,
@@ -36,6 +41,7 @@ import {
   fmtPct,
   fmtSharePrice,
   type InvestorReturn,
+  monthLabel,
   plausibleDate,
   pipelineStats,
   requiredRaise,
@@ -298,7 +304,99 @@ export function runwayTableReport(ws: Workspace, patch: RunwayPlanPatch = {}, op
   return out;
 }
 
-/** "1x non-participating", "2x participating capped at 3x, seniority 1". */
+/** The hiring plan report (hiring_plan): structured months, summary and totals, plus the model's text. */
+export interface HiringPlanReport {
+  months: HiringPlanMonth[];
+  summary: HiringPlanSummary;
+  totals: HiringPlanTotals;
+  lines: string[];
+}
+
+/**
+ * A month-by-month hiring plan on top of the saved runway plan (hiring_plan): planned hires (0 to 20, role,
+ * fully loaded monthly salary, start month 1-24 from now or YYYY-MM) added to the saved hires, an optional planned
+ * raise (cash in), and a horizon of `months` (1 to 36, default 18; overrides the saved horizon), all through the
+ * same simulateRunway as runway_simulator (no separate model), with the option exercise cash from the cap table in
+ * cash today. Compares the plan with the hires against the same plan without them (the raise still applies to
+ * both). Text: a compact aligned table (headcount, added payroll, total costs, net burn, cash) plus the summary
+ * lines; structuredContent: { months, summary, totals }. An invalid hire or raise throws a clear Error.
+ */
+export function hiringPlanReport(ws: Workspace, input: HiringPlanOptions = {}, opts: { month?: string; asOf?: string } = {}): HiringPlanReport {
+  const c = ws.company.currency;
+  const month = opts.month ?? currentMonth();
+  const asOf = opts.asOf ?? isoDate();
+  const plan = runwayPlanFromPatch(ws, {}, month, asOf);
+  const result = hiringPlan(plan, input);
+  const sim = result.simulation;
+  const base = result.baseline;
+  const horizon = sim.input.horizonMonths;
+  const out: HiringPlanReport = { months: result.months, summary: result.summary, totals: result.totals, lines: [] };
+  if (sim.status === 'not-started') {
+    out.lines = ['Hiring plan: not set up yet.', ...sim.insights.map((i) => `- ${i}`)];
+    return out;
+  }
+  const round2 = (n: number): number => Math.round(n * 100) / 100;
+  const n = result.resolvedHires.length;
+  const lines = [`Hiring plan (${c}; planning model, month 1 = ${month}, ${horizon}-month horizon):`];
+  for (const h of result.resolvedHires) {
+    lines.push(`- ${h.role}: ${fmtMoney(h.salary, c)}/month from month ${h.month} (${monthLabel(month, h.month)}).`);
+  }
+  const t = result.totals;
+  const rows = result.months.map((m) => [
+    String(m.month),
+    m.label,
+    String(m.headcount),
+    fmtMoney(m.addedPayroll, c),
+    fmtMoney(m.costs, c),
+    fmtMoney(m.netBurn, c),
+    fmtMoney(m.endCash, c),
+  ]);
+  rows.push([
+    'Total',
+    '',
+    '',
+    fmtMoney(t.addedPayroll, c),
+    fmtMoney(round2(result.months.reduce((a, m) => a + m.costs, 0)), c),
+    // endCash = cash + total raised - total net burn, exact to the cent.
+    fmtMoney(round2(sim.input.cash + sim.totalRaised - sim.endCash), c),
+    fmtMoney(sim.endCash, c),
+  ]);
+  lines.push(...alignedTable(['Month', 'Label', 'Headcount', 'Added payroll', 'Total costs', 'Net burn', 'Cash'], rows).map((l) => `  ${l}`));
+  const outcome = (r: typeof sim): string =>
+    r.status === 'not-started'
+      ? 'not set up yet'
+      : r.runwayMonths === null
+        ? `cash does not run out within the ${horizon}-month horizon`
+        : `cash runs out in month ${r.cashOutMonth} (${r.cashOutLabel}); runway ${r.runwayMonths.toFixed(1)} months`;
+  lines.push('Summary:');
+  if (n === 0) {
+    lines.push(`- Saved runway plan (no hires added): ${outcome(sim)}.`);
+    lines.push('- No hires: the runway is unchanged.');
+  } else {
+    lines.push(`- With the ${plural(n, 'hire')}: ${outcome(sim)}.`);
+    lines.push(`- Without the hires (same plan): ${outcome(base)}.`);
+    const d = result.summary.runwayDifferenceMonths;
+    if (d === null) lines.push('- Runway difference: not comparable (only one plan has a runway inside the horizon).');
+    else if (d === 0) lines.push('- Runway difference: 0.0 months (no change).');
+    else lines.push(`- Runway difference: ${signedMonths(d)} months (${d < 0 ? 'shorter' : 'longer'} with the hires).`);
+  }
+  lines.push(
+    `- Total payroll added over the ${horizon}-month horizon: ${fmtMoney(t.addedPayroll, c)}${n > 0 ? ` (${plural(n, 'hire')}; ${fmtMoney(t.monthlyAddedPayroll, c)}/month by the last month)` : ''}.`,
+  );
+  const late = result.resolvedHires.filter((h) => h.month > horizon).length;
+  if (late > 0) lines.push(`- ${plural(late, 'hire')} start${late === 1 ? 's' : ''} after the ${horizon}-month horizon and add${late === 1 ? 's' : ''} nothing inside it.`);
+  if (input.raise) {
+    const m = input.raise.month ?? 1;
+    lines.push(`- Includes a planned raise of ${fmtMoney(input.raise.amount, c)} in month ${m} (${monthLabel(month, m)}), in both plans.`);
+  }
+  if (sim.input.grossMarginPct < 100) {
+    lines.push(`- Gross margin ${fmtPct(sim.input.grossMarginPct)}: total costs include cost of revenue (revenue less gross profit), not only payroll and opex.`);
+  }
+  // The same simulator's insights, minus the cash-out line already in the summary.
+  lines.push(...sim.insights.filter((i) => !i.startsWith('Cash runs out in ')).map((i) => `- ${i}`));
+  out.lines = lines;
+  return out;
+}
 export function termsText(s: Pick<ExitSeries, 'multiple' | 'participating' | 'capMultiple' | 'seniority'>): string {
   const kind = s.participating ? (s.capMultiple === null ? 'participating' : `participating capped at ${s.capMultiple}x`) : 'non-participating';
   return `${s.multiple}x ${kind}${s.seniority ? `, seniority ${s.seniority}` : ''}`;
