@@ -89,11 +89,28 @@ export interface OcfExport {
 const ONE_DEC = BigInt(10) ** BigInt(10);
 const ZERO = BigInt(0);
 
+/**
+ * A finite whole count (shares: a quantity, a reserve, an authorization) as an OCF Numeric with every digit:
+ * String(1e22) is "1e+22" and OCF Numeric has no exponent (the schema pattern is digits with at most 10 decimals),
+ * so a share count from 1e21 up would be written invalid (QA round 39). BigInt is exact for a whole double.
+ */
+function ocfWhole(n: number): string {
+  const r = Math.round(num(n));
+  return Number.isSafeInteger(r) ? String(r) : BigInt(r).toString();
+}
+
 /** A finite number as an OCF Numeric: the shortest decimal that reads back as the same number, at most 10 places. */
 export function ocfNumeric(n: number): string {
   if (!Number.isFinite(n)) throw new Error(`${n} is not a number OCF can hold.`);
   let s = String(n);
-  if (/e/i.test(s) || (s.split('.')[1]?.length ?? 0) > 10) s = n.toFixed(10).replace(/\.?0+$/, '');
+  if (/e/i.test(s)) {
+    // 1e21 and above are whole numbers (String writes them "1e+21"): every digit, as OCF Numeric has no exponent.
+    // Below that, a negative exponent is a small decimal: toFixed(10) writes it out (and rounds to 0 past 10 places).
+    if (Number.isInteger(n)) return BigInt(n).toString();
+    s = n.toFixed(10).replace(/\.?0+$/, '');
+  } else if ((s.split('.')[1]?.length ?? 0) > 10) {
+    s = n.toFixed(10).replace(/\.?0+$/, '');
+  }
   return s === '-0' ? '0' : s;
 }
 
@@ -267,7 +284,7 @@ export function exportOcf(source: OcfExportSource, options: OcfExportOptions = {
         for (let m = 1; m <= vesting.totalMonths; m++) {
           const cum = m === vesting.totalMonths ? shares : Math.floor((shares * m) / vesting.totalMonths + 1e-9);
           if (m >= Math.max(1, vesting.cliffMonths)) {
-            schedule.push({ date: addMonths(vesting.grantDate, m), amount: String(Math.max(0, cum - vestedSoFar)) });
+            schedule.push({ date: addMonths(vesting.grantDate, m), amount: ocfWhole(Math.max(0, cum - vestedSoFar)) });
             vestedSoFar = cum;
           }
         }
@@ -283,7 +300,7 @@ export function exportOcf(source: OcfExportSource, options: OcfExportOptions = {
       name: 'Common Stock',
       class_type: 'COMMON',
       default_id_prefix: 'CS-',
-      initial_shares_authorized: String(Math.max(1, commonShares + granted + pool)),
+      initial_shares_authorized: ocfWhole(Math.max(1, commonShares + granted + pool)),
       votes_per_share: '1',
       seniority: '0',
     },
@@ -298,7 +315,7 @@ export function exportOcf(source: OcfExportSource, options: OcfExportOptions = {
       name: c.name,
       class_type: 'PREFERRED',
       default_id_prefix: c.prefix,
-      initial_shares_authorized: String(Math.max(1, shares)),
+      initial_shares_authorized: ocfWhole(Math.max(1, shares)),
       votes_per_share: '1',
       seniority: String(levels.indexOf(c.terms.seniority) + 1),
       liquidation_preference_multiple: ocfNumeric(c.terms.multiple),
@@ -341,7 +358,7 @@ export function exportOcf(source: OcfExportSource, options: OcfExportOptions = {
     if (!c) {
       common += 1;
       const id = `cs-${common}`;
-      tx.push({ ...base, id: `tx-${id}`, security_id: id, custom_id: `CS-${common}`, stock_class_id: 'common', share_price: money('0'), quantity: String(shares) });
+      tx.push({ ...base, id: `tx-${id}`, security_id: id, custom_id: `CS-${common}`, stock_class_id: 'common', share_price: money('0'), quantity: ocfWhole(shares) });
       certificates += 1;
       continue;
     }
@@ -372,7 +389,7 @@ export function exportOcf(source: OcfExportSource, options: OcfExportOptions = {
   const plans: Array<Record<string, unknown>> = [];
   if (granted > 0 || pool > 0) {
     planId = 'plan';
-    plans.push({ object_type: 'STOCK_PLAN', id: planId, plan_name: 'Equity Incentive Plan', initial_shares_reserved: String(granted + pool), default_cancellation_behavior: 'RETURN_TO_POOL', stock_class_ids: ['common'] });
+    plans.push({ object_type: 'STOCK_PLAN', id: planId, plan_name: 'Equity Incentive Plan', initial_shares_reserved: ocfWhole(granted + pool), default_cancellation_behavior: 'RETURN_TO_POOL', stock_class_ids: ['common'] });
     assumed.push(`Option pool: one stock plan ("Equity Incentive Plan", the name is a placeholder) reserving ${(granted + pool).toLocaleString('en-US')} shares, the options granted plus the unissued pool.`);
   }
   let grantExercised = 0;
@@ -407,7 +424,7 @@ export function exportOcf(source: OcfExportSource, options: OcfExportOptions = {
           stock_class_id: 'common',
           ...(planId ? { stock_plan_id: planId } : {}),
           share_price: money(g.strikePrice),
-          quantity: String(g.exercised),
+          quantity: ocfWhole(g.exercised),
           comments: [`Option exercise: ${g.exercised.toLocaleString('en-US')} of ${g.shares.toLocaleString('en-US')} options exercised at ${g.strikePrice.toLocaleString('en-US')} a share (FounderKit), issued as common stock from the plan; the exercise date is not recorded, so it is dated ${asOf}.`],
         });
       }
@@ -421,7 +438,7 @@ export function exportOcf(source: OcfExportSource, options: OcfExportOptions = {
         stock_plan_id: planId,
         stock_class_id: 'common',
         compensation_type: 'OPTION',
-        quantity: String(g.shares),
+        quantity: ocfWhole(g.shares),
         exercise_price: money(g.strikePrice),
         ...(g.vesting ? { vestings: g.schedule } : {}),
         expiration_date: null,
@@ -439,7 +456,7 @@ export function exportOcf(source: OcfExportSource, options: OcfExportOptions = {
           id: `tx-ex-${optionGrantsWritten}`,
           date: asOf,
           security_id: optId,
-          quantity: String(g.exercised),
+          quantity: ocfWhole(g.exercised),
           resulting_security_ids: [exercisedSecurity],
           comments: [`Option exercise: ${g.exercised.toLocaleString('en-US')} of ${g.shares.toLocaleString('en-US')} options exercised at ${g.strikePrice.toLocaleString('en-US')} a share (FounderKit); the exercise date is not recorded, so it is dated ${asOf}.`],
         });
@@ -466,7 +483,7 @@ export function exportOcf(source: OcfExportSource, options: OcfExportOptions = {
       stock_plan_id: planId,
       stock_class_id: 'common',
       compensation_type: 'OPTION',
-      quantity: String(granted),
+      quantity: ocfWhole(granted),
       // Required for an option in OCF 1.2.1; FounderKit does not record it.
       exercise_price: money('0'),
       expiration_date: null,
