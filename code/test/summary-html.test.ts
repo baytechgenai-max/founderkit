@@ -259,6 +259,21 @@ describe('company summary HTML: empty and partial workspaces', () => {
     expect(text(e.html)).not.toContain('Burn multiple');
   });
 
+  it('caps nonsense metrics at over 1,000 instead of printing 16-digit ratios', () => {
+    // Growth 9,999,900%, burn multiple 8.33e7x, quick ratio 99,999x, LTV:CAC 2e6x, magic number 1.2e7x.
+    const ws = wsOf({
+      metrics: { mrr: 1000, newMrr: 999.99, churnedMrr: 0.01, customers: 1, newCustomers: 1, salesMarketingSpend: 1e-3, netBurn: 1e12, grossMarginPct: 100 },
+    });
+    const e = exportSummaryHtml(ws, { asOf: AS_OF });
+    const t = text(e.html);
+    expect(t).toContain('MoM MRR growth over 1,000%');
+    expect(t).toContain('Burn multiple over 1,000x');
+    for (const label of ['LTV : CAC', 'Quick ratio', 'Magic number']) expect(t, label).toContain(`${label} over 1,000x`);
+    // The computed values stay exact for the grades (growth and LTV:CAC great; burn multiple poor).
+    expect(e.html).toContain('grade g-great');
+    expect(t).not.toMatch(/\d{7,}|\d[eE][+-]?\d|NaN|Infinity/);
+  });
+
   it('says "no recurring burn yet" when cash is entered without recurring revenue or costs', () => {
     const e = exportSummaryHtml(wsOf({ runway: { cash: 500_000, horizonMonths: 36 } }), { asOf: AS_OF });
     expect(e.counts.runwayStatus).toBe('no-burn');

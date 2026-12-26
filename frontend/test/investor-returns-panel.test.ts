@@ -202,6 +202,19 @@ describe('investor returns panel (round 38)', () => {
     expect(investorReturnsAfterResult(null, { ...payload, investors: [{ ...returns.investors[0], injected: '<script>' }, null] })).toBeNull();
   });
 
+  it('caps a nonsense multiple at over 1,000x instead of an exponent or 16 digits', () => {
+    const huge = {
+      ...payload,
+      investors: payload.investors.map((inv, i) => (i === 0 ? { ...inv, multiples: [1e15, 1e15, 1e15], bestMultiple: 1e15, worstMultiple: 1e15 } : inv)),
+    };
+    const p = investorReturnsFromPayload(huge);
+    expect(p).not.toBeNull();
+    const html = investorReturnsPanel(p, 'USD');
+    expect(html).toContain('over 1,000x');
+    expect(html).not.toMatch(/\d{7,}|\de[+-]?\d/);
+    expect(html).not.toContain('1e+15');
+  });
+
   it('escapes holder names, kinds, the common label and holders from the payload', () => {
     const evil = returns.investors[0]!;
     const p = investorReturnsFromPayload({

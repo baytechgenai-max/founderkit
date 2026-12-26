@@ -5,7 +5,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import { computeCapTable, roundScenarios, type CapTableInput } from '../src/captable';
-import { MAX_ROUND_FORECAST_POOL_PCT, MAX_ROUND_FORECAST_ROUNDS, roundForecast, type RoundForecastRound } from '../src/rounds';
+import { computeRoundPath, MAX_ROUND_FORECAST_POOL_PCT, MAX_ROUND_FORECAST_ROUNDS, roundForecast, type RoundForecastRound } from '../src/rounds';
 
 const near = (got: number, want: number, what = '', tol = 0.01): void => {
   expect(Math.abs(got - want), `${what}: got ${got}, expected ${want}`).toBeLessThan(tol);
@@ -349,5 +349,19 @@ describe('round forecast validation', () => {
     expect(err({ rounds: [{ preMoney: 24_000_000, raise: 6_000_000, investor: '' }] })).toBe('rounds[0].investor must be a non-empty name when given.');
     expect(err({ rounds: [{ preMoney: 24_000_000, raise: 6_000_000, investor: '   ' }] })).toBe('rounds[0].investor must be a non-empty name when given.');
     expect(err({ rounds: [{ preMoney: 24_000_000, raise: 6_000_000, investor: 7 }] })).toBe('rounds[0].investor must be a non-empty name when given.');
+  });
+});
+
+describe('the price step between rounds at nonsense inputs', () => {
+  it('caps the step from the prior round at over 1,000x instead of printing 12 digits', () => {
+    // Seed $1M at $10M pre on 1M shares (about $9.09 a share), then Series A $1 at $1T pre: the
+    // price jumps to about $909,091, a step of about 100,000x on Seed.
+    const path = computeRoundPath({
+      holders: [{ name: 'Ada', kind: 'founder', shares: 1_000_000 }],
+      round: { name: 'Seed', investor: 'Lead', preMoney: 10_000_000, investment: 1_000_000, targetPoolPct: 0 },
+      laterRounds: [{ name: 'Series A', investor: 'Lead A', preMoney: 1e12, investment: 1, targetPoolPct: 0 }],
+    });
+    expect(path.insights).toContain('Series A: $1 at $1T pre-money, USD 909,091 a share (over 1,000x on Seed).');
+    expect(path.insights.join('\n')).not.toMatch(/\d{7,}|\d[eE][+-]?\d/);
   });
 });

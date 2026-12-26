@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { computeCapTable, type CapTableInput } from '../src/captable';
 import { parseHoldersCsv } from '../src/csv';
-import { currencySymbol, fmtMoney, fmtNum, fmtPct } from '../src/format';
+import { currencySymbol, fmtMoney, fmtMultiple, fmtNum, fmtPct, fmtRatio } from '../src/format';
 import { computeMetrics, fmtMetric, type MetricsInput } from '../src/metrics';
 import { pipelineStats, STAGES, type Investor } from '../src/pipeline';
 import { requiredRaise, simulateRunway, type RunwayInput, type RunwayResult } from '../src/runway';
@@ -122,7 +122,10 @@ describe('formatting', () => {
     for (const v of pcts) {
       const s = fmtPct(v);
       if (BAD_TOKEN.test(s) || NEGATIVE_ZERO.test(s)) bad.push(`fmtPct(${v}) -> ${s}`);
-      if (Math.abs(Number(s.slice(0, -1)) - v) > 0.05 + 1e-9) bad.push(`fmtPct(${v}) -> ${s} reads back wrong`);
+      // Past the 1,000 ceiling it reads "over 1,000%" / "below -1,000%"; below it, it reads back.
+      if (Math.abs(v) > 1000) {
+        if (s !== (v > 0 ? 'over 1,000%' : 'below -1,000%')) bad.push(`fmtPct(${v}) -> ${s}`);
+      } else if (Math.abs(Number(s.slice(0, -1)) - v) > 0.05 + 1e-9) bad.push(`fmtPct(${v}) -> ${s} reads back wrong`);
       const n = fmtNum(v);
       if (BAD_TOKEN.test(n) || NEGATIVE_ZERO.test(n)) bad.push(`fmtNum(${v}) -> ${n}`);
       if (Math.abs(Number(n.replace(/,/g, '')) - v) > 0.5 + 1e-9) bad.push(`fmtNum(${v}) -> ${n} reads back wrong`);
@@ -716,19 +719,111 @@ describe('metrics on amounts in cents', () => {
     expect(bad.slice(0, 5)).toEqual([]);
   });
 
-  it('prints figures past 1e18 as a bound in words, never an exponent or one cut short', () => {
-    // Round 3 printed "4.6e+40%"; round 4 replaced the exponent with a bound (optimize-calls #5).
-    expect(fmtPct(4.586224706467439e40)).toBe('over 10¹⁸%');
-    expect(fmtPct(1e20)).toBe('over 10¹⁸%');
-    expect(fmtMetric({ value: -1.2e22, unit: 'x' })).toBe('below -10¹⁸x');
-    expect(fmtMetric({ value: 1.23456789e28, unit: 'months' })).toBe('over 10¹⁸ mo');
+  it('caps percentages, ratios and payback at 1,000 (pipeline coverage\'s ceiling) and money at 10^18', () => {
+    // Nonsense inputs (a sub-cent CAC against trillions) printed 16-digit ratios like
+    // "1199999999999987.75x"; percentages past 1,000% now share the pipeline ceiling too.
+    expect(fmtPct(4.586224706467439e40)).toBe('over 1,000%');
+    expect(fmtPct(1e20)).toBe('over 1,000%');
+    expect(fmtPct(10000009536652.3)).toBe('over 1,000%');
+    expect(fmtMetric({ value: -1.2e22, unit: 'x' })).toBe('below -1,000x');
+    expect(fmtMetric({ value: 1.23456789e28, unit: 'months' })).toBe('over 1,000 mo');
+    expect(fmtMetric({ value: 119_923_200_000_000, unit: 'x' })).toBe('over 1,000x');
+    expect(fmtMetric({ value: 999999046325.68, unit: 'x' })).toBe('over 1,000x');
+    expect(fmtRatio(2000, ' points', 1)).toBe('over 1,000 points');
+    expect(fmtRatio(-2000, ' mo', 1)).toBe('below -1,000 mo');
+    expect(fmtMultiple(1e23)).toBe('over 1,000x');
+    expect(fmtMultiple(-1500)).toBe('below -1,000x');
     for (const e of [18, 20, 21, 30, 40, 100, 300]) {
-      expect(fmtPct(3 * 10 ** e)).toBe('over 10¹⁸%');
+      expect(fmtPct(3 * 10 ** e)).toBe('over 1,000%');
+      expect(fmtMetric({ value: 3 * 10 ** e, unit: 'x' })).toBe('over 1,000x');
       expect(fmtMoney(3 * 10 ** e)).toBe('over $1,000,000T');
     }
-    // Below 1e18 nothing changes.
-    expect(fmtPct(123_456.78)).toBe('123456.8%');
-    expect(fmtMetric({ value: 119_923_200_000_000, unit: 'x' })).toBe('119923200000000.00x');
+    // At and below the ceiling nothing changes.
+    expect(fmtPct(1000)).toBe('1000%');
+    expect(fmtPct(1000.1)).toBe('over 1,000%');
+    expect(fmtPct(-1000)).toBe('-1000%');
+    expect(fmtPct(-1000.1)).toBe('below -1,000%');
+    expect(fmtPct(123.45)).toBe('123.5%');
+    expect(fmtMetric({ value: 1000, unit: 'x' })).toBe('1000.00x');
+    expect(fmtMetric({ value: 1000.01, unit: 'x' })).toBe('over 1,000x');
+    expect(fmtMetric({ value: 1000, unit: 'months' })).toBe('1000.0 mo');
+    expect(fmtMetric({ value: 1000.1, unit: 'months' })).toBe('over 1,000 mo');
+    expect(fmtMultiple(1000)).toBe('1000x');
+    expect(fmtMultiple(1000.01)).toBe('over 1,000x');
+    expect(fmtMultiple(20.218)).toBe('20.22x');
+    expect(fmtMultiple(1)).toBe('1x');
+    expect(fmtMultiple(-0.001)).toBe('0x');
+    expect(fmtMultiple(Number.NaN)).toBe('–');
+    expect(fmtRatio(Number.POSITIVE_INFINITY, 'x')).toBe('–');
+  });
+
+  it('formats the metrics of nonsense inputs with the 1,000 ceiling, never 16 digits', () => {
+    const key = (r: ReturnType<typeof computeMetrics>, k: string) => r.metrics.find((m) => m.key === k)!;
+    // A tiny start MRR with a giant new MRR, a sub-cent CAC against trillions: the old strings
+    // were "growth 10000009536652.3%", "quickRatio 100000000000.00x", "magicNumber 1199999999999987.75x".
+    const wild = computeMetrics({ mrr: 1e9, newMrr: 0, expansionMrr: 1e9, churnedMrr: 0.01, customers: 1, newCustomers: 1, salesMarketingSpend: 1e-3, netBurn: 100, grossMarginPct: 100 });
+    expect(fmtMetric(key(wild, 'growth'))).toBe('over 1,000%');
+    expect(fmtMetric(key(wild, 'nrr'))).toBe('over 1,000%');
+    expect(fmtMetric(key(wild, 'quickRatio'))).toBe('over 1,000x');
+    expect(fmtMetric(key(wild, 'ltvCac'))).toBe('over 1,000x');
+    expect(fmtMetric(key(wild, 'magicNumber'))).toBe('over 1,000x');
+    // The computed value and grade stay exact; only the display has the ceiling.
+    expect(key(wild, 'quickRatio').value).toBeCloseTo(1e11, 3);
+    expect(key(wild, 'quickRatio').grade).toBe('great');
+    expect(key(wild, 'magicNumber').grade).toBe('great');
+
+    // Shrinking MRR against a tiny spend: a huge negative magic number.
+    const shrinking = computeMetrics({ mrr: 1, newMrr: 0, churnedMrr: 1e12, salesMarketingSpend: 1e-6 });
+    expect(fmtMetric(key(shrinking, 'magicNumber'))).toBe('below -1,000x');
+    expect(key(shrinking, 'magicNumber').grade).toBe('poor');
+
+    // A sub-cent ARPA against a trillion-dollar CAC: payback 10^26 months.
+    const slow = computeMetrics({ mrr: 0.01, newMrr: 1, churnedMrr: 0, customers: 1e12, newCustomers: 1, salesMarketingSpend: 1e12, grossMarginPct: 100 });
+    expect(key(slow, 'payback').value).toBeGreaterThan(1e18);
+    expect(fmtMetric(key(slow, 'payback'))).toBe('over 1,000 mo');
+
+    // A huge burn against a sliver of net new MRR: burn multiple far past 1,000x.
+    const burning = computeMetrics({ mrr: 1_000, newMrr: 999.99, churnedMrr: 0, netBurn: 1e12 });
+    expect(fmtMetric(key(burning, 'burnMultiple'))).toBe('over 1,000x');
+  });
+
+  it('never prints a long ratio or an exponent for 3,000 seeded nonsense metric inputs', () => {
+    const rng = mulberry32(0x3e_0005);
+    const BAD = /\d{7,}|NaN|Infinity|undefined|\de[+-]?\d/;
+    const SUFFIX: Record<string, string> = { pct: '%', x: 'x', months: ' mo' };
+    const bad: string[] = [];
+    for (let i = 0; i < 3000; i++) {
+      const money = (): number => logUniform(rng, 1e-9, 1e12);
+      const input: MetricsInput = {
+        mrr: rng() < 0.15 ? 0 : money(),
+        newMrr: rng() < 0.1 ? 0 : money(),
+        expansionMrr: rng() < 0.4 ? 0 : money(),
+        churnedMrr: rng() < 0.35 ? 0 : money(),
+        contractionMrr: rng() < 0.5 ? 0 : money(),
+        customers: rng() < 0.15 ? 0 : Math.max(1, Math.round(logUniform(rng, 1, 1e12))),
+        newCustomers: rng() < 0.15 ? 0 : Math.max(1, Math.round(logUniform(rng, 1, 1e12))),
+        salesMarketingSpend: rng() < 0.15 ? 0 : money(),
+        grossMarginPct: rng() < 0.2 ? 0 : randInt(rng, 1, 100),
+        netBurn: rng() < 0.2 ? 0 : money(),
+      };
+      for (const m of computeMetrics(input).metrics) {
+        if (m.value === null) continue;
+        const s = fmtMetric(m);
+        if (BAD.test(s)) {
+          bad.push(`${m.key} ${m.value} -> ${s}`);
+          continue;
+        }
+        if (m.unit === 'money') continue; // fmtMoney has its own 10^18 bound
+        if (Math.abs(m.value) > 1000) {
+          const want = `${m.value > 0 ? 'over 1,000' : 'below -1,000'}${SUFFIX[m.unit]}`;
+          if (s !== want) bad.push(`${m.key} ${m.value} -> ${s} (want ${want})`);
+        } else {
+          const n = Number(s.replace(/[^0-9.-]/g, ''));
+          if (!Number.isFinite(n) || Math.abs(n - m.value) > 0.051 * Math.max(1, Math.abs(m.value)) + 0.051) bad.push(`${m.key} ${m.value} -> ${s} reads back wrong`);
+        }
+      }
+    }
+    expect(bad.slice(0, 5)).toEqual([]);
   });
 });
 

@@ -179,6 +179,36 @@ describe('changes since the last update (hand-computed)', () => {
     expect(m.text).toContain('- MRR: $55K (+$5,000, +10.0%)');
   });
 
+  it('caps nonsense ratios in the rows and the text at 1,000: over 1,000%, over 1,000x, over 1,000 points', () => {
+    // New MRR 999.99 on a start of 0.01: growth 9,999,900%; burn 1e12 / (999.99 x 12) = 8.33e7x.
+    // Cash went from 20 cents to a trillion: +$1T, over 1,000%.
+    const ws = base({
+      runway: { cash: 1e12, monthlyPayroll: 0, monthlyOpex: 0, horizonMonths: 36 },
+      metrics: { mrr: 1_000, newMrr: 999.99, churnedMrr: 0, netBurn: 1e12 },
+    });
+    const m = buildInvestorUpdate(ws, {
+      month: '2026-12',
+      today: '2026-12-20',
+      sent: [sent('2026-11-15', { cash: 0.2, mrr: 1_000, growthPct: 1, burnMultiple: 1 })],
+    });
+    const r = (key: string) => m.rows.find((x) => x.key === key)!;
+    expect(r('growth')).toMatchObject({ now: 'over 1,000%', before: '1%', change: 'over 1,000 points', tone: 'good' });
+    expect(r('burnMultiple')).toMatchObject({ now: 'over 1,000x', before: '1.00x', change: 'over 1,000x', tone: 'bad' });
+    expect(r('cash').change).toBe('+$1T, over 1,000%');
+    expect(m.text).toContain('- MoM MRR growth: over 1,000% (over 1,000 points)');
+    expect(m.text).toContain('- Burn multiple: over 1,000x (over 1,000x)');
+    expect(m.text).not.toMatch(/\d{7,}|\d[eE][+-]?\d/);
+
+    // The other way: last month's growth and burn multiple were past 1,000 and this month's are not.
+    const down = buildInvestorUpdate(
+      base({ metrics: { mrr: 55_000, newMrr: 6_000, churnedMrr: 1_000, netBurn: 100_000 } }),
+      { month: '2026-12', today: '2026-12-20', sent: [sent('2026-11-15', { mrr: 55_000, growthPct: 5e12, burnMultiple: 5e12 })] },
+    );
+    const d = (key: string) => down.rows.find((x) => x.key === key)!;
+    expect(d('growth')).toMatchObject({ now: '10%', before: 'over 1,000%', change: 'below -1,000 points' });
+    expect(d('burnMultiple')).toMatchObject({ now: '1.67x', before: 'over 1,000x', change: 'below -1,000x' });
+  });
+
   it('MRR that fell 60,000 to 55,000 is flagged: $5,000, -8.3%', () => {
     const m = buildInvestorUpdate(base({ metrics: { mrr: 55_000 } }), { month: '2026-12', today: '2026-12-20', sent: [sent('2026-11-15', { mrr: 60_000 })] });
     expect(m.flags.map((f) => f.text)).toContainEqual(expect.stringContaining('MRR fell by $5,000, -8.3% since your November 2026 update.'));

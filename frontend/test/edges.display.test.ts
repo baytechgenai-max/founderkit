@@ -7,6 +7,7 @@
 import { describe, expect, it } from 'vitest';
 import type { State, UiContext, Workspace } from '../src/ui/types';
 import captable from '../src/ui/views/captable';
+import metrics from '../src/ui/views/metrics';
 import pipeline from '../src/ui/views/pipeline';
 
 const base = (): Workspace => ({
@@ -77,6 +78,21 @@ describe('cap table display at the edges', () => {
     const html = captable.render(state(ws, 'captable'), ctx());
     expect(html).toContain("<div class='banner'>The cap table needs at least one holder with shares.</div>");
     expect(html).not.toContain('Exit payouts');
+  });
+});
+
+describe('metrics display at the edges', () => {
+  it('caps nonsense inputs at over 1,000% / over 1,000x, never 16-digit ratios', () => {
+    const ws = base();
+    ws.metrics = { mrr: 1000, newMrr: 999.99, churnedMrr: 0.01, customers: 1, newCustomers: 1, salesMarketingSpend: 1e-3, netBurn: 1e12, grossMarginPct: 100 };
+    const html = metrics.render(state(ws, 'metrics'), ctx());
+    // The scorecard only: the input fields below it hold the raw numbers typed (1000000000000).
+    const scorecard = html.slice(0, html.indexOf('<h2>Revenue and retention</h2>'));
+    expect(scorecard).toContain('over 1,000%');
+    expect(scorecard).toContain('over 1,000x');
+    expect(scorecard).not.toMatch(/\d{7,}|\de[+-]?\d|NaN|Infinity/);
+    // The grades still come from the exact value: growth, quick ratio, LTV:CAC and magic number are great.
+    expect(scorecard).toContain("g-great'>over 1,000%");
   });
 });
 

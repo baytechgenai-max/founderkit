@@ -143,6 +143,14 @@ describe('net revenue retention over 12 months (fixtures/stripe/nrr-12-months.cs
     expect(describeStripePlan(imp, stripePlan(imp, { metrics: { mrr: 0 } })).join('\n')).toContain('Net revenue retention over 12 months: 75% (the 2 customers paying at the end of Jan 2025: $200.00 then, $150.00 now).');
   });
 
+  it('caps a nonsense NRR at over 1,000% instead of printing a 16-digit percentage', () => {
+    const imp = readStripeSubscriptions(fixture('nrr-12-months.csv'), 'nrr', { currentMonth: '2026-02' });
+    const wild = { ...imp, nrr12: { pct: 5e10, from: '2025-01', thenMrr: 0.01, nowMrr: 5e8, customers: 1 } };
+    const text = describeStripePlan(wild, stripePlan(wild, { metrics: { mrr: 0 } })).join('\n');
+    expect(text).toContain('Net revenue retention over 12 months: over 1,000% (the 1 customer paying at the end of Jan 2025: $0.01 then, $500,000,000.00 now).');
+    expect(text).not.toMatch(/\d{7,}/);
+  });
+
   it('is not computed with less than 12 months of history', () => {
     const imp = readStripeSubscriptions(fixture('nrr-12-months.csv'), 'nrr', { month: '2025-12', currentMonth: '2026-02' });
     expect(imp.nrr12).toBeNull();

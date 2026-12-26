@@ -5,7 +5,7 @@
  * code/test/investor-returns.test.ts on the bundled sample company and on a pre-round SAFE and note.
  */
 import { describe, expect, it } from 'vitest';
-import { investorReturnsReport } from '../src/summaries';
+import { exitScenarioReport, investorReturnsReport } from '../src/summaries';
 import { sampleWorkspace, type Workspace } from '../src/store';
 import { describeIssue, investorReturnsSchema } from '../src/tools/schemas';
 
@@ -56,6 +56,21 @@ describe('investor_returns in the tool schema', () => {
     const res = investorReturnsSchema.safeParse({ exitPrices: [5_000_000], prices: [1] });
     expect(res.success).toBe(false);
     expect(describeIssue(res.error!.issues[0])).toContain('Unknown field prices');
+  });
+});
+
+describe('investor returns and exit scenarios at nonsense inputs', () => {
+  it('caps the multiple of invested capital at over 1,000x instead of printing an exponent or 16 digits', () => {
+    // A 1-unit SAFE at a 10M cap beside 8M founder shares, at a 10^15 exit: the multiple is ~10^8x.
+    const tiny = ws({ holders: [{ id: 'f', name: 'Ada', kind: 'founder', shares: 8_000_000 }], safes: [{ investor: 'Angels', amount: 1, cap: 10_000_000 }] });
+    const returns = investorReturnsReport(tiny, [1e15]);
+    const text = returns.lines.join('\n');
+    expect(text).toContain('over 1,000x');
+    expect(text).not.toMatch(/e\+\d|\d{7,}/);
+    expect(returns.investors[0]!.bestMultiple).toBeGreaterThan(1000); // the number itself is unchanged
+    const scenarios = exitScenarioReport(tiny, [1e15]);
+    expect(scenarios.lines.join('\n')).toContain('over 1,000x');
+    expect(scenarios.lines.join('\n')).not.toMatch(/e\+\d|\d{7,}/);
   });
 });
 

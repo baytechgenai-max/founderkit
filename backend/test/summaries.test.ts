@@ -161,6 +161,15 @@ describe('text summaries (what the model reads)', () => {
     expect(flat).toContain('- Needs work: MoM growth, Burn multiple, Magic number.');
   });
 
+  it('caps nonsense metrics in the assistant text at over 1,000, never 16 digits', () => {
+    // Growth 9,999,900%, burn multiple 8.33e7x, quick ratio 99,999x, LTV:CAC 2e6x, magic number 1.2e7x.
+    const ws = smallCompany();
+    ws.metrics = { mrr: 1000, newMrr: 999.99, churnedMrr: 0.01, customers: 1, newCustomers: 1, salesMarketingSpend: 1e-3, grossMarginPct: 100, netBurn: 1e12 };
+    const text = summarize('metrics', ws, TODAY, FILE, 'no');
+    expect(text).toContain('Grades: MoM growth over 1,000% (great); Burn multiple over 1,000x (poor); LTV : CAC over 1,000x (great); CAC payback 0.0 mo (great); Quick ratio over 1,000x (great); Monthly revenue churn 50% (poor); Net revenue retention (annualized) 0% (poor); Magic number over 1,000x (great).');
+    expect(text).not.toMatch(/\d{7,}|\d[eE][+-]?\d/);
+  });
+
   it('each single view is the matching block of the overview, between the same header and footer', () => {
     const ws = sampleWorkspace(NOW);
     const overview = summarize('overview', ws, TODAY, FILE, 'no').split('\n\n');
