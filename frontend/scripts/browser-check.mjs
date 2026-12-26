@@ -794,6 +794,14 @@ async function recentViews(page) {
   await page.flush();
   const cleared = await page.eval(`(() => { const el = document.querySelector("input[data-s='metrics'][data-k='newMrr']"); return { value: el.value, placeholder: el.placeholder, status: document.querySelector('[data-status]')?.textContent ?? '' }; })()`);
   check('metrics: emptying an entered input clears it back to "Not entered"', cleared.value === '' && cleared.placeholder === 'Not entered' && /New MRR cleared/.test(cleared.status), cleared);
+
+  // Closing the cap table audit panel removes the Close button: focus returns to the cap table tab.
+  await page.goto('?ui=classic&audit', '#captable');
+  const auditBefore = await page.eval(`!!document.getElementById('cap-table-audit')`);
+  await page.click('#audit-dismiss');
+  await page.flush();
+  const auditAfter = await page.eval(`({ panel: !!document.getElementById('cap-table-audit'), focus: document.activeElement?.dataset?.view ?? null, status: document.querySelector('[data-status]')?.textContent ?? '' })`);
+  check('cap table audit: Close hides the panel and returns focus to the cap table tab', auditBefore && !auditAfter.panel && auditAfter.focus === 'captable' && /Closed the cap table audit/.test(auditAfter.status), { auditBefore, auditAfter });
 }
 
 /**

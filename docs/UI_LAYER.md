@@ -1,6 +1,6 @@
 # The pluggable UI layer
 
-Last verified against the code: **2026-12-22**.
+Last verified against the code: **2026-12-27**.
 
 The view ships as one self-contained HTML file, so "pluggable" here means *code
 seams*, not a runtime plugin loader. Every screen and every layout is a plain object
@@ -387,7 +387,19 @@ view, so `rowChanges()` does not express order.
   shareholder 2'`, `'Remove shareholder Maya (CEO)'`); tables have a `caption` (may be
   `sr-only`) and `th scope='row'`; horizontally scrolling containers get
   `tabindex='0' role='region' aria-label='…, scrollable'`; form controls use
-  `--line-strong` borders (3:1).
+  `--line-strong` borders (3:1); focusable scroll boxes show the inset focus ring;
+  grades are words next to their colour (`(great)` on the overview, the grade word on
+  the Metrics view). `frontend/test/accessibility.display.test.ts` checks these on
+  every view and layout (sample, empty and 80-character-name data).
+- **Long text.** Names can be 80 characters with no spaces (company, holder, investor,
+  SAFE, round, offer). Text containers that show them carry `overflow-wrap: anywhere`
+  (header, cards and insights, tiles, banners, panels, pipeline columns, footer status,
+  field messages, export previews) and grid/flex items that hold them use
+  `min-width: 0`; the browsers check at 320 px includes a long-name sweep.
+- **Row editors.** List-row editors either scroll sideways in a `.list.cap` region
+  (`.row.holder`, `.saferow`, with a min-width) or wrap their fields (`.noterow`,
+  `.secondrow`, `.grantrow`) so a phone never needs a sideways scroll; a new row editor
+  needs one of the two.
 
 ## Checking a change
 
@@ -400,8 +412,13 @@ The browser check runs click-swallow, Tab flow, live-region, keyboard, layout,
 responsive (320/390/768, light/dark, screenshots in `$TMPDIR/fk-ui-shots`), a
 built-in contrast/structure audit that proves itself against planted defects, inline
 field messages (read back from Chrome's accessibility tree), what-if Keep / Discard
-on `?whatif` and share rounding (a typed fraction; the `?fractional` state). `--port`
-picks the CDP port (default 9513).
+on `?whatif` and share rounding (a typed fraction; the `?fractional` state). Its shared route
+list covers the update view, the three cap-table panels
+(`?termsheet`, `?audit`, `?investorreturns`), `?whatif` and the empty workspace; the
+long-text suite adds 80-character names with no spaces (through the view's own add
+flows for a shareholder and an investor) at 320 and 390 px in both themes and checks
+that the empty cap table keeps its editor open and focused after the first shareholder.
+`--port` picks the CDP port (default 9513).
 `--axe /path/to/axe.min.js` adds axe-core; `--host http://127.0.0.1:3400/` drives the
 real save path through `infra/dev-host` (use a throwaway `FOUNDERKIT_HOME`). The dev
 host's own `?selftest` also covers Keep / Discard through the real view-only tools.

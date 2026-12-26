@@ -1691,6 +1691,9 @@ root.addEventListener('click', (ev) => {
   if (act === CAP_TABLE_AUDIT_DISMISS_ACTION) {
     if (!capTableAudit) return;
     capTableAudit = null;
+    // The Close button goes away with the panel: put focus back on the tab the panel was shown in (classic and
+    // briefing have the tab row; in the one-pager the panel is not drawn).
+    forceFocus = { selector: `[data-nav] [data-view='${quote(state.view)}']` };
     render();
     setStatus('Closed the cap table audit.');
     return;
