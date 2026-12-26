@@ -1082,6 +1082,9 @@ function addOrDeleteRow(el: HTMLElement): void {
   if (list !== 'holders' && list !== 'safes' && !isEventList(list)) return;
   const rows = rowsOf(list);
   const key = labelKeyOf(list);
+  // The empty cap table's editor starts open by attribute, not by a click, so it has no entry in `panels`: keep
+  // it open across the first holder (or SAFE) added from it, or the new row and its focus would be hidden.
+  if (list === 'holders' || list === 'safes') panels.set('cap-editors', true);
   // Row indexes shift: messages about this list's rows would land on the wrong row.
   dropFieldMessages(`[data-l='${list}']`);
   if (el.dataset.act === 'del-row') {

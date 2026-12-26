@@ -78,6 +78,11 @@ describe('cap table display at the edges', () => {
     const html = captable.render(state(ws, 'captable'), ctx());
     expect(html).toContain("<div class='banner'>The cap table needs at least one holder with shares.</div>");
     expect(html).not.toContain('Exit payouts');
+    // The editor that fixes it (the holder's shares) is open, not behind a closed disclosure.
+    expect(html).toContain("<details class='detail' data-keep='cap-editors' open>");
+    // A cap table that can be priced leaves it closed; the empty one opens it too (ui.test).
+    ws.capTable.holders = [{ id: 'a', name: 'Ada', kind: 'founder', shares: 1000 }];
+    expect(captable.render(state(ws, 'captable'), ctx())).toContain("<details class='detail' data-keep='cap-editors'>");
   });
 });
 

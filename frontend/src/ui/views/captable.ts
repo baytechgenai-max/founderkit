@@ -516,6 +516,9 @@ const captable: ViewDefinition = {
     const round = ws.capTable.round;
     const roundComplete = !!round && (round.preMoney ?? 0) > 0 && (round.investment ?? 0) > 0;
     const noHolders = (ws.capTable.holders ?? []).length === 0;
+    // An empty cap table, or one whose holders all have 0 shares (which cannot be priced), opens the editor so
+    // the rows that need filling in are on screen instead of behind a closed disclosure.
+    const noHolderShares = noHolders || (ws.capTable.holders ?? []).every((h) => !(Number(h.shares) > 0));
     const roundFields = `<h2>Priced round</h2>
       <p class='muted'>Terms of the next priced round. The pre-money valuation and the new investment set the round price and post-money; leave both at 0 to model SAFEs only.</p>
       <div class='fields'>
@@ -542,7 +545,7 @@ const captable: ViewDefinition = {
     const grantedShown = grantList.length
       ? `<p class='muted'>Options granted: ${fmtNum(grantList.reduce((t, g) => t + (Number(g.shares) || 0), 0))} shares (the sum of the option grants below).</p>`
       : field('capTable', 'optionsGranted', 'Options already granted', ws.capTable.optionsGranted ?? 0, 'shares');
-    const editors = `<details class='detail' data-keep='cap-editors'${noHolders ? ' open' : ''}><summary>Edit shareholders, option pool, SAFEs, notes, secondary sales and option grants</summary>
+    const editors = `<details class='detail' data-keep='cap-editors'${noHolderShares ? ' open' : ''}><summary>Edit shareholders, option pool, SAFEs, notes, secondary sales and option grants</summary>
       ${holdersEditor(ws)}
       <h2>Option pool</h2>
       <p class='muted'>Granted options count as fully diluted shares today. The unissued pool is reserved for future hires; a priced round can top it up to the target percentage, and that top-up dilutes existing holders and post-money SAFEs (pre-money SAFEs count it in their cap price, so it does not dilute them).</p>
