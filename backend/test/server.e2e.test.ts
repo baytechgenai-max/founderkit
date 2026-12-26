@@ -2557,6 +2557,12 @@ describe('cap_table_audit over stdio (2026-12-24)', () => {
     expect(text).not.toContain('Warnings (');
     const sc = res.structuredContent;
     expect(sc.ok).toBe(true);
+    // The view draws the audit panel on the cap table view from this payload (round 38): it carries the workspace
+    // and opens the captable view, plus the audit fields the panel reads.
+    expect(sc.view).toBe('captable');
+    expect(sc.workspace.company.name).toBe('Lumen Labs (sample)');
+    expect(sc.workspace.capTable.holders.length).toBeGreaterThan(0);
+    expect(sc.empty).toBe(false);
     expect(sc.counts).toEqual({ error: 0, warning: 0, info: 3 });
     expect(sc.findings.map((f: any) => f.code)).toEqual(['cap_below_premoney', 'cap_below_premoney', 'cap_and_discount_both_set']);
     expect(sc.findings.map((f: any) => f.holder)).toEqual(['Cedar Angels', 'Harbor Capital', 'Harbor Capital']);
@@ -2578,7 +2584,9 @@ describe('cap_table_audit over stdio (2026-12-24)', () => {
     const res = await tool('cap_table_audit', { asOf: '2026-12-24' });
     expect(res.isError).toBeFalsy();
     expect(res.content[0].text).toBe('Cap table audit (USD; planning model, not legal advice):\n\nNo problems found');
+    expect(res.structuredContent.view).toBe('captable');
     expect(res.structuredContent.ok).toBe(true);
+    expect(res.structuredContent.empty).toBe(false);
     expect(res.structuredContent.counts).toEqual({ error: 0, warning: 0, info: 0 });
     expect(res.structuredContent.findings).toEqual([]);
     expect(readFileSync(workspaceFile, 'utf8')).toBe(before);
@@ -2589,7 +2597,10 @@ describe('cap_table_audit over stdio (2026-12-24)', () => {
     const empty = await tool('cap_table_audit', {});
     expect(empty.isError).toBeFalsy();
     expect(empty.content[0].text).toContain('The cap table is empty: no holders, SAFEs, notes, option grants, option pool or priced round to audit.');
+    expect(empty.structuredContent.view).toBe('captable');
+    expect(empty.structuredContent.workspace.capTable.holders).toEqual([]);
     expect(empty.structuredContent.ok).toBe(true);
+    expect(empty.structuredContent.empty).toBe(true);
     expect(empty.structuredContent.counts).toEqual({ error: 0, warning: 0, info: 0 });
     expect(empty.structuredContent.findings).toEqual([]);
 
@@ -2603,7 +2614,9 @@ describe('cap_table_audit over stdio (2026-12-24)', () => {
     const before = readFileSync(workspaceFile, 'utf8');
     const dirty = await tool('cap_table_audit', { asOf: '2026-12-24' });
     expect(dirty.isError).toBeFalsy();
+    expect(dirty.structuredContent.view).toBe('captable');
     expect(dirty.structuredContent.ok).toBe(false);
+    expect(dirty.structuredContent.empty).toBe(false);
     expect(dirty.structuredContent.counts).toEqual({ error: 1, warning: 0, info: 0 });
     expect(dirty.structuredContent.findings[0]).toMatchObject({ severity: 'error', code: 'holder_zero_shares', holder: 'Ghost', field: 'shares' });
     expect(dirty.content[0].text).toContain('Errors (1):');

@@ -398,6 +398,20 @@ const PROMPTS = [
     say: () =>
       'I opened the draft term sheet at the top of the cap table view: the round numbers, the ownership table before and after, each key term in plain English and any warnings. Copy the Markdown or download it as a .md file to send to your lawyer (it is a draft, not legal advice).',
   },
+  {
+    // Round 38: the cap table audit panel in the cap table view (counts, findings grouped by severity, Close).
+    q: 'Audit my cap table before I send it to investors: what should I fix?',
+    run: () => ['cap_table_audit', {}],
+    say: (text) => {
+      const last = text.split('\n').map((l) => l.trim()).filter(Boolean).pop() ?? '';
+      const head = /No problems found/i.test(text)
+        ? 'No problems found'
+        : /cap table is empty/i.test(text)
+          ? 'Your cap table is empty, so there is nothing to audit yet'
+          : `I ran the cap table audit and opened it at the top of the cap table view: ${last}`;
+      return `${head}. Each finding says what to fix and the holder or field it concerns; Close hides the panel (planning model, not legal advice).`;
+    },
+  },
   { q: 'Grade my SaaS metrics.', run: () => ['saas_metrics_scorecard', {}] },
   { q: 'Who do I need to follow up with?', run: () => ['fundraising_pipeline', {}] },
 ];

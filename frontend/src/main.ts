@@ -7,6 +7,7 @@
  */
 import { App } from '@modelcontextprotocol/ext-apps';
 import {
+  auditCapTable,
   buildTermSheetDraft,
   encodeSnapshot,
   fmtMoney,
@@ -79,6 +80,7 @@ import {
 } from './ui/sync';
 import { ocfBlocker, ocfExportHtml, ocfPreviewHtml } from './ui/ocf';
 import { summaryExportHtml } from './ui/summary';
+import { capTableAuditAfterResult, CAP_TABLE_AUDIT_DISMISS_ACTION, type CapTableAuditView } from './ui/cap-table-audit';
 import { termSheetAfterResult, termSheetFileName, type TermSheetDraftView } from './ui/term-sheet';
 import { updateExportNotes } from './ui/update-export';
 import { financialsPreviewHtml } from './ui/financials';
@@ -112,6 +114,8 @@ let compareMatchAt: number | undefined;
 let compareAfterLater = false;
 /** The draft term sheet the assistant last showed (`term_sheet_draft`), drawn at the top of the cap table view. */
 let termSheetDraft: TermSheetDraftView | null = null;
+/** The cap table audit the assistant last ran (`cap_table_audit`), drawn at the top of the cap table view. */
+let capTableAudit: CapTableAuditView | null = null;
 let contextTimer: ReturnType<typeof setTimeout> | undefined;
 /** Half-typed CSV survives tab switches and re-renders. */
 let csvDraft = '';
@@ -307,6 +311,11 @@ function accept(payload: unknown, fromView = false): string | null {
   const nextTermSheet = termSheetAfterResult(termSheetDraft, p, fromView);
   const termSheetChanged = nextTermSheet !== termSheetDraft;
   termSheetDraft = nextTermSheet;
+  // cap_table_audit: a valid audit replaces the panel's copy, any other model result clears it, a text-only
+  // result is ignored; the view's own saves never touch it.
+  const nextAudit = capTableAuditAfterResult(capTableAudit, p, fromView);
+  const auditChanged = nextAudit !== capTableAudit;
+  capTableAudit = nextAudit;
   let workspace: Workspace;
   let revisions: Revisions | undefined;
   let stale: Section[] = [];
@@ -319,8 +328,8 @@ function accept(payload: unknown, fromView = false): string | null {
     workspace = mergeDelta(state.workspace, p.delta);
     ({ revisions, stale } = absorbRevisions(state.revisions, p.revisions, touchedSections(p.delta)));
   } else {
-    // A draft result without a workspace still opens the panel; nothing else changes.
-    if (termSheetChanged && state) render();
+    // A draft or audit result without a workspace still opens its panel; nothing else changes.
+    if ((termSheetChanged || auditChanged) && state) render();
     return null;
   }
   const now = new Date();
@@ -759,7 +768,7 @@ function hostCanAsk(): boolean | undefined {
 }
 
 function uiContext(): UiContext {
-  return { config: uiConfig, exitValue, exitMode, exitDate: exitDate || undefined, demo, canAsk: hostCanAsk(), undoLabel: undo?.label, shareLink: shareLink ?? undefined, compareFocus: compareFocus || undefined, compareExits, compareMatchAt, compareAfterLater, termSheet: termSheetDraft ?? undefined };
+  return { config: uiConfig, exitValue, exitMode, exitDate: exitDate || undefined, demo, canAsk: hostCanAsk(), undoLabel: undo?.label, shareLink: shareLink ?? undefined, compareFocus: compareFocus || undefined, compareExits, compareMatchAt, compareAfterLater, termSheet: termSheetDraft ?? undefined, capTableAudit: capTableAudit ?? undefined };
 }
 
 /** Where read-only links open: the public web demo, which reads the numbers from the link in the reader's browser. */
@@ -1650,6 +1659,13 @@ root.addEventListener('click', (ev) => {
   if (act === 'export-update-html') return void downloadUpdate('html');
   if (act === 'export-update-md') return void downloadUpdate('markdown');
   if (act === 'export-term-sheet') return void downloadTermSheet();
+  if (act === CAP_TABLE_AUDIT_DISMISS_ACTION) {
+    if (!capTableAudit) return;
+    capTableAudit = null;
+    render();
+    setStatus('Closed the cap table audit.');
+    return;
+  }
   if (act === 'import-financials') return applyFinancials();
   if (act === 'import-subscriptions') return applySubscriptions();
   if (act === 'subscriptions-cancel') {
@@ -2244,6 +2260,11 @@ if (demo) {
       proRataPct: 100,
     });
     accept({ view: 'captable', workspace: ws, company: draft.company, round: draft.round, ownership: draft.ownership, terms: draft.terms, warnings: draft.warnings, markdown: draft.markdown });
+  } else if (params.has('audit')) {
+    // ?audit: the cap table audit panel, as after a `cap_table_audit` call (the web demo's canned question).
+    const ws = demoWorkspace();
+    const audit = auditCapTable({ company: ws.company, capTable: ws.capTable }, { asOf: localIso(new Date()) });
+    accept({ view: 'captable', workspace: ws, ok: audit.ok, empty: audit.empty, counts: audit.counts, findings: audit.findings });
   } else {
     accept({
       view: viewRegistry.has(hash) ? hash : 'overview',

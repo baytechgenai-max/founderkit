@@ -307,6 +307,28 @@ try {
   );
   await page.screenshot({ path: path.join(SHOTS, 'term-sheet-draft-1280.png'), fullPage: true });
 
+  // Cap table audit (round 38): the audit panel at the top of the cap table view replaces the draft panel, shows
+  // the counts and the findings grouped by severity with their holder/field, and Close dismisses it.
+  const auditReply = await ask(page, 'Audit my cap table');
+  const auditPanel = view().locator('#cap-table-audit');
+  const auditWait = await soft('waiting for the cap table audit panel', auditPanel.waitFor({ timeout: 20000 }));
+  const auditText = await auditPanel.innerText().catch(() => '');
+  const auditCounts = await view().locator('#cap-table-audit .audit-counts').innerText().catch(() => '');
+  const draftCleared = (await view().locator('#term-sheet-draft').count()) === 0;
+  await tap(page, view().locator('#audit-dismiss'));
+  const auditClosed = await view().locator('#cap-table-audit').waitFor({ state: 'detached', timeout: 10000 }).then(() => true, () => false);
+  check(
+    'a cap table audit shows in the cap table view: counts, findings by severity with holder and field, and Close dismisses it',
+    /cap_table_audit/.test(auditReply) &&
+      /cap table audit/i.test(auditText) &&
+      /Errors\s+0\s+none/.test(auditCounts) && /Warnings\s+0\s+none/.test(auditCounts) && /Info\s+3\s+worth a look/.test(auditCounts) &&
+      /INFO \(3\)/i.test(auditText) && /Cedar Angels: the post-money SAFE cap/.test(auditText) && /Holder: Cedar Angels/.test(auditText) && /Field: cap/.test(auditText) &&
+      /cap_below_premoney/.test(auditText) && /cap_and_discount_both_set/.test(auditText) && /Harbor Capital/.test(auditText) &&
+      draftCleared && auditClosed,
+    { auditReply: auditReply.slice(0, 200), auditWait, auditText: auditText.slice(0, 500), auditCounts, draftCleared, auditClosed },
+  );
+  await page.screenshot({ path: path.join(SHOTS, 'cap-table-audit-1280.png'), fullPage: true });
+
   // Reset clears the visitor's copy and brings the sample back. Reset reloads the page; until the new
   // document has loaded, the old one still says data-ready="1", so mark the old one first.
   await page.evaluate(() => {
@@ -823,6 +845,19 @@ try {
     return { left: Math.round(r.left), right: Math.round(r.right), vw: innerWidth };
   });
   check('the draft term sheet panel fits 390 px', tsShown && tsWide <= 0 && tsMdBox !== null && tsMdBox.left >= 0 && tsMdBox.right <= tsMdBox.vw, { tsShown, tsWide, tsMdBox });
+  // The cap table audit panel at 390 px (round 38): the demo's ?audit path loads it; the view fits and every
+  // finding stays inside the panel.
+  await vp.goto(new URL('app.html?demo&audit', url).href);
+  const auditShown = await vp.locator('#cap-table-audit').waitFor({ timeout: 20000 }).then(() => true, () => false);
+  await openAll();
+  const auditWide = await vp.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+  const auditBox = await vp.evaluate(() => {
+    const el = document.querySelector('#cap-table-audit .audit-findings li');
+    if (!el) return null;
+    const r = el.getBoundingClientRect();
+    return { left: Math.round(r.left), right: Math.round(r.right), vw: innerWidth };
+  });
+  check('the cap table audit panel fits 390 px', auditShown && auditWide <= 0 && auditBox !== null && auditBox.left >= 0 && auditBox.right <= auditBox.vw, { auditShown, auditWide, auditBox });
   await phone.close();
 
   // Dark mode.

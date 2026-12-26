@@ -1,5 +1,6 @@
 import { computeCapTable, computeRoundPath, DATE_MAX, DATE_MIN, exitWaterfall, fmtMoney, fmtNum, fmtPct, fmtSharePrice, fmtStakePct, MAX_LATER_ROUNDS, pathRows, plausibleDate, type RoundPath, type SafeBasis } from '@founderkit/core';
 import { esc, field, list, tile } from '../components';
+import { capTableAuditPanel } from '../cap-table-audit';
 import { termSheetPanel } from '../term-sheet';
 import type { Brief, State, UiContext, ViewDefinition } from '../types';
 import type { Workspace } from '../types';
@@ -505,7 +506,9 @@ const captable: ViewDefinition = {
   render(s: State, ctx: UiContext): string {
     const ws = s.workspace;
     const c = ws.company.currency;
-    // The draft the assistant last made (`term_sheet_draft`) shows at the top of the view, above the saved numbers.
+    // The audit the assistant last ran (`cap_table_audit`) and the draft it last made (`term_sheet_draft`) show at
+    // the top of the view, above the saved numbers.
+    const audit = capTableAuditPanel(ctx.capTableAudit);
     const termSheet = termSheetPanel(ctx.termSheet, c);
     const round = ws.capTable.round;
     const roundComplete = !!round && (round.preMoney ?? 0) > 0 && (round.investment ?? 0) > 0;
@@ -550,7 +553,7 @@ const captable: ViewDefinition = {
       ${secondariesEditor(ws, c)}
     </details>`;
     if (noHolders) {
-      return `${termSheet}<h2>Start the cap table</h2>
+      return `${audit}${termSheet}<h2>Start the cap table</h2>
         <p class='muted'>No shareholders yet. Add founders, employees and investors in the editor below, import a CSV${ctx.canAsk === false ? '' : ', or tell the assistant who owns what — for example: “two founders with 4.5M and 3.5M shares and a 1M share option pool.”'}</p>
         ${roundFields}${editors}`;
     }
@@ -563,7 +566,7 @@ const captable: ViewDefinition = {
     try {
       r = computeCapTable({ ...ws.capTable, currency: c, ...(asOf ? { asOf } : {}), ...(exitDate ? { exitDate } : {}) });
     } catch (err) {
-      return `${termSheet}<div class='banner'>${esc(err instanceof Error ? err.message : String(err))}</div>${roundFields}${editors}${ocfExportBlock()}`;
+      return `${audit}${termSheet}<div class='banner'>${esc(err instanceof Error ? err.message : String(err))}</div>${roundFields}${editors}${ocfExportBlock()}`;
     }
     const roundLabel = (r.roundName ?? '').trim() || 'the round';
     // Later rounds: the dilution path, and the exit after the last round (every series keeps its preference).
@@ -696,7 +699,7 @@ const captable: ViewDefinition = {
               ? ''
               : ' At this exit no choice is stable for every series (SAFEs next to earlier preferred stock, before a new round): the split shown converts each series that gains by converting, in order. A lawyer’s waterfall may differ.'
           }`);
-    return `${termSheet}<div class='tiles'>
+    return `${audit}${termSheet}<div class='tiles'>
       ${tile('Founders', fmtStakePct(r.founderPctAfter), `from ${fmtStakePct(r.founderPctBefore)}`, r.founderPctAfter < 50 && r.hasRound ? 'g-ok' : '')}
       ${tile('Founder dilution', fmtPct(r.founderDilutionPct), r.hasRound ? `through ${roundLabel}` : 'from SAFEs')}
       ${tile('SAFEs convert to', fmtPct(r.safePctAfter), `${r.safeConversions.length} outstanding`)}

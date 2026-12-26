@@ -4,6 +4,14 @@ All notable changes are listed here. Versions follow semantic versioning.
 
 ## 0.1.0 (unreleased)
 
+- **Cap table audit panel in the cap table view**: when the host hands the view a `cap_table_audit` result, the cap
+  table view shows a **Cap table audit** panel at the top — the counts (errors, warnings, info) as tiles, the
+  findings grouped by severity (errors, warnings, info) with each message, code and the holder or field it
+  concerns, and a "No problems found" clean state (or that the cap table is empty). **Close** hides it
+  (`audit-dismiss` shell action) and any other assistant result clears it, like the draft term sheet panel; the
+  view's own saves keep it and a text-only result is ignored. `structuredContent` now also carries `empty`
+  (`true` when the cap table has nothing to audit). Demo: a canned "Audit my cap table…" question and
+  `app.html?demo&audit`.
 - **Cap table audit** (new read-only tool `cap_table_audit`; `auditCapTable` in `@founderkit/core`): a health
   check of the saved cap table that lists the problems a founder should fix before an investor sees it, each
   with a severity (`error`, `warning` or `info`), a code, a short message and the holder or field it concerns.
@@ -20,8 +28,9 @@ All notable changes are listed here. Versions follow semantic versioning.
   and the raw checks still run. Optional `asOf` (YYYY-MM-DD, default today) for note maturity and option vesting.
   Text: findings grouped by severity with a one-line summary ("2 errors, 1 warning, 3 info — fix the errors
   before sharing"), "No problems found" when clean, and a clear message on an empty cap table.
-  `structuredContent` is `{ ok, counts: { error, warning, info }, findings }`; `ok` is true when there are no
-  errors. Read-only (no `save` field); no view change.
+  `structuredContent` is `{ ok, empty, counts: { error, warning, info }, findings }`; `ok` is true when there are
+  no errors and `empty` is true when the cap table has nothing to audit. Read-only (no `save` field); the cap table
+  view shows the result in the Cap table audit panel.
 - **Draft term sheet panel in the cap table view**: when the assistant calls `term_sheet_draft`, the cap table view
   shows the draft at the top — the round numbers (round, investor, amount, pre-money, price per share, post-money,
   new shares, fully diluted shares before and after, option pool after), the ownership table before and after with a

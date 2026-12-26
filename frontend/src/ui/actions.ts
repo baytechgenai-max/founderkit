@@ -89,6 +89,7 @@ export const RESERVED_ACTIONS: ReadonlySet<string> = new Set([
   'share',
   'share-copy',
   'share-close',
+  'audit-dismiss',
 ]);
 
 export const actionRegistry = new Registry<ActionDefinition>('action');

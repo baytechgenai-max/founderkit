@@ -348,6 +348,21 @@ table.upd-follow input { width: 100%; min-width: 14em; box-sizing: border-box; }
 .ts-terms li span { display: block; color: var(--muted); }
 .ts-warnings li { border-left: 3px solid var(--poor); padding-left: 8px; margin: 4px 0; }
 textarea.ts-markdown { width: 100%; box-sizing: border-box; font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; resize: vertical; }
+.audit-panel { border: 1px solid var(--line-strong); border-radius: 10px; padding: 10px 12px; margin: 0 0 12px; background: var(--panel); }
+.audit-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.audit-panel h2 { margin-top: 0; color: var(--text); }
+.audit-panel h3 { font-size: 12px; margin: 12px 0 4px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
+.audit-panel .tile { background: var(--bg); }
+.audit-findings { list-style: none; padding-left: 0; margin: 6px 0; }
+.audit-findings li { border-left: 3px solid var(--line-strong); padding-left: 8px; margin: 6px 0; overflow-wrap: anywhere; }
+.audit-findings li.audit-error { border-left-color: var(--poor); }
+.audit-findings li.audit-warning { border-left-color: var(--ok); }
+.audit-findings li.audit-info { border-left-color: var(--line-strong); }
+.audit-msg { display: block; }
+.audit-meta { display: block; color: var(--muted); font-size: 12px; }
+.audit-meta code { font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; }
+.audit-clean { margin: 8px 0 2px; }
 @media print {
   .ts-panel .csv-bar { display: none !important; }
+  .audit-head button { display: none !important; }
 }
