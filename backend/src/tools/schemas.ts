@@ -9,7 +9,7 @@
  */
 import { z } from 'zod';
 import type { StandardSchemaWithJSON } from '@modelcontextprotocol/server';
-import { DATE_MAX, DATE_MIN, MAX_EXIT_PRICES, MAX_OPTION_GRANTS, MAX_ROUND_FORECAST_ROUNDS, MAX_ROUND_SCENARIO_POOL_PCT, MAX_ROUND_SCENARIOS, MAX_SECONDARIES, STAGES, dayNumber, plausibleDate } from '@founderkit/core';
+import { DATE_MAX, DATE_MIN, MAX_EXIT_PRICES, MAX_OPTION_GRANTS, MAX_ROUND_FORECAST_ROUNDS, MAX_ROUND_SCENARIO_POOL_PCT, MAX_ROUND_SCENARIOS, MAX_SAFE_SCENARIO_PREMONEYS, MAX_SECONDARIES, STAGES, dayNumber, plausibleDate } from '@founderkit/core';
 
 type Shape = Record<string, z.ZodType>;
 
@@ -559,6 +559,69 @@ export const capTableDiffSchema = modelInput({
 /** cap_table_audit input: optional asOf (default today). No save field: nothing is saved. */
 export const capTableAuditSchema = modelInput({
   asOf: isoDate.optional().describe('YYYY-MM-DD the audit is run as of: note maturity dates and option vesting are measured to it. Default today.'),
+});
+
+/** Pre-money valuations for safe_scenarios: 1 to MAX_SAFE_SCENARIO_PREMONEYS positive finite numbers. */
+export const safePreMoneysField = z
+  .array(z.number().gt(0, 'A pre-money valuation must be more than 0').max(1e15, 'A pre-money valuation must be at most 1e15'))
+  .min(1, 'Pass at least one pre-money valuation.')
+  .max(MAX_SAFE_SCENARIO_PREMONEYS, `At most ${MAX_SAFE_SCENARIO_PREMONEYS} pre-money valuations can be compared at once.`)
+  .optional()
+  .describe("Next-round pre-money valuations to try, 1 to 10 positive numbers (e.g. [4000000, 6000000, 8000000, 12000000, 16000000]). Omit for 0.5x, 0.75x, 1x, 1.5x and 2x the instrument's valuation cap.");
+
+const safeScenarioTypeField = z
+  .enum(['safe post-money', 'safe pre-money', 'note'], { message: 'type must be one of: safe post-money, safe pre-money, note' })
+  .optional()
+  .describe('A hypothetical instrument given inline (instead of a saved one): "safe post-money", "safe pre-money" or "note". Needs amount; cap, discountPct, interestRatePct, issueDate and maturityDate as they apply. Cannot be combined with id or index.');
+
+const safeScenarioDateField = (what: string) => isoDate.optional().describe(what);
+
+/** safe_scenarios input: a saved SAFE or note (id or index; default the first SAFE, else the first note) or a hypothetical, and 0 to 10 pre-money valuations. No save field: nothing is saved. */
+export const safeScenariosSchema = modelInput({
+  id: z
+    .string()
+    .min(1, 'id must not be empty')
+    .max(120, 'id must be at most 120 characters')
+    .refine((v) => v.trim() !== '', 'id must not be blank')
+    .optional()
+    .describe('A saved SAFE or note to model, by its id (e.g. "safe-1"). Omit id, index and type for the first SAFE, else the first note.'),
+  index: z
+    .number()
+    .int('index must be a whole number')
+    .min(0, 'index must be 0 or more')
+    .max(10000, 'index must be at most 10000')
+    .optional()
+    .describe('A saved SAFE or note by its 0-based position in the saved list: SAFEs first, then notes (e.g. 0 = first SAFE, 1 = second SAFE or first note).'),
+  type: safeScenarioTypeField,
+  amount: z.number().gt(0, 'amount must be more than 0').max(1e15, 'amount must be at most 1e15').optional().describe('Hypothetical only: the SAFE purchase amount or the note principal (more than 0, e.g. 500000). Needs type.'),
+  cap: z.number().min(0, 'cap must be 0 or more (0 = uncapped)').max(1e15, 'cap must be at most 1e15').optional().describe('Hypothetical only: valuation cap (0 or omitted = uncapped; e.g. 8000000). A post-money SAFE converts at cap / post-money fully diluted; a pre-money SAFE and a note at cap / pre-money fully diluted. Needs type.'),
+  discountPct: z.number().min(0, 'discountPct must be 0 or more').max(90, 'discountPct cannot be more than 90').optional().describe('Hypothetical only: discount to the round price, in percent (0 to 90, e.g. 20 for 20%). Needs type.'),
+  interestRatePct: z.number().min(0, 'interestRatePct must be 0 or more').max(100, 'interestRatePct cannot be more than 100').optional().describe('Hypothetical note only: annual interest rate in percent (0 to 100, e.g. 8 for 8%), simple from issueDate to the round close date. Needs type "note".'),
+  issueDate: safeScenarioDateField('Hypothetical note only: YYYY-MM-DD interest accrues from. Without a round close date too, no interest is counted.'),
+  maturityDate: safeScenarioDateField('Hypothetical note only: YYYY-MM-DD the note is due (a round closing later gets a warning; the note still converts).'),
+  preMoneys: safePreMoneysField,
+  investment: z.number().gt(0, 'investment must be more than 0').max(1e15, 'investment must be at most 1e15').optional().describe("The next round's new money (more than 0, e.g. 6000000), used for ownership after the round. Omitted: the saved priced round's investment is reused with its pool terms and close date; with no saved round, the conversion is shown with no new money. Given: a plain round with no option pool top-up."),
+  closeDate: safeScenarioDateField("YYYY-MM-DD the next round closes: a note's interest accrues to it. Default the saved round's closeDate."),
+}).superRefine((v, ctx) => {
+  const hypoFields = ['amount', 'cap', 'discountPct', 'interestRatePct', 'issueDate', 'maturityDate'] as const;
+  if (v.type !== undefined) {
+    if (v.id !== undefined || v.index !== undefined) {
+      ctx.addIssue({ code: 'custom', message: 'Give either a saved SAFE or note (id or index) or a hypothetical (type, amount, ...), not both.', path: ['type'] });
+    }
+    if (v.amount === undefined) ctx.addIssue({ code: 'custom', message: 'amount is required with type (the SAFE purchase amount or the note principal).', path: ['amount'] });
+    if (v.type !== 'note' && v.interestRatePct !== undefined) ctx.addIssue({ code: 'custom', message: 'interestRatePct only applies to a note (type "note").', path: ['interestRatePct'] });
+    if (v.issueDate !== undefined && v.maturityDate !== undefined && dayNumber(v.maturityDate)! < dayNumber(v.issueDate)!) {
+      ctx.addIssue({ code: 'custom', message: `maturityDate (${v.maturityDate}) is before issueDate (${v.issueDate}).`, path: ['maturityDate'] });
+    }
+  } else {
+    for (const f of hypoFields) {
+      if (v[f] !== undefined) {
+        ctx.addIssue({ code: 'custom', message: `${f} needs type: give the hypothetical instrument type ("safe post-money", "safe pre-money" or "note").`, path: [f] });
+        break;
+      }
+    }
+    if (v.id !== undefined && v.index !== undefined) ctx.addIssue({ code: 'custom', message: 'Give id or index, not both.', path: ['index'] });
+  }
 });
 
 /** Board composition for term_sheet_draft: total seats, seats the new investors designate, optional founder / independent seats. */

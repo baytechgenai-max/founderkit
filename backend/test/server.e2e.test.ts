@@ -140,6 +140,7 @@ describe('founderkit server over stdio', () => {
       vesting_schedule: [true, false, true],
       cap_table_diff: [true, false, true],
       cap_table_audit: [true, false, true],
+      safe_scenarios: [true, false, true],
       term_sheet_draft: [true, false, true],
       saas_metrics_scorecard: [false, true, true],
       fundraising_pipeline: [false, true, true],
@@ -2769,6 +2770,133 @@ describe('cap_table_audit over stdio (2026-12-24)', () => {
     const outOfRange = await tool('cap_table_audit', { asOf: '2200-01-01' });
     expect(outOfRange.isError).toBe(true);
     expect(outOfRange.content[0].text).toContain('asOf: Use a date from 1970-01-01 to 2100-12-31 (check the year)');
+    expect(readFileSync(workspaceFile, 'utf8')).toBe(before);
+  });
+});
+
+describe('safe_scenarios over stdio (2026-12-26)', () => {
+  const sample = {
+    holders: [
+      { id: 'founder-1', name: 'Maya (CEO)', kind: 'founder', shares: 4_500_000 },
+      { id: 'founder-2', name: 'Jonas (CTO)', kind: 'founder', shares: 3_500_000 },
+      { id: 'advisor-1', name: 'Advisors', kind: 'advisor', shares: 100_000 },
+    ],
+    optionsGranted: 600_000,
+    optionPoolAvailable: 400_000,
+    safes: [
+      { id: 'safe-1', investor: 'Cedar Angels', amount: 500_000, kind: 'post-money', cap: 8_000_000 },
+      { id: 'safe-2', investor: 'Harbor Capital', amount: 1_000_000, kind: 'post-money', cap: 12_000_000, discountPct: 20 },
+    ],
+    round: { name: 'Series A', investor: 'Lead investor', preMoney: 24_000_000, investment: 6_000_000, targetPoolPct: 10 },
+  };
+
+  it('models the first SAFE at 0.5x..2x its cap on the sample, returns structured scenarios, and saves nothing', async () => {
+    await tool('reset_workspace', { mode: 'empty' });
+    const set = await tool('cap_table_modeler', sample);
+    expect(set.isError).toBeFalsy();
+    const before = readFileSync(workspaceFile, 'utf8');
+    const res = await tool('safe_scenarios', {});
+    expect(res.isError).toBeFalsy();
+    const text = res.content[0].text as string;
+    expect(text.startsWith('SAFE scenarios: Cedar Angels — post-money SAFE, $500K at a cap of $8M (USD; planning model, not legal advice):')).toBe(true);
+    expect(text).toContain('Pre-money  Price/share  Conversion price     Shares  Ownership  Binding');
+    expect(text).toMatch(/ {2}\$4M +USD 0\.1437 +USD 0\.1437 +3,480,000 +5% +round/);
+    expect(text).toMatch(/ {2}\$8M +USD 0\.5575 +USD 0\.5575 +896,907 +3\.6% +round/);
+    expect(text).toMatch(/ {2}\$12M +USD 0\.9527 +USD 0\.7203 +694,135 +3\.7% +cap/);
+    expect(text).toMatch(/ {2}\$16M +USD 1\.3395 +USD 0\.7475 +668,877 +4\.1% +cap/);
+    expect(text).toContain("- Each valuation replaces the saved priced round's pre-money: the same $6M investment, its option pool terms apply.");
+    const sc = res.structuredContent;
+    expect(sc.instrument).toMatchObject({ source: 'saved', kind: 'safe', type: 'safe post-money', id: 'safe-1', investor: 'Cedar Angels', amount: 500_000, cap: 8_000_000, discountPct: null });
+    expect(sc.scenarios.map((s: { preMoney: number }) => s.preMoney)).toEqual([4_000_000, 6_000_000, 8_000_000, 12_000_000, 16_000_000]);
+    expect(sc.scenarios.map((s: { binding: string }) => s.binding)).toEqual(['round', 'round', 'round', 'cap', 'cap']);
+    expect(sc.scenarios[0].pricePerShare).toBeCloseTo(0.14367816, 8);
+    expect(sc.scenarios[0].shares).toBeCloseTo(3_480_000, 2);
+    expect(sc.scenarios[0].ownershipPct).toBeCloseTo(5, 4);
+    expect(sc.scenarios[3].conversionPrice).toBeCloseTo(0.72032062, 8);
+    expect(sc.scenarios[4].ownershipPct).toBeCloseTo(4.0727, 4);
+    expect(Array.isArray(sc.notes)).toBe(true);
+    expect(sc.notes.length).toBeGreaterThan(0);
+    expect(readFileSync(workspaceFile, 'utf8')).toBe(before);
+  });
+
+  it('selects the second SAFE by index, a note by id, and models a hypothetical note with interest', async () => {
+    await tool('reset_workspace', { mode: 'empty' });
+    await tool('cap_table_modeler', {
+      ...sample,
+      notes: [{ id: 'n1', investor: 'Ann', principal: 500_000, interestRatePct: 10, issueDate: '2025-01-01', cap: 10_000_000 }],
+      round: { ...sample.round, closeDate: '2026-01-01' },
+    });
+    const before = readFileSync(workspaceFile, 'utf8');
+    const harbor = await tool('safe_scenarios', { index: 1, preMoneys: [6_000_000, 12_000_000, 24_000_000] });
+    expect(harbor.isError).toBeFalsy();
+    expect(harbor.content[0].text).toContain('SAFE scenarios: Harbor Capital — post-money SAFE, $1M at a cap of $12M, 20% discount');
+    expect(harbor.structuredContent.instrument).toMatchObject({ id: 'safe-2', investor: 'Harbor Capital' });
+    expect(harbor.structuredContent.scenarios.map((s: { binding: string }) => s.binding)).toEqual(['discount', 'discount', 'cap']);
+    expect(harbor.structuredContent.scenarios[0].conversionPrice).toBeCloseTo(0.22988506, 5);
+
+    const note = await tool('safe_scenarios', { id: 'n1', preMoneys: [10_000_000, 20_000_000] });
+    expect(note.isError).toBeFalsy();
+    expect(note.structuredContent.instrument).toMatchObject({ kind: 'note', id: 'n1', investor: 'Ann', interestRatePct: 10, issueDate: '2025-01-01', closeDate: '2026-01-01', interest: 50_000, convertingAmount: 550_000 });
+    expect(note.content[0].text).toContain('- Interest: $500K at 10% simple from 2025-01-01 to 2026-01-01 is $50K (365 days); $550K converts.');
+    expect(note.structuredContent.scenarios).toHaveLength(2);
+
+    const hypo = await tool('safe_scenarios', {
+      type: 'note',
+      amount: 200_000,
+      cap: 10_000_000,
+      interestRatePct: 8,
+      issueDate: '2025-06-01',
+      closeDate: '2026-06-01',
+      preMoneys: [10_000_000],
+    });
+    expect(hypo.isError).toBeFalsy();
+    expect(hypo.structuredContent.instrument).toMatchObject({ source: 'hypothetical', kind: 'note', id: null, investor: 'Hypothetical note', interest: 16_000, convertingAmount: 216_000 });
+    expect(hypo.content[0].text).toContain('- The hypothetical note is added alongside any saved SAFEs and notes; nothing is saved.');
+    expect(hypo.structuredContent.scenarios).toHaveLength(1);
+    expect(readFileSync(workspaceFile, 'utf8')).toBe(before);
+  });
+
+  it('says the cap table is empty or has no SAFE or note instead of failing', async () => {
+    await tool('reset_workspace', { mode: 'empty' });
+    const empty = await tool('safe_scenarios', {});
+    expect(empty.isError).toBeFalsy();
+    expect(empty.content[0].text).toBe('The cap table is empty: no holders, SAFEs or notes. Add holders and a SAFE or note in cap_table_modeler first, or pass a hypothetical (type, amount, cap).');
+    expect(empty.structuredContent.instrument).toBeNull();
+    expect(empty.structuredContent.scenarios).toEqual([]);
+    expect(empty.structuredContent.notes).toEqual([empty.content[0].text]);
+
+    await tool('cap_table_modeler', { holders: [{ name: 'Maya', kind: 'founder', shares: 9_000_000 }] });
+    const none = await tool('safe_scenarios', {});
+    expect(none.isError).toBeFalsy();
+    expect(none.content[0].text).toContain('No SAFE or convertible note on the saved cap table.');
+    expect(none.structuredContent.instrument).toBeNull();
+  });
+
+  it('refuses bad arguments with a clear error and saves nothing', async () => {
+    await tool('reset_workspace', { mode: 'empty' });
+    await tool('cap_table_modeler', sample);
+    const before = readFileSync(workspaceFile, 'utf8');
+    const unknown = await tool('safe_scenarios', { save: false });
+    expect(unknown.isError).toBe(true);
+    expect(unknown.content[0].text).toContain('Unknown field save. Valid fields: id, index, type, amount, cap, discountPct, interestRatePct, issueDate, maturityDate, preMoneys, investment, closeDate.');
+    const emptyVals = await tool('safe_scenarios', { preMoneys: [] });
+    expect(emptyVals.isError).toBe(true);
+    expect(emptyVals.content[0].text).toContain('preMoneys: Pass at least one pre-money valuation.');
+    const negative = await tool('safe_scenarios', { preMoneys: [8_000_000, -1] });
+    expect(negative.isError).toBe(true);
+    expect(negative.content[0].text).toContain('preMoneys.1: A pre-money valuation must be more than 0');
+    const many = await tool('safe_scenarios', { preMoneys: new Array(11).fill(8_000_000) });
+    expect(many.isError).toBe(true);
+    expect(many.content[0].text).toContain('preMoneys: At most 10 pre-money valuations can be compared at once.');
+    const noAmount = await tool('safe_scenarios', { type: 'note', cap: 8_000_000 });
+    expect(noAmount.isError).toBe(true);
+    expect(noAmount.content[0].text).toContain('amount: amount is required with type');
+    const missing = await tool('safe_scenarios', { id: 'nope' });
+    expect(missing.isError).toBe(true);
+    expect(missing.content[0].text).toContain('SAFE scenarios: cannot be computed (No SAFE or note with id "nope" on the saved cap table.');
+    const uncapped = await tool('safe_scenarios', { type: 'safe post-money', amount: 500_000 });
+    expect(uncapped.isError).toBe(true);
+    expect(uncapped.content[0].text).toContain('Pass preMoneys: this SAFE has no valuation cap');
     expect(readFileSync(workspaceFile, 'utf8')).toBe(before);
   });
 });

@@ -4,6 +4,21 @@ All notable changes are listed here. Versions follow semantic versioning.
 
 ## 0.1.0 (unreleased)
 
+- **SAFE and note scenarios** (new read-only tool `safe_scenarios`; `safeScenarios` in `@founderkit/core`): what
+  one SAFE or convertible note converts to at 1 to 10 next-round pre-money valuations (default 0.5x, 0.75x, 1x,
+  1.5x and 2x its valuation cap). Pick a saved SAFE or note by `id` or 0-based `index` (SAFEs first, then notes;
+  with neither, the first SAFE, else the first note), or give a hypothetical inline with `type` (`safe post-money`,
+  `safe pre-money` or `note`) and `amount`, plus `cap`, `discountPct`, `interestRatePct`, `issueDate` and
+  `maturityDate` as they apply; a hypothetical is added alongside any saved SAFEs and notes. No new math: each
+  valuation is a priced round on the saved cap table run through `computeCapTable`, with the saved round's
+  investment, option pool terms and close date reused unless `investment` / `closeDate` is given (with no round at
+  all, the conversion is shown with no new money); later rounds and offers are left out. Per valuation:
+  `pricePerShare` (pre-money / pre-round fully diluted shares), `conversionPrice` (the model's conversion price:
+  lower of the cap price, discount price and round price), `shares`, `ownershipPct` (fully diluted after the
+  round) and `binding` (`cap`, `discount` or `round`). Text: a heading, an aligned table and notes on the round,
+  the note's interest and maturity and what binding means; `structuredContent` is `{ instrument, scenarios,
+  notes }`. Empty cap table or no SAFE or note gives a clear message; bad inputs return an error. Read-only (no
+  `save` field); no view change.
 - **Cap table audit panel in the cap table view**: when the host hands the view a `cap_table_audit` result, the cap
   table view shows a **Cap table audit** panel at the top — the counts (errors, warnings, info) as tiles, the
   findings grouped by severity (errors, warnings, info) with each message, code and the holder or field it

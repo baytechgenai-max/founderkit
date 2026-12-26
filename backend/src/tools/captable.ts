@@ -5,8 +5,8 @@ import { z } from 'zod';
 import { isoDate, sectionRevisions } from '../store';
 import type { ToolDeps } from './deps';
 import { OVERWRITE, READ_ONLY } from './annotations';
-import { capTableAuditSchema, capTableDiffSchema, capTableShape, defined, dissolutionField, exitDateField, exitPricesField, exitValueField, investorReturnsSchema, modelInput, offersField, preMoneysField, roundForecastRoundsField, roundInvestorField, roundPoolPctField, roundRaiseField, scenarioExitDateField, termSheetDraftSchema, vestingAsOfField, vestingGrantField } from './schemas';
-import { capTableAuditReport, capTableDiffReport, compareLines, exitLines, exitScenarioReport, investorReturnsReport, roundForecastReport, roundScenarioReport, termSheetDraftReport, vestingScheduleReport } from '../summaries';
+import { capTableAuditSchema, capTableDiffSchema, capTableShape, defined, dissolutionField, exitDateField, exitPricesField, exitValueField, investorReturnsSchema, modelInput, offersField, preMoneysField, roundForecastRoundsField, roundInvestorField, roundPoolPctField, roundRaiseField, safeScenariosSchema, scenarioExitDateField, termSheetDraftSchema, vestingAsOfField, vestingGrantField } from './schemas';
+import { capTableAuditReport, capTableDiffReport, compareLines, exitLines, exitScenarioReport, investorReturnsReport, roundForecastReport, roundScenarioReport, safeScenariosReport, termSheetDraftReport, vestingScheduleReport } from '../summaries';
 
 /** `laterRounds: []`, `notes: []` or `optionGrants: []` removes the key, so the file is the same as one that never had them. */
 function withPatch<T extends { laterRounds?: unknown[]; notes?: unknown[]; optionGrants?: unknown[] }>(saved: T, patch: Record<string, unknown>): T {
@@ -318,6 +318,52 @@ export function registerCapTableTools(server: McpServer, deps: ToolDeps): void {
         counts: report.counts,
         findings: report.findings,
       });
+    },
+  );
+
+  registerAppTool(
+    server,
+    'safe_scenarios',
+    {
+      title: 'What a SAFE or note converts to at next-round prices',
+      description:
+        'What one SAFE or convertible note converts to across 5 to 10 next-round pre-money valuations, using the same priced-round model as cap_table_modeler (no separate math: each valuation is a priced round on the saved cap table, the saved round replaced, later rounds and offers left out). Pick the instrument: a saved one by id or by index (0-based in the saved list: SAFEs first, then notes), or none for the first SAFE, else the first note; or give a hypothetical inline with type ("safe post-money", "safe pre-money" or "note") and amount, plus cap, discountPct, interestRatePct (note), issueDate and maturityDate as they apply, added alongside any saved SAFEs and notes. preMoneys: 1 to 10 positive next-round pre-money valuations; omit for 0.5x, 0.75x, 1x, 1.5x and 2x the instrument\'s valuation cap (so an uncapped instrument needs preMoneys). Optional investment (the next round\'s new money, more than 0) is used for ownership after the round: omitted, the saved priced round\'s investment and its pool terms and close date are reused; given, a plain round with no option pool top-up; with neither, the conversion is shown with no new money (ownership over the fully diluted cap table after conversion). Optional closeDate (YYYY-MM-DD) is the next round\'s close date, which a note\'s interest accrues to. For each valuation it returns pricePerShare (pre-money / fully diluted shares before the round), conversionPrice (the model\'s conversion price: the lower of the cap price, the discount price and the round price; a post-money SAFE at cap / post-money fully diluted), shares (converted shares), ownershipPct (fully diluted ownership after the round) and binding (cap, discount or round: which set the conversion price). Text: a heading naming the instrument, an aligned table (pre-money, price/share, conversion price, shares, ownership, binding) and notes on the model (round investment and pool terms, note interest and maturity, what binding means). structuredContent is { instrument: { source, kind, type, id, investor, amount, cap, discountPct, interestRatePct?, issueDate?, closeDate?, interest?, convertingAmount? }, scenarios: [{ preMoney, pricePerShare, conversionPrice, shares, ownershipPct, binding }], notes }. A saved cap table with no SAFE or note (or no holders with shares) returns a clear message instead of a table; bad inputs return an error. Reads the saved cap table and changes nothing (no save field).',
+      inputSchema: safeScenariosSchema,
+      annotations: READ_ONLY,
+      _meta: { ui },
+    },
+    async ({ id, index, type, amount, cap, discountPct, interestRatePct, issueDate, maturityDate, preMoneys, investment, closeDate }) => {
+      const ws = await store.load();
+      try {
+        const report = safeScenariosReport(ws, {
+          ...(id !== undefined ? { id } : {}),
+          ...(index !== undefined ? { index } : {}),
+          ...(type !== undefined
+            ? {
+                hypothetical: {
+                  type,
+                  amount: amount!,
+                  ...(cap !== undefined ? { cap } : {}),
+                  ...(discountPct !== undefined ? { discountPct } : {}),
+                  ...(interestRatePct !== undefined ? { interestRatePct } : {}),
+                  ...(issueDate !== undefined ? { issueDate } : {}),
+                  ...(maturityDate !== undefined ? { maturityDate } : {}),
+                },
+              }
+            : {}),
+          ...(preMoneys !== undefined ? { preMoneys } : {}),
+          ...(investment !== undefined ? { investment } : {}),
+          ...(closeDate !== undefined ? { closeDate } : {}),
+        });
+        return payload('captable', ws, report.lines.join('\n'), {
+          rawText: true,
+          instrument: report.instrument,
+          scenarios: report.scenarios,
+          notes: report.notes,
+        });
+      } catch (err) {
+        return fail(`SAFE scenarios: cannot be computed (${err instanceof Error ? err.message : String(err)}).`);
+      }
     },
   );
 }

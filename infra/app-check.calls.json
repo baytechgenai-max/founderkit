@@ -43,6 +43,7 @@
   "vesting_schedule": { "asOf": "2026-12-01" },
   "cap_table_diff": { "round": { "name": "Series B", "investor": "Harbor Ventures", "preMoney": 40000000, "investment": 12000000, "targetPoolPct": 10 } },
   "cap_table_audit": { "asOf": "2026-12-01" },
+  "safe_scenarios": { "preMoneys": [6000000, 9000000, 12000000, 18000000] },
   "saas_metrics_scorecard": {
     "mrr": 42000,
     "newMrr": 5200,

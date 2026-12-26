@@ -51,6 +51,10 @@ import {
   roundScenarios,
   type RoundScenario,
   type RoundScenarioOptions,
+  safeScenarios,
+  type SafeScenario,
+  type SafeScenarioInstrument,
+  type SafeScenariosOptions,
   runwayTable,
   runwayTableMonthRows,
   runwayText,
@@ -1059,6 +1063,52 @@ export function capTableAuditReport(ws: Workspace, opts: CapTableAuditOptions = 
   }
   lines.push('', auditSummaryLine(audit.counts));
   return { ...audit, lines };
+}
+
+/** The SAFE / note scenarios report (safe_scenarios): the instrument, the scenarios at each valuation and the notes. */
+export interface SafeScenariosReport {
+  instrument: SafeScenarioInstrument | null;
+  scenarios: SafeScenario[];
+  notes: string[];
+  lines: string[];
+}
+
+/**
+ * What one SAFE or convertible note converts to at several next-round pre-money valuations (safe_scenarios): the
+ * same priced-round model as cap_table_modeler on the saved cap table (`safeScenarios` in core; no separate math).
+ * Text: a heading naming the instrument, an aligned table (pre-money, price per share, conversion price, converted
+ * shares, ownership after the round, binding term) and the model's notes. On an empty cap table or one with no SAFE
+ * or note, a clear message instead of a table. Bad inputs throw a clear Error.
+ */
+export function safeScenariosReport(ws: Workspace, opts: SafeScenariosOptions = {}): SafeScenariosReport {
+  const c = ws.company.currency || 'USD';
+  const res = safeScenarios({ ...ws.capTable, currency: c }, { ...opts, currency: c });
+  if (!res.instrument) {
+    return { instrument: null, scenarios: [], notes: res.notes, lines: [res.notes[0] ?? 'No SAFE or convertible note to model.'] };
+  }
+  const ins = res.instrument;
+  const kindWord = ins.type === 'note' ? 'convertible note' : ins.type === 'safe pre-money' ? 'pre-money SAFE' : 'post-money SAFE';
+  const rateBit = ins.kind === 'note' && ins.interestRatePct ? ` at ${fmtPct(ins.interestRatePct)} interest` : '';
+  const capBit = ins.cap !== null ? ` at a cap of ${fmtMoney(ins.cap, c)}` : '';
+  const discBit = ins.discountPct !== null ? `, ${fmtPct(ins.discountPct)} discount` : '';
+  const lines: string[] = [
+    `SAFE scenarios: ${ins.investor} — ${kindWord}, ${fmtMoney(ins.amount, c)}${rateBit}${capBit}${discBit} (${c}; planning model, not legal advice):`,
+  ];
+  const headers = ['Pre-money', 'Price/share', 'Conversion price', 'Shares', 'Ownership', 'Binding'];
+  const rows = res.scenarios.map((s) => [
+    fmtMoney(s.preMoney, c),
+    fmtSharePrice(s.pricePerShare, c),
+    fmtSharePrice(s.conversionPrice, c),
+    fmtNum(s.shares),
+    fmtPct(s.ownershipPct),
+    s.binding,
+  ]);
+  lines.push(...alignedTable(headers, rows).map((l) => `  ${l}`));
+  if (res.notes.length) {
+    lines.push('');
+    for (const n of res.notes) lines.push(`- ${n}`);
+  }
+  return { instrument: res.instrument, scenarios: res.scenarios, notes: res.notes, lines };
 }
 
 /**

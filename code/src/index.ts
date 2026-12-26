@@ -22,3 +22,4 @@ export * from './update-export';
 export * from './term-sheet';
 export * from './cap-table-audit';
 export * from './financials-csv';
+export * from './safe-scenarios';
