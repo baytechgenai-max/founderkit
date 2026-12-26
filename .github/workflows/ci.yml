@@ -121,3 +121,22 @@ jobs:
           command: node infra/app-check-server.mjs
           calls: infra/app-check.calls.json
           strict: 'true'
+
+  # The published artifact, not the source tree: `npm pack` on backend/, unpack the tarball in a
+  # temp folder outside the repository, start the HTTP transport from package/dist/index.js on a
+  # free port (no node_modules, scratch FOUNDERKIT_HOME), call /health and one MCP tool over
+  # Streamable HTTP, stop it. infra/check-pack-http.mjs; Node 20, the oldest version it supports.
+  # Locally: `npm run build && npm run check:pack` (docs/LAUNCH.md).
+  pack:
+    name: pack and HTTP from the tarball (ubuntu, Node 20)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: node infra/check-pack-http.mjs

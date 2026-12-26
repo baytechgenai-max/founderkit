@@ -73,6 +73,18 @@ describe('CI workflow: the macOS runner and the gate', () => {
   it('the script the macOS job runs is the full gate: typecheck, tests, builds and the web demo build', () => {
     expect(pkg.scripts.verify).toBe('npm run typecheck && npm test && npm run build && npm run demo:build');
   });
+
+  it('packs the backend package and checks the HTTP transport from the tarball on the oldest Node', () => {
+    // Packaging check (docs/LAUNCH.md, `npm run check:pack`): the tarball, unpacked outside the
+    // repository, must serve /health and an MCP tool over HTTP with no node_modules beside it.
+    const pack = job('pack');
+    expect(pack.join('\n')).toContain('runs-on: ubuntu-latest');
+    expect(pack.join('\n')).toContain('node-version: 20');
+    expect(pack.join('\n')).toContain('run: npm ci');
+    expect(pack.join('\n')).toContain('run: npm run build');
+    expect(pack.join('\n')).toContain('run: node infra/check-pack-http.mjs');
+    expect(pkg.scripts['check:pack']).toBe('node infra/check-pack-http.mjs');
+  });
 });
 
 describe('CI workflow: the Windows job on Node 24', () => {
