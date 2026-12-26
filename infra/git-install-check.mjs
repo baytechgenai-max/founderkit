@@ -62,13 +62,27 @@ function size(dir) {
   }
   return total;
 }
+/** Every file under `dir`, as paths relative to it with forward slashes. No `find` command: Windows has no such tool. */
+function filesUnder(dir, prefix = '') {
+  const out = [];
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
+    if (entry.isDirectory()) out.push(...filesUnder(join(dir, entry.name), rel));
+    else if (entry.isFile()) out.push(rel);
+  }
+  return out;
+}
 const mb = (bytes) => `${(bytes / 1e6).toFixed(1)} MB`;
 
-/** Splits a printed POSIX shell line (plain words and '...' quoted ones) into its words. */
+/** Splits a printed shell line into its words: plain words, POSIX '...' and Windows cmd/PowerShell "..." quoted ones. */
 function shellWords(line) {
   const words = [];
-  const re = /'((?:[^']|'\\'')*)'|(\S+)/g;
-  for (const match of line.matchAll(re)) words.push(match[1] !== undefined ? match[1].replace(/'\\''/g, "'") : match[2]);
+  const re = /'((?:[^']|'\\'')*)'|"((?:[^"\\]|\\.)*)"|(\S+)/g;
+  for (const match of line.matchAll(re)) {
+    if (match[1] !== undefined) words.push(match[1].replace(/'\\''/g, "'"));
+    else if (match[2] !== undefined) words.push(match[2].replace(/\\(.)/g, '$1'));
+    else words.push(match[3]);
+  }
   return words;
 }
 
@@ -94,7 +108,12 @@ try {
   const codexLine = /^ {4}codex mcp add founderkit -- (.+)$/m.exec(printed)?.[1];
   if (!codexLine) throw new Error(`no codex line in:\n${printed}`);
   const [command, ...args] = shellWords(codexLine);
-  if (args.join(' ') !== `-y ${spec} serve`) throw new Error(`the printed server line is not "npx -y ${spec} serve": ${codexLine}`);
+  // On Windows npx is a .cmd script, so setup prints `cmd /c npx -y <spec> serve` (setup.ts serverWords).
+  const wantCommand = win ? 'cmd' : undefined;
+  const wantArgs = win ? ['/c', 'npx', '-y', spec, 'serve'] : ['-y', spec, 'serve'];
+  if ((wantCommand && command !== wantCommand) || JSON.stringify(args) !== JSON.stringify(wantArgs)) {
+    throw new Error(`the printed server line is not "npx -y ${spec} serve": ${codexLine}`);
+  }
   console.log(`printed server line: ${[command, ...args].join(' ')}`);
   const desktop = /"founderkit": (\{ "command".*\})$/m.exec(printed)?.[1];
   if (!desktop) throw new Error('no Claude Desktop entry printed');
@@ -123,7 +142,7 @@ try {
   console.log(`${[command, ...args].join(' ')}: tools/list OK in ${startSeconds.toFixed(1)} s (${tools.length} tools; warm: the same npx install)`);
   if (readdirSync(npxRoot).length !== 1) throw new Error('the server line installed FounderKit a second time');
 
-  const installedFiles = execFileSync('find', ['.', '-type', 'f'], { cwd: installed, encoding: 'utf8' }).trim().split('\n').sort();
+  const installedFiles = filesUnder(installed).sort();
   console.log(`installed package: ${mb(size(installed))} in ${installedFiles.length} files (${installedFiles.join(', ')})`);
   console.log(`npx folder: ${mb(size(join(npxRoot, installs[0])))}; npm cache after the run: ${mb(size(env.npm_config_cache) - size(npxRoot))} (the clone's build dependencies)`);
   console.log(`\nGIT INSTALL OK: setup ${setupSeconds.toFixed(1)} s cold, server start ${startSeconds.toFixed(1)} s warm, ${tools.length} tools`);
