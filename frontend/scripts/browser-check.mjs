@@ -9,6 +9,8 @@
  *   - keyboard: overview cards reachable and operable; Enter-to-add on the investor form
  *   - layouts: every registered profile renders; one-pager shows every brief
  *   - responsive: no horizontal page overflow at 320/390/768 px, light and dark (+ screenshots)
+ *   - long text: 80-character names with no spaces never widen the page; the empty cap table keeps its
+ *     editor open and focused after its first shareholder
  *   - axe-core (optional): pass --axe /path/to/axe.min.js
  *
  * Usage (Node 20 needs the WebSocket flag; Node 22+ does not):
@@ -409,33 +411,137 @@ async function layouts(page) {
   check('layouts: choosing a layout applies it and drops ?ui from the URL', switched.ui === 'briefing' && !/ui=/.test(switched.search), switched);
 }
 
+/**
+ * Every layout, view and panel the audits visit: `[ui, hash, extra query, name]`. The update view, the
+ * cap-table panels (term sheet draft, cap table audit, investor returns), a what-if banner and the empty
+ * workspace were added in round 39: they carry their own headings, tables and editors.
+ */
+const AUDIT_ROUTES = [
+  ['classic', '#overview', '', 'overview'],
+  ['classic', '#runway', '', 'runway'],
+  ['classic', '#captable', '', 'captable'],
+  ['classic', '#metrics', '', 'metrics'],
+  ['classic', '#pipeline', '', 'pipeline'],
+  ['classic', '#update', '', 'update'],
+  ['classic', '#captable', '&termsheet', 'captable-termsheet'],
+  ['classic', '#captable', '&audit', 'captable-audit'],
+  ['classic', '#captable', '&investorreturns', 'captable-investorreturns'],
+  ['classic', '#runway', '&whatif', 'runway-whatif'],
+  ['classic', '#overview', '&empty', 'overview-empty'],
+  ['classic', '#pipeline', '&empty', 'pipeline-empty'],
+  ['briefing', '#runway', '', 'briefing-runway'],
+  ['briefing', '#metrics', '', 'briefing-metrics'],
+  ['briefing', '#update', '', 'briefing-update'],
+  ['one-pager', '', '', 'one-pager'],
+];
+
 async function responsive(page) {
   const out = [];
   for (const dark of [false, true]) {
     for (const width of [320, 390, 768]) {
       await page.viewport(width, 800, dark);
-      for (const [ui, hash] of [
-        ['classic', '#overview'],
-        ['classic', '#runway'],
-        ['classic', '#captable'],
-        ['classic', '#pipeline'],
-        ['briefing', '#metrics'],
-        ['one-pager', ''],
-      ]) {
-        await page.goto(`?ui=${ui}`, hash);
+      for (const [ui, hash, extra, name] of AUDIT_ROUTES) {
+        await page.goto(`?ui=${ui}${extra}`, hash);
         // Open every disclosure so editors are measured too.
         await page.eval(`document.querySelectorAll('details').forEach((d) => (d.open = true))`);
         await page.flush();
         const o = await page.eval(`({ sw: document.documentElement.scrollWidth, w: window.innerWidth })`);
-        const name = `${ui}${hash.replace('#', '-')}-${width}-${dark ? 'dark' : 'light'}`;
+        const shot = `${name}-${width}-${dark ? 'dark' : 'light'}`;
         const overflow = o.sw > o.w + 1;
-        out.push({ name, ...o, overflow });
-        if (width !== 768 || ui === 'one-pager') await page.shot(name);
+        out.push({ name: shot, ...o, overflow });
+        if (width !== 768 || ui === 'one-pager') await page.shot(shot);
       }
     }
   }
   const bad = out.filter((x) => x.overflow);
   check('responsive: no horizontal page overflow at 320/390/768, light and dark', bad.length === 0, { bad, shots: SHOTS });
+}
+
+/**
+ * 80 characters is the longest name the server schemas accept for a company, holder, SAFE or investor. With no
+ * spaces those names used to widen the page (a flex or grid item's minimum is its longest word). The real
+ * empty-state flow adds a shareholder and an investor through the view; the company name and the cap-table
+ * panels have no text field of their own, so their longest text is planted in the rendered element.
+ */
+async function longText(page) {
+  const LONG = 'W'.repeat(80);
+  const overflowOf = () => page.eval(`({ sw: document.documentElement.scrollWidth, w: window.innerWidth })`);
+  const bad = [];
+
+  await page.viewport(320, 800, false);
+  // The empty cap table opens its editor; adding the first shareholder keeps it open and focuses the new row.
+  await page.goto('?ui=classic&empty', '#captable');
+  const before = await page.eval(`!!document.querySelector("details[data-keep='cap-editors']")?.open`);
+  await page.click("[data-act='add-row'][data-l='holders']");
+  await page.flush();
+  const after = await page.eval(`(() => { const d = document.querySelector("details[data-keep='cap-editors']"); const a = document.activeElement; return { open: !!d?.open, focus: a?.dataset?.k ?? null, list: a?.dataset?.l ?? null, rows: document.querySelectorAll('.row.holder').length }; })()`);
+  check('long text: the empty cap table opens its editor, and adding the first shareholder keeps it open with focus on the name', before && after.open && after.focus === 'name' && after.list === 'holders' && after.rows === 1, { before, after });
+
+  // Rename that holder to 80 unbroken characters and give it shares (through the view's own change events).
+  for (const [k, value] of [['name', LONG], ['shares', '1000']]) {
+    await page.eval(`(() => { const el = document.querySelector("[data-l='holders'][data-i='0'][data-k='${k}']"); el.value = ${JSON.stringify(value)}; el.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+    await page.flush();
+  }
+  for (const [view] of [['captable'], ['overview']]) {
+    await page.click(`[data-nav] [data-view='${view}']`);
+    await page.flush();
+    const o = await overflowOf();
+    if (o.sw > o.w + 1) bad.push({ at: `holder name on ${view}`, ...o });
+  }
+  // The pipeline's add-investor form: an 80-character name and firm with no spaces.
+  await page.click("[data-nav] [data-view='pipeline']");
+  await page.flush();
+  for (const [id, value] of [['nv-name', LONG], ['nv-firm', LONG]]) {
+    await page.eval(`(() => { const el = document.getElementById('${id}'); el.value = ${JSON.stringify(value)}; el.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+  }
+  await page.click("[data-act='add']");
+  await page.flush();
+  const inv = await page.eval(`document.querySelectorAll('.inv').length`);
+  for (const [view] of [['pipeline'], ['overview']]) {
+    if (view === 'overview') {
+      await page.click("[data-nav] [data-view='overview']");
+      await page.flush();
+    }
+    for (const dark of [false, true]) {
+      for (const width of [320, 390]) {
+        await page.viewport(width, 800, dark);
+        const o = await overflowOf();
+        if (o.sw > o.w + 1) bad.push({ at: `investor name on ${view} ${width} ${dark ? 'dark' : 'light'}`, ...o });
+      }
+    }
+  }
+  check('long text: 80-character investor, holder and firm names do not widen the page at 320 or 390 px, light or dark', inv === 1 && bad.length === 0, { inv, bad });
+
+  // Company name (80 chars): classic, briefing (headline too) and one-pager headers at 320 px.
+  for (const [ui, hash] of [['classic', '#overview'], ['briefing', '#runway'], ['one-pager', '']]) {
+    for (const dark of [false, true]) {
+      await page.viewport(320, 800, dark);
+      await page.goto(`?ui=${ui}`, hash);
+      await page.eval(`(() => { document.querySelector('header h1').textContent = ${JSON.stringify(LONG)}; document.querySelectorAll('.brief-head b').forEach((b) => (b.textContent = ${JSON.stringify(LONG)})); })()`);
+      const o = await overflowOf();
+      if (o.sw > o.w + 1) bad.push({ at: `company name on ${ui} ${dark ? 'dark' : 'light'}`, ...o });
+    }
+  }
+  // The cap-table panels: a long holder name in the investor returns summary and a long key term in the draft.
+  for (const [query, selector, at] of [
+    ['?ui=classic&investorreturns', '.ir-summary b', 'investor returns summary'],
+    ['?ui=classic&termsheet', '.ts-terms li b', 'term sheet key term'],
+    ['?ui=classic&audit', '.audit-findings li .audit-msg', 'audit finding'],
+  ]) {
+    await page.viewport(320, 800, false);
+    await page.goto(query, '#captable');
+    const found = await page.eval(`(() => { const el = document.querySelector(${JSON.stringify(selector)}); if (el) el.textContent = ${JSON.stringify(LONG)}; return !!el; })()`);
+    const o = await overflowOf();
+    if (!found || o.sw > o.w + 1) bad.push({ at, found, ...o });
+  }
+  check('long text: 80-character company names and panel text do not widen the page at 320 px', bad.length === 0, { bad });
+
+  // Real empty states also fit at 320 px (the audit routes above cover the static ones; this is the dynamic one
+  // after the first holder and investor were added).
+  await page.viewport(390, 800, true);
+  await page.goto('?ui=classic&empty', '#update');
+  const o = await overflowOf();
+  check('long text: the empty investor update fits a 390 px phone in dark mode', o.sw <= o.w + 1, o);
 }
 
 async function axe(page) {
@@ -447,21 +553,13 @@ async function axe(page) {
   const summary = {};
   for (const dark of [false, true]) {
     await page.viewport(1000, 900, dark);
-    for (const [ui, hash] of [
-      ['classic', '#overview'],
-      ['classic', '#runway'],
-      ['classic', '#captable'],
-      ['classic', '#metrics'],
-      ['classic', '#pipeline'],
-      ['briefing', '#runway'],
-      ['one-pager', ''],
-    ]) {
-      await page.goto(`?ui=${ui}`, hash);
+    for (const [ui, hash, extra, name] of AUDIT_ROUTES) {
+      await page.goto(`?ui=${ui}${extra}`, hash);
       await page.eval(`document.querySelectorAll('details').forEach((d) => (d.open = true))`);
       await page.eval(src);
       const v = await page.eval(`axe.run(document, { runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa', 'best-practice'] } })
         .then((r) => r.violations.map((x) => ({ id: x.id, impact: x.impact, n: x.nodes.length, target: x.nodes[0]?.target?.join(' '), why: x.nodes[0]?.failureSummary?.split('\\n')[1]?.trim() })))`);
-      summary[`${ui}${hash}-${dark ? 'dark' : 'light'}`] = v;
+      summary[`${name}-${dark ? 'dark' : 'light'}`] = v;
     }
   }
   const serious = Object.entries(summary).flatMap(([k, vs]) => vs.filter((x) => x.impact === 'serious' || x.impact === 'critical').map((x) => `${k}: ${x.id} (${x.n})`));
@@ -524,21 +622,12 @@ async function a11y(page) {
   const summary = {};
   for (const dark of [false, true]) {
     await page.viewport(1000, 900, dark);
-    for (const [ui, hash] of [
-      ['classic', '#overview'],
-      ['classic', '#runway'],
-      ['classic', '#captable'],
-      ['classic', '#metrics'],
-      ['classic', '#pipeline'],
-      ['briefing', '#runway'],
-      ['briefing', '#metrics'],
-      ['one-pager', ''],
-    ]) {
-      await page.goto(`?ui=${ui}`, hash);
+    for (const [ui, hash, extra, name] of AUDIT_ROUTES) {
+      await page.goto(`?ui=${ui}${extra}`, hash);
       await page.eval(`document.querySelectorAll('details').forEach((d) => (d.open = true))`);
       await page.flush();
       const issues = await page.eval(audit);
-      if (issues.length) summary[`${ui}${hash}-${dark ? 'dark' : 'light'}`] = issues;
+      if (issues.length) summary[`${name}-${dark ? 'dark' : 'light'}`] = issues;
     }
   }
   check('a11y audit: contrast, control boundaries, names, ids, refs, headings, landmark', Object.keys(summary).length === 0, summary);
@@ -807,7 +896,7 @@ async function hostSave(page) {
   check('host: the second click starts an empty workspace', !/^Sample company/.test(second.banner) && /Nothing entered yet/.test(second.banner) && /empty workspace/i.test(second.status), second);
 }
 
-const suites = { clickSwallow, tabFlow, liveRegion, keyboard, layouts, responsive, a11y, axe, fieldErrors, whatIf, recentViews, shareRounding, hostSave };
+const suites = { clickSwallow, tabFlow, liveRegion, keyboard, layouts, responsive, longText, a11y, axe, fieldErrors, whatIf, recentViews, shareRounding, hostSave };
 
 const browser = await launch();
 try {
