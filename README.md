@@ -662,7 +662,8 @@ Set `FOUNDERKIT_HOME=./data/local` to keep a development workspace inside the cl
 ## Development checklist
 
 `npm run verify` runs the typecheck, the full test suite (core math, store, stdio and HTTP transports) and both
-builds. CI runs it on Linux (Node 20 and 22), macOS (the standard Intel runner `macos-15-intel`) and Windows.
+builds. CI runs it on Linux (Node 20 and 22), macOS (the standard Intel runner `macos-15-intel`, Node 22) and
+Windows (Node 22 in the `os` matrix, and Node 24 in the `windows` job).
 Contributors: see `CONTRIBUTING.md`.
 
 ## Privacy and security

@@ -219,6 +219,14 @@ All notable changes are listed here. Versions follow semantic versioning.
   `structuredContent` is `{ asOf, grants: [{ holder, id, grantDate, totalMonths, cliffMonths, shares,
   strikePrice, exercised, vestedAtAsOf, unvestedAtAsOf, schedule }] }`. Says so when there are no grants or none
   matches. Reads the saved cap table and changes nothing.
+- **CI: a Windows job on Node 24** (`.github/workflows/ci.yml`): a new `windows` job runs on `windows-latest` with
+  Node 24 (the Node the release workflow and the dev machines run, as the sibling repos' windows-latest jobs do)
+  and runs the whole gate as separate steps: `npm ci`, `npm run typecheck`, `npm run build`, `npm test` and
+  `npm run demo:build`. The `os` matrix keeps Windows on Node 22. `setup --write` now retries replacing a host's
+  config file on Windows when another process holds it open (EPERM/EACCES/EBUSY, as the workspace save already
+  did), a corrupt workspace is moved aside through that retry, and `infra/git-install-check.mjs` no longer calls
+  POSIX `find` or expects only the POSIX printed server line. Guarded by `backend/test/ci-workflow.test.ts` and
+  `backend/test/windows-portability.test.ts`.
 - **CI: the macOS job runs on an Intel runner** (`.github/workflows/ci.yml`): the `os` job's macOS entry is now
   `macos-15-intel` (GitHub's standard Intel macOS runner, free for public repositories) instead of `macos-latest`
   (a macOS arm64 image). On 2026-12-23 every macOS job on main was cancelled at 15m01s before a runner was
