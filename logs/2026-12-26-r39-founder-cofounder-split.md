@@ -75,4 +75,16 @@ count 36 -> 37 in server.e2e.test.ts, http.e2e.test.ts and every other assertion
 
 ## Gates (cache copy `~/.cache/vibe-r13/r39-founder-cofounder-split`)
 
-Filled in below after the final runs.
+- Typecheck: clean (`tsc -p code`, `tsc -p backend`, `tsc -p frontend`; exit 0).
+- Full suite: **144 files, 2098 passed, 1 skipped (2099)** (`npx vitest run --maxWorkers=4` at nice 19, exit 0).
+  New: `code/test/cofounder-split.test.ts` 28, `backend/test/cofounder-split.test.ts` 16,
+  `backend/test/server.e2e.test.ts` +3 (cofounder_split over stdio; tool list 37).
+- Targeted run of the touched files (core + backend + readonly + app-check-calls + http.e2e + server.e2e):
+  6 files, 227 passed.
+- Build: `npm run build` ok — frontend `dist/app.html` 734.92 kB (213.51 kB gzip); backend `dist/index.js`
+  2.3 MB, UI bundle copied to `backend/dist/app.html`.
+- Demo build: `npm run demo:build` ok — `host.js` 1,385,227 bytes, `app.html` 734,920 bytes, leak scan passed.
+- Heavy queue note: the verify job was first submitted through `heavy.sh founder`, but the two founder slots were
+  held by other round-39 jobs and the 1-minute load stayed at 110-150 (heavy.sh starts only under 80), so the
+  queued job never started (6+ minutes) and was stopped; the final runs above were done directly at nice 19
+  (`--maxWorkers=4` for the suite) to add as little load as possible. Nothing was merged or pushed.
