@@ -82,13 +82,16 @@ which is how the mechanics were checked before the queued build finished.
 ## Gates
 
 - `backend/test/ci-workflow.test.ts`: 5 passed (4 existing + the new `pack` job guard).
+- Typecheck clean in the cache copy (Node 24.22): `tsc -p code/tsconfig.json`, `tsc -p backend/tsconfig.json` and
+  `tsc -p frontend/tsconfig.json` all exit 0 (`backend/tsconfig.json` includes the touched test).
 - `node --check infra/check-pack-http.mjs`: clean.
 - Worktree's own `npm run build` + `npm run verify` + `demo:build` were queued through
-  `sh ~/.cache/vibe-r13/heavy.sh founder ...` but the shared machine's 1-minute load stayed at 81-151 while two
-  other founder jobs held the slots, so the queue did not open within the round's time box. The `check:pack` run
-  above used the current-source `dist` from the sibling `r39-founder-qa-docs` cache copy (same `backend/src`,
-  `code/src`, `backend/package.json`, `frontend/package.json` as this worktree by `cmp`; built 23:10 on 2026-12-26)
-  and this worktree's `backend/package.json`, `README.md`, `LICENSE` and root `package.json`.
+  `sh ~/.cache/vibe-r13/heavy.sh founder ...` for about 30 minutes; the shared machine's 1-minute load stayed at
+  81-191 while other founder jobs held the slots (and the queue pauses jobs while load is over 80/120), so the
+  queue did not open within the round's time box and the queued job was stopped. The `check:pack` run above used
+  the current-source `dist` from the sibling `r39-founder-qa-docs` cache copy (its `backend/src`, `code/src`,
+  `frontend/src` and `backend/package.json` are identical to this worktree's by `/usr/bin/diff -rq`; built 23:10
+  on 2026-12-26) and this worktree's `backend/package.json`, `README.md`, `LICENSE` and root `package.json`.
 - Not merged or pushed.
 
 ## Not done / left
