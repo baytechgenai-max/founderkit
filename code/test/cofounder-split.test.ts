@@ -4,7 +4,7 @@
  * cliff date and a monthly schedule. Every number below is worked out by hand in the comments.
  */
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_CLIFF_MONTHS, DEFAULT_TOTAL_MONTHS, MAX_COFOUNDERS, cofounderSplit } from '../src/cofounder-split';
+import { DEFAULT_CLIFF_MONTHS, DEFAULT_TOTAL_MONTHS, MAX_COFOUNDERS, cofounderSplit, cofounderSplitMarkdown } from '../src/cofounder-split';
 
 const err = (fn: () => unknown): string => {
   try {
@@ -498,5 +498,77 @@ describe('cofounderSplit: bad input throws a clear error', () => {
     expect(err(() => cofounderSplit({ cofounders: two, vesting: { cliffMonths: 18, totalMonths: 12 } }))).toBe('vesting.cliffMonths (18) cannot be more than vesting.totalMonths (12).');
     expect(err(() => cofounderSplit({ cofounders: two, vesting: { cliffMonths: 49 } }))).toBe('vesting.cliffMonths (49) cannot be more than vesting.totalMonths (48).');
     expect(err(() => cofounderSplit({ cofounders: two, vesting: [] as never }))).toBe('vesting must be an object with optional startDate, cliffMonths and totalMonths.');
+  });
+});
+
+describe('cofounderSplitMarkdown: the split as a Markdown document (round 40)', () => {
+  const r = cofounderSplit(WEIGHTED);
+  const md = cofounderSplitMarkdown(r);
+
+  it('writes the heading, the notice and the split table with every share to two decimals and a 100.00% total', () => {
+    expect(md.startsWith('# Cofounder equity split\n\nPlanning model, not legal or tax advice.\n')).toBe(true);
+    expect(md).toContain(
+      '## Split\n\n| Cofounder | Title | Role | Commitment | Idea | Points | Share |\n|---|---|---:|---:|---:|---:|---:|\n' +
+        '| Ana | CEO | 9 | 10 | 8 | 910 | 42.72% |\n| Ben | CTO | 7 | 8 | 6 | 710 | 33.33% |\n| Cy | Design | 5 | 6 | 4 | 510 | 23.95% |\n' +
+        '| **Total** |  |  |  |  | 2,130 | **100.00%** |',
+    );
+    // The column headers are the factors that count, in canonical order; the scores are the weighted ones only.
+    expect(md).not.toContain('Capital |');
+    expect(md).toContain('Points = factor weight x score (scores 0 to 10; a missing score counts as 0). Shares are rounded to 0.01% by largest remainder (ties go to the earlier cofounder), so they add up to exactly 100.00%.');
+  });
+
+  it('writes the factor weights table with each weight and its share of the total', () => {
+    expect(md).toContain('## Factor weights\n\n| Factor | Weight | Share of total weight |\n|---|---:|---:|\n| Role | 40 | 40% |\n| Commitment | 35 | 35% |\n| Idea | 25 | 25% |\n\nWeights are relative; a factor left out has weight 0.');
+  });
+
+  it('writes the vesting terms, the cliff date and every month of the schedule', () => {
+    expect(md).toContain(
+      '## Vesting\n\n- Start date: 2026-01-01\n- Cliff: 12 months (cliff date 2027-01-01)\n- Vesting period: 48 months (fully vested 2030-01-01)\n- Nothing vests before the cliff; at the cliff 12/48 of each grant vests, then 1/48 each month.',
+    );
+    expect(md).toContain('## Monthly vesting schedule\n\nCumulative percent of the company vested on each date.\n');
+    expect(md).toContain('| Month | Date | Ana | Ben | Cy | Total |\n|---:|---|---:|---:|---:|---:|\n| 1 | 2026-02-01 | 0% | 0% | 0% | 0% |');
+    expect(md).toContain('| 11 | 2026-12-01 | 0% | 0% | 0% | 0% |');
+    expect(md).toContain('| 12 | 2027-01-01 | 10.68% | 8.3325% | 5.9875% | 25% |');
+    expect(md).toContain('| 13 | 2027-02-01 | 11.57% | 9.0269% | 6.4865% | 27.0834% |');
+    expect(md).toContain('| 24 | 2028-01-01 | 21.36% | 16.665% | 11.975% | 50% |');
+    expect(md).toContain('| 48 | 2030-01-01 | 42.72% | 33.33% | 23.95% | 100% |');
+    // One table row per month, no more and no fewer, and no Warnings section when there are none.
+    expect(md.match(/^\| \d+ \| \d{4}-\d{2}-\d{2} \|/gm)).toHaveLength(48);
+    expect(md).not.toContain('## Warnings');
+    expect(md.endsWith('\n---\n\n*Planning model, not legal or tax advice.*\n')).toBe(true);
+    // Deterministic: the same result gives the same document, and the result is not mutated.
+    const copy = structuredClone(r);
+    expect(cofounderSplitMarkdown(r)).toBe(md);
+    expect(r).toEqual(copy);
+  });
+
+  it('writes the no-cliff wording and a warning list; whole shares show two decimals', () => {
+    const noCliff = cofounderSplit({ cofounders: [{ name: 'Ana', scores: { role: 3 } }, { name: 'Ben', scores: { role: 1 } }], vesting: { startDate: '2026-01-31', cliffMonths: 0, totalMonths: 24 } });
+    const m = cofounderSplitMarkdown(noCliff);
+    expect(m).toContain('| Ana | – | 3 | 3 | 75.00% |\n| Ben | – | 1 | 1 | 25.00% |\n| **Total** |  |  | 4 | **100.00%** |');
+    expect(m).toContain('| Factor | Weight | Share of total weight |\n|---|---:|---:|\n| Role | 1 | 100% |');
+    expect(m).toContain('- Start date: 2026-01-31\n- Cliff: none\n- Vesting period: 24 months (fully vested 2028-01-31)\n- 1/24 of each grant vests each month; first vest 2026-02-28.');
+    // Month 1 without a cliff: 75% x 1/24 = 3.125%, 25% x 1/24 = 1.0417%, total 4.1667%; month 24: fully vested.
+    expect(m).toContain('| 1 | 2026-02-28 | 3.125% | 1.0417% | 4.1667% |');
+    expect(m).toContain('| 24 | 2028-01-31 | 75% | 25% | 100% |');
+    expect(m).toContain('## Warnings\n\n- No cliff: equity starts vesting in month 1; a 12-month cliff is the common default.');
+    expect(m).not.toContain('The cliff equals the vesting period');
+  });
+
+  it('escapes names, titles and warnings so Markdown is literal and no raw HTML gets through', () => {
+    const evil = cofounderSplit({
+      cofounders: [
+        { name: 'Acme *Labs* [Inc.] | <b>x</b>', title: 'CEO_1 #2', scores: { role: 1 } },
+        { name: 'Ben ~Co~ `x` \\ y', scores: { role: 1 } },
+      ],
+      vesting: { startDate: '2026-01-01', cliffMonths: 12, totalMonths: 48 },
+    });
+    const m = cofounderSplitMarkdown(evil);
+    expect(m).toContain('| Acme \\*Labs\\* \\[Inc.\\] \\| &lt;b&gt;x&lt;/b&gt; | CEO\\_1 \\#2 | 1 | 1 | 50.00% |');
+    expect(m).toContain('| Ben \\~Co\\~ \\`x\\` \\\\ y | – | 1 | 1 | 50.00% |');
+    expect(m).toContain('| **Total** |  |  | 2 | **100.00%** |');
+    expect(m).toContain('| Factor | Weight | Share of total weight |\n|---|---:|---:|\n| Role | 1 | 100% |');
+    expect(m).toContain('- 50/50 split: equal partners can deadlock; agree a tie-breaker in your founders\' agreement.');
+    expect(m).not.toContain('<b>');
   });
 });

@@ -419,6 +419,24 @@ const PROMPTS = [
     say: () =>
       'I opened the investor returns panel at the top of the cap table view: what each investor put in, takes and makes on it at $5M, $10M and $25M, each one’s best and worst exit, and the totals. It is a planning model, not legal advice.',
   },
+  {
+    // Round 40: the founder split panel in the cap table view (cofounder_split: shares, weights, vesting schedule).
+    q: 'Split founder equity between the three of us: Ana (CEO) 9/10/8, Ben (CTO) 7/8/6 and Cy (Design) 5/6/4 on role, commitment and idea; weight role 40, commitment 35, idea 25; a 12-month cliff over 48 months from 2026-01-01.',
+    run: () => [
+      'cofounder_split',
+      {
+        cofounders: [
+          { name: 'Ana', title: 'CEO', scores: { role: 9, commitment: 10, idea: 8 } },
+          { name: 'Ben', title: 'CTO', scores: { role: 7, commitment: 8, idea: 6 } },
+          { name: 'Cy', title: 'Design', scores: { role: 5, commitment: 6, idea: 4 } },
+        ],
+        factorWeights: { role: 40, commitment: 35, idea: 25 },
+        vesting: { startDate: '2026-01-01', cliffMonths: 12, totalMonths: 48 },
+      },
+    ],
+    say: () =>
+      'I opened the founder split panel at the top of the cap table view: each cofounder’s share (two decimals), the factor weights, the vesting terms and the monthly vesting schedule. Copy the Markdown or download it as a .md file. It is a planning model, not legal or tax advice.',
+  },
   { q: 'Grade my SaaS metrics.', run: () => ['saas_metrics_scorecard', {}] },
   { q: 'Who do I need to follow up with?', run: () => ['fundraising_pipeline', {}] },
 ];

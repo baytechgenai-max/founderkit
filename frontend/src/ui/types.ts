@@ -1,6 +1,7 @@
 /** Contracts for the pluggable UI layer: views, profiles, config and shell input. */
 import type { CapTableInput, Investor, MetricsInput, RunwayInput, SentUpdate, UpdateNarrative } from '@founderkit/core';
 import type { CapTableAuditView } from './cap-table-audit';
+import type { FounderSplitView } from './founder-split';
 import type { InvestorReturnsView } from './investor-returns';
 import type { TermSheetDraftView } from './term-sheet';
 
@@ -91,6 +92,8 @@ export interface UiContext {
   capTableAudit?: CapTableAuditView;
   /** The investor returns the assistant last showed (`investor_returns`); view-only, like the exit value. */
   investorReturns?: InvestorReturnsView;
+  /** The cofounder split the assistant last showed (`cofounder_split`); view-only, like the exit value. */
+  founderSplit?: FounderSplitView;
 }
 
 export interface BriefStat {

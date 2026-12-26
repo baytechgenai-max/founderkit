@@ -388,6 +388,7 @@ textarea.ts-markdown { width: 100%; box-sizing: border-box; font: 12px/1.5 ui-mo
 .audit-clean { margin: 8px 0 2px; }
 @media print {
   .ts-panel .csv-bar { display: none !important; }
+  .fs-panel .csv-bar { display: none !important; }
   .audit-head button { display: none !important; }
 }
 
@@ -401,3 +402,19 @@ textarea.ts-markdown { width: 100%; box-sizing: border-box; font: 12px/1.5 ui-mo
 .ir-x { display: inline-block; margin-left: 2px; font-size: 11px; color: var(--muted); }
 .ir-summary { margin: 8px 0 4px; }
 .ir-notes { color: var(--muted); font-size: 12px; }
+
+/* Founder split panel (cofounder_split): the cofounder equity split at the top of the cap table view. Both tables
+   scroll sideways inside their own box on a phone; colours come from the light/dark tokens. */
+.fs-panel { border: 1px solid var(--line-strong); border-radius: 10px; padding: 10px 12px; margin: 0 0 12px; background: var(--panel); overflow-wrap: anywhere; }
+.fs-panel h2 { margin-top: 0; color: var(--text); }
+.fs-panel h3 { font-size: 12px; margin: 12px 0 4px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
+.fs-panel .tile { background: var(--bg); }
+.fs-panel .tiles.fs-tiles b { font-size: 17px; overflow-wrap: anywhere; }
+.fs-table, .fs-schedule { font-size: 12px; min-width: 560px; }
+.fs-table th, .fs-table td, .fs-schedule th, .fs-schedule td { padding: 4px 6px; }
+.fs-table th[scope='row'], .fs-schedule th[scope='row'] { font-weight: 500; white-space: normal; }
+.fs-weights { list-style: none; padding-left: 0; margin: 6px 0; display: flex; flex-wrap: wrap; gap: 4px 14px; }
+.fs-weights li { overflow-wrap: anywhere; }
+.fs-vesting { margin: 6px 0; }
+.fs-warnings li { border-left: 3px solid var(--poor); padding-left: 8px; margin: 4px 0; }
+textarea.fs-markdown { width: 100%; box-sizing: border-box; font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; resize: vertical; }

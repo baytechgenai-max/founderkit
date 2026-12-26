@@ -22,7 +22,7 @@
  * Read-only: the input is not mutated. Bad input throws an Error naming the field.
  */
 import { DATE_MAX, DATE_MIN, addMonths, dayNumber, plausibleDate } from './captable';
-import { apportion } from './format';
+import { apportion, fmtNum, fmtPct } from './format';
 
 /** The factors a cofounder is scored on. */
 export const COFOUNDER_FACTORS = ['role', 'commitment', 'idea', 'capital'] as const;
@@ -343,4 +343,82 @@ export function cofounderSplit(input: CofounderSplitInput, options: CofounderSpl
     schedule,
     warnings,
   };
+}
+
+/**
+ * Text for Markdown: runs of whitespace collapse, `& < >` become entities (no raw HTML or script), and Markdown
+ * punctuation that can change meaning (`\ ` ` * _ [ ] | ~ #`) is backslash-escaped, so a cofounder named
+ * `Acme *Labs* [Inc.]` renders literally.
+ */
+function mdText(s: unknown): string {
+  return String(s ?? '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/([\\`*_[\]|~#])/g, '\\$1');
+}
+
+/** A number as the split report writes it: whole numbers grouped (2,130), fractions to 4 decimals without trailing zeros. */
+const mdNum = (n: number): string => (Number.isInteger(n) ? fmtNum(n) : String(Number(n.toFixed(4))));
+
+/**
+ * The cofounder equity split as a Markdown document: the split table (title, each weighted factor's score, points
+ * and share; the total 100.00%), the factor weights, the vesting terms and dates, the monthly vesting schedule
+ * (cumulative % of the company vested per cofounder) and the warnings. No new math: every number is printed from
+ * `cofounderSplit`'s result. Names, titles and warnings are Markdown-escaped; read-only and deterministic.
+ */
+export function cofounderSplitMarkdown(r: CofounderSplitResult): string {
+  const lines: string[] = [];
+  const factors = r.factorWeights.map((f) => f.factor);
+  lines.push('# Cofounder equity split', '');
+  lines.push('Planning model, not legal or tax advice.', '');
+
+  lines.push('## Split', '');
+  lines.push(`| Cofounder | Title | ${factors.map((f) => FACTOR_LABELS[f]).join(' | ')} | Points | Share |`);
+  lines.push(`|---|---|${factors.map(() => '---:').join('|')}|---:|---:|`);
+  for (const c of r.cofounders) {
+    const cells = [mdText(c.name), c.title === null ? '–' : mdText(c.title), ...factors.map((f) => mdNum(c.scores[f])), mdNum(c.points), `${c.percentage.toFixed(2)}%`];
+    lines.push(`| ${cells.join(' | ')} |`);
+  }
+  lines.push(`| ${['**Total**', '', ...factors.map(() => ''), mdNum(r.totalPoints), '**100.00%**'].join(' | ')} |`);
+  lines.push('');
+  lines.push('Points = factor weight x score (scores 0 to 10; a missing score counts as 0). Shares are rounded to 0.01% by largest remainder (ties go to the earlier cofounder), so they add up to exactly 100.00%.', '');
+
+  lines.push('## Factor weights', '');
+  lines.push('| Factor | Weight | Share of total weight |', '|---|---:|---:|');
+  for (const f of r.factorWeights) lines.push(`| ${FACTOR_LABELS[f.factor]} | ${mdNum(f.weight)} | ${fmtPct(f.weightPct, 2)} |`);
+  lines.push('');
+  lines.push('Weights are relative; a factor left out has weight 0.', '');
+
+  const v = r.vesting;
+  lines.push('## Vesting', '');
+  lines.push(`- Start date: ${v.startDate}`);
+  lines.push(v.cliffMonths > 0 ? `- Cliff: ${v.cliffMonths} months (cliff date ${v.cliffDate})` : '- Cliff: none');
+  lines.push(`- Vesting period: ${v.totalMonths} months (fully vested ${v.fullyVestedDate})`);
+  lines.push(
+    v.cliffMonths > 0
+      ? `- Nothing vests before the cliff; at the cliff ${v.cliffMonths}/${v.totalMonths} of each grant vests, then 1/${v.totalMonths} each month.`
+      : `- 1/${v.totalMonths} of each grant vests each month; first vest ${v.firstVestDate}.`,
+    '',
+  );
+
+  lines.push('## Monthly vesting schedule', '');
+  lines.push('Cumulative percent of the company vested on each date.', '');
+  lines.push(`| Month | Date | ${r.cofounders.map((c) => mdText(c.name)).join(' | ')} | Total |`);
+  lines.push(`|---:|---|${r.cofounders.map(() => '---:').join('|')}|---:|`);
+  for (const m of r.schedule) {
+    lines.push(`| ${m.month} | ${m.date} | ${m.cofounders.map((c) => fmtPct(c.vestedPct, 4)).join(' | ')} | ${fmtPct(m.totalVestedPct, 4)} |`);
+  }
+  lines.push('');
+
+  if (r.warnings.length) {
+    lines.push('## Warnings', '');
+    for (const w of r.warnings) lines.push(`- ${mdText(w)}`);
+    lines.push('');
+  }
+
+  lines.push('---', '', '*Planning model, not legal or tax advice.*', '');
+  return lines.join('\n');
 }

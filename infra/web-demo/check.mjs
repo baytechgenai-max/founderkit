@@ -353,6 +353,39 @@ try {
   );
   await page.screenshot({ path: path.join(SHOTS, 'investor-returns-1280.png'), fullPage: true });
 
+  // Founder split (round 40): cofounder_split shows a Founder split panel at the top of the cap table view — each
+  // cofounder's share with two decimals, the factor weights, the vesting terms and the monthly schedule — and Copy
+  // Markdown copies the exact Markdown the tool returned; the investor returns panel above it is cleared.
+  const fsReply = await ask(page, 'Split founder equity');
+  const fsPanel = view().locator('#founder-split');
+  const fsWait = await soft('waiting for the founder split panel', fsPanel.waitFor({ timeout: 20000 }));
+  const fsText = (await fsPanel.innerText().catch(() => '')).replace(/\s+/g, ' ');
+  const fsMd = await view().locator('#fs-markdown').inputValue().catch(() => '');
+  const irCleared = (await view().locator('#investor-returns').count()) === 0;
+  await tap(page, view().locator('#fs-copy'));
+  const fsCopyWait = await soft('waiting for the copy status', view().locator('[data-status]').filter({ hasText: /Copied the founder split Markdown/ }).waitFor({ timeout: 10000 }));
+  const fsStatus = await view().locator('[data-status]').innerText().catch(() => '');
+  const fsClip = await page.evaluate(() => navigator.clipboard.readText()).catch((e) => `unreadable: ${e?.message ?? e}`);
+  check(
+    'cofounder_split shows a founder split panel in the cap table view: each share with two decimals, factor weights, vesting terms and schedule, and Copy Markdown copies the exact Markdown',
+    /cofounder_split/.test(fsReply) &&
+      /Founder split/i.test(fsText) &&
+      /Ana CEO 9 10 8 910 42\.72%/.test(fsText) &&
+      /Ben CTO 7 8 6 710 33\.33%/.test(fsText) &&
+      /Cy Design 5 6 4 510 23\.95%/.test(fsText) &&
+      /Total 2,130 100\.00%/.test(fsText) &&
+      /Role weight 40 · 40% of the total weight/.test(fsText) &&
+      /Commitment weight 35 · 35% of the total weight/.test(fsText) &&
+      /Idea weight 25 · 25% of the total weight/.test(fsText) &&
+      /48 months in total with a 12-month cliff, starting 2026-01-01; cliff date 2027-01-01; fully vested 2030-01-01/.test(fsText) &&
+      /12 2027-01-01 10\.68% 8\.3325% 5\.9875% 25%/.test(fsText) &&
+      /48 2030-01-01 42\.72% 33\.33% 23\.95% 100%/.test(fsText) &&
+      /# Cofounder equity split/.test(fsMd) && /\| Ana \| CEO \| 9 \| 10 \| 8 \| 910 \| 42\.72% \|/.test(fsMd) &&
+      /Copied the founder split Markdown/.test(fsStatus) && fsClip === fsMd && irCleared,
+    { fsWait, fsCopyWait, irCleared, fsText: fsText.slice(0, 500), fsStatus, mdLen: fsMd.length, clipLen: typeof fsClip === 'string' ? fsClip.length : -1, clipMatch: fsClip === fsMd },
+  );
+  await page.screenshot({ path: path.join(SHOTS, 'founder-split-1280.png'), fullPage: true });
+
   // Reset clears the visitor's copy and brings the sample back. Reset reloads the page; until the new
   // document has loaded, the old one still says data-ready="1", so mark the old one first.
   await page.evaluate(() => {
@@ -897,6 +930,23 @@ try {
     return { left: Math.round(r.left), right: Math.round(r.right), vw: innerWidth, scrollable: box.scrollWidth > box.clientWidth, tableW: Math.round(table.getBoundingClientRect().width) };
   });
   check('the investor returns panel fits 390 px and its table scrolls inside its own box', irShown && irWide <= 0 && irBox !== null && irBox.left >= 0 && irBox.right <= irBox.vw && irBox.scrollable, { irShown, irWide, irBox });
+  // The founder split panel at 390 px (round 40): ?foundersplit loads it; the view fits, the split table scrolls
+  // sideways inside its own box and the Markdown block stays inside the panel.
+  await vp.goto(new URL('app.html?demo&foundersplit', url).href);
+  const fsShown390 = await vp.locator('#founder-split').waitFor({ timeout: 20000 }).then(() => true, () => false);
+  await openAll();
+  const fsWide = await vp.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+  const fsBox390 = await vp.evaluate(() => {
+    const panel = document.getElementById('founder-split');
+    const box = panel?.querySelector('.scroll');
+    const table = panel?.querySelector('table.fs-table');
+    const md = document.getElementById('fs-markdown');
+    if (!panel || !box || !table || !md) return null;
+    const r = box.getBoundingClientRect();
+    const m = md.getBoundingClientRect();
+    return { left: Math.round(r.left), right: Math.round(r.right), vw: innerWidth, scrollable: box.scrollWidth > box.clientWidth, tableW: Math.round(table.getBoundingClientRect().width), mdLeft: Math.round(m.left), mdRight: Math.round(m.right) };
+  });
+  check('the founder split panel fits 390 px, its split table scrolls inside its own box and the Markdown stays inside the panel', fsShown390 && fsWide <= 0 && fsBox390 !== null && fsBox390.left >= 0 && fsBox390.right <= fsBox390.vw && fsBox390.scrollable && fsBox390.mdLeft >= 0 && fsBox390.mdRight <= fsBox390.vw, { fsShown390, fsWide, fsBox390 });
   await phone.close();
 
   // Dark mode.

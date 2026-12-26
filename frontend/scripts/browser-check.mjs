@@ -413,8 +413,8 @@ async function layouts(page) {
 
 /**
  * Every layout, view and panel the audits visit: `[ui, hash, extra query, name]`. The update view, the
- * cap-table panels (term sheet draft, cap table audit, investor returns), a what-if banner and the empty
- * workspace were added in round 39: they carry their own headings, tables and editors.
+ * cap-table panels (term sheet draft, cap table audit, investor returns, founder split), a what-if banner and the
+ * empty workspace were added in round 39: they carry their own headings, tables and editors.
  */
 const AUDIT_ROUTES = [
   ['classic', '#overview', '', 'overview'],
@@ -426,6 +426,7 @@ const AUDIT_ROUTES = [
   ['classic', '#captable', '&termsheet', 'captable-termsheet'],
   ['classic', '#captable', '&audit', 'captable-audit'],
   ['classic', '#captable', '&investorreturns', 'captable-investorreturns'],
+  ['classic', '#captable', '&foundersplit', 'captable-foundersplit'],
   ['classic', '#runway', '&whatif', 'runway-whatif'],
   ['classic', '#overview', '&empty', 'overview-empty'],
   ['classic', '#pipeline', '&empty', 'pipeline-empty'],
@@ -527,6 +528,8 @@ async function longText(page) {
     ['?ui=classic&investorreturns', '.ir-summary b', 'investor returns summary'],
     ['?ui=classic&termsheet', '.ts-terms li b', 'term sheet key term'],
     ['?ui=classic&audit', '.audit-findings li .audit-msg', 'audit finding'],
+    ['?ui=classic&foundersplit', '#founder-split .fs-table th[scope="row"]', 'founder split cofounder'],
+    ['?ui=classic&foundersplit', '#founder-split .fs-weights li b', 'founder split factor weight'],
   ]) {
     await page.viewport(320, 800, false);
     await page.goto(query, '#captable');

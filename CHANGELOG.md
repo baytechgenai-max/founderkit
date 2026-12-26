@@ -4,6 +4,24 @@ All notable changes are listed here. Versions follow semantic versioning.
 
 ## 0.1.0 (unreleased)
 
+- **Founder split panel in the cap table view**: when the assistant calls `cofounder_split` (round 39), the cap
+  table view now shows the result at the top as a **Founder split** panel: tiles (cofounders, total points,
+  vesting months with the cliff, fully vested date); the split table with each cofounder's title, weighted factor
+  scores, points and share (always two decimals, total 100.00%; the table scrolls sideways inside its own box on
+  a phone); the factor weights with each weight's share of the total; the shared vesting terms and dates; the
+  monthly vesting schedule (cumulative % of the company vested per cofounder, one row per month, also scrolls
+  sideways); the warnings; and the whole split as Markdown in a copyable block with **Copy Markdown** (clipboard
+  API, with a select + execCommand fallback) and **Download .md**. New `cofounderSplitMarkdown(result)` in
+  `@founderkit/core` writes that Markdown (split table, factor weights, vesting, monthly schedule and warnings;
+  names, titles and warnings escaped) and `cofounder_split`'s `structuredContent` now carries it as `markdown`
+  (the plain-text report for the model is unchanged; the tool count stays 37). New
+  `frontend/src/ui/founder-split.ts` validates the payload strictly (`founderSplitFromPayload` /
+  `founderSplitAfterResult`): shares must sum to 100 (basis points to 10000), the weights to 100%, and the
+  schedule must match the vesting period month for month and name for name, its totals the sum of the rounded
+  cofounder values; a malformed payload never reaches the panel, a text-only result is ignored, any other
+  structured result clears the panel, and the view's own saves keep it; `UiContext.founderSplit` carries it.
+  Every value is escaped (no `innerHTML`). The demo has a canned question and `app.html?demo&foundersplit`; the
+  demo check runs the question, Copy Markdown and the panel at 390 px (86 checks).
 - **HTTP transport hardening** (`backend/src/http.ts`; `backend/src/index.ts` is now a thin CLI wrapper): the
   server checks `Host` and `Origin` before every path (so `/health` and CORS preflights are guarded too) and
   sends CORS headers only to allowed origins, reflecting the request's own origin instead of any `Origin`. A

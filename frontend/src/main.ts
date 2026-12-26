@@ -9,6 +9,8 @@ import { App } from '@modelcontextprotocol/ext-apps';
 import {
   auditCapTable,
   buildTermSheetDraft,
+  cofounderSplit,
+  cofounderSplitMarkdown,
   computeRoundPath,
   encodeSnapshot,
   investorReturns,
@@ -84,6 +86,7 @@ import {
 import { ocfBlocker, ocfExportHtml, ocfPreviewHtml } from './ui/ocf';
 import { summaryExportHtml } from './ui/summary';
 import { capTableAuditAfterResult, CAP_TABLE_AUDIT_DISMISS_ACTION, type CapTableAuditView } from './ui/cap-table-audit';
+import { founderSplitAfterResult, founderSplitFileName, FOUNDER_SPLIT_DOWNLOAD_ACTION, type FounderSplitView } from './ui/founder-split';
 import { investorReturnsAfterResult, type InvestorReturnsView } from './ui/investor-returns';
 import { termSheetAfterResult, termSheetFileName, type TermSheetDraftView } from './ui/term-sheet';
 import { updateExportNotes } from './ui/update-export';
@@ -122,6 +125,8 @@ let termSheetDraft: TermSheetDraftView | null = null;
 let capTableAudit: CapTableAuditView | null = null;
 /** The investor returns the assistant last showed (`investor_returns`), drawn at the top of the cap table view. */
 let investorReturnsView: InvestorReturnsView | null = null;
+/** The cofounder split the assistant last showed (`cofounder_split`), drawn at the top of the cap table view. */
+let founderSplitView: FounderSplitView | null = null;
 let contextTimer: ReturnType<typeof setTimeout> | undefined;
 /** Half-typed CSV survives tab switches and re-renders. */
 let csvDraft = '';
@@ -327,6 +332,11 @@ function accept(payload: unknown, fromView = false): string | null {
   const nextReturns = investorReturnsAfterResult(investorReturnsView, p, fromView);
   const returnsChanged = nextReturns !== investorReturnsView;
   investorReturnsView = nextReturns;
+  // cofounder_split: the same rules for the founder split panel: a valid result replaces it, any other
+  // structured result clears it, a text-only result is ignored, and the view's own saves never touch it.
+  const nextSplit = founderSplitAfterResult(founderSplitView, p, fromView);
+  const splitChanged = nextSplit !== founderSplitView;
+  founderSplitView = nextSplit;
   let workspace: Workspace;
   let revisions: Revisions | undefined;
   let stale: Section[] = [];
@@ -339,8 +349,9 @@ function accept(payload: unknown, fromView = false): string | null {
     workspace = mergeDelta(state.workspace, p.delta);
     ({ revisions, stale } = absorbRevisions(state.revisions, p.revisions, touchedSections(p.delta)));
   } else {
-    // A draft, audit or investor returns result without a workspace still opens its panel; nothing else changes.
-    if ((termSheetChanged || auditChanged || returnsChanged) && state) render();
+    // A draft, audit, investor returns or founder split result without a workspace still opens its panel; nothing
+    // else changes.
+    if ((termSheetChanged || auditChanged || returnsChanged || splitChanged) && state) render();
     return null;
   }
   const now = new Date();
@@ -794,7 +805,7 @@ function hostCanAsk(): boolean | undefined {
 }
 
 function uiContext(): UiContext {
-  return { config: uiConfig, exitValue, exitMode, exitDate: exitDate || undefined, demo, canAsk: hostCanAsk(), undoLabel: undo?.label, shareLink: shareLink ?? undefined, compareFocus: compareFocus || undefined, compareExits, compareMatchAt, compareAfterLater, termSheet: termSheetDraft ?? undefined, capTableAudit: capTableAudit ?? undefined, investorReturns: investorReturnsView ?? undefined };
+  return { config: uiConfig, exitValue, exitMode, exitDate: exitDate || undefined, demo, canAsk: hostCanAsk(), undoLabel: undo?.label, shareLink: shareLink ?? undefined, compareFocus: compareFocus || undefined, compareExits, compareMatchAt, compareAfterLater, termSheet: termSheetDraft ?? undefined, capTableAudit: capTableAudit ?? undefined, investorReturns: investorReturnsView ?? undefined, founderSplit: founderSplitView ?? undefined };
 }
 
 /** Where read-only links open: the public web demo, which reads the numbers from the link in the reader's browser. */
@@ -1548,6 +1559,32 @@ async function downloadTermSheet(): Promise<void> {
   setStatus(`Downloaded ${fileName}: the draft term sheet in Markdown.`, 'ok');
 }
 
+/**
+ * "Download .md" on the founder split panel: the exact Markdown the assistant's split carries
+ * (structuredContent.markdown), handed to the host to save when the host offers file downloads and saved from
+ * the page otherwise.
+ */
+async function downloadFounderSplit(): Promise<void> {
+  if (!state || !founderSplitView) return;
+  const fileName = founderSplitFileName(state.workspace.company.name);
+  const bytes = new TextEncoder().encode(founderSplitView.markdown);
+  const caps = demo ? undefined : app.getHostCapabilities();
+  if (caps?.downloadFile !== undefined) {
+    try {
+      const res = await app.downloadFile({ contents: [{ type: 'resource', resource: { uri: `file:///${fileName}`, mimeType: 'text/markdown', blob: bytesToBase64(bytes) } }] });
+      if (res.isError) {
+        setStatus('The download was cancelled or refused by the host. Nothing was saved.', 'warn');
+        return;
+      }
+    } catch {
+      saveFromPage(bytes, fileName, 'text/markdown');
+    }
+  } else {
+    saveFromPage(bytes, fileName, 'text/markdown');
+  }
+  setStatus(`Downloaded ${fileName}: the founder split in Markdown.`, 'ok');
+}
+
 function saveFromPage(bytes: Uint8Array, name: string, type = 'application/zip'): void {
   const url = URL.createObjectURL(new Blob([bytes as BlobPart], { type }));
   const a = document.createElement('a');
@@ -1688,6 +1725,7 @@ root.addEventListener('click', (ev) => {
   if (act === 'export-update-html') return void downloadUpdate('html');
   if (act === 'export-update-md') return void downloadUpdate('markdown');
   if (act === 'export-term-sheet') return void downloadTermSheet();
+  if (act === FOUNDER_SPLIT_DOWNLOAD_ACTION) return void downloadFounderSplit();
   if (act === CAP_TABLE_AUDIT_DISMISS_ACTION) {
     if (!capTableAudit) return;
     capTableAudit = null;
@@ -2297,6 +2335,20 @@ if (demo) {
     const path = computeRoundPath({ ...ws.capTable, currency: ws.company.currency, asOf: localIso(new Date()) });
     const returns = investorReturns(path.final, prices);
     accept({ view: 'captable', workspace: ws, exitPrices: returns.exitPrices, investors: returns.investors, common: returns.common });
+  } else if (params.has('foundersplit')) {
+    // ?foundersplit: the founder split panel, as after a `cofounder_split` call (the web demo's canned question):
+    // three cofounders, role/commitment/idea weighted 40/35/25, a 12-month cliff over 48 months from 2026-01-01.
+    const ws = demoWorkspace();
+    const split = cofounderSplit({
+      cofounders: [
+        { name: 'Ana', title: 'CEO', scores: { role: 9, commitment: 10, idea: 8 } },
+        { name: 'Ben', title: 'CTO', scores: { role: 7, commitment: 8, idea: 6 } },
+        { name: 'Cy', title: 'Design', scores: { role: 5, commitment: 6, idea: 4 } },
+      ],
+      factorWeights: { role: 40, commitment: 35, idea: 25 },
+      vesting: { startDate: '2026-01-01', cliffMonths: 12, totalMonths: 48 },
+    });
+    accept({ view: 'captable', workspace: ws, ...split, markdown: cofounderSplitMarkdown(split) });
   } else if (params.has('termsheet')) {
     // ?termsheet: the draft term sheet panel, as after a `term_sheet_draft` call (the web demo's canned question).
     const ws = demoWorkspace();

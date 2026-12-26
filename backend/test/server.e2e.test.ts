@@ -2930,6 +2930,11 @@ describe('cofounder_split over stdio (2026-12-26)', () => {
     expect(text).toMatch(/ {2}12 +2027-01-01 +10\.68% +8\.3325% +5\.9875% +25%/);
     expect(text).toMatch(/ {2}48 +2030-01-01 +42\.72% +33\.33% +23\.95% +100%/);
     const sc = res.structuredContent;
+    // The view draws the founder split panel at the top of the cap table view from this payload (round 40): it
+    // carries the saved workspace and opens the captable view, plus the split fields and the Markdown.
+    expect(sc.view).toBe('captable');
+    expect(sc.workspace.company.name).toBe('My company');
+    expect(sc.workspace.capTable.holders).toEqual([]);
     expect(sc.cofounders.map((c: { percentage: number }) => c.percentage)).toEqual([42.72, 33.33, 23.95]);
     expect(sc.cofounders.map((c: { basisPoints: number }) => c.basisPoints)).toEqual([4272, 3333, 2395]);
     expect(sc.cofounders.reduce((sum: number, c: { basisPoints: number }) => sum + c.basisPoints, 0)).toBe(10000);
@@ -2951,6 +2956,14 @@ describe('cofounder_split over stdio (2026-12-26)', () => {
     expect(sc.schedule[11]).toMatchObject({ month: 12, vestedMonths: 12, totalVestedPct: 25 });
     expect(sc.schedule[47]).toMatchObject({ month: 48, vestedFraction: 1, totalVestedPct: 100 });
     expect(sc.warnings).toEqual([]);
+    // structuredContent.markdown is the split as Markdown: the split table (two decimals), weights, vesting, schedule.
+    expect(sc.markdown.startsWith('# Cofounder equity split\n')).toBe(true);
+    expect(sc.markdown).toContain('| Ana | CEO | 9 | 10 | 8 | 910 | 42.72% |');
+    expect(sc.markdown).toContain('| **Total** |  |  |  |  | 2,130 | **100.00%** |');
+    expect(sc.markdown).toContain('| Role | 40 | 40% |');
+    expect(sc.markdown).toContain('| 12 | 2027-01-01 | 10.68% | 8.3325% | 5.9875% | 25% |');
+    expect(sc.markdown).toContain('| 48 | 2030-01-01 | 42.72% | 33.33% | 23.95% | 100% |');
+    expect(sc.markdown).not.toContain('## Warnings');
     expect(readFileSync(workspaceFile, 'utf8')).toBe(before);
   });
 
@@ -2972,6 +2985,8 @@ describe('cofounder_split over stdio (2026-12-26)', () => {
     expect(sc.warnings).toHaveLength(3);
     expect(sc.warnings[0]).toContain('Ana holds 96.15%');
     expect(sc.warnings[2]).toBe('Cy gets 0%: no points from the weighted factors.');
+    expect(sc.markdown).toContain('## Warnings\n\n- Ana holds 96.15%');
+    expect(sc.markdown).toContain('| Cy | – | 0 | 0 | 0.00% |');
     const text = res.content[0].text as string;
     expect(text).toContain('Warnings:\n- Ana holds 96.15%');
     expect(text).toContain('Factor weights: role 100% (relative;');

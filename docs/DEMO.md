@@ -49,7 +49,10 @@ table audit question (`cap_table_audit`) shows the audit panel at the top of the
 by severity with holder/field, Close); `app.html?demo&audit` loads it directly. Another asks what each investor
 makes at a $5M, $10M or $25M sale (`investor_returns`): the cap table view shows the investor returns panel
 (invested, proceeds and multiple at each exit price, best and worst exit, and the totals), and its table scrolls
-sideways inside its own box on a phone; `app.html?demo&investorreturns` loads a four-price panel directly. The
+sideways inside its own box on a phone; `app.html?demo&investorreturns` loads a four-price panel directly. A
+cofounder split question (`cofounder_split`) shows the founder split panel at the top of the cap table view (each
+cofounder's share with two decimals, the factor weights, the vesting terms, the monthly vesting schedule and Copy
+Markdown, which copies the exact Markdown the tool returned); `app.html?demo&foundersplit` loads it directly. The
 founder types the numbers and the update's words in the view, copies the email and records it as sent.
 **Export** downloads the workspace file exactly as an install keeps it
 (`~/.founderkit/workspace.json`); **Import** reads one back through the store's own repair. The page says plainly
@@ -64,7 +67,7 @@ so neither is copied into the other by itself; when one is empty and the other i
 
 ```bash
 npm run build && npm run demo:build      # writes infra/web-demo/dist/ (npm run verify does both)
-PLAYWRIGHT_CORE=/path/to/playwright-core npm run demo:check   # 84 checks in headless Chrome
+PLAYWRIGHT_CORE=/path/to/playwright-core npm run demo:check   # 86 checks in headless Chrome
 ```
 
 The build refuses to write if the output contains a local path, a personal email address or anything that looks

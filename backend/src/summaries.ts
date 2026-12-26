@@ -17,6 +17,7 @@ import {
   type CapTableDiffChange,
   type CapTableDiffRequest,
   cofounderSplit,
+  cofounderSplitMarkdown,
   type CofounderSplitInput,
   type CofounderSplitOptions,
   type CofounderSplitResult,
@@ -1117,6 +1118,8 @@ export function safeScenariosReport(ws: Workspace, opts: SafeScenariosOptions = 
 /** The cofounder equity split report (cofounder_split): the split, factor weights, vesting, monthly schedule and warnings. */
 export interface CofounderSplitReport extends CofounderSplitResult {
   lines: string[];
+  /** The same split as a Markdown document (`cofounderSplitMarkdown`), for the view's Copy Markdown and Download .md. */
+  markdown: string;
 }
 
 /**
@@ -1166,7 +1169,7 @@ export function cofounderSplitReport(input: CofounderSplitInput, opts: Cofounder
     lines.push('', 'Warnings:');
     for (const w of res.warnings) lines.push(`- ${w}`);
   }
-  return { ...res, lines };
+  return { ...res, lines, markdown: cofounderSplitMarkdown(res) };
 }
 
 /**

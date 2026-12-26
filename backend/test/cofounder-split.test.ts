@@ -5,6 +5,7 @@
  * the hand-checked ones of code/test/cofounder-split.test.ts.
  */
 import { describe, expect, it } from 'vitest';
+import { cofounderSplit, cofounderSplitMarkdown } from '@founderkit/core';
 import { cofounderSplitReport } from '../src/summaries';
 import { describeIssue, cofounderSplitSchema } from '../src/tools/schemas';
 
@@ -162,6 +163,23 @@ describe('cofounder_split report: the weighted split and its text', () => {
     expect(text).toContain('Factor weights: role 40%, commitment 35%, idea 25% (relative; points = weight x score, scores 0 to 10; a missing score counts as 0).');
     expect(text).toContain('Rounding: shares are rounded to 0.01% by largest remainder (ties go to the earlier cofounder), so they add up to exactly 100.00%.');
     expect(text).not.toContain('Warnings:');
+  });
+
+  it('carries the same split as a Markdown document (the panel\'s Copy Markdown and Download .md)', () => {
+    expect(report.markdown).toBe(cofounderSplitMarkdown(cofounderSplit(weighted)));
+    expect(report.markdown.startsWith('# Cofounder equity split\n')).toBe(true);
+    expect(report.markdown).toContain('| Ana | CEO | 9 | 10 | 8 | 910 | 42.72% |');
+    expect(report.markdown).toContain('| **Total** |  |  |  |  | 2,130 | **100.00%** |');
+    expect(report.markdown).toContain('| Role | 40 | 40% |');
+    expect(report.markdown).toContain('| 12 | 2027-01-01 | 10.68% | 8.3325% | 5.9875% | 25% |');
+    expect(report.markdown).toContain('| 48 | 2030-01-01 | 42.72% | 33.33% | 23.95% | 100% |');
+    expect(report.markdown).not.toContain('## Warnings');
+    // The plain-text report the model reads is unchanged: still the aligned table, not Markdown.
+    expect(text.startsWith('Cofounder equity split (planning model, not legal or tax advice):')).toBe(true);
+    expect(text).not.toContain('# Cofounder equity split');
+    // A split with warnings carries them under ## Warnings in the Markdown too.
+    const warned = cofounderSplitReport({ cofounders: [{ name: 'Ana', scores: { role: 8 } }, { name: 'Ben', scores: { role: 8 } }], vesting: { startDate: '2026-01-01' } });
+    expect(warned.markdown).toContain('## Warnings\n\n- 50/50 split: equal partners can deadlock; agree a tie-breaker in your founders\' agreement.');
   });
 
   it('writes the vesting terms, the cliff date and the monthly schedule', () => {

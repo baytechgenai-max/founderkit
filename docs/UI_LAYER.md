@@ -24,7 +24,9 @@ built on the action registry), `ui/term-sheet.ts` (the draft term sheet panel: r
 `ui/cap-table-audit.ts` (the cap table audit panel: reads the `cap_table_audit` result,
 renders the counts and findings by severity at the top of the cap table view, Close) and
 `ui/investor-returns.ts` (the investor returns panel: reads the `investor_returns` result,
-renders the proceeds-by-investor table on the cap table view) and
+renders the proceeds-by-investor table on the cap table view), `ui/founder-split.ts` (the
+founder split panel: reads the `cofounder_split` result, renders the cofounder shares, factor
+weights, vesting terms and monthly vesting schedule on the cap table view, Copy Markdown) and
 `ui/sync.ts` (section revisions and compact save replies; see
 [Staying in sync](#staying-in-sync-with-the-saved-workspace-uisyncts)).
 
@@ -225,7 +227,9 @@ stored values are type-checked. UI preferences stay out of the workspace JSON.
   `?audit` loads one), open
   investor returns the assistant last showed (`investorReturnsView`, from an
   `investor_returns` result: the same clearing and keeping rules; demo `?investorreturns`
-  loads one), open
+  loads one), the cofounder split the assistant last showed (`founderSplitView`, from a
+  `cofounder_split` result: the same clearing and keeping rules; demo `?foundersplit` loads
+  one), open
   `details[data-keep]` panels (a `Map` fed by a capture-phase
   `toggle` listener, so panels keep their state across view switches), the last
   deletion for Undo. (The interim `sampleEdited` flag is gone: the server now adopts the
@@ -413,8 +417,8 @@ responsive (320/390/768, light/dark, screenshots in `$TMPDIR/fk-ui-shots`), a
 built-in contrast/structure audit that proves itself against planted defects, inline
 field messages (read back from Chrome's accessibility tree), what-if Keep / Discard
 on `?whatif` and share rounding (a typed fraction; the `?fractional` state). Its shared route
-list covers the update view, the three cap-table panels
-(`?termsheet`, `?audit`, `?investorreturns`), `?whatif` and the empty workspace; the
+list covers the update view, the four cap-table panels
+(`?termsheet`, `?audit`, `?investorreturns`, `?foundersplit`), `?whatif` and the empty workspace; the
 long-text suite adds 80-character names with no spaces (through the view's own add
 flows for a shareholder and an investor) at 320 and 390 px in both themes and checks
 that the empty cap table keeps its editor open and focused after the first shareholder.
