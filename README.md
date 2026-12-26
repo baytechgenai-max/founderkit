@@ -663,7 +663,9 @@ Set `FOUNDERKIT_HOME=./data/local` to keep a development workspace inside the cl
 
 `npm run verify` runs the typecheck, the full test suite (core math, store, stdio and HTTP transports) and both
 builds. CI runs it on Linux (Node 20 and 22), macOS (the standard Intel runner `macos-15-intel`, Node 22) and
-Windows (Node 22 in the `os` matrix, and Node 24 in the `windows` job).
+Windows (Node 22 in the `os` matrix, and Node 24 in the `windows` job). `npm run check:pack` packs the backend
+package, unpacks the tarball in a temporary folder, and serves `/health` and one MCP tool over HTTP from the
+unpacked bundle (CI's `pack` job runs it on Node 20).
 Contributors: see `CONTRIBUTING.md`.
 
 ## Privacy and security

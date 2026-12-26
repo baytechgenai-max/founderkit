@@ -38,8 +38,18 @@ inlines every dependency, so the tarball is five files (`dist/index.js`, `dist/a
 ```bash
 npm run verify                 # typecheck, tests, both builds
 npm pack -w backend            # writes founderkit-mcp-<version>.tgz
+npm run check:pack             # pack, unpack in a temp folder, serve HTTP from the tarball, call it
 npm publish -w backend         # publishes the server package (owner only)
 ```
+
+`npm run check:pack` (`infra/check-pack-http.mjs`) proves the packed artifact itself, with no publish and no
+network: it runs `npm pack` on `backend/`, unpacks the tarball in a temporary folder outside the repository, runs
+`node package/dist/index.js --version`, starts `node package/dist/index.js --http --port <free port>` there (empty
+working folder, scratch `FOUNDERKIT_HOME`, no `node_modules` anywhere near it), calls `GET /health`, then
+`initialize`, `tools/list` and `tools/call founder_dashboard` over Streamable HTTP, and stops it with SIGTERM. It
+also fails if the tarball is not exactly the five shipped files (missing one, or shipping anything else), declares
+a runtime dependency, or the packed version differs from `backend/package.json`. CI's `pack` job runs it on Node 20, the
+oldest version the package supports.
 
 After the release, the MCP client config will be (stdio config for MCP hosts; not yet tested in Claude, ChatGPT or
 VS Code):
@@ -79,6 +89,9 @@ Publish checklist:
 - [ ] `CHANGELOG.md`: give the 0.1.0 entry its release date
 - [ ] Install the packed tarball in a throwaway directory; `founderkit-mcp --version` and a stdio `tools/list`
       must work (36 tools: 32 for the model, 4 visible only to the view; 5 prompts)
+- [ ] The packed tarball serves the HTTP transport: `npm run check:pack` (CI `pack` job) unpacks it in a temp
+      folder, starts `node package/dist/index.js --http` on a free port, gets `/health` (200, `{ ok: true,
+      version }`) and `founder_dashboard` over HTTP (36 tools), and stops it
 - [ ] `VERSION` in `backend/src/server.ts` matches `backend/package.json`
 - [ ] README: replace "not on npm yet" with `npx -y founderkit-mcp`
 - [ ] Tag the release (`v0.1.0`)
