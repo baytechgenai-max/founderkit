@@ -77,8 +77,12 @@ describe('the save lock under clock skew (review 2026-12-13)', () => {
 
   it('refuses the write of a holder whose lock was taken over while it ran, so the newer save is kept', async () => {
     const dir = tmp();
-    const a = new Store(dir, { lockStaleMs: 300 });
-    const b = new Store(dir, { lockStaleMs: 300 });
+    // 1.5 s, not 300 ms: on a loaded Windows runner a save's rename can take longer than 300 ms
+    // (renameReplacing retries while another process holds the file open), crossing the fence
+    // (stale time minus the margin) and throwing LockLost from the takeover save itself — CI run
+    // 52021282831 failed that way. The store still ages the lock on its own clock; the test waits.
+    const a = new Store(dir, { lockStaleMs: 1500 });
+    const b = new Store(dir, { lockStaleMs: 1500 });
     await a.update((w) => void (w.runway.cash = 1));
     const held = holdLock(a, (w) => void (w.runway.cash = 2));
     await held.inside;
