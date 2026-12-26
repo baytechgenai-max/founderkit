@@ -219,7 +219,7 @@ describe('founder split panel (round 40)', () => {
     expect(html).toContain('| Ann | – | 3 | 3 | 75.00% |');
   });
 
-  it('accepts a tiny factor weight whose share rounds to 0% and a zero-point cofounder', () => {
+  it('accepts a tiny factor weight whose share rounds to 0%, and says "<0.01%" and "<0.000001" rather than 0', () => {
     const split4 = cofounderSplit({
       cofounders: [{ name: 'Ann', scores: { role: 10, idea: 0 } }, { name: 'Bo', scores: { role: 10, idea: 0 } }, { name: 'Cy', scores: { role: 0 } }],
       factorWeights: { role: 1000, idea: 0.001 },
@@ -230,9 +230,43 @@ describe('founder split panel (round 40)', () => {
     expect(p).not.toBeNull();
     const html = founderSplitPanel(p!);
     expect(html).toContain("<li><b>Role</b> weight 1,000 <span class='muted'>· 100% of the total weight</span></li>");
-    expect(html).toContain("<li><b>Idea</b> weight 0.001 <span class='muted'>· 0% of the total weight</span></li>");
+    // The weight is positive, so its share reads "<0.01%", not "0%" (the same wording as the text report).
+    expect(html).toContain("<li><b>Idea</b> weight 0.001 <span class='muted'>· &#60;0.01% of the total weight</span></li>");
     expect(html).toContain("Cy</th><td>0</td><td>0</td><td>0</td><td><b>0.00%</b></td></tr>");
-    expect(cofounderSplitMarkdown(split4)).toContain('| Role | 1,000 | 100% |\n| Idea | 0.001 | 0% |');
+    expect(cofounderSplitMarkdown(split4)).toContain('| Role | 1,000 | 100% |\n| Idea | 0.001 | <0.01% |');
+    // A positive weight below 6 decimals reads "<0.000001", not 0, in the panel and the Markdown.
+    const split5 = cofounderSplit({
+      cofounders: [{ name: 'Ann', scores: { role: 10 } }, { name: 'Bo', scores: { role: 5 } }],
+      factorWeights: { role: 1000, commitment: 1e-9 },
+      vesting: { startDate: '2026-01-01' },
+    });
+    const p5 = founderSplitFromPayload(payloadOf(split5));
+    expect(p5).not.toBeNull();
+    expect(founderSplitPanel(p5!)).toContain("<li><b>Commitment</b> weight &#60;0.000001 <span class='muted'>· &#60;0.01% of the total weight</span></li>");
+    expect(cofounderSplitMarkdown(split5)).toContain('| Role | 1,000 | 100% |\n| Commitment | <0.000001 | <0.01% |');
+  });
+
+  it('accepts a split whose points all round to 0 at 4 decimals (tiny positive scores): the shares still add to 100%', () => {
+    // Scores 0.00001 and 0.00002: positive, so the split is real (33.33% / 66.67%); each points value rounds to 0
+    // at 4 decimals and totalPoints is the sum of the rounded points, 0 (round 40). The view must still draw it.
+    const tiny = cofounderSplit({
+      cofounders: [{ name: 'Ann', scores: { role: 0.00001 } }, { name: 'Bo', scores: { role: 0.00002 } }],
+      vesting: { startDate: '2026-01-01', cliffMonths: 12, totalMonths: 48 },
+    });
+    expect(tiny.totalPoints).toBe(0);
+    expect(tiny.cofounders.map((c) => c.points)).toEqual([0, 0]);
+    expect(tiny.cofounders.map((c) => c.percentage)).toEqual([33.33, 66.67]);
+    const p = founderSplitFromPayload(payloadOf(tiny));
+    expect(p).not.toBeNull();
+    const html = founderSplitPanel(p!);
+    expect(html).toContain("<span>Total points</span><b class=''>0</b><small>weight x score</small>");
+    expect(html).toContain("<tr><th scope='row'>Ann</th><td>0</td><td>0</td><td><b>33.33%</b></td></tr>");
+    expect(html).toContain("<tr><th scope='row'>Bo</th><td>0</td><td>0</td><td><b>66.67%</b></td></tr>");
+    expect(html).toContain("<tr class='total'><th scope='row'>Total</th><td></td><td>0</td><td><b>100.00%</b></td></tr>");
+    expect(markdownOf(html)).toBe(cofounderSplitMarkdown(tiny));
+    expect(markdownOf(html)).toContain('| **Total** |  |  | 0 | **100.00%** |');
+    // After the result: the split is kept (not treated as an invalid payload and cleared).
+    expect(founderSplitAfterResult(null, payloadOf(tiny))).toEqual(p);
   });
 
   it('ignores a malformed payload, another tool result, and a text-only result', () => {
@@ -259,6 +293,11 @@ describe('founder split panel (round 40)', () => {
       // Shares that do not add up to 100.
       { ...valid, cofounders: [split.cofounders[0], split.cofounders[1], { ...split.cofounders[2]!, percentage: 23.94, basisPoints: 2394 }] },
       { ...valid, totalPoints: 0 },
+      // totalPoints must be the sum of the cofounders' points as shown (round 40): the Total row equals the rows.
+      { ...valid, totalPoints: 2131 },
+      { ...valid, totalPoints: 2129.9999 },
+      { ...valid, totalPoints: 2130.0001 },
+      { ...valid, totalPoints: -2130 },
       { ...valid, totalPoints: '2130' },
       { ...valid, factorWeights: [] },
       { ...valid, factorWeights: [{ factor: 'role', weight: 40, weightPct: 40 }] },
@@ -266,6 +305,14 @@ describe('founder split panel (round 40)', () => {
       { ...valid, factorWeights: [{ factor: 'network', weight: 40, weightPct: 40 }, { factor: 'commitment', weight: 35, weightPct: 35 }, { factor: 'idea', weight: 25, weightPct: 25 }] },
       { ...valid, factorWeights: [{ factor: 'role', weight: 0, weightPct: 40 }, { factor: 'commitment', weight: 35, weightPct: 35 }, { factor: 'idea', weight: 25, weightPct: 25 }] },
       { ...valid, factorWeights: [{ factor: 'role', weight: 40, weightPct: 40 }, { factor: 'commitment', weight: 35, weightPct: 35 }, { factor: 'idea', weight: 25, weightPct: 20 }] },
+      // Each weight's share of the total must be the weight's own share (40/100, 35/100, 25/100): 100.04% adds up
+      // within the old 0.05 tolerance but the idea weight would read 25.04%.
+      { ...valid, factorWeights: [{ factor: 'role', weight: 40, weightPct: 40 }, { factor: 'commitment', weight: 35, weightPct: 35 }, { factor: 'idea', weight: 25, weightPct: 25.04 }] },
+      { ...valid, factorWeights: [{ factor: 'role', weight: 40, weightPct: 40 }, { factor: 'commitment', weight: 35, weightPct: 34.96 }, { factor: 'idea', weight: 25, weightPct: 25 }] },
+      // A NaN, infinite or negative weight.
+      { ...valid, factorWeights: [{ factor: 'role', weight: 40, weightPct: 40 }, { factor: 'commitment', weight: Number.NaN, weightPct: 35 }, { factor: 'idea', weight: 25, weightPct: 25 }] },
+      { ...valid, factorWeights: [{ factor: 'role', weight: 40, weightPct: 40 }, { factor: 'commitment', weight: Number.POSITIVE_INFINITY, weightPct: 35 }, { factor: 'idea', weight: 25, weightPct: 25 }] },
+      { ...valid, factorWeights: [{ factor: 'role', weight: 40, weightPct: 40 }, { factor: 'commitment', weight: -35, weightPct: 35 }, { factor: 'idea', weight: 25, weightPct: 25 }] },
       { ...valid, vesting: null },
       { ...valid, vesting: { ...split.vesting, startDate: '1 Jan 2026' } },
       { ...valid, vesting: { ...split.vesting, cliffMonths: 1.5 } },
@@ -274,9 +321,14 @@ describe('founder split panel (round 40)', () => {
       { ...valid, vesting: { ...split.vesting, cliffDate: null } },
       { ...valid, vesting: { ...split.vesting, cliffDate: 'yesterday' } },
       { ...valid, vesting: { ...split.vesting, fullyVestedDate: 20300101 } },
+      // YYYY-MM-DD shapes that are not real calendar dates.
+      { ...valid, vesting: { ...split.vesting, cliffDate: '2027-02-30' } },
+      { ...valid, vesting: { ...split.vesting, startDate: '2026-13-01' } },
+      { ...valid, vesting: { ...split.vesting, fullyVestedDate: '2030-00-10' } },
       { ...valid, schedule: split.schedule.slice(0, 47) },
       { ...valid, schedule: [{ ...split.schedule[0]!, month: 2 }, ...split.schedule.slice(1)] },
       { ...valid, schedule: [{ ...split.schedule[0]!, date: '2026-02-01T00:00' }, ...split.schedule.slice(1)] },
+      { ...valid, schedule: [{ ...split.schedule[0]!, date: '2026-02-30' }, ...split.schedule.slice(1)] },
       { ...valid, schedule: [{ ...split.schedule[0]!, vestedFraction: 2 }, ...split.schedule.slice(1)] },
       { ...valid, schedule: [{ ...split.schedule[0]!, cofounders: split.schedule[0]!.cofounders.slice(0, 2) }, ...split.schedule.slice(1)] },
       { ...valid, schedule: [{ ...split.schedule[0]!, cofounders: [{ ...split.schedule[0]!.cofounders[0]!, name: 'Zed' }, ...split.schedule[0]!.cofounders.slice(1)] }, ...split.schedule.slice(1)] },

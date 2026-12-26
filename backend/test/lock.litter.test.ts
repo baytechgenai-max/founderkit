@@ -206,7 +206,7 @@ describe('the fence before the rename (closer to atomic)', () => {
     // The fence check happens before the rename starts. On Windows the rename itself can be retried for up to
     // 10 s (WINDOWS_RENAME_RETRY_MS, the same as the lock's stale time) while a reader keeps the file open; a
     // save that kept retrying could rename after another process had taken the lock over and saved. The fence
-    // runs again before every retry.
+    // runs again after every retry's backoff sleep, just before the next attempt (round 41).
     let calls = 0;
     const waits: number[] = [];
     let t = 0;
@@ -229,10 +229,80 @@ describe('the fence before the rename (closer to atomic)', () => {
         },
       }),
     ).rejects.toBeInstanceOf(LockLost);
-    // Attempt 1 fails; the fence passes before retry 1 (10 ms wait); attempt 2 fails; the fence refuses before
-    // retry 2, so there is no third attempt and no second wait.
+    // Attempt 1 fails; 10 ms wait; the fence passes; attempt 2 fails; 20 ms wait; the fence refuses before
+    // attempt 3, so there is no third attempt and no third wait.
     expect(calls).toBe(2);
-    expect(waits).toEqual([10]);
+    expect(waits).toEqual([10, 20]);
+  });
+
+  it('on Windows the fence is checked after the backoff sleep, right before the next attempt (not before the sleep)', async () => {
+    // The fence promises the rename that follows starts at least its margin before the lock's stale time. A check
+    // made before the sleep would let the sleep (up to 250 ms, the margin) eat that time: attempt 1 fails, the
+    // fence passes at t, the sleep runs to t + 250 and attempt 2 starts at the stale boundary. So the fence runs
+    // after the sleep, immediately before the retry.
+    const events: string[] = [];
+    let t = 0;
+    const eperm = (): NodeJS.ErrnoException => Object.assign(new Error('EPERM: simulated reader'), { code: 'EPERM' });
+    let checks = 0;
+    await expect(
+      renameReplacing('workspace.json.1.tmp', 'workspace.json', 'win32', {
+        rename: async () => {
+          events.push(`rename@${t}`);
+          throw eperm();
+        },
+        sleep: async (ms) => {
+          events.push(`sleep(${ms})`);
+          t += ms;
+        },
+        now: () => t,
+        beforeRetry: () => {
+          events.push(`fence@${t}`);
+          checks++;
+          if (checks === 3) throw new LockLost('workspace.json.lock');
+        },
+      }),
+    ).rejects.toBeInstanceOf(LockLost);
+    expect(events).toEqual(['rename@0', 'sleep(10)', 'fence@10', 'rename@10', 'sleep(20)', 'fence@30', 'rename@30', 'sleep(40)', 'fence@70']);
+  });
+
+  it('on Windows a retried save never starts a rename once its lock is inside the fence margin of the stale time', async () => {
+    // A reader keeps the file open, so every rename fails with EPERM. The lock's stale time is 1,000 ms and the
+    // fence margin is 100 ms (a tenth of it): every attempt must start while the fence still holds (more than the
+    // margin before the stale time), so no retry can rename after another process has taken the lock over.
+    const dir = tmp();
+    const staleMs = 1000;
+    const margin = 100;
+    const store = new Store(dir, { lockStaleMs: staleMs });
+    await store.update((w) => void (w.runway.cash = 1));
+    const before = readFileSync(store.file, 'utf8');
+    const { promises } = await import('node:fs');
+    const monoNow = (): number => Number(process.hrtime.bigint() / 1_000_000n);
+    let lockMono = 0;
+    const started: number[] = [];
+    const rename = vi.spyOn(promises, 'rename').mockImplementation(async () => {
+      if (!lockMono) lockMono = (JSON.parse(readFileSync(`${store.file}.lock`, 'utf8')) as { mono: number }).mono;
+      started.push(monoNow() - lockMono);
+      throw Object.assign(new Error('EPERM: simulated reader'), { code: 'EPERM' });
+    });
+    const platform = Object.getOwnPropertyDescriptor(process, 'platform')!;
+    Object.defineProperty(process, 'platform', { value: 'win32', configurable: true });
+    try {
+      await expect(store.update((w) => void (w.runway.cash = 99))).rejects.toBeInstanceOf(LockLost);
+    } finally {
+      Object.defineProperty(process, 'platform', platform);
+      rename.mockRestore();
+    }
+    // The backoff schedule (10, 20, 40, 80, 160, 250, 250 ms) reaches ~810 ms before the fence refuses: several
+    // attempts, none of them inside the margin (or after the stale time). With the fence checked before the
+    // sleep instead, the 810 ms attempt is followed by a 250 ms sleep and a rename at ~1,060 ms, past the stale
+    // time. The 50 ms allowance covers the gap between the fence check and the rename call itself.
+    expect(started.length).toBeGreaterThanOrEqual(5);
+    for (const at of started) expect(at + margin, `rename attempt at ${Math.round(at)} ms`).toBeLessThan(staleMs + 50);
+    expect(readFileSync(store.file, 'utf8')).toBe(before);
+    expect(readdirSync(dir).filter((f) => f.endsWith('.tmp') || f.endsWith('.lock'))).toEqual([]);
+    // The next save works.
+    await store.update((w) => void (w.runway.cash = 7));
+    expect((await store.load()).runway.cash).toBe(7);
   });
 
   it('a Windows save whose rename keeps meeting a reader re-checks its fence between retries, stops with LockLost and keeps the workspace', async () => {

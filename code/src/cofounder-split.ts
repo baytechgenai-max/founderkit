@@ -20,6 +20,8 @@
  * to totalMonths; each month shows each cofounder's cumulative vested percent of the company (their share x
  * vested fraction, 4 decimals) and the total. Dates use the cap table's `addMonths` (month-end clamping).
  *
+ * Names and titles are single-line text: runs of whitespace (newlines, tabs, repeated spaces) collapse to one space,
+ * and the ends are trimmed (QA round 41), so every output (text report, Markdown, panel) shows the same name.
  * Read-only: the input is not mutated. Bad input throws an Error naming the field.
  */
 import { DATE_MAX, DATE_MIN, addMonths, dayNumber, plausibleDate } from './captable';
@@ -157,6 +159,23 @@ const trimNum = (n: number): string => {
   return n > 0 && t === '0' ? '<0.000001' : t;
 };
 
+/**
+ * A factor weight as the report, the Markdown document and the Founder split panel write it: a whole number grouped
+ * (1,000), a fraction to 6 decimals without trailing zeros (0.001); a positive weight too small for 6 decimals
+ * reads "<0.000001", not "0" (QA round 40/41).
+ */
+export function fmtFactorWeight(n: number): string {
+  return Number.isInteger(n) ? fmtNum(n) : trimNum(n);
+}
+
+/**
+ * A factor's share of the total weight as the report, the Markdown document and the Founder split panel write it:
+ * "40%"; a positive weight whose share rounds to 0.00% reads "<0.01%", not "0%" (QA round 40/41).
+ */
+export function fmtFactorWeightPct(f: Pick<CofounderFactorWeight, 'weight' | 'weightPct'>): string {
+  return f.weight > 0 && f.weightPct === 0 ? '<0.01%' : fmtPct(f.weightPct, 2);
+}
+
 /** Today in the local timezone, as FounderKit dates everything. */
 const todayLocal = (): string => {
   const d = new Date();
@@ -165,6 +184,12 @@ const todayLocal = (): string => {
 
 const isFactor = (key: string): key is FounderFactor => (COFOUNDER_FACTORS as readonly string[]).includes(key);
 const factorList = COFOUNDER_FACTORS.join(', ');
+
+/**
+ * A name or title as single-line text: runs of whitespace (newlines, tabs, repeated spaces) collapse to one space
+ * and the ends are trimmed, so a name with a line break cannot split a table row in the text report (QA round 41).
+ */
+const oneLine = (s: string): string => s.replace(/\s+/g, ' ').trim();
 
 /**
  * Split founder equity among cofounders from weighted factor scores, with vesting (cliff months, total months)
@@ -183,15 +208,16 @@ export function cofounderSplit(input: CofounderSplitInput, options: CofounderSpl
   rawList.forEach((raw: unknown, i: number) => {
     if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) throw new Error(`cofounders[${i}] must be an object with a name and scores.`);
     const c = raw as Record<string, unknown>;
-    if (typeof c.name !== 'string' || c.name.trim() === '' || c.name.trim().length > 80) throw new Error(`cofounders[${i}].name must be a name (1 to 80 characters).`);
-    const name = c.name.trim();
+    const name = typeof c.name === 'string' ? oneLine(c.name) : '';
+    if (name === '' || name.length > 80) throw new Error(`cofounders[${i}].name must be a name (1 to 80 characters).`);
     const key = name.toLowerCase();
     if (seen.has(key)) throw new Error(`Cofounder names must be unique: "${name}" appears twice.`);
     seen.add(key);
     let title: string | null = null;
     if (c.title !== undefined) {
-      if (typeof c.title !== 'string' || c.title.trim() === '' || c.title.trim().length > 60) throw new Error(`cofounders[${i}].title must be 1 to 60 characters (a role or title such as "CEO").`);
-      title = c.title.trim();
+      const t = typeof c.title === 'string' ? oneLine(c.title) : '';
+      if (t === '' || t.length > 60) throw new Error(`cofounders[${i}].title must be 1 to 60 characters (a role or title such as "CEO").`);
+      title = t;
     }
     const scores: Record<FounderFactor, number> = { role: 0, commitment: 0, idea: 0, capital: 0 };
     const given = new Set<FounderFactor>();
@@ -379,7 +405,9 @@ const mdNum = (n: number): string => (Number.isInteger(n) ? fmtNum(n) : String(N
  * The cofounder equity split as a Markdown document: the split table (title, each weighted factor's score, points
  * and share; the total 100.00%), the factor weights, the vesting terms and dates, the monthly vesting schedule
  * (cumulative % of the company vested per cofounder) and the warnings. No new math: every number is printed from
- * `cofounderSplit`'s result. Names, titles and warnings are Markdown-escaped; read-only and deterministic.
+ * `cofounderSplit`'s result; a positive factor weight too small to print reads `<0.000001` and its share `<0.01%`,
+ * as in the text report (QA round 41). Names, titles and warnings are Markdown-escaped; read-only and
+ * deterministic.
  */
 export function cofounderSplitMarkdown(r: CofounderSplitResult): string {
   const lines: string[] = [];
@@ -400,7 +428,7 @@ export function cofounderSplitMarkdown(r: CofounderSplitResult): string {
 
   lines.push('## Factor weights', '');
   lines.push('| Factor | Weight | Share of total weight |', '|---|---:|---:|');
-  for (const f of r.factorWeights) lines.push(`| ${FACTOR_LABELS[f.factor]} | ${mdNum(f.weight)} | ${fmtPct(f.weightPct, 2)} |`);
+  for (const f of r.factorWeights) lines.push(`| ${FACTOR_LABELS[f.factor]} | ${fmtFactorWeight(f.weight)} | ${fmtFactorWeightPct(f)} |`);
   lines.push('');
   lines.push('Weights are relative; a factor left out has weight 0.', '');
 

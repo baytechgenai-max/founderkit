@@ -18,6 +18,7 @@ import {
   type CapTableDiffRequest,
   cofounderSplit,
   cofounderSplitMarkdown,
+  fmtFactorWeightPct,
   type CofounderSplitInput,
   type CofounderSplitOptions,
   type CofounderSplitResult,
@@ -1146,8 +1147,8 @@ export function cofounderSplitReport(input: CofounderSplitInput, opts: Cofounder
   lines.push(...alignedTable(headers, rows).map((l) => `  ${l}`));
   lines.push('');
   lines.push(
-    // A factor whose relative weight is positive but rounds to 0.00% reads "<0.01%", not "0%".
-    `Factor weights: ${res.factorWeights.map((f) => `${f.factor} ${f.weight > 0 && f.weightPct === 0 ? '<0.01%' : fmtPct(f.weightPct, 2)}`).join(', ')} (relative; points = weight x score, scores 0 to 10; a missing score counts as 0).`,
+    // A factor whose relative weight is positive but rounds to 0.00% reads "<0.01%", not "0%" (fmtFactorWeightPct).
+    `Factor weights: ${res.factorWeights.map((f) => `${f.factor} ${fmtFactorWeightPct(f)}`).join(', ')} (relative; points = weight x score, scores 0 to 10; a missing score counts as 0).`,
   );
   lines.push('Rounding: shares are rounded to 0.01% by largest remainder (ties go to the earlier cofounder), so they add up to exactly 100.00%.');
   lines.push('');

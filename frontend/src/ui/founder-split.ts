@@ -13,6 +13,9 @@
 import {
   COFOUNDER_FACTORS,
   FACTOR_LABELS,
+  dayNumber,
+  fmtFactorWeight,
+  fmtFactorWeightPct,
   fmtPct,
   MAX_COFOUNDERS,
   MIN_COFOUNDERS,
@@ -43,7 +46,8 @@ const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object
 const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
 const isStr = (v: unknown): v is string => typeof v === 'string';
 const isWhole = (v: unknown, lo: number, hi: number): v is number => typeof v === 'number' && Number.isInteger(v) && v >= lo && v <= hi;
-const isIsoDate = (v: unknown): v is string => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v);
+// A real calendar date, YYYY-MM-DD: 2026-02-30 or 2026-13-01 is refused like "yesterday".
+const isIsoDate = (v: unknown): v is string => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) && dayNumber(v) !== null;
 const isFactor = (v: unknown): v is FounderFactor => typeof v === 'string' && FACTORS.includes(v);
 
 function readCofounder(v: unknown): CofounderAllocation | null {
@@ -80,9 +84,13 @@ function readFactorWeights(v: unknown): CofounderFactorWeight[] | null {
     if (!isNum(weight) || weight <= 0 || !isNum(weightPct) || weightPct < 0 || weightPct > 100) return null;
     out.push({ factor, weight, weightPct });
   }
-  // The factors that count, each as a percent of the total weight: they add up to 100 (up to 2-decimal rounding).
-  const sumPct = out.reduce((t, f) => t + f.weightPct, 0);
-  if (Math.abs(sumPct - 100) > 0.05) return null;
+  // Each factor's share is its weight over the total weight, to 2 decimals, as cofounderSplit prints it: a weight of
+  // 25 of 100 reads 25%, not 25.04%, and the shares then add up to 100 (up to each share's 2-decimal rounding).
+  const totalWeight = out.reduce((t, f) => t + f.weight, 0);
+  for (const f of out) {
+    const expected = Math.round((f.weight / totalWeight) * 100 * 100) / 100 || 0;
+    if (Math.abs(f.weightPct - expected) > 1e-9) return null;
+  }
   return out;
 }
 
@@ -121,8 +129,9 @@ function readSchedule(v: unknown, vesting: CofounderVesting, names: string[]): C
 
 /**
  * Reads a `cofounder_split` result (its structuredContent) into the split the panel draws, or null when it is not
- * one or is malformed (missing fields, wrong types, shares that do not add up to 100, a schedule that does not
- * match the vesting period). Never throws.
+ * one or is malformed (missing fields, wrong types, shares that do not add up to 100, a total that is not the sum
+ * of the cofounders' points, factor shares that are not the weights' own shares, dates that are not real calendar
+ * dates, a schedule that does not match the vesting period). Never throws.
  */
 export function founderSplitFromPayload(payload: unknown): FounderSplitView | null {
   if (!isObj(payload)) return null;
@@ -135,7 +144,12 @@ export function founderSplitFromPayload(payload: unknown): FounderSplitView | nu
     cofounders.push(read);
   }
   if (cofounders.reduce((t, c) => t + c.basisPoints, 0) !== 10000) return null;
-  if (!isNum(totalPoints) || totalPoints <= 0) return null;
+  if (!isNum(totalPoints) || totalPoints < 0) return null;
+  // totalPoints is the sum of the cofounders' points as rounded (4 decimals), so the Total row equals the column. It
+  // can be 0 when every score is tiny (a valid result: the shares still come from the exact points), so 0 is
+  // allowed; a total that is not the rows' sum is not.
+  const pointsSum = Math.round(cofounders.reduce((t, c) => t + c.points, 0) * 1e4) / 1e4;
+  if (Math.abs(totalPoints - pointsSum) > 1e-6) return null;
   const factorWeights = readFactorWeights(rawWeights);
   const vesting = readVesting(rawVesting);
   if (!factorWeights || !vesting) return null;
@@ -204,8 +218,10 @@ export function founderSplitPanel(fs: FounderSplitView | null | undefined): stri
     })
     .join('');
   const splitTotal = `<tr class='total'><th scope='row'>Total</th>${factors.map(() => '<td></td>').join('')}<td>${esc(num(fs.totalPoints))}</td><td><b>100.00%</b></td></tr>`;
+  // The weight and its share as the text report and the Markdown write them: a positive weight too small to print
+  // reads "<0.000001", and its share "<0.01%", not 0.
   const weightItems = fs.factorWeights
-    .map((f) => `<li><b>${esc(FACTOR_LABELS[f.factor])}</b> weight ${esc(num(f.weight))} <span class='muted'>· ${esc(fmtPct(f.weightPct, 2))} of the total weight</span></li>`)
+    .map((f) => `<li><b>${esc(FACTOR_LABELS[f.factor])}</b> weight ${esc(fmtFactorWeight(f.weight))} <span class='muted'>· ${esc(fmtFactorWeightPct(f))} of the total weight</span></li>`)
     .join('');
   const schedHeads = fs.cofounders.map((c) => `<th scope='col'>${esc(c.name)}</th>`).join('');
   const schedRows = fs.schedule

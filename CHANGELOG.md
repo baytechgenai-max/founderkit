@@ -4,6 +4,24 @@ All notable changes are listed here. Versions follow semantic versioning.
 
 ## 0.1.0 (unreleased)
 
+- **QA round 41 fixes** (the Founder split panel's validation and weight wording, the dilution path's reserved ids,
+  and the Windows retry fence):
+  - The Founder split panel no longer rejects a valid `cofounder_split` result whose points all round to 0 at 4
+    decimals (tiny positive scores: shares 33.33% / 66.67%, `totalPoints: 0`); `totalPoints` must now equal the
+    sum of the cofounders' points (the Total row equals the Points column), each factor's `weightPct` must be its
+    own share of the total weight, and vesting and schedule dates must be real calendar dates.
+  - The Markdown document and the panel's factor weights now read a tiny positive weight as `<0.000001` and its
+    share as `<0.01%`, matching the text report (round 40); names and titles collapse runs of whitespace
+    (newlines, tabs) to one space in every output, so a name with a line break cannot split the text report's
+    table.
+  - `computeRoundPath` / `round_forecast`: a holder, SAFE, note or secondary sale whose id is one the dilution path
+    creates itself (`round-1`..`round-5`, or starting `pro-rata:`) is renamed (`holder:`, `safe:`, `note:`,
+    `secondary:`) as `computeCapTable` does for its own row ids. Before, a founder with id `round-1` shared the
+    stage id with the round's investor: the cap table view's Later rounds table merged the two rows, and
+    `round_forecast` showed the founder under the investor's name.
+  - On Windows the lock fence is checked after each rename retry's backoff sleep, just before the next attempt
+    (round 40 checked it before the sleep): the sleep grows to 250 ms, the fence's margin, so a retry could start
+    a rename at the stale time; it now stops with `LockLost` at least the margin before it.
 - **QA round 40 fixes** (no tool or UI change):
   - The dilution path (`computeRoundPath`) looks each carried row back up by the unique holder id
     `computeCapTable` gave it (new shared `resolveHolders`), instead of the id the raw holder was sent with. After

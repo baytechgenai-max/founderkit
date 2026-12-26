@@ -118,7 +118,8 @@ clock: a lock from this boot is aged by the monotonic clock it records, and one 
 waiter has seen it unchanged. A holder past half the stale time re-reads its token before the rename and refuses
 the write (`LockLost`) if it was taken over, or if the lock is within 250 ms of the stale time (so a rename never
 starts when a waiter may take the lock over before it finishes; on Windows, where a replace held open by a reader
-is retried for up to 10 s, the fence is checked again before every retry; the check and the rename remain two
+is retried for up to 10 s, the fence is checked again after every retry's backoff sleep, just before the next
+attempt, so the retry starts at least the margin before the stale time; the check and the rename remain two
 steps, since POSIX rename has no compare-and-swap). Under the lock, before it writes, a save removes temp files left by saves
 that died before their rename (`workspace.json.<pid>.<boot>-<id>.tmp`): when the boot in the name is this one and
 its pid no longer runs, or when the file is older than 10 minutes (a save holds its temp file for milliseconds). A lock's pid is trusted only in the boot that wrote it (`lockMachine()`: the

@@ -289,13 +289,53 @@ function withoutPayToPlay(input: RoundPathInput): RoundPathInput {
   };
 }
 
+/**
+ * Row ids the dilution path gives its own rows: `round-<n>`, the investors of each round (`round-1` is the priced
+ * round, `round-5` the last stage: MAX_LATER_ROUNDS + 1), and `pro-rata:...`, a pro-rata purchase carried into
+ * the next round. A holder (or SAFE, note or secondary sale) sent with one of these ids gets its list's prefix
+ * (`holder:`, `safe:`, `note:`, `secondary:`) as computeCapTable does for the row ids it creates itself. Left as
+ * it was, the holder and the path's own row share the id in the stages: `pathRows` merges the two rows (the view's
+ * Later rounds table showed the holder at the new investor's percent) and `round_forecast` took the holder for the
+ * earlier round's investor (QA round 41).
+ */
+const PATH_ROUND_IDS = new Set(Array.from({ length: MAX_LATER_ROUNDS + 1 }, (_, i) => `round-${i + 1}`));
+const isPathRowId = (id: unknown): id is string => typeof id === 'string' && (PATH_ROUND_IDS.has(id) || id.startsWith('pro-rata:'));
+
+/** The rows with any id that collides with the path's own row ids prefixed; the same list when none does. */
+function withoutPathRowIds<T extends { id?: string }>(rows: readonly T[] | undefined, prefix: string): readonly T[] | undefined {
+  if (!Array.isArray(rows)) return rows;
+  let changed = false;
+  const out = rows.map((row) => {
+    if (!row || typeof row !== 'object' || !isPathRowId(row.id)) return row;
+    changed = true;
+    return { ...row, id: `${prefix}:${row.id}` };
+  });
+  return changed ? out : rows;
+}
+
+/** The input with holder, SAFE, note and secondary sale ids that collide with the path's own row ids renamed. */
+function reservePathRowIds(input: CapTableInput): CapTableInput {
+  const holders = withoutPathRowIds(input.holders, 'holder');
+  const safes = withoutPathRowIds(input.safes, 'safe');
+  const notes = withoutPathRowIds(input.notes, 'note');
+  const secondaries = withoutPathRowIds(input.secondaries, 'secondary');
+  if (holders === input.holders && safes === input.safes && notes === input.notes && secondaries === input.secondaries) return input;
+  return {
+    ...input,
+    ...(holders !== input.holders ? { holders: holders as Holder[] } : {}),
+    ...(safes !== input.safes ? { safes: safes as CapTableInput['safes'] } : {}),
+    ...(notes !== input.notes ? { notes: notes as CapTableInput['notes'] } : {}),
+    ...(secondaries !== input.secondaries ? { secondaries: secondaries as CapTableInput['secondaries'] } : {}),
+  };
+}
+
 /** The priced round and its later rounds, with or without the notes' anti-dilution and the rounds' pay-to-play. */
 function runPath(
   raw: RoundPathInput,
   antiDilution: boolean,
   payToPlay: boolean,
 ): { first: CapTableResult; results: CapTableResult[]; stages: RoundStage[]; warnings: string[]; ignored: boolean } {
-  const source = payToPlay ? raw : withoutPayToPlay(raw);
+  const source = reservePathRowIds(payToPlay ? raw : withoutPayToPlay(raw));
   const later = laterRoundsOf(source);
   const warnings: string[] = [];
   const first = computeCapTable(source);

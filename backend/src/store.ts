@@ -957,8 +957,10 @@ export interface RenameRetryHooks {
   now?: () => number;
   retryMs?: number;
   /**
-   * Called after a contention error and before each retry's backoff sleep; throw to stop retrying (the save
-   * checks its lock fence here, so a retried rename on Windows cannot outlive the lock's stale time).
+   * Called after a contention error, after the retry's backoff sleep and just before the next attempt; throw to
+   * stop retrying (the save checks its lock fence here, so a retried rename on Windows starts at least the fence's
+   * margin before the lock's stale time and cannot outlive it). After the sleep, not before: the sleep itself is
+   * up to 250 ms, the fence margin, so a check made before it would let the sleep eat the margin.
    */
   beforeRetry?: () => Promise<void> | void;
 }
@@ -987,8 +989,8 @@ export async function renameReplacing(
     } catch (err) {
       const code = (err as NodeJS.ErrnoException).code ?? '';
       if (platform !== 'win32' || !WINDOWS_RENAME_CONTENTION.has(code) || now() - started > retryMs) throw err;
-      await hooks.beforeRetry?.();
       await sleep(Math.min(10 * 2 ** attempt, 250));
+      await hooks.beforeRetry?.();
     }
   }
 }
@@ -1260,9 +1262,11 @@ export class Store {
     // The fence: the lock is still ours and the rename that follows starts at least `margin`
     // before the stale time, so no waiter can take the lock over before it completes. On
     // Windows the replace is retried for up to 10 s (WINDOWS_RENAME_RETRY_MS); write() calls the
-    // fence again before every retry, so a retried rename cannot outlive the stale time either
-    // (QA round 40). POSIX rename has no compare-and-swap: a pause longer than `margin`
-    // between this check and the rename is the one window left (logs/2026-12-26-r39-founder-tmp-litter.md).
+    // fence again after each retry's backoff sleep, just before the next attempt, so the rename
+    // starts at least `margin` before the stale time and cannot outlive it either (QA round
+    // 40/41: after the sleep, so the sleep cannot eat the margin). POSIX rename has no
+    // compare-and-swap: a pause longer than `margin` between this check and the rename is the
+    // one window left (logs/2026-12-26-r39-founder-tmp-litter.md).
     const fence = async (): Promise<boolean> => {
       if (monoNow() - acquired + margin >= this.staleMs) return false;
       return stillHeld();
@@ -1363,8 +1367,10 @@ export class Store {
       await fs.writeFile(tmp, `${JSON.stringify(ws, null, 2)}\n`, { mode: 0o600 });
       await beforeRename?.();
       // On Windows the replace is retried for up to 10 s while another process (a reader, antivirus) holds the
-      // file open — as long as the lock's stale time. The fence is checked again before every retry, so a save
-      // whose lock went stale (or was taken over) stops here instead of renaming over a newer save later.
+      // file open — as long as the lock's stale time. The fence is checked again after every retry's backoff
+      // sleep, just before the next attempt, so a save whose lock went stale (or was taken over) stops here
+      // instead of renaming over a newer save later, and each attempt starts at least the fence's margin before
+      // the stale time (QA round 41: after the sleep, which can be as long as the margin itself).
       await renameReplacing(tmp, this.file, process.platform, {
         beforeRetry: async () => {
           if (fence && !(await fence())) throw new LockLost(`${this.file}.lock`);
