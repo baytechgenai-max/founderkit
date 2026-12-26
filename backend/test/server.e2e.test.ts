@@ -121,7 +121,7 @@ describe('founderkit server over stdio', () => {
 
   it('annotates every tool accurately: local-only, read-only only where nothing is written, destructive only where data is removed', async () => {
     const { tools } = await rpc('tools/list');
-    expect(tools).toHaveLength(33);
+    expect(tools).toHaveLength(34);
     // [readOnly, destructive, idempotent] per tool. Strict reading (2026-12-11): every tool that can write is
     // destructive; the two read-only tools are not. A proposal to relax this waits for the owner (2026-12-20 record).
     const expected: Record<string, [boolean, boolean, boolean]> = {
@@ -155,6 +155,7 @@ describe('founderkit server over stdio', () => {
       import_subscriptions: [false, true, true],
       export_ocf: [true, false, true],
       export_cap_table_csv: [true, false, true],
+      export_financials_csv: [true, false, true],
       import_cap_table_csv: [false, true, true],
       export_summary: [true, false, true],
       export_investor_update: [true, false, true],
@@ -3620,5 +3621,77 @@ describe('cap table CSV export and round-trip import (round 30)', () => {
     expect(imp2.content[0].text).toContain('Preferred terms and pro rata rights are not in this CSV, so they were cleared from: Seed Fund (preferred terms, pro rata 100%).');
     expect(onDisk().capTable.holders).toEqual(original.holders);
     expect(onDisk().capTable.optionGrants).toEqual(original.optionGrants);
+  });
+});
+
+describe('export_financials_csv over stdio (2026-12-26)', () => {
+  const holdings = [
+    { id: 'h1', name: 'Ada, "The CEO" Lovelace', kind: 'founder', shares: 4_500_000 },
+    { id: 'h2', name: 'Northwind Ventures, LP', kind: 'investor', shares: 1_500_000 },
+  ];
+  const grants = [
+    { id: 'g1', holder: 'Alice "Ace" Chen', shares: 1_000_000, strikePrice: 0.1, kind: 'employee', grantDate: '2025-01-01', totalMonths: 48, cliffMonths: 12 },
+    { id: 'g2', holder: 'Bob, Advisor', shares: 50_000, strikePrice: 0, kind: 'advisor' },
+  ];
+
+  it('exports each kind with the numbers of runway_table, export_cap_table_csv and vesting_schedule, and saves nothing', async () => {
+    await tool('reset_workspace', { mode: 'empty' });
+    await tool('set_company_profile', { name: 'Acme Robotics', currency: 'USD' });
+    await tool('runway_simulator', { cash: 1_450_000, monthlyRevenue: 42_000, grossMarginPct: 78, monthlyPayroll: 118_000, monthlyOpex: 27_000, horizonMonths: 24, save: true });
+    await tool('cap_table_modeler', { holders: holdings, optionGrants: grants });
+    const before = readFileSync(workspaceFile, 'utf8');
+
+    const table = await tool('runway_table', {});
+    const runway = await tool('export_financials_csv', { kind: 'runway', asOf: '2026-12-26' });
+    expect(runway.isError).toBeFalsy();
+    expect(runway.structuredContent).toMatchObject({ kind: 'runway', rows: 12, columns: ['month', 'cash', 'revenue', 'costs', 'netBurn', 'endCash'] });
+    const runwayLines = runway.structuredContent.csv.trimEnd().split('\n');
+    expect(runwayLines[0]).toBe('month,cash,revenue,costs,netBurn,endCash');
+    expect(runwayLines.slice(1)).toEqual(
+      table.structuredContent.months.map((m: any) => `${m.month},${m.startCash},${m.revenue},${m.costs},${m.netBurn},${m.endCash}`),
+    );
+    expect(runway.structuredContent.csv).toBe(runway.content.find((c: any) => c.type === 'resource').resource.text);
+
+    const capDirect = await tool('export_cap_table_csv');
+    const cap = await tool('export_financials_csv', { kind: 'cap_table', asOf: '2026-12-26' });
+    expect(cap.isError).toBeFalsy();
+    expect(cap.structuredContent.csv).toBe(capDirect.content.find((c: any) => c.type === 'resource').resource.text);
+    expect(cap.structuredContent.csv).toContain('holder,h1,"Ada, ""The CEO"" Lovelace",founder,4500000,,,,,,,');
+    expect(cap.structuredContent.csv).toContain('optionGrant,g1,,employee,1000000,"Alice ""Ace"" Chen",0.1,0,2025-01-01,48,12,');
+    expect(cap.structuredContent.columns).toEqual(capDirect.structuredContent.csvExport.columns);
+
+    const schedule = await tool('vesting_schedule', { asOf: '2026-12-26' });
+    const vesting = await tool('export_financials_csv', { kind: 'vesting', asOf: '2026-12-26' });
+    expect(vesting.isError).toBeFalsy();
+    const alice = schedule.structuredContent.grants.find((g: any) => g.id === 'g1');
+    const vestingLines = vesting.structuredContent.csv.trimEnd().split('\n');
+    expect(vestingLines[0]).toBe('grantId,holder,month,date,shares,vested,unvested');
+    expect(vestingLines[1]).toBe(`g1,"Alice ""Ace"" Chen",12,${alice.schedule[0].date},1000000,${alice.schedule[0].vested},${alice.shares - alice.schedule[0].vested}`);
+    expect(vestingLines[1]).toBe('g1,"Alice ""Ace"" Chen",12,2026-01-01,1000000,250000,750000');
+    expect(vestingLines[vestingLines.length - 1]).toBe('g2,"Bob, Advisor",,,50000,50000,0');
+    expect(vesting.structuredContent.rows).toBe(38);
+
+    const all = await tool('export_financials_csv', { kind: 'all', asOf: '2026-12-26' });
+    expect(all.isError).toBeFalsy();
+    const allLines = all.structuredContent.csv.trimEnd().split('\n');
+    expect(allLines.filter((l: string) => l.startsWith('# '))).toEqual(['# runway', '# cap_table', '# vesting']);
+    expect(all.structuredContent.rows).toBe(12 + 4 + 38);
+    expect(all.structuredContent.csv.endsWith('\n')).toBe(true);
+    expect(readFileSync(workspaceFile, 'utf8')).toBe(before);
+  });
+
+  it('refuses a bad kind and answers an empty workspace with a message', async () => {
+    const bad = await tool('export_financials_csv', { kind: 'pdf' });
+    expect(bad.isError).toBe(true);
+    expect(bad.content[0].text).toContain('kind');
+    await tool('reset_workspace', { mode: 'empty' });
+    const before = readFileSync(workspaceFile, 'utf8');
+    for (const kind of ['runway', 'cap_table', 'vesting', 'all']) {
+      const res = await tool('export_financials_csv', { kind });
+      expect(res.isError).toBeFalsy();
+      expect(res.content[0].text).toContain('Nothing to export yet');
+      expect(res.structuredContent).toMatchObject({ kind, rows: 0, columns: [], csv: '', empty: true });
+    }
+    expect(readFileSync(workspaceFile, 'utf8')).toBe(before);
   });
 });

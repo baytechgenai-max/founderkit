@@ -539,6 +539,35 @@ export interface RunwayTableResult {
   totals: RunwayTableTotals;
 }
 
+/** One row of the runway table as runway_table reports it (structuredContent.months): costs include cost of revenue. */
+export interface RunwayTableMonthRow {
+  month: number;
+  label: string;
+  startCash: number;
+  revenue: number;
+  /** Payroll (including hires) + opex + one-offs + cost of revenue (revenue less gross profit), so costs - revenue = netBurn. */
+  costs: number;
+  netBurn: number;
+  endCash: number;
+}
+
+/**
+ * The shown months of a runway table with the costs column runway_table reports (the same rows and numbers as
+ * runwayTable; no separate math). Shared by `runwayTableReport` and `exportFinancialsCsv`.
+ */
+export function runwayTableMonthRows(table: RunwayTableResult): RunwayTableMonthRow[] {
+  return table.months.map((m) => ({
+    month: m.month,
+    label: m.label,
+    startCash: m.startCash,
+    revenue: m.revenue,
+    // Cash costs: payroll, opex and one-offs plus cost of revenue (revenue less gross profit), so costs - revenue = netBurn.
+    costs: r2(m.payroll + m.opex + m.oneOffs + (m.revenue - m.grossProfit)),
+    netBurn: m.netBurn,
+    endCash: m.endCash,
+  }));
+}
+
 /**
  * Month-by-month runway table from the same simulateRunway as runway_simulator (no separate model): for each of
  * the first `months` months (default 12, at most the horizon) the starting cash, revenue, gross profit, payroll

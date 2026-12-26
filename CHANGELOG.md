@@ -12,6 +12,19 @@ All notable changes are listed here. Versions follow semantic versioning.
   view's own saves keep it and a text-only result is ignored. `structuredContent` now also carries `empty`
   (`true` when the cap table has nothing to audit). Demo: a canned "Audit my cap table…" question and
   `app.html?demo&audit`.
+- **Financials CSV export** (new read-only tool `export_financials_csv`; `exportFinancialsCsv` in
+  `@founderkit/core`): one CSV download for the founder's numbers, `kind` required: `runway` (the `runway_table`
+  rows under `month,cash,revenue,costs,netBurn,endCash`, month 1..N default 12, at most the horizon; option
+  exercise cash in cash today), `cap_table` (exactly the `export_cap_table_csv` text and column order, reused),
+  `vesting` (every option grant of `vestingSchedule` month by month under `grantId,holder,month,date,shares,vested,unvested`;
+  a grant without vesting has one row with all shares vested) or `all` (one CSV with a `# runway`, `# cap_table`
+  and `# vesting` section separated by a blank line). Optional `asOf` (YYYY-MM-DD, default today: file name and
+  the vesting date) and `months` (1 to 120, runway rows shown). RFC 4180 quoting (the same helper as the cap
+  table CSV), LF line endings with a final newline, plain numbers, ISO dates. Text: a short note, the CSV text
+  and the CSV attached as a `text/csv` file named `<company>-<as of>.<kind>.csv`; `structuredContent` is
+  `{ kind, rows, columns, csv }` (`rows` the data row count, `columns` the column names; for `all` the three
+  sections added up and the columns without repeats). A bad `kind` is a clear error; an empty workspace (nothing
+  saved for the requested kind) returns a short message per kind instead of a CSV. Read-only; no view change.
 - **Cap table audit** (new read-only tool `cap_table_audit`; `auditCapTable` in `@founderkit/core`): a health
   check of the saved cap table that lists the problems a founder should fix before an investor sees it, each
   with a severity (`error`, `warning` or `info`), a code, a short message and the holder or field it concerns.

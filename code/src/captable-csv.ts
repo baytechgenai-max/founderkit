@@ -81,8 +81,12 @@ export interface CapTableCsvImport {
   optionGrants: OptionGrant[];
 }
 
-/** A CSV cell: quoted when it contains a comma, quote, CR or LF, or has leading or trailing white space. */
-const quoteCell = (value: string): string => (/^[\s]|[\s]$|[",\r\n]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value);
+/**
+ * A CSV cell: quoted when it contains a comma, quote, CR or LF, or has leading or trailing white space.
+ * Shared with `exportFinancialsCsv` so every export quotes the same way.
+ */
+export const csvQuoteCell = (value: string): string => (/^[\s]|[\s]$|[",\r\n]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value);
+const quoteCell = csvQuoteCell;
 
 const numberText = (n: unknown): string => (typeof n === 'number' && Number.isFinite(n) ? String(n) : '0');
 

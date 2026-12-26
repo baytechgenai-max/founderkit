@@ -676,6 +676,23 @@ export const runwayTableSchema = modelInput({
     .describe('How many months to show in the table, from month 1. Default 12; capped at the plan\'s horizonMonths.'),
 });
 
+/** export_financials_csv input (round 38): what to export, and optionally the as-of date and runway months shown. */
+export const financialsCsvSchema = modelInput({
+  kind: z
+    .enum(['runway', 'cap_table', 'vesting', 'all'])
+    .describe(
+      'What to export: "runway" (the runway_table rows: month, cash, revenue, costs, netBurn, endCash), "cap_table" (the export_cap_table_csv rows), "vesting" (every option grant month by month: grantId, holder, month, date, shares, vested, unvested) or "all" (one CSV with a # runway, # cap_table and # vesting section, separated by a blank line).',
+    ),
+  asOf: isoDate.optional().describe('YYYY-MM-DD the export is as of: the file name, and the date the vesting rows are measured at. Default today.'),
+  months: z
+    .number()
+    .int()
+    .min(1)
+    .max(120)
+    .optional()
+    .describe('For kind "runway" (and the runway section of "all"): how many months to show from month 1. Default 12; capped at the plan\'s horizonMonths.'),
+});
+
 /** `null` clears an entered metric input back to "not entered" (`patchMetrics`). */
 const CLEARS = 'null clears it back to not entered.';
 

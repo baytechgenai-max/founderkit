@@ -5,6 +5,7 @@ compare it with something written independently of the code, and what it leaves 
 read for this page; "not checked" means the formula is a common convention that was not compared with a primary
 source. Nothing here is legal, tax or investment advice.
 
+Last reviewed: 2026-12-26 (round 38: financials CSV export — `exportFinancialsCsv` / `export_financials_csv` writes the runway table, the cap table and option vesting as CSV, alone or as one file with three `# kind` sections; no new math: the runway rows come from `runwayTable` + `runwayTableMonthRows` on the same plan `runway_table` builds (`runwayWithOptionCash` puts option exercise cash in cash today), the cap table section is `exportCapTableCsv`'s own text, and the vesting rows are `vestingSchedule` (the cliff month then each vesting month; a grant without vesting has one row with all shares vested); numbers are plain, dates ISO, quoting RFC 4180 and line endings LF as export_cap_table_csv; read-only, nothing saved). Code: `code/src/financials-csv.ts`.
 Last reviewed: 2026-12-24 (round 37: cap table audit — `auditCapTable` / `cap_table_audit` is a read-only health check of the saved cap table; every number it compares comes from `computeCapTable` (no separate math): holders with zero/negative/invalid shares, duplicate names, `optionsGranted` vs the grants, the model's totals and percentages (only when the model's own numbers disagree; 0.05 points or less is display rounding), round reconciliation and the pool target, option strike/vesting/exercise, SAFE and note caps, discounts and maturity, and an unissued pool below 1% of fully diluted; `ok` means no errors. Code: `code/src/cap-table-audit.ts`.)
 Last reviewed: 2026-12-24 (round 36: draft term sheet — `buildTermSheetDraft` / `term_sheet_draft` builds the Markdown draft and the structured numbers from `computeCapTable` on the saved cap table (no separate math): the round replaces any saved priced round, SAFEs and notes convert as in the modeler, and later rounds, offers and secondary sales are left out; anti-dilution and board seats are stated terms only (the model does not apply anti-dilution to the round's preferred stock or model board seats); user-supplied names are Markdown-escaped. Code: `code/src/term-sheet.ts`.)
 Last reviewed: 2026-12-24 (round 37: the cap table view's draft term sheet panel renders the `term_sheet_draft` result's structured numbers and key-term notes; the notes come from `termSheetKeyTermNotes`, the same function that writes the Markdown, and the panel adds no math of its own. Round 36: draft term sheet — `buildTermSheetDraft` / `term_sheet_draft` builds the Markdown draft and the structured numbers from `computeCapTable` on the saved cap table (no separate math): the round replaces any saved priced round, SAFEs and notes convert as in the modeler, and later rounds, offers and secondary sales are left out; anti-dilution and board seats are stated terms only (the model does not apply anti-dilution to the round's preferred stock or model board seats); user-supplied names are Markdown-escaped. Code: `code/src/term-sheet.ts`, `frontend/src/ui/term-sheet.ts`.)
@@ -1234,6 +1235,39 @@ with `capTableCsv` or a detected `csv`, naming cleared preferred terms); `fronte
 **Limits**: the CSV is a FounderKit round-trip format, not a Carta, Pulley or spreadsheet export layout; it holds no
 preferred terms, pro rata rights, SAFEs, notes, pool, rounds or offers (use OCF for the whole cap table, remembering
 OCF carries no pro rata right), and no receiving system other than FounderKit has read one.
+
+## Financials CSV (`code/src/financials-csv.ts`, 2026-12-26)
+
+One read-only CSV download for the founder's numbers, `kind` required: `runway`, `cap_table`, `vesting` or `all` (the
+three sections in one CSV). No new math; each section reuses the function that already reports those numbers:
+
+| Kind | Rows | Source (reused) | Header |
+|---|---|---|---|
+| `runway` | The first N months of the saved plan (default 12, at most `horizonMonths`; optional `months`), month 1 labelled with the current month; option exercise cash included in cash today as in `runway_table` | `runwayWithOptionCash` -> `runwayTable` -> `runwayTableMonthRows` (same as `runway_table`) | `month,cash,revenue,costs,netBurn,endCash` (`cash` is the month's starting cash; `costs` includes cost of revenue, so costs − revenue = netBurn) |
+| `cap_table` | A `holder` row per shareholder, then an `optionGrant` row per option grant, saved order; file `<company>-<as of>.cap-table.csv` | `exportCapTableCsv` text, byte for byte (same as `export_cap_table_csv`) | `type,id,name,kind,shares,holder,strikePrice,exercised,grantDate,totalMonths,cliffMonths,afterRound` |
+| `vesting` | Every option grant month by month (no `grant` filter): from the cliff month (or month 1 without a cliff) through the end of the period, one row per vesting date; a grant without a vesting period has one row with `month` and `date` blank and all shares vested | `vestingSchedule` with `asOf` (default today), same as `vesting_schedule` | `grantId,holder,month,date,shares,vested,unvested` |
+| `all` | The three sections in order under `# runway`, `# cap_table`, `# vesting` lines, separated by one blank line; an empty section keeps its header row only | The three above | Union of the three, without repeats (structuredContent `columns`) |
+
+| Rule | Detail |
+|---|---|
+| Format | RFC 4180 quoting through the same helper as the cap table CSV (comma, quote, CR, LF, leading/trailing space; quotes doubled); LF line endings with one final newline; numbers plain (no currency symbols or thousands separators); dates ISO `YYYY-MM-DD`. |
+| Counts | `rows` is the data row count (headers and `# kind` lines not counted; for `all` the three sections added up). `columns` is the column names in order. |
+| Empty | Nothing saved for the requested kind (`runway`: status `not-started`; `cap_table`: no holders and no option grants; `vesting`: no option grants; `all`: all three) returns a short message, with `{ kind, rows: 0, columns: [], csv: '', empty: true }`, not a CSV. In `all`, one empty section is written header-only. |
+| Refused | A `kind` other than the four (schema enum; the core function throws a clear Error too), unknown fields, a non-calendar or out-of-range `asOf` (1970-01-01 to 2100-12-31), `months` outside 1 to 120. |
+| Bundled sample | Like `export_cap_table_csv`, the sample workspace exports with a note that it is the bundled sample, not the founder's numbers. (Unlike `runway_table`, the export does not blank the sample: it exports what is saved, the same as the other exports.) |
+
+**Tests**: `code/test/financials-csv.test.ts` (14: hand-checked runway rows and month-for-month agreement with
+`runwayTableMonthRows`, option exercise cash and cost of revenue, months cap and default, cap table equal to
+`exportCapTableCsv` and quoted names, vesting rows against `vestingSchedule` and a non-time-based grant, `all` three
+sections and blank-line separators, an empty section header-only, empty flags, bad kinds, quoting of commas/quotes/
+newlines/spaces, purity and defaults, descriptions); `backend/test/financials-csv.test.ts` (9: schema, runway table vs
+`runway_table`, cap table vs `export_cap_table_csv`, vesting vs `vesting_schedule`, `all`, bad kind, empty workspace
+per kind, sample note and view); `backend/test/server.e2e.test.ts` (2 over stdio).
+
+**Limits**: no new numbers or formulas; the runway rows match `runway_table`'s saved plan with no field overrides
+(use `runway_table` for a what-if), and an `all` CSV is not an import format: `import_cap_table_csv` skips the `# kind`
+lines as comments and then refuses the runway header (`month,...`) as unknown columns. Import the `cap_table` kind
+(identical to `export_cap_table_csv`).
 
 ## Import monthly financials from an accounting export (`code/src/financials.ts`)
 

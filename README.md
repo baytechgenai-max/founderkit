@@ -258,6 +258,7 @@ result, are calls from the view to the server, and the plugin denies those by de
 - "Import my shareholders from the Cap table tab's CSV box."
 - In the Cap table tab, "Import a whole cap table (Open Cap Table Format)": choose your system's OCF export.
 - In the Cap table tab, "Download cap table CSV" saves the shareholders and option grants; paste or choose that file under "Import from CSV" to restore it exactly. Or in chat: "Export my cap table as CSV."
+- "Export my runway, cap table and vesting as CSV" (see [Financials CSV](#financials-csv)): one download with the runway table, the cap table and each option grant's month-by-month vesting, or any one of them ("Export my runway as CSV", "Export my vesting as CSV").
 - In the Runway tab, "Import from your accounting tool": choose your QuickBooks Online or Xero Profit and Loss and Balance Sheet exported to CSV (or a CSV with Month, Cash, Revenue, Costs, MRR), check what changes, save. Or in chat: "Here is my P&L export, update my runway."
 - In the Runway tab, "Import from your billing system": choose Stripe, Paddle, Lemon Squeezy, Polar, Recurly or RevenueCat and your subscriptions export (CSV, all statuses); MRR, new, expansion, contraction and churned MRR and customers for the Metrics are computed month by month as Stripe defines MRR, shown before anything is saved. Or in chat: "Here is my Paddle subscriptions report, update my SaaS metrics."
 - Billing through Polar: in the Polar dashboard open Sales, Subscriptions, clear the filters, choose Export CSV in the actions menu, start the date range before your first subscription, and tick Net Amount, Currency, Current Period End, Trial End, Canceled At, Ends At, Ended At and Discount besides the default columns. Choose Polar and that file under "Import from your billing system". FounderKit reads Net Amount (without tax, after discounts) and refuses a file with only Amount, which includes tax for most customers outside the US, Canada and India. The export comes from your own browser session; FounderKit never asks for a Polar access token or calls Polar.
@@ -299,6 +300,7 @@ next question you ask is answered from current numbers.
 | `export_summary` | A printable one-page company summary as one self-contained HTML file (inline CSS, no scripts, no external requests; open it in any browser or print it to PDF): the company name; the ownership table (holder, shares, % fully diluted, after the last modelled round); the option pool (granted, unissued, total); the latest round (amount, pre-money, post-money, price per share); runway (months, cash-out date, default alive or dead) when runway numbers are entered; the key metrics that are filled in (MRR, growth, customers, burn multiple, round committed and the graded SaaS metrics); and the date in the footer. The same computed values as the views and text summaries; names are HTML-escaped; empty sections say so. Read-only; the overview view's "Download company summary (HTML)" saves the same file (`asOf` defaults to today) |
 | `export_investor_update` | This month's investor update as a file: `format` `html` (default: one self-contained HTML file, inline CSS, no scripts, no external requests, print-friendly, A4 `@page` and `@media print` rules) or `markdown` (plain text). It holds the company name, the month, the key numbers with the change since the last update recorded as sent (rows with nothing entered left out), what became of last update's goals and asks (those with a status), highlights, lowlights, goals for next month and asks (an empty section says "None added yet."), the signoff and a footer with the date; the coaching flags are left out. Built by the same `buildInvestorUpdate` as `investor_update` and the update view, so every number matches; HTML is escaped and Markdown escapes `& < >`, so no raw script or markup; no links or external URLs are made. Attached as a `text/html` or `text/markdown` resource, opens the investor update view; `month` (YYYY-MM, default the month of `asOf`) and `asOf` (YYYY-MM-DD, default today) optional. Read-only; the update view's "Download investor update (HTML)" and "(Markdown)" save the same files |
 | `export_cap_table_csv` | The cap table as a round-trip CSV (see [Cap table CSV](#cap-table-csv)): a holder row per shareholder and an optionGrant row per option grant, with ids, strike, exercised, afterRound and vesting; attached as a `.cap-table.csv` file. Read-only; the cap table view's "Download cap table CSV" saves the same file |
+| `export_financials_csv` | The founder's numbers as CSV (see [Financials CSV](#financials-csv)), `kind` required: `runway` (the `runway_table` rows: month, cash, revenue, costs, netBurn, endCash), `cap_table` (exactly the `export_cap_table_csv` rows), `vesting` (every option grant month by month: grantId, holder, month, date, shares, vested, unvested) or `all` (one CSV with a `# runway`, `# cap_table` and `# vesting` section separated by a blank line). Optional `asOf` (YYYY-MM-DD, default today) and `months` (runway rows shown, default 12, at most the horizon). RFC 4180 quoting, LF line endings, plain numbers, ISO dates; attached as `<company>-<as of>.<kind>.csv` (`.financials.csv` for `all`); `structuredContent` is `{ kind, rows, columns, csv }`. An empty workspace gets a short message instead of a CSV. Read-only |
 | `import_cap_table_csv` | Import that CSV back: holders and option grants with ids, strike, exercised, afterRound and vesting. Strict: unknown columns, bad numbers, dates, kinds, vesting or duplicate ids are refused with the line number and nothing is saved; without `save: true` it only previews what would replace the saved shareholders and option grants |
 
 Four more tools (`fk_get_state`, `fk_save_section`, `fk_save_investor`, `fk_import_holders`) are visible only to the
@@ -339,6 +341,35 @@ secondaries and offers are left as they are; **preferred terms and pro rata righ
 cleared from replaced holders (the reply names any that were cleared). Use OCF for the whole cap table with those
 terms. The rules and limits are in
 [docs/ACCURACY.md](docs/ACCURACY.md#cap-table-csv-codesrccaptable-csvts-2026-12-23).
+
+### Financials CSV
+
+`export_financials_csv` exports the founder's numbers as CSV in one read-only download. `kind` is required:
+
+- **`runway`**: the `runway_table` rows for the saved plan (the same simulation, with the option exercise cash from the
+  cap table in cash today). Header `month,cash,revenue,costs,netBurn,endCash`: month 1..N (default 12, at most the
+  plan's `horizonMonths`; optional `months` changes it), the cash the month starts with, revenue, costs (payroll
+  including hires, opex, one-offs and cost of revenue, so costs − revenue = net burn), net burn and ending cash.
+- **`cap_table`**: exactly the rows `export_cap_table_csv` writes, under its fixed header
+  (`type,id,name,kind,shares,holder,strikePrice,exercised,grantDate,totalMonths,cliffMonths,afterRound`): a `holder`
+  row per shareholder, then an `optionGrant` row per option grant. The file name is the same
+  `<company>-<as of>.cap-table.csv`.
+- **`vesting`**: every option grant of `vesting_schedule` month by month (measured at `asOf`, default today). Header
+  `grantId,holder,month,date,shares,vested,unvested`: the cliff month (or month 1 without a cliff) through the end of
+  the vesting period, each on its vesting date (`YYYY-MM-DD`), with cumulative vested and remaining unvested shares. A
+  grant without a vesting period has one row with `month` and `date` blank and all its shares vested.
+- **`all`**: one CSV with those three sections in order, each under a `# runway`, `# cap_table` or `# vesting` line,
+  separated by one blank line. If a section has no data its header row is still written; if all three are empty the
+  reply is the empty-workspace message.
+
+Cells with a comma, double quote, newline or leading/trailing space are quoted RFC 4180 style (as in
+[Cap table CSV](#cap-table-csv)), lines end in LF with a final newline, numbers are plain (no currency symbols or
+thousands separators) and dates are ISO. The CSV is the text reply (after a short note) and is attached as a
+`text/csv` file; `structuredContent` is `{ kind, rows, columns, csv }` — the data row count (headers and `# kind`
+lines not counted; for `all` the three sections added up), the column names in order (for `all`, the three sections'
+columns without repeats) and the CSV text. The file is `<company>-<as of>.runway.csv`, `-vesting.csv` or `-financials.csv`
+(`-cap-table.csv` for `cap_table`, the same as `export_cap_table_csv`). A bad `kind` is an error naming the valid kinds. When nothing is saved for
+the requested kind, the reply is a short message per kind instead of a CSV. Read-only: nothing is changed.
 
 ## Prompts
 
@@ -516,6 +547,12 @@ Carta-class tooling keep the official records.
   other assistant result clears it. Taxes and debt other than convertible notes
   are ignored. Rules and sources:
   [docs/ACCURACY.md](docs/ACCURACY.md).
+- **Financials CSV** (`export_financials_csv`): one read-only CSV download for the founder's numbers, `kind` required:
+  `runway` (the `runway_table` rows: month, cash, revenue, costs, netBurn, endCash), `cap_table` (exactly the
+  `export_cap_table_csv` rows), `vesting` (every option grant month by month from `vestingSchedule`: grantId, holder,
+  month, date, shares, vested, unvested) or `all` (one CSV with a `# runway`, `# cap_table` and `# vesting` section
+  separated by a blank line). No separate math; RFC 4180 quoting, LF, plain numbers, ISO dates; attached as a CSV;
+  `structuredContent` is `{ kind, rows, columns, csv }`; an empty workspace gets a message, a bad kind an error.
 - **Not modelled**: SAFE anti-dilution and MFN, anti-dilution for a round's other preferred shares, pay-to-play
   for unconverted SAFEs or notes, compounding other than annual (each full 365 days) and day counts other than
   Actual/365, exit multiples, a note's own maturity terms, new SAFEs or notes between priced rounds, secondary sales between

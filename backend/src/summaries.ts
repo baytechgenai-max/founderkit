@@ -46,6 +46,7 @@ import {
   type RoundScenario,
   type RoundScenarioOptions,
   runwayTable,
+  runwayTableMonthRows,
   runwayText,
   runwayWithOptionCash,
   simulateRunway,
@@ -243,17 +244,7 @@ export function runwayTableReport(ws: Workspace, patch: RunwayPlanPatch = {}, op
   const table = runwayTable(plan, { months: opts.months });
   const r = table.simulation;
   const horizon = r.input.horizonMonths;
-  const round2 = (n: number): number => Math.round(n * 100) / 100;
-  const months: RunwayTableMonth[] = table.months.map((m) => ({
-    month: m.month,
-    label: m.label,
-    startCash: m.startCash,
-    revenue: m.revenue,
-    // Cash costs: payroll, opex and one-offs plus cost of revenue (revenue less gross profit), so costs - revenue = netBurn.
-    costs: round2(m.payroll + m.opex + m.oneOffs + (m.revenue - m.grossProfit)),
-    netBurn: m.netBurn,
-    endCash: m.endCash,
-  }));
+  const months: RunwayTableMonth[] = runwayTableMonthRows(table);
   const out: RunwayTableReport = { months, cashOutMonth: r.cashOutMonth, runwayMonths: r.runwayMonths, lines: [] };
   if (r.status === 'not-started') {
     out.lines = ['Runway table: not set up yet.', ...r.insights.map((i) => `- ${i}`)];
