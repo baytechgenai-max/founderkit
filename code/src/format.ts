@@ -8,9 +8,10 @@ const HUGE = '10¹⁸';
  * not "-0.0", so no "-0%" or "-0.00x" reaches a founder.
  */
 export function toFixedSigned(x: number, digits: number): string {
-  // Far beyond any real figure (runaway growth over 120 months), a bound in words rather than
-  // 19 digits or an exponent: "4.6e+40%" reads as garbage to a founder, and `toFixed`'s own
-  // exponent form was once cut by `trimZeros` ("4.5e+40" to "4.5e+4").
+  // Far beyond any real figure, a bound in words rather than 19 digits or an exponent:
+  // "4.6e+40%" reads as garbage to a founder, and `toFixed`'s own exponent form was once cut by
+  // `trimZeros` ("4.5e+40" to "4.5e+4"). Percentages and ratios hit the 1,000 ceiling first
+  // (fmtPct, fmtRatio, fmtMultiple); uncapped values like runway months still land here.
   if (Math.abs(x) >= 1e18) return x > 0 ? `over ${HUGE}` : `below -${HUGE}`;
   const s = x.toFixed(digits);
   return s.startsWith('-') && Number(s) === 0 ? s.slice(1) : s;
@@ -113,9 +114,41 @@ export function currencyDecimals(currency = 'USD'): number {
   return digits;
 }
 
+/** Past this a percentage, multiple or payback reads "over 1,000<unit>", not 16 digits. */
+export const RATIO_CEILING = 1000;
+
+/**
+ * A percentage: "4.3%", "-0.1%". Past 1,000% (or below -1,000%) it reads "over 1,000%" /
+ * "below -1,000%", the same ceiling as pipeline coverage (fmtProgressPct): nonsense inputs
+ * (a sub-cent CAC against trillions) printed "10000009536652.3%" below the 10^18 bound.
+ */
 export function fmtPct(n: number, digits = 1): string {
   if (!Number.isFinite(n)) return '–';
+  if (n > RATIO_CEILING) return 'over 1,000%';
+  if (n < -RATIO_CEILING) return 'below -1,000%';
   return `${trimZeros(n, digits)}%`;
+}
+
+/**
+ * A ratio in its own unit ("7.5 mo", "3.07x", "+2.0 points") with the same 1,000 ceiling as
+ * fmtPct: "over 1,000x", "over 1,000 mo". Below it, toFixedSigned plus the suffix (" mo", "x").
+ */
+export function fmtRatio(n: number, suffix: string, digits = 2): string {
+  if (!Number.isFinite(n)) return '–';
+  if (n > RATIO_CEILING) return `over 1,000${suffix}`;
+  if (n < -RATIO_CEILING) return `below -1,000${suffix}`;
+  return `${toFixedSigned(n, digits)}${suffix}`;
+}
+
+/**
+ * A multiple of invested capital (proceeds / invested) as the reports write it: 1x, 1.1x,
+ * 3.18x (2 decimals, trailing zeros dropped), past 1,000 "over 1,000x".
+ */
+export function fmtMultiple(m: number): string {
+  if (!Number.isFinite(m)) return '–';
+  if (m > RATIO_CEILING) return 'over 1,000x';
+  if (m < -RATIO_CEILING) return 'below -1,000x';
+  return `${Number(toFixedSigned(m, 2))}x`;
 }
 
 export function fmtNum(n: number): string {
@@ -131,7 +164,7 @@ export function fmtNum(n: number): string {
  */
 export function fmtProgressPct(n: number): string {
   if (Number.isNaN(n)) return '–';
-  if (n > 1000) return 'over 1,000%';
+  if (n > RATIO_CEILING) return 'over 1,000%';
   const r = n < 100 ? Math.min(99, Math.round(n)) : Math.round(n);
   return `${(r || 0).toLocaleString('en-US')}%`;
 }

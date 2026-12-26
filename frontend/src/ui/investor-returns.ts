@@ -9,7 +9,7 @@
  * structuredContent) never reaches the panel and leaves the view as it was. Unit-tested in
  * `frontend/test/investor-returns-panel.test.ts`.
  */
-import { fmtMoney, type CapRowKind } from '@founderkit/core';
+import { fmtMoney, fmtMultiple, type CapRowKind } from '@founderkit/core';
 import { esc } from './components';
 
 /** One investor row of the `investor_returns` result (structuredContent.investors[i]). */
@@ -111,10 +111,7 @@ export function investorReturnsAfterResult(current: InvestorReturnsView | null, 
 
 const kindLabel = (k: string): string => (k === 'new-investor' ? 'new investor' : k === 'pro-rata' ? 'pro rata' : k === 'safe' ? 'SAFE' : k);
 
-/** A multiple as the assistant writes it: 0.67x, 1x, 5.05x (2 decimals, trailing zeros dropped). */
-const fmtMult = (m: number): string => (Number.isFinite(m) ? `${Number(m.toFixed(2))}x` : '–');
-
-const ratio = (proceeds: number, invested: number): string => (invested > 0 ? fmtMult(proceeds / invested) : '–');
+const ratio = (proceeds: number, invested: number): string => (invested > 0 ? fmtMultiple(proceeds / invested) : '–');
 
 /** Who reaches a best or worst multiple and at which price(s): "Cedar Angels at $50M", "3 investors at $5M". */
 function atSummary(who: InvestorReturnRowView[], key: 'bestAt' | 'worstAt', c: string): string {
@@ -134,9 +131,9 @@ export function investorReturnsPanel(ir: InvestorReturnsView | null | undefined,
   const body = ir.investors
     .map((inv) => {
       const cells = inv.proceeds
-        .map((p, i) => `<td>${esc(fmtMoney(p, c))} <span class='ir-x'>${esc(fmtMult(inv.multiples[i]!))}</span></td>`)
+        .map((p, i) => `<td>${esc(fmtMoney(p, c))} <span class='ir-x'>${esc(fmtMultiple(inv.multiples[i]!))}</span></td>`)
         .join('');
-      return `<tr><th scope='row'>${esc(inv.holder)} <span class='muted'>${esc(kindLabel(inv.kind))}</span></th><td>${esc(fmtMoney(inv.invested, c))}</td>${cells}<td>${esc(fmtMult(inv.bestMultiple))} <span class='muted'>at ${esc(fmtMoney(inv.bestAt, c))}</span></td><td>${esc(fmtMult(inv.worstMultiple))} <span class='muted'>at ${esc(fmtMoney(inv.worstAt, c))}</span></td></tr>`;
+      return `<tr><th scope='row'>${esc(inv.holder)} <span class='muted'>${esc(kindLabel(inv.kind))}</span></th><td>${esc(fmtMoney(inv.invested, c))}</td>${cells}<td>${esc(fmtMultiple(inv.bestMultiple))} <span class='muted'>at ${esc(fmtMoney(inv.bestAt, c))}</span></td><td>${esc(fmtMultiple(inv.worstMultiple))} <span class='muted'>at ${esc(fmtMoney(inv.worstAt, c))}</span></td></tr>`;
     })
     .join('');
   const totalInvested = ir.investors.reduce((t, inv) => t + inv.invested, 0);
@@ -153,7 +150,7 @@ export function investorReturnsPanel(ir: InvestorReturnsView | null | undefined,
     const worstM = Math.min(...ir.investors.map((i) => i.worstMultiple));
     const best = ir.investors.filter((i) => i.bestMultiple === bestM);
     const worst = ir.investors.filter((i) => i.worstMultiple === worstM);
-    summary = `<p class='ir-summary'><b>Best exit ${esc(fmtMult(bestM))}</b> (${esc(atSummary(best, 'bestAt', c))}). <b>Worst exit ${esc(fmtMult(worstM))}</b> (${esc(atSummary(worst, 'worstAt', c))}).</p>`;
+    summary = `<p class='ir-summary'><b>Best exit ${esc(fmtMultiple(bestM))}</b> (${esc(atSummary(best, 'bestAt', c))}). <b>Worst exit ${esc(fmtMultiple(worstM))}</b> (${esc(atSummary(worst, 'worstAt', c))}).</p>`;
   }
   const commonNote = ir.common.holders.length
     ? (() => {

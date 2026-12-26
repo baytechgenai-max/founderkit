@@ -32,7 +32,7 @@ import {
   type PayToPlayOutcome,
   type PricedRound,
 } from './captable';
-import { fmtMoney, fmtNum, fmtPct, fmtSharePrice } from './format';
+import { fmtMoney, fmtNum, fmtPct, fmtRatio, fmtSharePrice } from './format';
 
 /** At most this many rounds after the priced round. */
 export const MAX_LATER_ROUNDS = 4;
@@ -401,7 +401,7 @@ export function computeRoundPath(raw: RoundPathInput): RoundPath {
       }
     }
     insights.push(
-      `${r.roundName}: ${fmtMoney(stages[i + 1]!.investment!, currency)} at ${fmtMoney(r.preMoney!, currency)} pre-money, ${fmtSharePrice(r.pricePerShare!, currency)} a share (${step >= 1 ? `${step.toFixed(2)}x` : `down ${fmtPct((1 - step) * 100)}`} on ${results[i - 1]!.roundName}).`,
+      `${r.roundName}: ${fmtMoney(stages[i + 1]!.investment!, currency)} at ${fmtMoney(r.preMoney!, currency)} pre-money, ${fmtSharePrice(r.pricePerShare!, currency)} a share (${step >= 1 ? fmtRatio(step, 'x', 2) : `down ${fmtPct((1 - step) * 100)}`} on ${results[i - 1]!.roundName}).`,
     );
     if (step < 1) {
       const p2pNote = later[i - 1]?.payToPlay !== undefined ? ' Pay-to-play is applied to existing preferred holders that do not participate.' : '';

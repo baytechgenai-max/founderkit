@@ -37,6 +37,7 @@ import {
   fmtAmount,
   fmtMetric,
   fmtMoney,
+  fmtMultiple,
   fmtNum,
   fmtPct,
   fmtSharePrice,
@@ -518,9 +519,6 @@ export interface ExitScenarioReport {
   scenarios: ExitScenario[];
   lines: string[];
 }
-
-/** Proceeds / invested as a multiple: 1x, 1.1x, 3.18x, 20.22x. */
-const fmtMultiple = (m: number): string => `${Number(m.toFixed(2))}x`;
 
 /** A compact aligned table: the first column left, the rest right; no trailing spaces. */
 function alignedTable(headers: string[], rows: string[][]): string[] {

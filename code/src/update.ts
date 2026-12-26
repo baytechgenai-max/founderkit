@@ -6,7 +6,7 @@
  * The narrative (highlights, lowlights, asks) comes from the conversation: the assistant writes it from
  * what the founder said. Every number comes from here.
  */
-import { fmtAmount, fmtMoney, fmtNum, fmtPct, fmtProgressPct, toFixedSigned } from './format';
+import { fmtAmount, fmtMoney, fmtNum, fmtPct, fmtProgressPct, fmtRatio, RATIO_CEILING, toFixedSigned } from './format';
 import { computeMetrics, type MetricsInput } from './metrics';
 import { pipelineStats, type Investor } from './pipeline';
 import { runwayWithOptionCash, simulateRunway, type RunwayInput, type RunwayStatus } from './runway';
@@ -243,12 +243,23 @@ function moneyChange(d: number, currency: string): string {
   return d > 0 ? `+${fmtMoney(d, currency)}` : fmtMoney(d, currency);
 }
 
-/** ", +11.7%" of the earlier value; empty when that was 0 or the change rounds to 0.0%. */
+/** ", +11.7%" of the earlier value; empty when that was 0 or the change rounds to 0.0%. Past 1,000%: ", over 1,000%". */
 function relChange(now: number, before: number): string {
   if (before === 0) return '';
   const pct = ((now - before) / Math.abs(before)) * 100;
+  if (Math.abs(pct) > RATIO_CEILING) return `, ${fmtPct(pct)}`;
   const s = toFixedSigned(pct, 1);
   return Number(s) === 0 ? '' : `, ${pct > 0 ? '+' : ''}${s}%`;
+}
+
+/** "+2.0 points", "-5.0 points", or "over 1,000 points" / "below -1,000 points" past the ceiling. */
+function pointsChange(delta: number): string {
+  return Math.abs(delta) > RATIO_CEILING ? fmtRatio(delta, ' points', 1) : `${delta > 0 ? '+' : ''}${toFixedSigned(delta, 1)} points`;
+}
+
+/** "+0.25x", "-0.25x", or "over 1,000x" / "below -1,000x" past the ceiling. */
+function multipleChange(delta: number): string {
+  return Math.abs(delta) > RATIO_CEILING ? fmtRatio(delta, 'x', 2) : `${delta > 0 ? '+' : ''}${toFixedSigned(delta, 2)}x`;
 }
 
 const burnText = (n: number, c: string): string => (n < 0 ? `cash-flow positive by ${fmtMoney(-n, c)}/month` : `${fmtMoney(n, c)}/month`);
@@ -323,14 +334,14 @@ export function updateRows(now: UpdateFigures, before: UpdateFigures | null): Up
     const b = before?.growthPct ?? null;
     const a = now.growthPct;
     const delta = a !== null && b !== null ? a - b : null;
-    const pts = delta === null ? null : toFixedSigned(delta, 1);
+    const flat = delta === null || Number(toFixedSigned(delta, 1)) === 0;
     rows.push({
       key: 'growth',
       label: 'MoM MRR growth',
       now: a === null ? 'not entered' : fmtPct(a),
       before: before ? (b === null ? 'not entered' : fmtPct(b)) : null,
-      change: pts === null ? null : Number(pts) === 0 ? 'no change' : `${delta! > 0 ? '+' : ''}${pts} points`,
-      tone: pts === null || Number(pts) === 0 ? 'neutral' : delta! > 0 ? 'good' : 'bad',
+      change: delta === null ? null : flat ? 'no change' : pointsChange(delta),
+      tone: flat ? 'neutral' : delta! > 0 ? 'good' : 'bad',
       delta,
     });
   }
@@ -354,15 +365,15 @@ export function updateRows(now: UpdateFigures, before: UpdateFigures | null): Up
     const a = now.burnMultiple;
     const b = before?.burnMultiple ?? null;
     const delta = a !== null && b !== null ? a - b : null;
-    const s = delta === null ? null : toFixedSigned(delta, 2);
+    const flat = delta === null || Number(toFixedSigned(delta, 2)) === 0;
     rows.push({
       key: 'burnMultiple',
       label: 'Burn multiple',
-      now: a === null ? 'n/a' : `${toFixedSigned(a, 2)}x`,
-      before: before ? (b === null ? 'n/a' : `${toFixedSigned(b, 2)}x`) : null,
-      change: s === null ? null : Number(s) === 0 ? 'no change' : `${delta! > 0 ? '+' : ''}${s}x`,
+      now: a === null ? 'n/a' : fmtRatio(a, 'x', 2),
+      before: before ? (b === null ? 'n/a' : fmtRatio(b, 'x', 2)) : null,
+      change: delta === null ? null : flat ? 'no change' : multipleChange(delta),
       // A lower burn multiple is better.
-      tone: s === null || Number(s) === 0 ? 'neutral' : delta! < 0 ? 'good' : 'bad',
+      tone: flat ? 'neutral' : delta! < 0 ? 'good' : 'bad',
       delta,
     });
   }

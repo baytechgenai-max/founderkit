@@ -2,7 +2,7 @@
  * SaaS unit economics and efficiency metrics from one month of numbers.
  * Benchmarks are common investor rules of thumb, not guarantees; they vary by stage and model.
  */
-import { fmtMoney, fmtPct, toFixedSigned } from './format';
+import { fmtMoney, fmtPct, fmtRatio } from './format';
 
 export interface MetricsInput {
   /** MRR at the end of the month. */
@@ -264,7 +264,12 @@ export function computeMetrics(raw: MetricsInput): MetricsResult {
   return { metrics, startMrr, netNewMrr, insights, currency };
 }
 
-/** Human-readable metric value, e.g. "$1.2M", "4.3%", "7.5 mo", "3.07x". */
+/**
+ * Human-readable metric value, e.g. "$1.2M", "4.3%", "7.5 mo", "3.07x". Nonsense inputs
+ * (a sub-cent CAC against trillions) are capped at the pipeline's 1,000 ceiling:
+ * "over 1,000%", "over 1,000x", "over 1,000 mo" (below -1,000 for a negative ratio), never
+ * "1199999999999987.75x". The computed value and grade are unchanged.
+ */
 export function fmtMetric(m: Pick<Metric, 'value' | 'unit'>, currency = 'USD'): string {
   if (m.value === null || !Number.isFinite(m.value)) return '–';
   switch (m.unit) {
@@ -273,9 +278,9 @@ export function fmtMetric(m: Pick<Metric, 'value' | 'unit'>, currency = 'USD'): 
     case 'pct':
       return fmtPct(m.value);
     case 'months':
-      return `${toFixedSigned(m.value, 1)} mo`;
+      return fmtRatio(m.value, ' mo', 1);
     default:
-      return `${toFixedSigned(m.value, 2)}x`;
+      return fmtRatio(m.value, 'x', 2);
   }
 }
 

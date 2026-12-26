@@ -15,7 +15,7 @@
  */
 import { computeCapTable, type CapTableInput, type CapTableResult, type CapRow } from './captable';
 import { computeMetrics, fmtMetric, type MetricsInput } from './metrics';
-import { fmtMoney, fmtNum, fmtPct, fmtSharePrice, fmtStakePct, toFixedSigned } from './format';
+import { fmtMoney, fmtNum, fmtPct, fmtRatio, fmtSharePrice, fmtStakePct, toFixedSigned } from './format';
 import type { Investor } from './pipeline';
 import { computeRoundPath, laterRoundsOf } from './rounds';
 import { runwayWithOptionCash, simulateRunway, type RunwayInput, type RunwayStatus } from './runway';
@@ -287,7 +287,7 @@ function keyMetrics(ws: SummaryWorkspace, startMonth: string, asOf: string, curr
     if (figures.customers !== null) out.push({ label: 'Customers', value: fmtNum(figures.customers) });
     if (figures.burnMultiple !== null) {
       const grade = gradeOf('burnMultiple');
-      out.push({ label: 'Burn multiple', value: `${toFixedSigned(figures.burnMultiple, 2)}x`, ...(grade ? { grade } : {}) });
+      out.push({ label: 'Burn multiple', value: fmtRatio(figures.burnMultiple, 'x', 2), ...(grade ? { grade } : {}) });
     }
   }
   if (figures.committed !== null) {

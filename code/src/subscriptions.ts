@@ -21,7 +21,7 @@
  */
 import { decimalEvidence, parseAmount, readCsvRows, type CsvDelimiter, type CsvLine, type DecimalMark } from './csv';
 import { monthName } from './financials';
-import { currencySymbol } from './format';
+import { currencySymbol, fmtPct } from './format';
 import type { MetricsInput } from './metrics';
 
 export type SubscriptionSource = 'stripe' | 'paddle' | 'lemonsqueezy' | 'polar' | 'recurly' | 'revenuecat';
@@ -827,7 +827,6 @@ export function subscriptionPlan(imp: SubscriptionImport, ws: { metrics: Metrics
   return plan;
 }
 
-const pct = (v: number): string => `${Number(v.toFixed(1))}%`;
 /** Money to the cent (MRR movements are small; the compact $1.2K form would hide them). */
 export const fmtCents = (n: number, currency = 'USD'): string => `${n < 0 ? '-' : ''}${currencySymbol(currency)}${Math.abs(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
@@ -838,9 +837,9 @@ export function describeSubscriptionPlan(imp: SubscriptionImport, plan: Subscrip
   const c = imp.currency ?? currency;
   const lines = [
     `Read ${plural(imp.rows, 'subscription')} from the ${imp.vendor} export (${plural(imp.subscriptions.length, 'paying subscription')}); MRR month by month from ${monthName(imp.months[0]!.month)} to ${monthName(imp.month!)} (UTC, measured at each month's end). Using ${monthName(imp.month!)}.`,
-    `${monthName(p.month)}: MRR ${fmtCents(p.startMrr, c)} + new ${fmtCents(p.newMrr, c)}${p.reactivationMrr ? ` + reactivated ${fmtCents(p.reactivationMrr, c)}` : ''} + expansion ${fmtCents(p.expansionMrr, c)} - contraction ${fmtCents(p.contractionMrr, c)} - churned ${fmtCents(p.churnedMrr, c)} = ${fmtCents(p.mrr, c)}; ${plural(p.customers, 'customer')}, ARPA ${p.arpa === null ? 'none' : fmtCents(p.arpa, c)}, logo churn ${p.logoChurnPct === null ? 'none (no customers at the start)' : `${pct(p.logoChurnPct)} (${p.churnedCustomers} of ${p.startCustomers})`}.`,
+    `${monthName(p.month)}: MRR ${fmtCents(p.startMrr, c)} + new ${fmtCents(p.newMrr, c)}${p.reactivationMrr ? ` + reactivated ${fmtCents(p.reactivationMrr, c)}` : ''} + expansion ${fmtCents(p.expansionMrr, c)} - contraction ${fmtCents(p.contractionMrr, c)} - churned ${fmtCents(p.churnedMrr, c)} = ${fmtCents(p.mrr, c)}; ${plural(p.customers, 'customer')}, ARPA ${p.arpa === null ? 'none' : fmtCents(p.arpa, c)}, logo churn ${p.logoChurnPct === null ? 'none (no customers at the start)' : `${fmtPct(p.logoChurnPct)} (${p.churnedCustomers} of ${p.startCustomers})`}.`,
     imp.nrr12
-      ? `Net revenue retention over 12 months: ${pct(imp.nrr12.pct)} (the ${plural(imp.nrr12.customers, 'customer')} paying at the end of ${monthName(imp.nrr12.from)}: ${fmtCents(imp.nrr12.thenMrr, c)} then, ${fmtCents(imp.nrr12.nowMrr, c)} now).`
+      ? `Net revenue retention over 12 months: ${fmtPct(imp.nrr12.pct)} (the ${plural(imp.nrr12.customers, 'customer')} paying at the end of ${monthName(imp.nrr12.from)}: ${fmtCents(imp.nrr12.thenMrr, c)} then, ${fmtCents(imp.nrr12.nowMrr, c)} now).`
       : `Net revenue retention over 12 months: not computed, the export has less than 12 months of paying history before ${monthName(imp.month!)}.`,
   ];
   for (const ch of plan.changes) lines.push(`${ch.label}: ${ch.from === null ? 'not set' : ch.field === 'customers' || ch.field === 'newCustomers' ? String(ch.from) : fmtCents(ch.from, c)} -> ${ch.field === 'customers' || ch.field === 'newCustomers' ? String(ch.to) : fmtCents(ch.to, c)}${ch.why ? ` (${ch.why})` : ''}`);
