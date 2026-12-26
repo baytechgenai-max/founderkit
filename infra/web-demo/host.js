@@ -411,6 +411,8 @@ const PROMPTS = [
           : `I ran the cap table audit and opened it at the top of the cap table view: ${last}`;
       return `${head}. Each finding says what to fix and the holder or field it concerns; Close hides the panel (planning model, not legal advice).`;
     },
+  },
+  {
     // Round 38: the investor returns panel in the cap table view (proceeds by investor at each exit price).
     q: 'If we sell for $5M, $10M or $25M, what does each investor make on their money?',
     run: () => ['investor_returns', { exitPrices: [5000000, 10000000, 25000000] }],
