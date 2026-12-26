@@ -10,13 +10,11 @@
  * Env:   FOUNDERKIT_HOME (workspace directory), PORT
  */
 import { promises as fs } from 'node:fs';
-import { createServer as createHttpServer } from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { hostHeaderValidation, localhostHostValidation, toNodeHandler } from '@modelcontextprotocol/node';
-import { createMcpHandler } from '@modelcontextprotocol/server';
 import { serveStdio } from '@modelcontextprotocol/server/stdio';
 import { VERSION, createFounderKitServer } from './server';
+import { createFounderKitHttpServer, parseAllowedHosts, parsePort } from './http';
 import { Store } from './store';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -70,7 +68,7 @@ async function main(): Promise<void> {
         'Options:',
         '  --port <n>                     HTTP port (default 3333, or $PORT)',
         '  --host <addr>                  HTTP bind address (default 127.0.0.1)',
-        '  --allowed-hosts <a,b>          Extra Host header values to accept (e.g. your tunnel domain)',
+        '  --allowed-hosts <a,b>          Extra Host and Origin hostnames to accept (e.g. your tunnel domain)',
         '',
         'Environment:',
         '  FOUNDERKIT_HOME                Workspace directory (default ~/.founderkit)',
@@ -90,53 +88,43 @@ async function main(): Promise<void> {
     return;
   }
 
-  const port = Number(flag('--port') ?? process.env.PORT ?? 3333);
+  const port = parsePort(flag('--port') ?? process.env.PORT);
   const host = flag('--host') ?? '127.0.0.1';
-  const extraHosts = (flag('--allowed-hosts') ?? '')
-    .split(',')
-    .map((h) => h.trim())
-    .filter(Boolean);
-  const validateHost =
-    extraHosts.length > 0 ? hostHeaderValidation(['localhost', '127.0.0.1', '[::1]', ...extraHosts]) : localhostHostValidation();
+  const extraHosts = parseAllowedHosts(flag('--allowed-hosts'));
 
-  // One handler serves both the 2024-2025 era (stateless) and the 2026-07-28 era.
+  // One stateless handler serves both the 2024-2025 era and the 2026-07-28 era.
   const onerror = (err: Error): void => console.error('[founderkit]', err.message);
-  const handleMcp = toNodeHandler(createMcpHandler(factory, { legacy: 'stateless', onerror }), { onerror });
+  const httpServer = createFounderKitHttpServer({ store, html, allowedHosts: extraHosts, onerror });
 
-  const httpServer = createHttpServer(async (req, res) => {
-    try {
-      const url = new URL(req.url ?? '/', 'http://localhost');
-      // Browser-based hosts (inspectors, basic-host) call from another origin.
-      res.setHeader('Access-Control-Allow-Origin', req.headers.origin ?? '*');
-      res.setHeader('Access-Control-Allow-Headers', '*');
-      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS');
-      res.setHeader('Access-Control-Expose-Headers', 'Mcp-Session-Id');
-      res.setHeader('Vary', 'Origin');
-      if (req.method === 'OPTIONS') {
-        res.writeHead(204).end();
-        return;
-      }
-      if (url.pathname === '/health') {
-        res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ ok: true, version: VERSION }));
-        return;
-      }
-      if (url.pathname !== '/mcp') {
-        res.writeHead(404, { 'content-type': 'text/plain' }).end('FounderKit MCP server. The endpoint is /mcp\n');
-        return;
-      }
-      if (!validateHost(req, res)) return;
-      await handleMcp(req, res);
-    } catch (err) {
-      console.error('[founderkit]', err);
-      if (!res.headersSent) res.writeHead(500, { 'content-type': 'text/plain' });
-      res.end('Internal error');
-    }
+  httpServer.on('error', (err: NodeJS.ErrnoException) => {
+    const reason =
+      err.code === 'EADDRINUSE'
+        ? `port ${port} on ${host} is already in use. Start with --port <n> to pick another port.`
+        : err.message;
+    console.error(`[founderkit] could not start the HTTP server: ${reason}`);
+    process.exit(1);
   });
 
   httpServer.listen(port, host, () => {
-    console.error(`[founderkit] ${VERSION} listening on http://${host}:${port}/mcp  Workspace: ${store.file}`);
+    // With --port 0 the OS picked a free port: log the one actually bound.
+    const address = httpServer.address();
+    const boundPort = address !== null && typeof address === 'object' ? address.port : port;
+    console.error(`[founderkit] ${VERSION} listening on http://${host}:${boundPort}/mcp  Workspace: ${store.file}`);
   });
-  const shutdown = () => httpServer.close(() => process.exit(0));
+  const shutdown = () => {
+    // Keep-alive sockets are idle: close them at once. A request still in flight gets a short grace, then any
+    // connection left open (a stalled body, a long-lived SSE stream) is closed so Ctrl-C always exits.
+    const force = setTimeout(() => {
+      httpServer.closeAllConnections();
+      process.exit(0);
+    }, 3_000);
+    force.unref();
+    httpServer.close(() => {
+      clearTimeout(force);
+      process.exit(0);
+    });
+    httpServer.closeIdleConnections();
+  };
   process.on('SIGINT', shutdown);
   process.on('SIGTERM', shutdown);
 }

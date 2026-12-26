@@ -646,7 +646,14 @@ Set `FOUNDERKIT_HOME=./data/local` to keep a development workspace inside the cl
 - **"UI bundle is missing" in the view.** The frontend was not built. Run `npm run build`.
 - **The HTTP server rejects the host.** It only accepts local `Host` headers. For a tunnel you control, pass
   `--allowed-hosts your-tunnel.example`.
-- **Port 3333 is in use.** Start with `--port 3400` (or set `PORT`).
+- **A browser call gets `403 Invalid Origin`.** Cross-origin browser requests are accepted only from `localhost`,
+  `127.0.0.1`, `[::1]` and the hostnames given with `--allowed-hosts` (the browser's `Origin` hostname must be on
+  that list; a non-browser client sends no `Origin` and is unaffected). Pass the page's host, e.g.
+  `--allowed-hosts dev.example`.
+- **`413 Payload Too Large` or `408 Request Timeout`.** Request bodies are capped at 4 MiB, headers must arrive
+  within 30 seconds and the whole request within 120 seconds. A client that stalls is disconnected; ordinary tool
+  calls are a few kilobytes to a few hundred kilobytes.
+- **Port 3333 is in use.** Start with `--port 3400` (or set `PORT`; `--port 0` picks a free port and logs it).
 - **Where is my data?** `~/.founderkit/workspace.json`, or `$FOUNDERKIT_HOME/workspace.json`. Delete it to start
   over; an unreadable file is kept as `workspace.json.corrupt-<timestamp>` at the next save.
 - **Dates look off.** "Today" and the first projected month use your machine's local calendar, not UTC.

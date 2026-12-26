@@ -4,6 +4,18 @@ All notable changes are listed here. Versions follow semantic versioning.
 
 ## 0.1.0 (unreleased)
 
+- **HTTP transport hardening** (`backend/src/http.ts`; `backend/src/index.ts` is now a thin CLI wrapper): the
+  server checks `Host` and `Origin` before every path (so `/health` and CORS preflights are guarded too) and
+  sends CORS headers only to allowed origins, reflecting the request's own origin instead of any `Origin`. A
+  request with a foreign `Origin` gets `403` and no CORS headers (browsers on `localhost`, `127.0.0.1`, `[::1]`
+  and any `--allowed-hosts` hostname work; non-browser clients send no `Origin`). `--allowed-hosts` accepts
+  hostnames with or without scheme, port or path and is case-insensitive; `*` is not a wildcard. Explicit
+  timeouts: headers 30 s, whole request 120 s (`408`), checked every 5 s; bodies over 4 MiB get `413` with
+  `connection: close`. `/health` answers only `GET`/`HEAD` (`405` otherwise). `--port 0` logs the port the OS
+  bound, an invalid `--port` and a port already in use exit 1 with a plain message instead of a stack trace, and
+  `SIGINT`/`SIGTERM` closes idle keep-alive sockets at once and force-closes anything still open after 3 s.
+  Stateless sessions (no `Mcp-Session-Id`, `GET`/`DELETE` on `/mcp` are `405`) and error codes (400 parse,
+  400 `-32600`, 405 method, 406 Accept, 413 body, 415 Content-Type, 403 host/origin) are covered by new tests.
 - **SAFE and note scenarios** (new read-only tool `safe_scenarios`; `safeScenarios` in `@founderkit/core`): what
   one SAFE or convertible note converts to at 1 to 10 next-round pre-money valuations (default 0.5x, 0.75x, 1x,
   1.5x and 2x its valuation cap). Pick a saved SAFE or note by `id` or 0-based `index` (SAFEs first, then notes;

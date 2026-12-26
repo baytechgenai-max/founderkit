@@ -191,8 +191,11 @@ browser for design work, where it runs in demo mode on bundled sample data.
   goes to stderr.
 - **Streamable HTTP** (`--http`) uses the SDK's web handler (`createMcpHandler`) adapted to Node, so it serves
   both the 2024-2025 request era and the 2026-07-28 era. Each stateless request gets a fresh server sharing one
-  store. It binds to `127.0.0.1`, rejects foreign `Host` headers, and has no authentication; it is meant for
-  local use and dev hosts, behind your own proxy if you ever expose it.
+  store: no session id is issued, a client-sent one is ignored, and `GET`/`DELETE` on `/mcp` are `405`. It binds
+  to `127.0.0.1`, rejects foreign `Host` headers and foreign `Origin` headers (CORS headers go only to local and
+  `--allowed-hosts` origins), caps request bodies at 4 MiB (`413`), and times out stalled headers (30 s) and
+  requests (120 s) with `408` (`backend/src/http.ts`). It has no authentication; it is meant for local use and
+  dev hosts, behind your own proxy if you ever expose it.
 
 ## Deliberate limits
 

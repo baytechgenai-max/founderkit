@@ -18,8 +18,12 @@ not open a public issue for an exploit.
 ## Deployment notes
 
 - The HTTP transport binds to `127.0.0.1`, rejects requests whose `Host` header is not local (unless you pass
-  `--allowed-hosts` for a tunnel you control) and sets permissive CORS so browser-based hosts can call it. It has
-  **no authentication**. Do not expose it to an untrusted network without a proxy that adds authentication.
+  `--allowed-hosts` for a tunnel you control), and accepts cross-origin browser requests only from local or
+  `--allowed-hosts` origins: a request with another `Origin` gets `403` with no CORS headers, so a web page you
+  visit cannot call the local server. Requests without an `Origin` header (non-browser clients such as Claude on
+  the web or ChatGPT through a tunnel) are allowed. Request bodies are capped at 4 MiB (`413`), headers must
+  arrive within 30 s and the whole request within 120 s (`408`). It has **no authentication**. Do not expose it
+  to an untrusted network without a proxy that adds authentication.
 - The Docker image runs as the unprivileged `node` user with the workspace on a volume. The compose file publishes
   the port on `127.0.0.1` only.
 - Tool arguments coming from a model are validated with zod before anything is written. Workspace contents are
