@@ -241,3 +241,10 @@ the window is the length of a rename instead of the whole save.
 **Lock ages:** no file time is used (a network drive or VM stamps it with another clock). A lock from this boot is
 aged by the monotonic clock it records; a lock from another machine by how long the waiter has seen it unchanged,
 so such a lock left by a crash now costs the next save up to 10 s once, even when its file time is old.
+
+**Amended 2026-12-26 (round 39, log `logs/2026-12-26-r39-founder-tmp-litter.md`):** the same `LockLost` refusal
+now also applies when the holder's own lock is within 250 ms of the stale time (a waiter may take it over from
+the stale time on, so the rename must start clear of it), and the lock is checked before an unreadable workspace
+is moved aside, not only before the rename. Temp files left by a save that crashed before its rename are removed
+by the next save under the lock: one from this boot whose pid is gone (temp names now record the boot), or one
+older than 10 minutes. The check and the rename remain two steps (Node has no atomic compare-and-swap rename).

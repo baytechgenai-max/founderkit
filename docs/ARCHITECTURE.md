@@ -116,7 +116,11 @@ server process, so the queue alone cannot order two chats: each update also hold
 from two hosts cannot interleave. No file time is trusted, since a network drive or a VM stamps it with another
 clock: a lock from this boot is aged by the monotonic clock it records, and one from elsewhere by how long the
 waiter has seen it unchanged. A holder past half the stale time re-reads its token before the rename and refuses
-the write (`LockLost`) if it was taken over. A lock's pid is trusted only in the boot that wrote it (`lockMachine()`: the
+the write (`LockLost`) if it was taken over, or if the lock is within 250 ms of the stale time (so a rename never
+starts when a waiter may take the lock over before it finishes; the check and the rename remain two steps, since
+POSIX rename has no compare-and-swap). Under the lock, before it writes, a save removes temp files left by saves
+that died before their rename (`workspace.json.<pid>.<boot>-<id>.tmp`): when the boot in the name is this one and
+its pid no longer runs, or when the file is older than 10 minutes (a save holds its temp file for milliseconds). A lock's pid is trusted only in the boot that wrote it (`lockMachine()`: the
 Linux boot id plus pid namespace, elsewhere the boot time from `os.uptime()`), not by host name, which on macOS
 follows the network; a lock from another machine or boot waits for the age rule. A folder that cannot be written (read-only, full disk) fails a save with
 `WorkspaceNotWritable`, a message in words that names the folder, and nothing is written; on a first run there,

@@ -23,6 +23,13 @@ All notable changes are listed here. Versions follow semantic versioning.
   `readSubscriptions` refuse an unreadable `month` / `currentMonth` with an error instead of throwing or looping
   forever (`month: 'garbage'` ran the month loop until out of memory). `ocfNumeric` and the OCF export write
   whole share counts from 1e21 up with every digit instead of `1e+22` (which OCF 1.2.1 refuses).
+- **Crashed saves leave no temp files behind, and the save fence is tighter**: a save that died between writing
+  its temp file and renaming it used to leave `workspace.json.<pid>.<id>.tmp` for ever (litter; the workspace was
+  never touched). Each save now removes such leftovers under the lock before writing: one from this boot whose
+  pid no longer runs, or any older than 10 minutes (temp files now record the boot, as the lock does, so a pid
+  from another machine or a shared drive is not trusted). A save whose lock is within 250 ms of the 10 s stale
+  time is refused (`LockLost`) instead of renaming where another process could take the lock over; and the lock
+  is checked before an unreadable workspace file is moved aside, so a newer save is never moved to a backup.
 - **SAFE and note scenarios** (new read-only tool `safe_scenarios`; `safeScenarios` in `@founderkit/core`): what
   one SAFE or convertible note converts to at 1 to 10 next-round pre-money valuations (default 0.5x, 0.75x, 1x,
   1.5x and 2x its valuation cap). Pick a saved SAFE or note by `id` or 0-based `index` (SAFEs first, then notes;
