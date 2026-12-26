@@ -203,6 +203,10 @@ describe('cofounder_split report: defaults, no cliff and warnings', () => {
     expect(report.cofounders.map((c) => c.percentage)).toEqual([75, 25]);
     expect(report.factorWeights).toEqual([{ factor: 'role', weight: 1, weightPct: 100 }]);
     const text = report.lines.join('\n');
+    // Every share shows two decimals, even a round 75% or 25%: the column adds up to 100.00%.
+    expect(text).toMatch(/ {2}Ana +– +3 +3 +75\.00%/);
+    expect(text).toMatch(/ {2}Ben +– +1 +1 +25\.00%/);
+    expect(text).toMatch(/ {2}Total +4 +100\.00%/);
     expect(text).toContain('Factor weights: role 100% (relative;');
     expect(text).toContain('starting 2026-12-26; cliff date 2027-12-26; fully vested 2030-12-26.');
     expect(report.warnings).toEqual([]);

@@ -1137,7 +1137,7 @@ export function cofounderSplitReport(input: CofounderSplitInput, opts: Cofounder
     c.title ?? '–',
     ...factors.map((f) => num(c.scores[f])),
     num(c.points),
-    fmtPct(c.percentage, 2),
+    `${c.percentage.toFixed(2)}%`,
   ]);
   rows.push(['Total', '', ...factors.map(() => ''), num(res.totalPoints), '100.00%']);
   lines.push(...alignedTable(headers, rows).map((l) => `  ${l}`));
