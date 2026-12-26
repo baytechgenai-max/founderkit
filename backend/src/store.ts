@@ -877,6 +877,18 @@ let corruptBackupSeq = 0;
 const LOCK_STALE_MS = 10_000;
 /** Waiting longer than this for a live lock gives up with an error instead of hanging the tool call. */
 const LOCK_WAIT_MS = 15_000;
+/**
+ * A temp file left by a save that never renamed it is removed once it is this old, whoever
+ * wrote it. A save keeps its temp file for milliseconds (write, fence, rename); one stuck for
+ * ten minutes belongs to a hung or dead writer.
+ */
+const LOCK_TMP_STALE_MS = 10 * 60_000;
+/**
+ * How far before the stale time a save's fence refuses the rename: the fence reads the lock
+ * and checks the time, then renames, and a waiter may take the lock over once it is older
+ * than the stale time. A rename that starts at least this much earlier cannot be overtaken.
+ */
+const LOCK_FENCE_MARGIN_MS = 250;
 
 /** Lock timing; tests shorten it, the server uses the defaults. */
 export interface LockTiming {
@@ -884,6 +896,8 @@ export interface LockTiming {
   lockStaleMs?: number;
   /** A save waits this long for a live lock, then gives up with an error (default 15 s). */
   lockWaitMs?: number;
+  /** A leftover temp file untouched this long is removed even if its pid runs (default 10 min). */
+  tmpStaleMs?: number;
 }
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
@@ -1016,11 +1030,37 @@ function processRuns(pid: unknown): boolean {
   }
 }
 
+/**
+ * The temp file a save writes beside `file`: `workspace.json.<pid>.<machine>-<id>.tmp`. The
+ * machine (the same value the lock records; `:` becomes `-` so the name works on Windows) is
+ * what makes a pid in the name mean something: a leftover temp file is only judged by its
+ * pid when its boot is ours (see `Store.cleanLeftoverTemps`).
+ */
+export function saveTempFile(file: string, pid: number, machine: string, id: string): string {
+  return `${file}.${pid}.${machine.replace(':', '-')}.${id}.tmp`;
+}
+
+/** A leftover temp file's owner, from its name; null for any other file. */
+function parseSaveTemp(base: string, name: string): { pid: number; machine: string | null; id: string } | null {
+  if (!name.startsWith(`${base}.`) || !name.endsWith('.tmp')) return null;
+  const parts = name.slice(base.length + 1, -'.tmp'.length).split('.');
+  const hex8 = /^[0-9a-f]{8}$/;
+  // Current format: <pid>.<boot or linux>-<...>.<8 hex>. Older saves: <pid>.<8 hex>.
+  if (parts.length === 3 && /^\d+$/.test(parts[0]!) && /^(boot-\d+|linux-[0-9a-f]{16})$/.test(parts[1]!) && hex8.test(parts[2]!)) {
+    return { pid: Number(parts[0]), machine: parts[1]!.replace('-', ':'), id: parts[2]! };
+  }
+  if (parts.length === 2 && /^\d+$/.test(parts[0]!) && hex8.test(parts[1]!)) {
+    return { pid: Number(parts[0]), machine: null, id: parts[1]! };
+  }
+  return null;
+}
+
 export class Store {
   readonly file: string;
   private queue: Promise<unknown> = Promise.resolve();
   private readonly staleMs: number;
   private readonly waitMs: number;
+  private readonly tmpStaleMs: number;
   /** The sample shown while there is no readable file (see `unsavedSample`). */
   private sample: Workspace | null = null;
 
@@ -1031,6 +1071,7 @@ export class Store {
     this.file = path.join(dir, 'workspace.json');
     this.staleMs = timing.lockStaleMs ?? LOCK_STALE_MS;
     this.waitMs = timing.lockWaitMs ?? LOCK_WAIT_MS;
+    this.tmpStaleMs = timing.tmpStaleMs ?? LOCK_TMP_STALE_MS;
   }
 
   /**
@@ -1109,12 +1150,15 @@ export class Store {
     // Rows added by a tool (a model's new list, a CSV import) get their ids before they are saved.
     assignRowIds(ws);
     ws.updatedAt = new Date().toISOString();
-    // A file that could not be parsed is kept for the founder to recover before it is replaced.
-    // Only here, under the lock: a read never moves it.
-    if (corrupt) await this.keepCorrupt();
     await this.write(ws, async () => {
       // A holder past the stale time may have lost its lock to another save, which then wrote
-      // a newer file: renaming this copy over it would lose that save.
+      // a newer file: renaming this copy over it would lose that save. Checked first because
+      // moving an unreadable file aside below would move that newer save out of the way, and
+      // again after, just before the rename.
+      if (!(await stillHeld())) throw new LockLost(`${this.file}.lock`);
+      // A file that could not be parsed is kept for the founder to recover before it is replaced.
+      // Only here, under the lock: a read never moves it.
+      if (corrupt) await this.keepCorrupt();
       if (!(await stillHeld())) throw new LockLost(`${this.file}.lock`);
     });
     return ws;
@@ -1124,7 +1168,9 @@ export class Store {
    * Runs `fn` holding `workspace.json.lock` (created with O_EXCL, holding this pid and a
    * token). A lock whose process no longer runs, that cannot be read, or that is older
    * than the stale time is taken over; release removes the lock only if it is still ours.
-   * `fn` gets `stillHeld()`, checked before the save's rename (see `apply`).
+   * `fn` gets the fence, checked before the save's writes (see `apply`): true only while the
+   * lock is ours and far enough from the stale time that no waiter can take it over before
+   * the rename. Temp files left by crashed saves are removed first.
    *
    * No file time is trusted: on a network drive, or a folder shared with a VM or container,
    * the mtime comes from another clock. A lock from this boot is aged by the monotonic clock
@@ -1168,6 +1214,10 @@ export class Store {
       await sleep(Math.min(50, 2 + attempt * 2) + Math.random() * 5);
     }
     const acquired = monoNow();
+    // Litter from saves that died before their rename: cleaned here, under the lock, before
+    // this save writes its own temp file. Best effort: a folder listing that fails must not
+    // fail the save.
+    await this.cleanLeftoverTemps().catch(() => undefined);
     // Held for under half the stale time, no one can have taken it over: a waiter here ages it
     // from `mono` (after `acquired`), and a waiter elsewhere has seen it for less than that.
     // So the read that checks the token is skipped.
@@ -1179,10 +1229,53 @@ export class Store {
         return false; // Gone, or replaced mid-write after a takeover.
       }
     };
+    const margin = Math.min(LOCK_FENCE_MARGIN_MS, this.staleMs / 10);
+    // The fence: the lock is still ours and the rename that follows starts at least `margin`
+    // before the stale time, so no waiter can take the lock over before it completes. POSIX
+    // rename has no compare-and-swap: a pause longer than `margin` between this check and the
+    // rename is the one window left (documented in logs/2026-12-26-r39-founder-tmp-litter.md).
+    const fence = async (): Promise<boolean> => {
+      if (monoNow() - acquired + margin >= this.staleMs) return false;
+      return stillHeld();
+    };
     try {
-      return await fn(stillHeld);
+      return await fn(fence);
     } finally {
+      // Release even when past the stale time, as long as the lock is still ours.
       if (await stillHeld()) await fs.rm(lock, { force: true });
+    }
+  }
+
+  /**
+   * Removes temp files left by saves that crashed before their rename (litter: the workspace
+   * file itself was never touched by them). Runs under the lock, so no live holder of this
+   * lock is writing one. A temp file is removed only when it is clearly abandoned:
+   * - written in this boot by a pid that no longer runs (the name records the boot, as the
+   *   lock does; a pid means nothing on another machine, a shared drive, or a reboot), or
+   * - untouched for longer than `tmpStaleMs` (10 min): a save holds its temp file for
+   *   milliseconds, so that one belongs to a hung or dead writer, or to an older version that
+   *   did not record its boot.
+   * The age rule reads the file time, which a network drive stamps with its own clock: a clock
+   * ahead leaves litter longer; a clock behind can remove the temp file of a save that has
+   * been stuck for minutes, whose rename then fails with a clear error and writes nothing.
+   */
+  private async cleanLeftoverTemps(): Promise<void> {
+    const base = path.basename(this.file);
+    const entries = await fs.readdir(this.dir, { withFileTypes: true });
+    for (const entry of entries) {
+      if (!entry.isFile()) continue;
+      const temp = parseSaveTemp(base, entry.name);
+      if (!temp) continue;
+      const full = path.join(this.dir, entry.name);
+      let abandoned = temp.machine !== null && sameBoot(temp.machine, lockMachine()) && !processRuns(temp.pid);
+      if (!abandoned) {
+        try {
+          abandoned = Date.now() - (await fs.stat(full)).mtimeMs > this.tmpStaleMs;
+        } catch {
+          continue; // Gone meanwhile.
+        }
+      }
+      if (abandoned) await fs.rm(full, { force: true }).catch(() => undefined);
     }
   }
 
@@ -1235,7 +1328,7 @@ export class Store {
 
   private async write(ws: Workspace, beforeRename?: () => Promise<void>): Promise<void> {
     await fs.mkdir(this.dir, { recursive: true });
-    const tmp = `${this.file}.${process.pid}.${randomUUID().slice(0, 8)}.tmp`;
+    const tmp = saveTempFile(this.file, process.pid, lockMachine(), randomUUID().slice(0, 8));
     try {
       await fs.writeFile(tmp, `${JSON.stringify(ws, null, 2)}\n`, { mode: 0o600 });
       await beforeRename?.();
