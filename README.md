@@ -474,7 +474,10 @@ Carta-class tooling keep the official records.
   round's other preferred shares and new SAFEs or notes between rounds are not modelled. Holder row ids are made
   unique on the way in (the first row keeps its id; a later row repeating it, or a row whose id collides with a row
   id the cap table creates such as `new-investors`, gets `holder:<id>`), so two holders sent with one id stay two
-  holders and keep their own preferences and pro-rata rights in every later round. Model an earlier closed round by entering the resulting
+  holders and keep their own preferences and pro-rata rights in every later round. A holder, SAFE, note or
+  secondary sale whose id is one the dilution path creates itself (`round-1`..`round-5`, or starting `pro-rata:`)
+  gets its list's prefix (`holder:`, `safe:`, `note:`, `secondary:`), so it keeps its own row in later rounds, in
+  the view's Later rounds table and in `round_forecast`. Model an earlier closed round by entering the resulting
   share counts as holders.
 - **Pay-to-play** (`round.payToPlay`, on the priced round or a later round): a down-round term. An existing
   preferred holder that does not participate (is not in `participating`) and whose series is priced below its own

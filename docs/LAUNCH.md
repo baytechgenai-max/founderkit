@@ -71,8 +71,10 @@ For HTTP hosts, after the release: `npx -y founderkit-mcp --http`, then point th
 
 Publish checklist:
 
-- [x] `npm run verify` green (2026-12-27: 157 files, 2,298 passed, 1 skipped; CI on main run 52006718866 is green
-      on Linux, macOS and Windows, the Windows Node 22 and Node 24 jobs included)
+- [x] `npm run verify` green (2026-12-27, round-41 tree: 159 files, 2,316 tests — macOS 2,316 passed with a git
+      checkout, 1 skipped only in a cache copy without `.git`; CI's last all-green run on main was 52006718866
+      (1ffac51), Linux, macOS and both Windows jobs; on 80049d3 Linux, macOS and Windows Node 22 pass, while the
+      Windows Node 24 `windows` job is red on the 413 body test of `backend/test/http.e2e.test.ts` — see STATUS)
 - [x] Confirm the pre-money SAFE formula against YC's text: the pool top-up counts in the pre-money Company
       Capitalization and the SAFEs themselves do not. Done 2026-12-15 against YC's Post-Money Safe User Guide (its
       comparison table and Example 2), and both of its worked examples are now tests (`code/test/yc-guide.test.ts`;
