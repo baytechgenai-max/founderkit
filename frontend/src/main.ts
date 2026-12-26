@@ -53,13 +53,14 @@ import {
 } from '@founderkit/core';
 import sample from '../../data/sample-workspace.json';
 import { RESERVED_ACTIONS, runAction, type ActionApi, type StatusTone } from './ui/actions';
-import { clampTo, SHARES } from './ui/bounds';
+import { clampTo } from './ui/bounds';
 import { adoptedStatus, esc, localIso } from './ui/components';
 import { persistUiConfig, resolveUiConfigState } from './ui/config';
 import { isEventList, LIST_KEYS, type EventList } from './ui/event-lists';
 import { paintFieldMessages, type FieldMessage } from './ui/field-errors';
 import './ui/profiles'; // registers the built-in layouts
 import { profileRegistry, viewRegistry } from './ui/registry';
+import { roundWorkspaceShares, shareRoundingStatus, shareRoundingText, wholeShareCount } from './ui/share-rounding';
 import type { State, UiConfig, UiContext, View, Workspace } from './ui/types';
 import './ui/views'; // registers the built-in views
 import {
@@ -383,6 +384,16 @@ function accept(payload: unknown, fromView = false): string | null {
   if (stale.length) refreshSaved(`Saved. The ${stale.map((s) => SECTION_LABELS[s]).join(' and ')} changed elsewhere and ${stale.length === 1 ? 'was' : 'were'} reloaded.`, 'ok');
   // New numbers from the conversation: messages about the old ones no longer apply.
   if (!fromView) dropFieldMessages();
+  // Whole shares are a property of the state, not only of a typed edit (2026-12-26): a workspace that
+  // arrives with a fractional share count (a host result from an older server, a hand-made result, a demo
+  // state) is rounded the same way a typed fraction is, and the notes go under the fields and in the status.
+  const roundedShares = roundWorkspaceShares(state.workspace);
+  let roundingNote: string | null = null;
+  if (roundedShares.notes.length > 0) {
+    state.workspace = roundedShares.workspace;
+    for (const n of roundedShares.notes) fieldMessages.set(n.selector, { text: n.message, kind: 'note' });
+    roundingNote = shareRoundingStatus(roundedShares.notes);
+  }
   let message: string | null = null;
   const meta = p as { import?: { warnings?: string[]; errors?: string[]; totals?: unknown } };
   if (meta.import?.totals) {
@@ -392,6 +403,11 @@ function accept(payload: unknown, fromView = false): string | null {
     const notes = meta.import.warnings?.length ?? 0;
     const total = state.workspace.capTable.holders?.length ?? 0;
     message = `Imported: ${total} shareholder${total === 1 ? '' : 's'} now${skipped ? `, ${skipped} row(s) skipped` : ''}${notes ? `, ${notes} note(s)` : ''}.`;
+  }
+  if (roundingNote) {
+    // A host tool result does not go through send(), which is what usually sets the status; say it here.
+    if (!fromView) setStatus(roundingNote, 'info');
+    message = message ? `${message} ${roundingNote}` : roundingNote;
   }
   render();
   return message;
@@ -1924,15 +1940,14 @@ root.addEventListener('change', (ev) => {
         key === 'discountPct' ? Math.min(90, Math.max(0, n))
         : key === 'proRataPct' ? Math.min(100, Math.max(0, n))
         : key === 'month' ? Math.min(120, Math.max(1, Math.round(n)))
-        : key === 'shares' ? Math.min(SHARES.max, Math.max(0, Math.round(n)))
+        : key === 'shares' ? wholeShareCount(n)
         : Math.max(0, n);
       if (value !== n) {
         inline =
-          key === 'discountPct' ? `Discounts are limited to 0 to 90%; saved ${value}.`
+          key === 'shares' ? shareRoundingText(n, value as number)
+          : key === 'discountPct' ? `Discounts are limited to 0 to 90%; saved ${value}.`
           : key === 'proRataPct' ? `Pro rata take-up is 0 to 100%; saved ${value}.`
           : key === 'month' ? `Months run from 1 to 120 (whole months); saved ${value}.`
-          : key === 'shares' && n > SHARES.max ? `Shares are limited to 0 to ${SHARES.max}; saved ${value}.`
-          : key === 'shares' && n >= 0 ? `Shares are whole numbers; saved ${value}.`
           : `Can't be negative; saved ${value}.`;
       }
     } else if ((key === 'name' || key === 'investor') && value.trim() === '') {
@@ -1998,7 +2013,13 @@ root.addEventListener('change', (ev) => {
     if (n === null) return refuse(el, `${fieldLabel(el)}: enter a number (0 is fine).`, NOT_A_NUMBER);
     const c = clampTo(section, key, n);
     value = c.value;
-    if (c.clamped) {
+    // A whole-share field says the same as a row's Shares field and the state path (`ui/share-rounding.ts`).
+    const isShareField = (section === 'capTable' && (key === 'optionsGranted' || key === 'optionPoolAvailable')) || ((section === 'round' || section === 'later') && key === 'poolTopUp.shares');
+    if (isShareField && (c.clamped || c.rounded)) {
+      const text = shareRoundingText(n, c.value);
+      note = `${fieldLabel(el)}: ${text}`;
+      inline = text;
+    } else if (c.clamped) {
       note = `${fieldLabel(el)} is limited to ${c.bound.min} to ${c.bound.max}; saved ${c.value}.`;
       inline = `Limited to ${c.bound.min} to ${c.bound.max}; saved ${c.value}.`;
     } else if (c.rounded) {
@@ -2255,6 +2276,13 @@ if (demo) {
     const whatIf = demoWorkspace();
     whatIf.runway.hires = [...(whatIf.runway.hires ?? []), { month: 2, title: 'Two engineers (what-if)', monthlyCost: 36_000 }];
     accept({ view: 'runway', workspace: whatIf, draft: true });
+  } else if (params.has('fractional')) {
+    // ?fractional: a state that arrives with fractional share counts (an older server's result), to see the
+    // view round the shares it is handed and say so, as it does for a typed fraction.
+    const ws = demoWorkspace();
+    ws.capTable.holders![0]!.shares = 4500000.5;
+    ws.capTable.optionsGranted = 600000.4;
+    accept({ view: 'captable', workspace: ws });
   } else if (params.has('investorreturns')) {
     // ?investorreturns: the investor returns panel, as after an `investor_returns` call (the web demo's canned
     // question): the sample company at $5M, $10M, $25M and $50M.

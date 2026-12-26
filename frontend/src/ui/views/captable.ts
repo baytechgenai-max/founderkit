@@ -603,7 +603,8 @@ const captable: ViewDefinition = {
           ? 'No priced round is modelled and no SAFE converts; After shows the exercised options as common shares (fully diluted ownership of every other row is unchanged).'
           : 'No priced round is modelled and no SAFE converts yet, so After equals Before; add a valuation cap or a priced round to see dilution.';
     // Each figure is rounded on its own, as in the text the model reads (call 12): a column
-    // rounded as a whole showed figures the model never saw, and equal stakes as unequal.
+    // rounded as a whole (`apportion()`, largest remainder) showed figures the model never saw,
+    // and equal stakes as unequal. The Total row is the exact sum.
     const afterById = new Map(r.rows.map((row) => [row.id, row.pctAfter]));
     // The discount-only SAFE warning is about a sale before a round (it can take up to amount / discount rate);
     // in a dissolution the safe gets its Purchase Amount back by its own terms, so the warning does not apply.
