@@ -71,7 +71,8 @@ For HTTP hosts, after the release: `npx -y founderkit-mcp --http`, then point th
 
 Publish checklist:
 
-- [ ] `npm run verify` green
+- [x] `npm run verify` green (2026-12-27: 157 files, 2,298 passed, 1 skipped; CI on main run 52006718866 is green
+      on Linux, macOS and Windows, the Windows Node 22 and Node 24 jobs included)
 - [x] Confirm the pre-money SAFE formula against YC's text: the pool top-up counts in the pre-money Company
       Capitalization and the SAFEs themselves do not. Done 2026-12-15 against YC's Post-Money Safe User Guide (its
       comparison table and Example 2), and both of its worked examples are now tests (`code/test/yc-guide.test.ts`;
@@ -127,6 +128,9 @@ part of the post.]
 > - The math is a dependency-free TypeScript library with hand-checked tests. The server and the view share one
 >   engine, and tests check that the model's summary and the UI agree.
 > - Cap tables import from an Open Cap Table Format export (`.ocf.zip`, as Carta and Pulley write) or a CSV.
+> - Split founder equity among cofounders from weighted role, commitment, idea and capital scores, with vesting —
+>   the cap table view shows the split as a Founder split panel (each share to two decimals, the factor weights, a
+>   monthly vesting schedule) with Copy Markdown / Download .md.
 > - It also drafts the monthly investor update from the same numbers, each with the change since the update you
 >   last recorded as sent, and follows up last month's goals and asks.
 > - MIT. Built for MCP Apps hosts such as Claude and VS Code. So far it is tested in a local test host built on
@@ -185,8 +189,9 @@ are rules of thumb), plus a short explanation of how post-money SAFEs are modele
 2. FounderKit is an MCP App. Ask "how long is my runway if we hire two engineers in March?" It is built to open a
    dashboard you can click, not a paragraph (MCP Apps hosts; run in our test host, MCP Inspector and Open WebUI,
    not yet in Claude or ChatGPT).
-3. Cap table: post-money and pre-money SAFEs, cap and discount, option-pool top-up, dilution. The SAFE conversion
-   is a fixed-point solve, not a spreadsheet formula.
+3. Cap table: post-money and pre-money SAFEs, cap and discount, option-pool top-up, dilution, and a founder equity
+   split from weighted scores with vesting (shown as a Founder split panel). The SAFE conversion is a fixed-point
+   solve, not a spreadsheet formula.
 4. It also drafts your monthly investor update, with what changed since the last one you sent. One local JSON
    file, no account, MIT. One line, no clone: npx -y github:baytechgenai-max/founderkit#main setup
    https://github.com/baytechgenai-max/founderkit
@@ -200,8 +205,8 @@ Attach the 12-second README clip (or a fresh 15-second recording) to post 1.
 For awesome-mcp lists and MCP directories:
 
 > **FounderKit** — Interactive founder dashboard as an MCP App: monthly investor update drafted from your numbers,
-> runway simulator, cap table with SAFE conversion, term sheet comparison, graded SaaS metrics, fundraising
-> pipeline. Local-first workspace, MIT. Not on npm yet: `npx -y github:baytechgenai-max/founderkit#main setup`
+> runway simulator, cap table with SAFE conversion and a cofounder equity split with vesting (Founder split panel),
+> term sheet comparison, graded SaaS metrics, fundraising pipeline. Local-first workspace, MIT. Not on npm yet: `npx -y github:baytechgenai-max/founderkit#main setup`
 > (no clone) prints the config for each chat app.
 
 Tags: `mcp`, `mcp-apps`, `founder`, `runway`, `cap-table`, `safe`, `fundraising`, `saas-metrics`.

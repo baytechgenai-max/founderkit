@@ -36,7 +36,8 @@ All notable changes are listed here. Versions follow semantic versioning.
   - `cofounder_split`: a cofounder whose weighted points are positive but round below 0.01% is warned that their
     share rounds to 0.00% (it said "no points from the weighted factors"); a positive factor weight too small for
     the display reads `<0.01%` / `<0.000001` instead of 0; and `totalPoints` (and the table's Total row) is the
-    sum of the rounded cofounder `points`, so the Points column adds up.
+    sum of the rounded cofounder `points`, so the Points column adds up (in the text, the Markdown and the
+    Founder split panel).
 - **Founder split panel in the cap table view**: when the assistant calls `cofounder_split` (round 39), the cap
   table view now shows the result at the top as a **Founder split** panel: tiles (cofounders, total points,
   vesting months with the cliff, fully vested date); the split table with each cofounder's title, weighted factor
