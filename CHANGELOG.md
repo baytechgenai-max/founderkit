@@ -16,6 +16,13 @@ All notable changes are listed here. Versions follow semantic versioning.
   `SIGINT`/`SIGTERM` closes idle keep-alive sockets at once and force-closes anything still open after 3 s.
   Stateless sessions (no `Mcp-Session-Id`, `GET`/`DELETE` on `/mcp` are `405`) and error codes (400 parse,
   400 `-32600`, 405 method, 406 Accept, 413 body, 415 Content-Type, 403 host/origin) are covered by new tests.
+- **QA round 39 fixes** (no tool or UI change): `computeCapTable` now makes holder ids unique (the first keeps
+  its id, a repeated one becomes `holder:<id>`), so a what-if that sends two holders with one id no longer merges
+  their pro-rata claims or shares row ids; a holder id that collides with `options-granted`, `option-pool` or
+  `new-investors` is prefixed too. `monthName` no longer throws on a non-YYYY-MM string, and `readFinancials` and
+  `readSubscriptions` refuse an unreadable `month` / `currentMonth` with an error instead of throwing or looping
+  forever (`month: 'garbage'` ran the month loop until out of memory). `ocfNumeric` and the OCF export write
+  whole share counts from 1e21 up with every digit instead of `1e+22` (which OCF 1.2.1 refuses).
 - **SAFE and note scenarios** (new read-only tool `safe_scenarios`; `safeScenarios` in `@founderkit/core`): what
   one SAFE or convertible note converts to at 1 to 10 next-round pre-money valuations (default 0.5x, 0.75x, 1x,
   1.5x and 2x its valuation cap). Pick a saved SAFE or note by `id` or 0-based `index` (SAFEs first, then notes;
