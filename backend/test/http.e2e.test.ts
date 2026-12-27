@@ -149,6 +149,43 @@ function raw(
   });
 }
 
+/**
+ * A request whose body is larger than the server's cap, sent the way a client that stops writing
+ * once the answer is on its way would: write a little past the limit and no end(), so the server's
+ * 413 is not lost to a Windows RST. The server throws as soon as it has read more than the cap,
+ * answers 413 with `connection: close` and closes; with no further body in flight the close is a
+ * plain FIN and the reply arrives intact (CI 52052320034: sending all 5 MB made Windows reset the
+ * connection while the 413 was in flight).
+ */
+function rawOversized(reqPath: string, body: string, sendBytes: number): Promise<RawReply> {
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const req = http.request({ hostname: '127.0.0.1', port, path: reqPath, method: 'POST', headers: JSON_HEADERS }, (res) => {
+      let text = '';
+      res.setEncoding('utf8');
+      res.on('data', (chunk: string) => (text += chunk));
+      res.on('end', () => {
+        settled = true;
+        req.destroy();
+        resolve({ status: res.statusCode ?? 0, headers: res.headers, text });
+      });
+      res.on('error', (err) => {
+        if (settled) return;
+        settled = true;
+        req.destroy();
+        reject(err);
+      });
+    });
+    req.on('error', (err) => {
+      if (settled) return;
+      settled = true;
+      reject(err);
+    });
+    req.write(body.slice(0, sendBytes));
+    // No req.end(): the rest of the body is never sent; the server answers and closes after the cap.
+  });
+}
+
 const JSON_HEADERS = { 'content-type': 'application/json', accept: 'application/json, text/event-stream' };
 const LIST_BODY = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} });
 
@@ -311,7 +348,7 @@ describe('founderkit over HTTP', () => {
     const noAccept = await raw('POST', '/mcp', { headers: { 'content-type': 'application/json' }, body: LIST_BODY });
     expect(noAccept.status).toBe(406);
     const huge = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list', params: { pad: 'x'.repeat(5 * 1024 * 1024) } });
-    const big = await raw('POST', '/mcp', { headers: JSON_HEADERS, body: huge });
+    const big = await rawOversized('/mcp', huge, 4 * 1024 * 1024 + 64 * 1024);
     expect(big.status).toBe(413);
     expect(big.headers.connection).toBe('close');
     expect(JSON.parse(big.text).error.message).toContain('4194304');
