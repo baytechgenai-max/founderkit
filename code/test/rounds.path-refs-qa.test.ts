@@ -669,3 +669,220 @@ describe('round 44: comparison-run ids, outcome row matching and generated pro-r
     expectUniqueStageIds(path);
   });
 });
+
+/**
+ * QA round 45 (2026-12-27): the round-44 changes re-probed against the same table with ordinary ids:
+ * - a renamed secondary sale's old id (a path id like `pro-rata:x` or `round-1`) was remapped in every sale's
+ *   `seller`, including the sale itself and later sales whose buyer did not exist yet at that lookup: a seller
+ *   that named a holder by that name then pointed at the sale's fresh id and the path threw where computeCapTable
+ *   sold the holder;
+ * - the reserve simulation computed a grant's id on the input as sent, but renaming a path-id holder (or SAFE,
+ *   note, sale) freed that id before the grant was minted in the reserved run: the grant kept the bare id and its
+ *   exercised row got `exercise:<bare id>` instead of the `exercise:grant:<id>` computeCapTable gives, so a sale
+ *   naming the exercised row (or a pro-rata group naming it) missed;
+ * - the with/without-pay-to-play comparison matched an outcome row by a unique name after its id differed: a
+ *   purchase that exists only with pay-to-play then read another row of the same name, and a carried purchase
+ *   among duplicate names (two SAFEs with one investor name) found no unique row and reported preference 0;
+ * - a carried pro-rata purchase participating in a later round was compared without the pro-rata purchase it makes
+ *   with its carried right in the run without pay-to-play (its claim group is its creation group, not its row id).
+ */
+describe('round 45: sale seller renames, exercised grant ids, and comparison rows by lineage', () => {
+  it('a later sale renamed from a path id does not capture an earlier seller that names a holder by that name', () => {
+    // The holder is named `pro-rata:x`; the second sale is sent with id `pro-rata:x` (a path id, renamed to
+    // `secondary:pro-rata:x`). At the first sale's seller lookup the second buyer is not a row yet: `pro-rata:x`
+    // names the holder, as computeCapTable resolves it. Before the fix the first seller was remapped to the second
+    // sale's fresh id and the path threw.
+    const table = (hid: string, sid2: string, sid1?: string) => ({
+      holders: [
+        { id: hid, name: 'pro-rata:x', kind: 'founder' as const, shares: 1_000_000 },
+        { id: 'b1', name: 'Bob', kind: 'founder' as const, shares: 1_000_000 },
+      ],
+      round: { name: 'Seed', preMoney: 8_000_000, investment: 2_000_000 },
+      secondaries: [
+        { ...(sid1 ? { id: sid1 } : {}), seller: 'pro-rata:x', shares: 100_000, pricePerShare: 1, buyer: { name: 'Carol' } },
+        { id: sid2, seller: 'b1', shares: 50_000, pricePerShare: 1, buyer: { name: 'Dave' } },
+      ],
+    });
+    // Later sale with the colliding id.
+    expect(computeCapTable(table('f1', 'pro-rata:x')).secondarySales.map((o) => [o.sellerName, o.buyerName])).toEqual([['pro-rata:x', 'Carol'], ['Bob', 'Dave']]);
+    const later = computeRoundPath(table('f1', 'pro-rata:x'));
+    expect(salesByName(later)).toEqual(salesByName(computeRoundPath(table('f1', 'sec2'))));
+    expect(salesByName(later)[0]).toEqual([['Bob', 'Dave', 50_000, 50_000], ['pro-rata:x', 'Carol', 100_000, 100_000]]);
+    expectUniqueStageIds(later);
+    // The first sale's own id is the colliding name.
+    const own = computeRoundPath(table('f1', 'sec2', 'pro-rata:x'));
+    expect(salesByName(own)).toEqual(salesByName(computeRoundPath(table('f1', 'sec2', 'sec1'))));
+    expect(own.final.rows.find((r) => r.name === 'Carol')?.id).toBe('secondary:pro-rata:x');
+    expectUniqueStageIds(own);
+    // A resale naming the renamed second buyer still resolves to it.
+    const resale = (sid2: string, seller: string) => ({
+      holders: [{ id: 'f1', name: 'Alice', kind: 'founder' as const, shares: 1_000_000 }],
+      round: { name: 'Seed', preMoney: 8_000_000, investment: 2_000_000 },
+      secondaries: [
+        { id: sid2, seller: 'f1', shares: 200_000, pricePerShare: 1, buyer: { name: 'Carol' } },
+        { seller, shares: 50_000, pricePerShare: 1, buyer: { name: 'Dave' } },
+      ],
+    });
+    expect(salesByName(computeRoundPath(resale('pro-rata:x', 'pro-rata:x')))).toEqual(salesByName(computeRoundPath(resale('sec1', 'sec1'))));
+  });
+
+  it('a renamed holder does not free its path id for a grant: the exercised row keeps the id computeCapTable gives it', () => {
+    // Holder `round-1` is renamed `holder:round-1`; the grant sent as `round-1` is `grant:round-1` in
+    // computeCapTable (the holder holds round-1 as sent), so its exercised row is `exercise:grant:round-1`. The
+    // reserved run must not keep the grant as `round-1` and the exercised row as `exercise:round-1`.
+    const table = (hid: string, gid: string, sellerRaw: string) => ({
+      holders: [
+        { id: hid, name: 'Alice', kind: 'founder' as const, shares: 1_000_000 },
+        { id: 'b1', name: 'Bob', kind: 'founder' as const, shares: 1_000_000 },
+      ],
+      optionGrants: [{ id: gid, holder: 'Emp', kind: 'employee' as const, shares: 300_000, strikePrice: 0.5, exercised: 100_000 }],
+      round: { name: 'Seed', preMoney: 8_000_000, investment: 2_000_000 },
+      secondaries: [{ seller: sellerRaw, shares: 10_000, pricePerShare: 1, buyer: { name: 'Dave' } }],
+    });
+    const direct = computeCapTable(table('round-1', 'round-1', 'exercise:grant:round-1'));
+    expect(direct.rows.find((r) => r.name === 'Emp')?.id).toBe('exercise:grant:round-1');
+    expect(direct.secondarySales[0]).toMatchObject({ sellerName: 'Emp', buyerName: 'Dave' });
+    const path = computeRoundPath(table('round-1', 'round-1', 'exercise:grant:round-1'));
+    expect(path.results[0]!.optionGrants[0]).toMatchObject({ id: 'grant:round-1', holderId: 'exercise:grant:round-1' });
+    expect(salesByName(path)[0]).toEqual([['Emp', 'Dave', 10_000, 10_000]]);
+    expect(path.final.rows.find((r) => r.name === 'Emp')?.id).toBe('exercise:grant:round-1');
+    expectUniqueStageIds(path);
+    // A sale sent with the exercised row's id is bumped to `secondary:exercise:grant:round-1`, as computeCapTable
+    // bumps it, and a resale naming the bumped id resolves to the buyer.
+    const bumped = (hid: string, gid: string, bid: string, seller: string) => ({
+      holders: table(hid, gid, 'b1').holders,
+      optionGrants: table(hid, gid, 'b1').optionGrants,
+      round: table(hid, gid, 'b1').round,
+      secondaries: [
+        { id: bid, seller: 'b1', shares: 50_000, pricePerShare: 1, buyer: { name: 'Carol' } },
+        { seller, shares: 10_000, pricePerShare: 1, buyer: { name: 'Dave' } },
+      ],
+    });
+    const plain = computeRoundPath(bumped('h1', 'g1', 'exercise:g1', 'secondary:exercise:g1'));
+    const p2 = computeRoundPath(bumped('round-1', 'round-1', 'exercise:grant:round-1', 'secondary:exercise:grant:round-1'));
+    expect(salesByName(plain)[0]).toEqual([['Bob', 'Carol', 50_000, 50_000], ['Carol', 'Dave', 10_000, 10_000]]);
+    expect(salesByName(p2)).toEqual(salesByName(plain));
+    expect(p2.final.rows.find((r) => r.name === 'Carol')?.id).toBe('secondary:exercise:grant:round-1');
+    expectUniqueStageIds(p2);
+  });
+
+  it('a pro-rata group naming the exercised option row joins it in a later round, as with ordinary ids', () => {
+    // Bob's group is the exercised row's id; in R2 Bob and Emp's exercised shares form one claim, so the pro-rata
+    // shares (and the R2 investor's) follow the merged group as in the ordinary-id table.
+    const table = (hid: string, group: string, gid: string) => ({
+      holders: [
+        { id: hid, name: 'Alice', kind: 'founder' as const, shares: 1_000_000, proRataPct: 50 },
+        { id: 'b1', name: 'Bob', kind: 'founder' as const, shares: 1_000_000, proRataPct: 50, proRataGroup: group },
+      ],
+      optionGrants: [{ id: gid, holder: 'Emp', kind: 'employee' as const, shares: 300_000, strikePrice: 0.5, exercised: 100_000 }],
+      round: { name: 'Seed', preMoney: 8_000_000, investment: 2_000_000 },
+      laterRounds: [{ name: 'R2', preMoney: 4_000_000, investment: 1_000_000 }],
+    });
+    const plain = computeRoundPath(table('h1', 'exercise:g1', 'g1'));
+    const path = computeRoundPath(table('round-1', 'exercise:grant:round-1', 'round-1'));
+    expect(proRataByName(path)).toEqual(proRataByName(plain));
+    expect(stagesByName(path)).toEqual(stagesByName(plain));
+    // In R2 Emp's exercised row is in Bob's claim (named after Emp, whose id is the group): Emp buys pro rata and
+    // the R2 lead buys less than in the table without the merge.
+    expect(proRataByName(plain)[1]!.map((t) => t[0])).toEqual(['Alice', 'Emp']);
+    expect(proRataByName(path)[1]!.map((t) => t[0])).toEqual(['Alice', 'Emp']);
+    expect(Number(proRataByName(path)[1]![1]![1])).toBeGreaterThan(Number(proRataByName(path)[0]![1]![1]));
+    expect(path.final.rows.find((r) => r.name === 'Emp')?.id).toBe('exercise:grant:round-1');
+    expectUniqueStageIds(path);
+  });
+
+  it('a purchase that exists only with pay-to-play reads no other row of the same name in the comparison', () => {
+    // Two investors named Alice; only h1 is listed as participating in the Seed (proRataPct 0). In R2 the carried
+    // Seed purchase of h1 exists only with pay-to-play; its row has the same name as h2's purchase, which exists in
+    // both. The comparison must not read h2's purchase ($600,000 / 10%) for h1's; the row does not exist there.
+    const table = (a1: string) => ({
+      holders: [
+        { id: a1, name: 'Alice', kind: 'investor' as const, shares: 1_000_000, preferred: { invested: 2_000_000, multiple: 1 }, proRataPct: 0 },
+        { id: 'h2', name: 'Alice', kind: 'investor' as const, shares: 3_000_000, preferred: { invested: 6_000_000, multiple: 1 }, proRataPct: 100 },
+        { id: 'b1', name: 'Bob', kind: 'founder' as const, shares: 1_000_000 },
+      ],
+      round: { name: 'Seed', preMoney: 3_000_000, investment: 1_000_000, payToPlay: { participating: [a1], convertTo: 'common' as const } },
+      laterRounds: [{ name: 'R2', preMoney: 2_000_000, investment: 1_000_000, payToPlay: { convertTo: 'common' as const } }],
+    });
+    for (const a1 of ['h1', 'round-1']) {
+      const p = computeRoundPath(table(a1) as never);
+      const r2 = p.payToPlay.find((x) => x.roundName === 'R2')!;
+      const takes = r2.holders.filter((h) => h.name === 'Alice (pro rata, Seed)');
+      expect(takes, a1).toHaveLength(2);
+      const h1Take = takes.find((h) => h.preferenceBefore === 200_000)!;
+      const h2Take = takes.find((h) => h.preferenceBefore === 600_000)!;
+      expect(h1Take.pctAfterWithout, a1).toBeCloseTo(h1Take.pctAfter, 10);
+      expect(h1Take.preferenceAfterWithout, a1).toBe(0);
+      expect(h2Take.pctAfterWithout, a1).toBeCloseTo(10, 10);
+      expect(h2Take.preferenceAfterWithout, a1).toBe(600_000);
+      expectUniqueStageIds(p);
+    }
+  });
+
+  it('a carried purchase whose generated id was bumped still finds its own row among duplicate names in the comparison', () => {
+    // Two SAFEs both named Kestrel. H (proRataPct 0, group s1) participates in the Seed, so s1's Seed purchase is
+    // `pro-rata:pro-rata:s1` with pay-to-play and `pro-rata:s1` without: in R2 the carried row ids differ and both
+    // carried purchases share the name "Kestrel (pro rata, Seed)". Each outcome must read its own row's preference.
+    const table = (hid: string) => ({
+      holders: [
+        { id: hid, name: 'H', kind: 'investor' as const, shares: 1_000_000, preferred: { invested: 2_000_000, multiple: 1 }, proRataPct: 0, proRataGroup: 's1' },
+        { id: 'b1', name: 'B', kind: 'founder' as const, shares: 1_000_000 },
+      ],
+      safes: [
+        { id: 's1', investor: 'Kestrel', amount: 1_000_000, kind: 'post-money' as const, cap: 4_000_000, proRataPct: 100 },
+        { id: 's2', investor: 'Kestrel', amount: 600_000, kind: 'post-money' as const, cap: 4_000_000, proRataPct: 100 },
+      ],
+      round: { name: 'Seed', preMoney: 3_000_000, investment: 1_000_000, payToPlay: { participating: [hid], convertTo: 'common' as const } },
+      laterRounds: [{ name: 'R2', preMoney: 2_000_000, investment: 1_000_000, payToPlay: { convertTo: 'common' as const } }],
+    });
+    const plain = computeRoundPath(table('h1') as never);
+    const path = computeRoundPath(table('round-1') as never);
+    const rows = (p: Path) => {
+      const r2 = p.payToPlay.find((x) => x.roundName === 'R2')!;
+      return r2.holders.filter((h) => h.name === 'Kestrel (pro rata, Seed)').map((h) => [Math.round(h.pctAfterWithout * 1e4) / 1e4, Math.round(h.preferenceAfterWithout * 100) / 100]);
+    };
+    expect(rows(plain)).toEqual([[5.5556, 333_333.33], [3.3333, 200_000]]);
+    expect(rows(path)).toEqual(rows(plain));
+    // H's own Seed purchase (the holder claim in group s1) has no row in the comparison run: the SAFE's purchase
+    // shares the group name but is another claim, so it is not read either.
+    const hTake = (p: Path) => p.payToPlay.find((x) => x.roundName === 'R2')!.holders.find((h) => h.name === 'H (pro rata, Seed)')!;
+    expect(hTake(plain).preferenceAfterWithout).toBe(0);
+    expect(hTake(path).preferenceAfterWithout).toBe(0);
+    expect(hTake(path).pctAfterWithout).toBeCloseTo(hTake(plain).pctAfterWithout, 10);
+    expectUniqueStageIds(path);
+  });
+
+  it('a carried pro-rata purchase that participates in a later round is compared with its own pro-rata right', () => {
+    // A (1M shares, 100% or 50% pro-rata) takes in the Seed. In R2 a carried purchase row is listed as participating,
+    // so it buys its group's full pro-rata share (100%): A's 500k carried purchase plus 1M shares (30% of 5M), and
+    // $1.5M of preference. Without pay-to-play it still has its carried pro-rata right, so it buys the same group's
+    // take at its carried 100% (50% for the second table) — the comparison includes it, as for a holder participant.
+    const table = (hid: string, participant: string, pct: number) => ({
+      holders: [
+        { id: hid, name: 'A', kind: 'founder' as const, shares: 1_000_000, proRataPct: pct },
+        { id: 'b1', name: 'B', kind: 'founder' as const, shares: 1_000_000 },
+      ],
+      round: { name: 'Seed', preMoney: 4_000_000, investment: 2_000_000 },
+      laterRounds: [{ name: 'R2', preMoney: 1_500_000, investment: 1_000_000, payToPlay: { participating: [participant], convertTo: 'common' as const } }],
+    });
+    for (const [hid, participant] of [['a1', 'pro-rata:a1:1'], ['round-1', 'pro-rata:holder:round-1:1']] as const) {
+      const full = computeRoundPath(table(hid, participant, 100)).payToPlay[0]!.holders[0]!;
+      expect(full.name, hid).toBe('A (pro rata, Seed)');
+      expect(full.action, hid).toBe('participated');
+      // 100% in both runs: A's Seed purchase is 500k shares ($1M); with the R2 take of 1M shares (30% of 5M):
+      // 500k + 1M = 1.5M of 5M = 30%; $1M + $500k preference.
+      expect(full.pctAfter, hid).toBeCloseTo(30, 10);
+      expect(full.pctAfterWithout, hid).toBeCloseTo(30, 10);
+      expect(full.preferenceAfter, hid).toBeCloseTo(1_500_000, 6);
+      expect(full.preferenceAfterWithout, hid).toBeCloseTo(1_500_000, 6);
+      // 50% carried right: A's Seed purchase is 250k shares; with the R2 take at 100% ($416,666.67, 833,333.33
+      // shares): (250k + 833,333.33) / 5M = 21.6667%, $500k + $416,666.67. Without: the take at 50%
+      // ($208,333.33, 416,666.67 shares): (250k + 416,666.67) / 5M = 13.3333%, $500k + $208,333.33.
+      const half = computeRoundPath(table(hid, participant, 50)).payToPlay[0]!.holders[0]!;
+      expect(half.pctAfter, hid).toBeCloseTo(21.6666667, 6);
+      expect(half.pctAfterWithout, hid).toBeCloseTo(13.3333333, 6);
+      expect(half.preferenceAfter, hid).toBeCloseTo(916_666.67, 1);
+      expect(half.preferenceAfterWithout, hid).toBeCloseTo(708_333.33, 1);
+    }
+  });
+});

@@ -4,6 +4,21 @@ All notable changes are listed here. Versions follow semantic versioning.
 
 ## 0.1.0 (unreleased)
 
+- **QA round 45 fixes** (the dilution path's sale seller renames, exercised grant row ids, and the with/without
+  pay-to-play comparison for carried pro-rata purchases):
+  - `computeRoundPath`: a secondary sale's `seller` now follows only the renames of holders and of earlier sales. A
+    string equal to a renamed later sale's old id (or the sale's own) is not a buyer at that lookup; when it named a
+    holder by name, the path used to throw `no holder with id or name "secondary:pro-rata:x"` where `computeCapTable`
+    sold the holder's shares.
+  - `computeRoundPath` / `round_forecast`: a grant keeps the id `computeCapTable` gives the input as sent
+    (`grant:round-1` when a holder held `round-1`). Renaming that holder used to free `round-1`, so the grant kept
+    it and its exercised row became `exercise:round-1` instead of `exercise:grant:round-1`: a sale naming the
+    exercised row threw, and a pro-rata group naming it failed to join it in a later round.
+  - `computeRoundPath`: a carried pro-rata purchase is found in the no-pay-to-play comparison run by the take that
+    made it (its creation round, group and claim kind) instead of by a unique name. A purchase that exists only
+    with pay-to-play used to read another row of the same name, two purchases sharing a name reported
+    `preferenceAfterWithout` 0 instead of their own preference, and a carried purchase that participates in a later
+    round left its own pro-rata right out of `pctAfterWithout` / `preferenceAfterWithout`.
 - **QA round 44 fixes** (the dilution path's pay-to-play comparison ids, outcome row matching, and the cap table's
   generated pro-rata and exercised-option row ids):
   - `computeRoundPath`: the with/without-pay-to-play comparison run now reserves the same row ids as the main run
