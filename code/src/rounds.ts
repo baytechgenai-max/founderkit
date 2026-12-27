@@ -292,40 +292,199 @@ function withoutPayToPlay(input: RoundPathInput): RoundPathInput {
 /**
  * Row ids the dilution path gives its own rows: `round-<n>`, the investors of each round (`round-1` is the priced
  * round, `round-5` the last stage: MAX_LATER_ROUNDS + 1), and `pro-rata:...`, a pro-rata purchase carried into
- * the next round. A holder (or SAFE, note or secondary sale) sent with one of these ids gets its list's prefix
- * (`holder:`, `safe:`, `note:`, `secondary:`) as computeCapTable does for the row ids it creates itself. Left as
- * it was, the holder and the path's own row share the id in the stages: `pathRows` merges the two rows (the view's
- * Later rounds table showed the holder at the new investor's percent) and `round_forecast` took the holder for the
- * earlier round's investor (QA round 41).
+ * the next round. A holder (or SAFE, note or secondary sale) sent with one of these ids is given a fresh id at the
+ * start of the path, as computeCapTable does for the row ids it creates itself (`holder:`, `safe:`, `note:`,
+ * `secondary:`). Left as it was, the holder and the path's own row share the id in the stages: `pathRows` merges
+ * the two rows (the view's "Later rounds" table showed the holder at the new investor's percent) and
+ * `round_forecast` took the holder for the earlier round's investor (QA round 41).
  */
 const PATH_ROUND_IDS = new Set(Array.from({ length: MAX_LATER_ROUNDS + 1 }, (_, i) => `round-${i + 1}`));
 const isPathRowId = (id: unknown): id is string => typeof id === 'string' && (PATH_ROUND_IDS.has(id) || id.startsWith('pro-rata:'));
 
-/** The rows with any id that collides with the path's own row ids prefixed; the same list when none does. */
-function withoutPathRowIds<T extends { id?: string }>(rows: readonly T[] | undefined, prefix: string): readonly T[] | undefined {
-  if (!Array.isArray(rows)) return rows;
-  let changed = false;
-  const out = rows.map((row) => {
-    if (!row || typeof row !== 'object' || !isPathRowId(row.id)) return row;
-    changed = true;
-    return { ...row, id: `${prefix}:${row.id}` };
-  });
-  return changed ? out : rows;
+/** Row ids the cap table gives its own rows (captable.ts RESERVED_ROW_IDS); no fresh id may take one. */
+const CAP_RESERVED_ROW_IDS = ['options-granted', 'option-pool', 'new-investors'];
+
+/** Adds `list:id` (then `list:id#2`, ...) to `taken` and returns the first free id, numbering as captable.ts does. */
+function nextFreeId(taken: Set<string>, list: string, id: string): string {
+  let out = id;
+  for (let n = 1; taken.has(out); n++) out = n === 1 ? `${list}:${id}` : `${list}:${id}#${n}`;
+  taken.add(out);
+  return out;
 }
 
-/** The input with holder, SAFE, note and secondary sale ids that collide with the path's own row ids renamed. */
+/**
+ * Whether the path's own `round-<n>` investor row (round 1 is the priced round) already exists when `roundNo`
+ * starts. (A `pro-rata:...` id is not checked: whether one exists depends on the groups' claims in earlier rounds.)
+ */
+function pathRoundInvestorBefore(id: string, roundNo: number): boolean {
+  const m = /^round-(\d+)$/.exec(id);
+  if (!m) return false;
+  const k = Number(m[1]);
+  return k >= 1 && k < roundNo;
+}
+
+/**
+ * The input with holder, SAFE, note and secondary sale ids that collide with the path's own row ids renamed, and
+ * every reference to a renamed row pointed at its new id (QA round 42).
+ *
+ * A renamed row gets a *fresh* id (`holder:round-1`, else `holder:round-1#2`, ...) that no other row in the input
+ * uses, so a row that already had that id never changes, and no row's id shifts. References are keyed by the ids
+ * computeCapTable gives the input's rows before the renaming (a repeated id already got its `holder:` prefix
+ * there), and remapped:
+ * - a secondary sale's `seller` (holder ids, then earlier buyers, before names);
+ * - `payToPlay.participating` in the priced round (holders) and in later rounds (holders, converted SAFEs and
+ *   notes), where an old `round-<n>` id keeps naming the path's own investor row of that round too, if it exists
+ *   by then (before round 41 both rows shared the id and both matched);
+ * - a holder's `proRataGroup` (a holder, SAFE or note id);
+ * - `noteProtections[].id` (a converted note's holder id).
+ * Without it, a secondary sale whose seller was a renamed holder threw "no holder with id or name", a
+ * `participating` holder silently stopped participating, and a holder that already had the new id (`holder:round-1`
+ * next to `round-1`) was shadowed by the renamed row (a sale or participation went to the wrong holder).
+ */
 function reservePathRowIds(input: CapTableInput): CapTableInput {
-  const holders = withoutPathRowIds(input.holders, 'holder');
-  const safes = withoutPathRowIds(input.safes, 'safe');
-  const notes = withoutPathRowIds(input.notes, 'note');
-  const secondaries = withoutPathRowIds(input.secondaries, 'secondary');
-  if (holders === input.holders && safes === input.safes && notes === input.notes && secondaries === input.secondaries) return input;
+  const rawHolders = Array.isArray(input.holders) ? input.holders : [];
+  const rawSafes = Array.isArray(input.safes) ? input.safes : [];
+  const rawNotes = Array.isArray(input.notes) ? input.notes : [];
+  const rawSecondaries = Array.isArray(input.secondaries) ? input.secondaries : [];
+  const rawGrants = Array.isArray(input.optionGrants) ? input.optionGrants : [];
+  const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
+  // A secondary sale's buyer id is its id, trimmed and cut to 60 characters (captable.ts), else `secondary-<n>`.
+  const secondaryGiven = (s: NonNullable<CapTableInput['secondaries']>[number], i: number): string =>
+    typeof s.id === 'string' && s.id.trim() ? s.id.trim().slice(0, 60) : `secondary-${i + 1}`;
+
+  // The ids computeCapTable gives the input's rows as sent, in its own order: holders, SAFEs, grants, notes,
+  // secondary buyers. A fresh id must avoid all of them (the rows that keep their id) and the cap table's own.
+  const taken = new Set<string>(CAP_RESERVED_ROW_IDS);
+  const oldHolders = resolveHolders(input.holders);
+  for (const h of oldHolders) taken.add(h.id);
+  const oldSafeIds = rawSafes.filter((s) => s && num(s.amount) > 0).map((s, i) => nextFreeId(taken, 'safe', s.id || `safe-${i + 1}`));
+  for (const [gi, g] of rawGrants.entries()) {
+    if (!g || typeof g !== 'object' || !(num(g.shares) > 0)) continue;
+    const id = typeof g.id === 'string' && g.id.trim() ? g.id.trim().slice(0, 60) : `grant-${gi + 1}`;
+    nextFreeId(taken, 'grant', id);
+  }
+  const oldNoteIds = rawNotes.filter((n) => n && num(n.principal) > 0).map((n, i) => nextFreeId(taken, 'note', n.id || `note-${i + 1}`));
+  // (Pro-rata and option-exercise ids are made after notes; they start with `pro-rata:` / `option:` and are not
+  // simulated here, so a secondary sale whose id is a generated pro-rata row id is the one case not exact.)
+  const oldSecondaryIds = rawSecondaries.map((s, i) => {
+    if (!s || !(num(s.shares) > 0)) return null;
+    return nextFreeId(taken, 'secondary', secondaryGiven(s, i));
+  });
+
+  const used = new Set<string>(taken);
+  const freshTaken = new Set<string>();
+  // A renamed row always gets its list's prefix (the bare id belongs to the path now), avoiding every existing
+  // row's id and every other fresh id. Its own old id is free (it is unique to the row), so a buyer the cap table
+  // already prefixed (`secondary:round-1` because a holder held `round-1`) can keep that id unless another
+  // renamed row has taken it.
+  const freshId = (prefix: string, id: string, oldId: string): string => {
+    const isTaken = (x: string): boolean => (used.has(x) && x !== oldId) || freshTaken.has(x);
+    let out = `${prefix}:${id}`;
+    for (let n = 2; isTaken(out); n++) out = `${prefix}:${id}#${n}`;
+    freshTaken.add(out);
+    return out;
+  };
+  const holderRenames = new Map<string, string>();
+  let hi = 0;
+  const renamedHolders = rawHolders.map((h) => {
+    if (!h || !(num(h.shares) > 0)) return h;
+    const oldId = oldHolders[hi++]!.id;
+    if (!isPathRowId(h.id)) return h;
+    const fresh = freshId('holder', h.id, oldId);
+    holderRenames.set(oldId, fresh);
+    return { ...h, id: fresh };
+  });
+  const safeRenames = new Map<string, string>();
+  let si = 0;
+  const renamedSafes = rawSafes.map((s) => {
+    if (!s || !(num(s.amount) > 0)) return s;
+    const oldId = oldSafeIds[si++]!;
+    if (!isPathRowId(s.id)) return s;
+    const fresh = freshId('safe', s.id, oldId);
+    safeRenames.set(oldId, fresh);
+    return { ...s, id: fresh };
+  });
+  const noteRenames = new Map<string, string>();
+  let ni = 0;
+  const renamedNotes = rawNotes.map((n) => {
+    if (!n || !(num(n.principal) > 0)) return n;
+    const oldId = oldNoteIds[ni++]!;
+    if (!isPathRowId(n.id)) return n;
+    const fresh = freshId('note', n.id, oldId);
+    noteRenames.set(oldId, fresh);
+    return { ...n, id: fresh };
+  });
+  const secondaryRenames = new Map<string, string>();
+  const renamedSecondaries = rawSecondaries.map((s, i) => {
+    const oldId = oldSecondaryIds[i];
+    if (!s || oldId === null || oldId === undefined) return s;
+    const given = secondaryGiven(s, i);
+    if (!isPathRowId(given)) return s;
+    const fresh = freshId('secondary', given, oldId);
+    secondaryRenames.set(oldId, fresh);
+    return { ...s, id: fresh };
+  });
+
+  const groupRenames = new Map<string, string>([...holderRenames, ...safeRenames, ...noteRenames]);
+  // A seller is matched by id among the holder rows and earlier buyers only (SAFEs and notes are not rows yet).
+  const sellerRenames = new Map<string, string>([...holderRenames, ...secondaryRenames]);
+  // Participating names holders: the input's, and (in later rounds) converted SAFEs and notes, now holder rows.
+  const participatingRenames = groupRenames;
+  const remapParticipating = (round: PricedRound | null | undefined, roundNo: number): PricedRound | null | undefined => {
+    const p2p = round?.payToPlay;
+    if (!p2p || !Array.isArray(p2p.participating)) return round;
+    let changed = false;
+    const out: string[] = [];
+    for (const raw of p2p.participating) {
+      const id = typeof raw === 'string' ? raw.trim() : '';
+      const to = id ? participatingRenames.get(id) : undefined;
+      if (to === undefined) {
+        out.push(raw);
+        continue;
+      }
+      changed = true;
+      out.push(to);
+      // A later round's old id may also have named a row an earlier round created with it: keep both, as before.
+      if (pathRoundInvestorBefore(id, roundNo)) out.push(id);
+    }
+    return changed ? { ...round!, payToPlay: { ...p2p, participating: out } } : round;
+  };
+
+  const anyRename = holderRenames.size + safeRenames.size + noteRenames.size + secondaryRenames.size > 0;
+  if (!anyRename) return input;
+
+  const holdersOut = renamedHolders.map((h) =>
+    h && typeof h.proRataGroup === 'string' && groupRenames.has(h.proRataGroup) ? { ...h, proRataGroup: groupRenames.get(h.proRataGroup)! } : h,
+  );
+  const secondariesOut = renamedSecondaries.map((s) => {
+    if (!s || typeof s.seller !== 'string') return s;
+    const to = sellerRenames.get(s.seller.trim());
+    return to === undefined ? s : { ...s, seller: to };
+  });
+  const roundOut = remapParticipating(input.round, 1);
+  // A later round's number is its place among the valid rounds (laterRoundsOf skips invalid ones and stops at
+  // MAX_LATER_ROUNDS), so the priced round is 1 and the first valid later round is 2.
+  let roundNo = 1;
+  const laterOut = Array.isArray(input.laterRounds)
+    ? input.laterRounds.map((r) => {
+        const valid = r && Number.isFinite(r.preMoney) && r.preMoney > 0 && Number.isFinite(r.investment) && r.investment > 0;
+        if (!valid || roundNo > MAX_LATER_ROUNDS) return r;
+        roundNo += 1;
+        return remapParticipating(r, roundNo);
+      })
+    : input.laterRounds;
+  const protectionsOut = Array.isArray(input.noteProtections)
+    ? input.noteProtections.map((p) => (p && holderRenames.has(p.id) ? { ...p, id: holderRenames.get(p.id)! } : p))
+    : input.noteProtections;
   return {
     ...input,
-    ...(holders !== input.holders ? { holders: holders as Holder[] } : {}),
-    ...(safes !== input.safes ? { safes: safes as CapTableInput['safes'] } : {}),
-    ...(notes !== input.notes ? { notes: notes as CapTableInput['notes'] } : {}),
-    ...(secondaries !== input.secondaries ? { secondaries: secondaries as CapTableInput['secondaries'] } : {}),
+    ...(Array.isArray(input.holders) ? { holders: holdersOut as Holder[] } : {}),
+    ...(input.safes !== undefined ? { safes: renamedSafes as CapTableInput['safes'] } : {}),
+    ...(input.notes !== undefined ? { notes: renamedNotes as CapTableInput['notes'] } : {}),
+    ...(input.secondaries !== undefined ? { secondaries: secondariesOut as CapTableInput['secondaries'] } : {}),
+    ...(roundOut !== input.round ? { round: roundOut } : {}),
+    ...(laterOut !== input.laterRounds ? { laterRounds: laterOut as PricedRound[] | undefined } : {}),
+    ...(protectionsOut !== input.noteProtections ? { noteProtections: protectionsOut } : {}),
   };
 }
 
