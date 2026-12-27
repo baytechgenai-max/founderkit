@@ -354,20 +354,63 @@ function reservePathRowIds(input: CapTableInput): CapTableInput {
   const secondaryGiven = (s: NonNullable<CapTableInput['secondaries']>[number], i: number): string =>
     typeof s.id === 'string' && s.id.trim() ? s.id.trim().slice(0, 60) : `secondary-${i + 1}`;
 
-  // The ids computeCapTable gives the input's rows as sent, in its own order: holders, SAFEs, grants, notes,
-  // secondary buyers. A fresh id must avoid all of them (the rows that keep their id) and the cap table's own.
+  // The ids computeCapTable gives the input's rows as sent, in its own order: holders, SAFEs, grants, notes, then
+  // the rows it creates before a secondary buyer — pro-rata takes (`pro-rata:<group>`) and exercised options
+  // (`option:exercise:<grant>`) — and secondary buyers. A fresh id must avoid all of them (the rows that keep
+  // their id) and the cap table's own.
   const taken = new Set<string>(CAP_RESERVED_ROW_IDS);
   const oldHolders = resolveHolders(input.holders);
   for (const h of oldHolders) taken.add(h.id);
   const oldSafeIds = rawSafes.filter((s) => s && num(s.amount) > 0).map((s, i) => nextFreeId(taken, 'safe', s.id || `safe-${i + 1}`));
+  const exercisedGrants: string[] = [];
   for (const [gi, g] of rawGrants.entries()) {
     if (!g || typeof g !== 'object' || !(num(g.shares) > 0)) continue;
     const id = typeof g.id === 'string' && g.id.trim() ? g.id.trim().slice(0, 60) : `grant-${gi + 1}`;
-    nextFreeId(taken, 'grant', id);
+    const gid = nextFreeId(taken, 'grant', id);
+    if (num(g.exercised) > 0) exercisedGrants.push(gid);
   }
   const oldNoteIds = rawNotes.filter((n) => n && num(n.principal) > 0).map((n, i) => nextFreeId(taken, 'note', n.id || `note-${i + 1}`));
-  // (Pro-rata and option-exercise ids are made after notes; they start with `pro-rata:` / `option:` and are not
-  // simulated here, so a secondary sale whose id is a generated pro-rata row id is the one case not exact.)
+  // Pro-rata takes in the priced round: one per claim group with a take-up (holders in order, then SAFEs, then
+  // notes; a holder listed as participating takes 100%). Only the ids matter here, so whether a secondary buyer's
+  // id was bumped past a generated `pro-rata:<group>` (QA round 44) matches what computeCapTable will give it.
+  const round0 = input.round && num(input.round.preMoney) > 0 && num(input.round.investment) > 0 ? input.round : null;
+  if (round0) {
+    const p2pRaw = round0.payToPlay && typeof round0.payToPlay === 'object' && !Array.isArray(round0.payToPlay) ? (round0.payToPlay as Record<string, unknown>) : null;
+    const listed = new Set<string>(Array.isArray(p2pRaw?.participating) ? p2pRaw!.participating.filter((x): x is string => typeof x === 'string').map((x) => x.trim()) : []);
+    const applies = Array.isArray(p2pRaw?.appliesTo) ? p2pRaw!.appliesTo.filter((x): x is string => typeof x === 'string').map((x) => x.trim().toLowerCase()) : [];
+    const clampPct = (v: unknown): number => Math.min(100, Math.max(0, num(v)));
+    const claims = new Map<string, { group: string; takePct: number }>();
+    const addClaim = (key: string, group: string, takePct: number): void => {
+      const at = claims.get(key);
+      if (at) at.takePct = Math.max(at.takePct, takePct);
+      else claims.set(key, { group, takePct });
+    };
+    const liveHolders = rawHolders.filter((h) => h && num(h.shares) > 0);
+    oldHolders.forEach(({ id: oldId }, i) => {
+      const h = liveHolders[i]!;
+      const group = typeof h.proRataGroup === 'string' && h.proRataGroup ? h.proRataGroup : oldId;
+      const pref = h.preferred && num(h.preferred.invested) > 0 ? h.preferred : undefined;
+      const series = typeof pref?.series === 'string' ? pref.series.trim().toLowerCase() : '';
+      const listedHere = pref !== undefined && listed.has(oldId) && (applies.length === 0 || applies.includes(series));
+      addClaim(`holder\u0000${group}`, group, listedHere ? 100 : clampPct(h.proRataPct));
+    });
+    let sIdx = 0;
+    for (const s of rawSafes) {
+      if (!s || !(num(s.amount) > 0)) continue;
+      const id = oldSafeIds[sIdx++]!;
+      const pct = clampPct(s.proRataPct);
+      if (pct > 0) addClaim(`safe\u0000${id}`, id, pct);
+    }
+    let nIdx = 0;
+    for (const n of rawNotes) {
+      if (!n || !(num(n.principal) > 0)) continue;
+      const id = oldNoteIds[nIdx++]!;
+      const pct = clampPct(n.proRataPct);
+      if (pct > 0) addClaim(`note\u0000${id}`, id, pct);
+    }
+    for (const c of claims.values()) if (c.takePct > 0) nextFreeId(taken, 'pro-rata', `pro-rata:${c.group}`);
+  }
+  for (const gid of exercisedGrants) nextFreeId(taken, 'option', `exercise:${gid}`);
   const oldSecondaryIds = rawSecondaries.map((s, i) => {
     if (!s || !(num(s.shares) > 0)) return null;
     return nextFreeId(taken, 'secondary', secondaryGiven(s, i));
@@ -553,7 +596,11 @@ function runPath(
   antiDilution: boolean,
   payToPlay: boolean,
 ): { first: CapTableResult; results: CapTableResult[]; stages: RoundStage[]; warnings: string[]; ignored: boolean } {
-  const source = reservePathRowIds(payToPlay ? raw : withoutPayToPlay(raw));
+  // Reserve the ids on the input as sent, before pay-to-play is stripped for the comparison run: a fresh id avoids
+  // the `payToPlay.participating` strings, so reserving the stripped input would let the two runs give the same row
+  // different ids (the comparison then looked the row up under the main run's id and missed it) (QA round 44).
+  const reserved = reservePathRowIds(raw);
+  const source = payToPlay ? reserved : withoutPayToPlay(reserved);
   const later = laterRoundsOf(source);
   const warnings: string[] = [];
   const first = computeCapTable(source);
@@ -682,22 +729,34 @@ export function computeRoundPath(raw: RoundPathInput): RoundPath {
   // Pay-to-play: each round where a holder converted or participated, against the same round without it.
   const payToPlay: PayToPlayRound[] = [];
   const prefOf = (res: CapTableResult): number => exitWaterfall(res, 0, { breakpoints: false }).totalPreference;
+  // The main and no-pay-to-play runs can give the same row different generated ids (with pay-to-play a pro-rata
+  // purchase is carried as `pro-rata:<group>:<round>`, which a group whose id is `<group>:<round>` takes as its own
+  // new `pro-rata:<group>` row in the run without it, and a take the main run made can push another take to `#2`):
+  // a row is the outcome's if its id and name match, else the one row of that name (QA round 44).
+  const outcomeRow = (rows: CapTableResult['rows'], o: PayToPlayOutcome): CapTableResult['rows'][number] | undefined => {
+    const byId = rows.find((x) => x.id === o.id && x.name === o.name);
+    if (byId) return byId;
+    const named = rows.filter((x) => x.name === o.name);
+    return named.length === 1 ? named[0] : undefined;
+  };
   // A holder's ownership in a result. A participant's includes its pro-rata purchase (as its outcome's pctAfter
   // does); for a converted or unchanged holder its own pro-rata right, if any, is a separate pro-rata row in
   // both results and is left out on both sides, so the comparison is like for like.
   const pctAfterIn = (res: CapTableResult, o: PayToPlayOutcome): number => {
-    const row = res.rows.find((x) => x.id === o.id);
-    const bought = o.action === 'participated' ? res.proRata.filter((t) => t.group === o.id).reduce((s, t) => s + t.shares, 0) : 0;
+    const row = outcomeRow(res.rows, o);
+    const group = res.proRata.some((t) => t.group === o.id) ? o.id : row?.id;
+    const bought = row && o.action === 'participated' && group !== undefined ? res.proRata.filter((t) => t.group === group).reduce((s, t) => s + t.shares, 0) : 0;
     return res.totalAfter > 0 && row ? ((row.sharesAfter + bought) / res.totalAfter) * 100 : o.pctAfter;
   };
   // A holder's liquidation preference in a result: its preferred terms on the shares it holds there (0 for
   // common), plus, for a participant, the preference of its pro-rata purchase (round terms).
   const prefIn = (res: CapTableResult | null, o: PayToPlayOutcome): number => {
     if (!res) return o.preferenceBefore;
-    const c = res.exit.find((x) => x.id === o.id);
+    const own = outcomeRow(res.rows, o);
+    const c = own ? res.exit.find((x) => x.id === own.id && x.name === own.name) : undefined;
     let p = c ? c.terms.multiple * c.invested : 0;
-    if (o.action === 'participated') {
-      const t = res.proRata.find((x) => x.group === o.id);
+    if (own && o.action === 'participated') {
+      const t = res.proRata.find((x) => x.group === o.id) ?? res.proRata.find((x) => x.group === own.id);
       const pr = t ? res.exit.find((x) => x.id === t.id) : undefined;
       if (pr) p += pr.terms.multiple * pr.invested;
     }

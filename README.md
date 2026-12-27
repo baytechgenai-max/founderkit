@@ -481,7 +481,11 @@ Carta-class tooling keep the official records.
   and in `round_forecast`; references to it (a secondary sale's `seller`, `payToPlay.participating` in the priced
   round and later rounds, a holder's `proRataGroup`, `noteProtections[].id`) follow the fresh id, and a
   `proRataGroup` written as a path row id (`round-1`) but naming no row gets its own name so it cannot join the
-  path's investor row. Model an earlier closed round by entering the resulting share counts as holders.
+  path's investor row. A secondary sale's id is checked against the pro-rata (`pro-rata:<group>`) and exercised
+  option (`option:exercise:<grant>`) row ids the cap table creates before it, so a sale sent with id `pro-rata:gA`
+  gets the bumped id `computeCapTable` gives it; the with/without pay-to-play comparison keeps the same row ids and
+  matches each outcome row by name when a carried pro-rata id changes. Model an earlier closed round by entering
+  the resulting share counts as holders.
 - **Pay-to-play** (`round.payToPlay`, on the priced round or a later round): a down-round term. An existing
   preferred holder that does not participate (is not in `participating`) and whose series is priced below its own
   price per share (`invested / shares`) converts to common stock, or to a defined lesser series (`convertTo:

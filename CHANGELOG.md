@@ -4,6 +4,20 @@ All notable changes are listed here. Versions follow semantic versioning.
 
 ## 0.1.0 (unreleased)
 
+- **QA round 44 fixes** (the dilution path's pay-to-play comparison ids, outcome row matching, and the cap table's
+  generated pro-rata and exercised-option row ids):
+  - `computeRoundPath`: the with/without-pay-to-play comparison run now reserves the same row ids as the main run
+    (before, it stripped `payToPlay` first, so a fresh id that avoided a `participating` string in the main run did
+    not in the comparison run: the comparison's lookups missed the row and `preferenceAfterWithout` fell to 0, and
+    `finalWithoutPayToPlay`'s ids disagreed with `final`'s).
+  - `computeRoundPath`: an outcome row is matched in the comparison result by id and name, else by a unique name
+    (before, a pro-rata purchase carried as `pro-rata:<group>:<round>` could share an id with another group's new
+    `pro-rata:<group>` row in the run without pay-to-play, and the comparison read that row's ownership and
+    preference — e.g. 4.69% for Kestrel's carried purchase instead of 4.44%).
+  - `reservePathRowIds` now simulates the `pro-rata:<group>` and `option:exercise:<grant>` row ids the cap table
+    creates before a secondary buyer's id, so a sale sent with a raw id like `pro-rata:gA` gets the same bumped id
+    (`secondary:pro-rata:gA`) computeCapTable gives it; a resale naming the raw id is rejected by the path too, as
+    by `computeCapTable` (before, the path renamed the buyer and resolved the resale).
 - **QA round 43 fixes** (the dilution path's secondary-buyer references and fresh-id collisions, and the
   `safe_scenarios` description):
   - `computeRoundPath` / `round_forecast`: a later round's `payToPlay.participating` naming a renamed secondary
