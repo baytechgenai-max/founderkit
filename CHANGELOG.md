@@ -28,6 +28,30 @@ All notable changes are listed here. Versions follow semantic versioning.
   freezes the clock instead of reading the real clock twice; the four `vi.waitFor` clipboard checks in
   `frontend/test/founder-split-panel.test.ts` and `frontend/test/term-sheet-panel.test.ts` get a 10 s timeout
   instead of Vitest's 1 s default.
+- **QA round 46 view and browser demo fixes** (the term sheet's "Use as the round", the compare focus menu, the
+  confirm-twice buttons, a partly filled priced round, two totals rows, clamp messages and the OCF currency note):
+  - "Use as the round" (`roundFromOffer` in `frontend/src/ui/views/offers.ts`) now drops the round's pool top-up
+    when it applies the offer's pool-after percent. A round with both a top-up and a target percent cannot be
+    modelled: the view showed "Give either poolTopUp or targetPoolPct, not both." and the store's repair cleared
+    the offer's pool to 0.
+  - The compare "Compare for" menu lists SAFE and note holders, option grant holders with exercised shares and
+    "Options granted" when the company has option grants (it listed holders only before, so a comparison focused on
+    one of them showed "Founders" in the dropdown), and a focus the menu cannot list is shown as the comparison's
+    own label.
+  - "Record as sent", CSV replace and "Start empty" confirmations no longer survive a view switch, another click
+    or an edit with no visible armed state: any other click, change, view switch or new result from the assistant
+    disarms them.
+  - A partly filled priced round (a pre-money or investment entered without the other) is kept on screen as a
+    pending round instead of being sent as `capTable.round`, which the store drops (an unpriced round is no round:
+    the view said "Saved" and the round vanished on the next save or reload). It is saved whole once both amounts
+    are positive; a priced round edited down to no amount is cleared on the server while its terms stay on screen
+    (`frontend/src/ui/round-draft.ts`, `pendingRound` in `frontend/src/main.ts`).
+  - The Option grants Total row and the Secondary sales Total row had one cell too many and sat one column to the
+    right (options under Strike, cash under Shares after, proceeds under Seller after); both totals now sit under
+    their own headings.
+  - Clamped numbers read "$0 to $1T" / "-$1T to $1T" (compact money for money bounds) instead of "0 to
+    1000000000000"; percent, multiple and month bounds are unchanged.
+  - The OCF import currency blocker no longer says "(ask the assistant)" on a host with no assistant.
 - **QA round 45 fixes** (the dilution path's sale seller renames, exercised grant row ids, and the with/without
   pay-to-play comparison for carried pro-rata purchases): (the dilution path's sale seller renames, exercised grant row ids, and the with/without
   pay-to-play comparison for carried pro-rata purchases):

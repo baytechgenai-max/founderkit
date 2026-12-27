@@ -10,7 +10,8 @@ import { sampleWorkspace } from '../../backend/src/store';
 import { periodLabel, type SentUpdate } from '@founderkit/core';
 import type { State, UiContext, Workspace } from '../src/ui/types';
 import '../src/ui/views';
-import update from '../src/ui/views/update';
+import update, { resetUpdateConfirm } from '../src/ui/views/update';
+import { runAction, type ActionApi } from '../src/ui/actions';
 
 const ctx: UiContext = { config: { profile: 'classic', density: 'comfortable' }, exitValue: 0, demo: false };
 const state = (ws: Workspace, today = '2026-12-20'): State => ({ view: 'update', today, month: today.slice(0, 7), workspace: ws, draft: false });
@@ -192,5 +193,56 @@ describe('investor update view', () => {
     const html = update.render(state(sample as unknown as Workspace), ctx);
     expect(html).toContain('No update recorded yet');
     expect(html).not.toMatch(/undefined|NaN/);
+  });
+});
+
+describe('"Record as sent" confirmation (QA round 46)', () => {
+  const wsWithWords = (): Workspace => base({ updates: { draft: { highlights: ['Signed our biggest customer'] }, sent: [] } });
+  const fake = (ws: Workspace) => {
+    const calls: Array<[string, ...unknown[]]> = [];
+    const api: ActionApi = {
+      state: state(ws),
+      ctx,
+      el: {} as HTMLElement,
+      trigger: 'click',
+      save: () => undefined,
+      callTool: async (...a) => (calls.push(['callTool', ...a]), true),
+      reload: async () => true,
+      render: () => void calls.push(['render']),
+      navigate: () => undefined,
+      setStatus: (...a) => void calls.push(['setStatus', ...a]),
+      focusAfterRender: () => undefined,
+      fieldError: () => undefined,
+      ask: () => undefined,
+    };
+    return { api, calls };
+  };
+  const recorded = (calls: Array<[string, ...unknown[]]>): boolean =>
+    calls.some((c) => c[0] === 'callTool' && c[1] === 'investor_update' && (c[2] as { record?: boolean } | undefined)?.record === true);
+
+  it('another action (resetUpdateConfirm: a click, change, view switch or new result) disarms it, so one click after that never records', async () => {
+    const { api, calls } = fake(wsWithWords());
+    runAction('upd:record', api);
+    expect(recorded(calls)).toBe(false);
+    expect(calls).toContainEqual(['setStatus', expect.stringContaining('Click again to confirm'), 'warn']);
+    // The shell disarms on any other action; this is what main.ts calls.
+    resetUpdateConfirm();
+    calls.length = 0;
+    runAction('upd:record', api);
+    expect(recorded(calls)).toBe(false);
+    expect(calls).toContainEqual(['setStatus', expect.stringContaining('Click again to confirm'), 'warn']);
+    calls.length = 0;
+    runAction('upd:record', api);
+    await Promise.resolve();
+    expect(recorded(calls)).toBe(true);
+  });
+
+  it('still needs two clicks in a row when nothing else happens', async () => {
+    const { api, calls } = fake(wsWithWords());
+    runAction('upd:record', api);
+    expect(recorded(calls)).toBe(false);
+    runAction('upd:record', api);
+    await Promise.resolve();
+    expect(recorded(calls)).toBe(true);
   });
 });

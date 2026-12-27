@@ -55,7 +55,7 @@ import {
 } from '@founderkit/core';
 import sample from '../../data/sample-workspace.json';
 import { RESERVED_ACTIONS, runAction, type ActionApi, type StatusTone } from './ui/actions';
-import { clampTo } from './ui/bounds';
+import { clampMessages, clampTo } from './ui/bounds';
 import { adoptedStatus, esc, localIso } from './ui/components';
 import { persistUiConfig, resolveUiConfigState } from './ui/config';
 import { isEventList, LIST_KEYS, type EventList } from './ui/event-lists';
@@ -94,7 +94,9 @@ import { financialsPreviewHtml } from './ui/financials';
 import { renderSubscriptionPreview, subscriptionPreviewModel, SUBSCRIPTION_HELP, SUBSCRIPTION_SOURCES_MENU } from './ui/subscriptions';
 import { callFailureText, isRefusedCall, readToolResult } from './ui/tool-result';
 import { nextLaterRound } from './ui/views/captable';
-import { nextOffer } from './ui/views/offers';
+import { nextOffer, roundFromOffer } from './ui/views/offers';
+import { planRoundEdit, ROUND_NOT_SAVED_STATUS, ROUND_NOT_SAVED_YET, roundIsPriced, withPendingRound } from './ui/round-draft';
+import { resetUpdateConfirm } from './ui/views/update';
 import { draftSectionFor } from './ui/whatif'; // also registers the what-if Keep / Discard actions
 
 const root = document.getElementById('app')!;
@@ -156,6 +158,11 @@ let subCoupons: '' | 'list-price' = '';
 let finDecimal: '' | '.' | ',' = '';
 /** "Start empty" wipes the workspace, so it takes a second click. */
 let pendingReset = false;
+/**
+ * A priced round with no pre-money or investment yet: the store saves no such round (`ui/round-draft.ts`), so the
+ * view keeps it on screen until both amounts are entered, and puts it back after each of its own saves.
+ */
+let pendingRound: PricedRound | null = null;
 /** Half-typed investor survives saves elsewhere, view switches and layout changes. */
 let investorDraft = { name: '', firm: '', check: '' };
 /** Field committed by a change event; used only when focus has left the view entirely. */
@@ -317,6 +324,12 @@ let reveal: string | null = null;
 function accept(payload: unknown, fromView = false): string | null {
   const p = payload as Reply | null | undefined;
   if (!p) return null;
+  // New numbers or answers from the conversation: nothing half-confirmed in the view carries over.
+  if (!fromView) {
+    pendingReset = false;
+    pendingReplace = null;
+    resetUpdateConfirm();
+  }
   // term_sheet_draft: a valid draft replaces the panel's copy, any other model result clears it, a text-only
   // result is ignored; the view's own saves never touch it.
   const nextTermSheet = termSheetAfterResult(termSheetDraft, p, fromView);
@@ -391,6 +404,12 @@ function accept(payload: unknown, fromView = false): string | null {
     draftSection: draft ? draftSectionFor(p.view) : undefined,
     revisions,
   };
+  // A partly filled priced round is not saved (the store keeps no unpriced round): keep it on screen across the
+  // view's own saves, unless the saved workspace now has a priced round (one set elsewhere, or just completed).
+  // New numbers from the assistant replace it (the assistant's numbers win).
+  if (!fromView) pendingRound = null;
+  else if (pendingRound && roundIsPriced(state.workspace.capTable.round)) pendingRound = null;
+  else if (pendingRound) state.workspace = withPendingRound(state.workspace, pendingRound);
   // Another section changed elsewhere since this view loaded it: show the saved numbers.
   if (stale.length) refreshSaved(`Saved. The ${stale.map((s) => SECTION_LABELS[s]).join(' and ')} changed elsewhere and ${stale.length === 1 ? 'was' : 'were'} reloaded.`, 'ok');
   // New numbers from the conversation: messages about the old ones no longer apply.
@@ -618,18 +637,11 @@ function offerAction(el: HTMLElement): void {
     if (!o) return;
     const base = fieldBases(ws.capTable, { round: true });
     const current = ws.capTable.round;
-    // The round keeps its name, close date and its investors' pro rata; the offer brings its money and terms.
-    const round: PricedRound = {
-      ...(current ?? {}),
-      investor: o.name,
-      preMoney: o.preMoney,
-      investment: o.investment,
-      targetPoolPct: o.targetPoolPct ?? 0,
-      ...(o.liquidation ? { liquidation: { ...o.liquidation } } : {}),
-      ...(o.payToPlay !== undefined ? { payToPlay: o.payToPlay } : {}),
-    };
-    if (!o.liquidation) delete round.liquidation;
-    if (o.payToPlay === undefined) delete round.payToPlay;
+    // The round keeps its name, close date and its investors' pro rata; the offer brings its money and terms
+    // (and its pool target replaces any pool top-up the round had). See `roundFromOffer`.
+    const round = roundFromOffer(o, current);
+    pendingRound = null;
+    dropFieldMessages("[data-s='round']");
     ws.capTable.round = round;
     forceFocus = { selector: `[data-act='use-offer'][data-i='${index}']` };
     requestRender();
@@ -906,6 +918,7 @@ function render(): void {
       source: ocfPreview.source,
       workspaceCurrency: state.workspace.company.currency,
       existingHolders: state.workspace.capTable.holders?.length ?? 0,
+      canAsk: hostCanAsk(),
     });
   }
   const formed = root.querySelector<HTMLInputElement>('#ocf-formed');
@@ -1035,6 +1048,9 @@ function navigate(view: View, ui?: string): void {
   if (!state || !viewRegistry.has(view)) return;
   if (ui && ui !== uiConfig.profile && profileRegistry.has(ui)) setProfile(ui);
   state.view = view;
+  pendingReset = false;
+  pendingReplace = null;
+  resetUpdateConfirm();
   status = '';
   dropFieldMessages();
   render();
@@ -1268,7 +1284,7 @@ async function readOcf(chosen: File[]): Promise<void> {
     const source = chosen.length === 1 ? chosen[0]!.name : `${chosen.length} files`;
     ocfPreview = { files, result, source };
     render();
-    const blocker = state ? ocfBlocker(result, state.workspace.company.currency) : null;
+    const blocker = state ? ocfBlocker(result, state.workspace.company.currency, hostCanAsk()) : null;
     if (blocker) setStatus(blocker, 'error');
     else setStatus(`Read ${source}: ${result.totals.holderRows} shareholder rows, ${fmtNum(result.totals.options)} options, ${result.totals.safes} SAFEs, ${result.totals.notes} notes${result.excluded.length ? `, ${result.excluded.length} item(s) not imported` : ''}. Check the summary, then Replace cap table.`, 'warn');
   } catch (err) {
@@ -1605,7 +1621,7 @@ function applyOcf(): void {
     return;
   }
   const { result, files } = ocfPreview;
-  const blocker = ocfBlocker(result, state.workspace.company.currency);
+  const blocker = ocfBlocker(result, state.workspace.company.currency, hostCanAsk());
   if (blocker || !result.capTable) {
     setStatus(blocker ?? 'This package cannot be imported.', 'error');
     return;
@@ -1677,7 +1693,11 @@ root.addEventListener('click', (ev) => {
   // Form controls (the layout menu, registered inputs) act on change, not on the click that focuses them.
   if (el instanceof HTMLSelectElement || el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) return;
   const act = el.dataset.act;
+  // A confirmation ("Start empty", "Import CSV" replacing, "Record as sent") belongs to the click that armed it:
+  // any other click disarms it, so it cannot survive a view switch or another action unseen.
   if (act !== 'fresh') pendingReset = false;
+  if (act !== 'import-csv') pendingReplace = null;
+  if (act !== 'upd:record') resetUpdateConfirm();
   if (el.dataset.view !== undefined) {
     if (el.tagName === 'A') ev.preventDefault();
     navigate(el.dataset.view, el.dataset.ui);
@@ -1872,6 +1892,9 @@ const NOT_A_NUMBER = 'Enter a number (0 is fine). The previous value is kept.';
 root.addEventListener('change', (ev) => {
   const el = ev.target as HTMLInputElement | HTMLSelectElement;
   if (!state) return;
+  // Any other edit disarms a pending confirmation (see the click handler).
+  pendingReplace = null;
+  resetUpdateConfirm();
   if (el.dataset.act === 'ui-profile' && el instanceof HTMLSelectElement) {
     const next = profileRegistry.get(el.value);
     if (!next) return;
@@ -2064,8 +2087,9 @@ root.addEventListener('change', (ev) => {
       note = `${fieldLabel(el)}: ${text}`;
       inline = text;
     } else if (c.clamped) {
-      note = `${fieldLabel(el)} is limited to ${c.bound.min} to ${c.bound.max}; saved ${c.value}.`;
-      inline = `Limited to ${c.bound.min} to ${c.bound.max}; saved ${c.value}.`;
+      const m = clampMessages(fieldLabel(el), c.bound, c.value, ws.company.currency);
+      note = m.note;
+      inline = m.inline;
     } else if (c.rounded) {
       const what = key === 'liquidation.seniority' ? 'whole numbers only' : 'shares are whole numbers';
       note = `${fieldLabel(el)}: ${what}; saved ${c.value}.`;
@@ -2203,9 +2227,22 @@ root.addEventListener('change', (ev) => {
       round = { ...current, [key]: value };
       if (isDate && value === '') delete (round as unknown as Record<string, unknown>)[key];
     }
+    const plan = planRoundEdit(ws.capTable.round, round);
+    pendingRound = plan.pending;
     ws.capTable.round = round;
     requestRender();
-    save('capTable', { round }, note, sel, base);
+    if (plan.save === 'round') {
+      // A priced round: drop any "not saved yet" note left under another of its fields.
+      for (const k of [...fieldMessages.keys()]) if (k.includes("[data-s='round']") && k !== sel) fieldMessages.delete(k);
+      save('capTable', { round }, note, sel, base);
+    } else {
+      // Unpriced: the store keeps no such round (an unpriced round is no round at all), so it is not saved until
+      // both amounts are entered. A round that just stopped being priced is cleared on the server, so the view
+      // and the saved workspace agree, while the typed terms stay on screen as the pending round.
+      if (!inline) accepted(sel, ROUND_NOT_SAVED_YET);
+      if (plan.save === 'clear') save('capTable', { round: null }, 'Priced round cleared: it needs both a pre-money valuation and a new investment to be saved. Your terms stay on this screen.', sel, base);
+      else setStatus(ROUND_NOT_SAVED_STATUS, 'warn');
+    }
   } else if (section === 'pipeline') {
     const base = fieldBases(ws.pipeline, { target: true });
     ws.pipeline.target = (value as number) > 0 ? (value as number) : null;

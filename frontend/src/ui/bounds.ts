@@ -6,6 +6,7 @@
  * a 150% gross margin). Keyed by `section.key`, the same pair as `data-s`/`data-k`.
  * Anything not listed is a non-negative number.
  */
+import { fmtMoney } from '@founderkit/core';
 export interface Bound {
   min: number;
   max: number;
@@ -78,4 +79,18 @@ export function clampTo(
   const v = Math.min(bound.max, Math.max(bound.min, value));
   const w = bound.whole ? Math.round(v) : v;
   return { value: w, clamped: v !== value, rounded: w !== v, bound };
+}
+
+/**
+ * The messages for a clamped number (QA round 46): a money bound reads "$1T", not "1000000000000", so
+ * "Exit value is limited to $0 to $1T; saved $1T." When a money bound is hit every number in the message is
+ * compact money (a minimum of 1 reads "$1"); percentage, multiple and month bounds stay plain ("0 to 100").
+ */
+export function clampMessages(label: string, bound: Bound, value: number, currency = 'USD'): { note: string; inline: string } {
+  const money = [bound.min, bound.max, value].some((n) => Math.abs(n) >= 1e6);
+  const [min, max, saved] = [bound.min, bound.max, value].map((n) => (money ? fmtMoney(n, currency) : String(n)));
+  return {
+    note: `${label} is limited to ${min} to ${max}; saved ${saved}.`,
+    inline: `Limited to ${min} to ${max}; saved ${saved}.`,
+  };
 }

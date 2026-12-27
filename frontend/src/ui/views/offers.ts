@@ -3,7 +3,7 @@
  * comparison (`compareOffers` in code/src/offers.ts): the offers side by side, the founders' payout curve under each
  * with the crossovers, payouts at several sale prices, and what each term costs one term at a time.
  */
-import { compareOffers, focusCurves, fmtMoney, fmtPct, fmtSharePrice, fmtStakePct, MAX_OFFERS, type OfferComparison, type TermSheetOffer } from '@founderkit/core';
+import { compareOffers, focusCurves, fmtMoney, fmtPct, fmtSharePrice, fmtStakePct, MAX_OFFERS, type OfferComparison, type PricedRound, type TermSheetOffer } from '@founderkit/core';
 import { esc, list } from '../components';
 import type { UiContext, Workspace } from '../types';
 
@@ -195,12 +195,31 @@ export function offersSection(ws: Workspace, ctx: UiContext, asOf?: string): str
     chartHtml = cmp.offers.length >= 2 ? chart(ws, offers, cmp, ctx.compareFocus) : '';
     cache = { key, cmp, chartHtml };
   }
-  // Holders, and the option holders as one group (what employees' options would get).
-  const people = [...(ws.capTable.holders ?? []).map((h) => h.name), ...((ws.capTable.optionsGranted ?? 0) > 0 ? ['Options granted'] : [])].filter((n, i, a) => n && a.indexOf(n) === i);
+  // Everyone the comparison can focus on: holders, SAFE and note holders, an option grant holder with exercised
+  // shares (a common row), and the option holders as one group (what employees' options would get). The names are
+  // the rows' names before the round, the same names `compareOffers` resolves a focus by.
+  const cap = ws.capTable;
+  const optionTotal = (cap.optionGrants ?? []).length
+    ? (cap.optionGrants ?? []).reduce((t, g) => t + (Number(g.shares) || 0), 0)
+    : Number(cap.optionsGranted) || 0;
+  const people = [
+    ...(cap.holders ?? []).map((h) => h.name),
+    ...(cap.safes ?? []).map((s) => s.investor),
+    ...(cap.notes ?? []).map((n) => n.investor),
+    ...(cap.optionGrants ?? []).filter((g) => (Number(g.exercised) || 0) > 0).map((g) => g.holder),
+    ...(optionTotal > 0 ? ['Options granted'] : []),
+  ]
+    .map((n) => String(n ?? '').trim())
+    .filter((n, i, a) => n.length > 0 && a.findIndex((x) => x.toLowerCase() === n.toLowerCase()) === i);
   const focus = ctx.compareFocus ?? '';
+  const focusOnFounders = !focus || focus.toLowerCase() === 'founders';
+  const focusListed = people.some((n) => n.toLowerCase() === focus.toLowerCase());
+  // A focus the menu cannot list (a holder's id, or another row name): show what the comparison is actually for
+  // rather than leaving "Founders" on screen. An unknown name falls back to the founders in compareOffers.
+  const focusElsewhere = !focusOnFounders && !focusListed && cmp.focusLabel && cmp.focusLabel !== 'Founders' ? `<option value='${esc(focus)}' selected>${esc(cmp.focusLabel)}</option>` : '';
   const focusMenu = `<label class='f'><span>Compare for</span><select data-s='compare' data-k='focus' aria-label='Whose payout to compare'>
-      <option value=''${focus ? '' : ' selected'}>Founders</option>
-      ${people.map((n) => `<option value='${esc(n)}'${focus.toLowerCase() === n.toLowerCase() ? ' selected' : ''}>${esc(n)}</option>`).join('')}
+      <option value=''${focusOnFounders ? ' selected' : ''}>Founders</option>
+      ${people.map((n) => `<option value='${esc(n)}'${!focusOnFounders && focus.toLowerCase() === n.toLowerCase() ? ' selected' : ''}>${esc(n)}</option>`).join('')}${focusElsewhere}
     </select></label>`;
   const errors = cmp.errors.map((e) => `Warning: ${e.name} is left out: ${e.error}.`);
   const enough = cmp.offers.length >= 2;
@@ -228,6 +247,28 @@ function copyPayToPlay(p: NonNullable<TermSheetOffer['payToPlay']>): NonNullable
     ...(p.appliesTo ? { appliesTo: [...p.appliesTo] } : {}),
     ...(p.convertTo !== undefined ? { convertTo: typeof p.convertTo === 'object' ? { ...p.convertTo } : p.convertTo } : {}),
   };
+}
+
+/**
+ * The priced round after "Use as the round" for a term sheet: the round's own name, close date and its investors'
+ * pro rata are kept; the offer brings its money, pool target and terms. The round's pool top-up is dropped: the
+ * offer's pool-after percent replaces it, and a round with both a top-up and a target percent cannot be modelled
+ * (and the store clears the target percent when a top-up is saved, which would silently lose the offer's pool).
+ */
+export function roundFromOffer(o: TermSheetOffer, current: PricedRound | null | undefined): PricedRound {
+  const round: PricedRound = {
+    ...(current ?? {}),
+    investor: o.name,
+    preMoney: o.preMoney,
+    investment: o.investment,
+    targetPoolPct: o.targetPoolPct ?? 0,
+    ...(o.liquidation ? { liquidation: { ...o.liquidation } } : {}),
+    ...(o.payToPlay !== undefined ? { payToPlay: o.payToPlay } : {}),
+  };
+  if (!o.liquidation) delete round.liquidation;
+  if (o.payToPlay === undefined) delete round.payToPlay;
+  delete round.poolTopUp;
+  return round;
 }
 
 /** A term sheet to add: the priced round's terms (first), else a copy of the last one to edit. */
