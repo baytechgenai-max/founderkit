@@ -71,12 +71,14 @@ For HTTP hosts, after the release: `npx -y founderkit-mcp --http`, then point th
 
 Publish checklist:
 
-- [x] `npm run verify` green (2026-12-27, round-44 merged tree `e789c16`: 161 files, 2,346 passed, 1 skipped
-      locally — 1 skipped is the git-checkout test in a cache copy without `.git`; CI run 52057224513 on e789c16 is
-      all green, 8 of 8 jobs: macOS 2,347 passed, Linux Node 20/22 2,346 passed + 1 skipped, Windows Node 22 and
-      Windows Node 24 2,342 passed + 5 skipped; the Windows Node 24 `windows` job was green on ebb6edf (52030659000)
-      and 4343b33 (52042854384), red once on 6122eeb (52052320034) on the 413 body test's `read ECONNRESET`
-      (1 failed, 2,341 passed, 5 skipped), and fixed in e789c16 — see STATUS)
+- [x] `npm run verify` green (2026-12-27, round-45 merged tree `5716af4` = `08e9403` QA + `a106930` docs +
+      `5716af4` STATUS: 161 files, 2,352 passed, 1 skipped locally — 1 skipped is the git-checkout test in a cache
+      copy without `.git`; CI run 52065496827 on 5716af4 is all green, 8 of 8 jobs: macOS 2,353 passed, Linux Node
+      20/22 2,352 passed + 1 skipped, Windows Node 22 and Windows Node 24 2,348 passed + 5 skipped; the run before,
+      52057224513 on e789c16 (the round-44 merged tree), was all green too: macOS 2,347 passed, Linux Node 20/22
+      2,346 passed + 1 skipped, Windows Node 22 and Windows Node 24 2,342 passed + 5 skipped; the Windows Node 24
+      `windows` job was green on ebb6edf (52030659000) and 4343b33 (52042854384), red once on 6122eeb (52052320034)
+      on the 413 body test's `read ECONNRESET` (1 failed, 2,341 passed, 5 skipped), and fixed in e789c16 — see STATUS)
 - [x] Confirm the pre-money SAFE formula against YC's text: the pool top-up counts in the pre-money Company
       Capitalization and the SAFEs themselves do not. Done 2026-12-15 against YC's Post-Money Safe User Guide (its
       comparison table and Example 2), and both of its worked examples are now tests (`code/test/yc-guide.test.ts`;
