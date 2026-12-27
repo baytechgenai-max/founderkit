@@ -56,6 +56,14 @@ describe('OCF import preview', () => {
     expect(html).not.toContain("data-act='import-ocf'");
   });
 
+  it('does not tell a host with no assistant to ask one (QA round 46)', () => {
+    const r = importOcf(load('founderkit', 'yc-example-2'));
+    const html = ocfPreviewHtml(r, { ...opts, workspaceCurrency: 'EUR', canAsk: false });
+    expect(html).toContain('Change the company currency to USD first, then choose the files again.');
+    expect(html).not.toMatch(/ask the assistant/i);
+    expect(ocfBlocker(r, 'EUR')).toContain('(ask the assistant)');
+  });
+
   it('says when the pool is unknown (OCF-Tools Acme: grants name a plan the package lacks)', () => {
     expect(ocfPreviewHtml(importOcf(load('ocf-tools', 'acme_holdings_limited')), opts)).toContain('unknown (saved as 0)');
   });

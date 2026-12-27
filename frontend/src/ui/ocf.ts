@@ -7,20 +7,21 @@ import { fmtMoney, fmtNum, type OcfExport, type OcfImport } from '@founderkit/co
 import { esc } from './components';
 
 /** Why this import cannot be saved into this workspace, or null when it can. */
-export function ocfBlocker(r: OcfImport, workspaceCurrency: string): string | null {
+export function ocfBlocker(r: OcfImport, workspaceCurrency: string, canAsk?: boolean): string | null {
   if (!r.ok) return 'This package cannot be imported as it is: see the problems below. Nothing was changed.';
   if (r.currency && r.currency.toUpperCase() !== (workspaceCurrency || 'USD').toUpperCase()) {
-    return `The package is in ${r.currency} and this workspace is in ${workspaceCurrency || 'USD'}. Change the company currency to ${r.currency} first (ask the assistant), then choose the files again.`;
+    const how = canAsk === false ? '' : ' (ask the assistant)';
+    return `The package is in ${r.currency} and this workspace is in ${workspaceCurrency || 'USD'}. Change the company currency to ${r.currency} first${how}, then choose the files again.`;
   }
   return null;
 }
 
 const list = (items: string[]): string => `<ul>${items.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>`;
 
-export function ocfPreviewHtml(r: OcfImport, opts: { source: string; workspaceCurrency: string; existingHolders: number }): string {
+export function ocfPreviewHtml(r: OcfImport, opts: { source: string; workspaceCurrency: string; existingHolders: number; canAsk?: boolean }): string {
   const cur = r.currency ?? opts.workspaceCurrency ?? 'USD';
   const head = [r.issuer ?? 'OCF package', r.asOf ? `as of ${r.asOf}` : null, r.version ? `OCF ${r.version}` : null].filter(Boolean).join(' · ');
-  const blocker = ocfBlocker(r, opts.workspaceCurrency);
+  const blocker = ocfBlocker(r, opts.workspaceCurrency, opts.canAsk);
   const parts: string[] = [`<div class='ocf-preview' role='region' aria-label='OCF import preview'>`, `<p><strong>${esc(head)}</strong> <span class='muted'>(${esc(opts.source)})</span></p>`];
   if (!r.ok) {
     parts.push(`<p class='ocf-alert' role='alert'>${esc(blocker!)}</p>`, list(r.errors), `<div class='csv-bar'><button data-act='ocf-cancel'>Close</button></div></div>`);

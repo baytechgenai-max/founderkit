@@ -291,7 +291,9 @@ function secondaryTable(r: ReturnType<typeof computeCapTable>, c: string): strin
         <td>${stakePct(s.buyerPctAfter)}</td></tr>`,
     )
     .join('');
-  const total = totalRow(['', '', fmtNum(sum(r.secondarySales.map((s) => s.shares))), '', fmtMoney(sum(r.secondarySales.map((s) => s.proceeds)), c), '', '']);
+  // Buyer, Shares sold, Price, Proceeds, Seller after, Buyer after (QA round 46: an extra empty first cell put the
+  // shares total under "Price" and the proceeds total under "Seller after").
+  const total = totalRow(['', fmtNum(sum(r.secondarySales.map((s) => s.shares))), '', fmtMoney(sum(r.secondarySales.map((s) => s.proceeds)), c), '', '']);
   return `<h2>Secondary sales</h2>
     <p class='muted'>A secondary sale moves existing shares from a holder to a buyer at a price per share: the company receives nothing and total shares do not change. The buyer holds the seller's class (common, or the same preferred series with the money invested moved in proportion). A sale is modelled when the priced round closes (or today without a round), so the round price, SAFE conversions and pro rata do not change. "Round price" prices the sale at the round's price per share. Seller after: ownership after the round before → after the sale.</p>
     <div class='scroll' tabindex='0' role='region' aria-label='Secondary sales, scrollable'><table><caption class='sr-only'>Secondary sales</caption><tr><th scope='col'>Seller</th><th scope='col'>Buyer</th><th scope='col'>Shares sold</th><th scope='col'>Price</th><th scope='col'>Proceeds</th><th scope='col'>Seller after</th><th scope='col'>Buyer after</th></tr>${rows}${total}</table></div>`;
@@ -358,7 +360,9 @@ function optionGrantsTable(r: ReturnType<typeof computeCapTable>, c: string): st
         <td>${fmtMoney(g.cashPaid, c)}</td><td>${g.holderId ? stakePct(g.pctAfter) : '–'}</td><td>${at}</td></tr>`;
     })
     .join('');
-  const total = totalRow(['', fmtNum(sum(r.optionGrants.map((g) => g.shares))), '', fmtNum(r.optionsVested), fmtNum(r.optionsUnvested), fmtNum(r.optionsExercised), fmtNum(r.optionsOutstanding), fmtMoney(r.optionCash, c), '', '']);
+  // One cell per column after the row-header cell (Holder): Options ... At round price (QA round 46: an extra empty
+  // first cell put every total one column to the right, cash under "Shares after").
+  const total = totalRow([fmtNum(sum(r.optionGrants.map((g) => g.shares))), '', fmtNum(r.optionsVested), fmtNum(r.optionsUnvested), fmtNum(r.optionsExercised), fmtNum(r.optionsOutstanding), fmtMoney(r.optionCash, c), '', '']);
   const vestNote = r.vestingAsOf && r.optionGrants.some((g) => g.vesting)
     ? ` Vesting is measured on ${esc(r.vestingAsOf)} (the round close date, else the exit date, else today): monthly, 1/totalMonths a month, rounded down to whole shares, with the cliff months vesting on the cliff date. Only vested shares can be exercised and only the ${fmtNum(r.optionsVestedUnexercised)} vested unexercised options are paid a spread in the exit; the unvested part is not exercisable and is not paid.`
     : '';
@@ -523,7 +527,7 @@ const captable: ViewDefinition = {
     // the rows that need filling in are on screen instead of behind a closed disclosure.
     const noHolderShares = noHolders || (ws.capTable.holders ?? []).every((h) => !(Number(h.shares) > 0));
     const roundFields = `<h2>Priced round</h2>
-      <p class='muted'>Terms of the next priced round. The pre-money valuation and the new investment set the round price and post-money; leave both at 0 to model SAFEs only.</p>
+      <p class='muted'>Terms of the next priced round. The pre-money valuation and the new investment set the round price and post-money; leave both at 0 to model SAFEs only. A round without both amounts is kept on this screen only, not saved: enter both and it is saved with its name and terms.</p>
       <div class='fields'>
         <label class='f'><span>Round name</span><input type='text' maxlength='80' data-s='round' data-k='name' value='${esc(round?.name ?? '')}'></label>
         <label class='f'><span>Lead investor</span><input type='text' maxlength='80' data-s='round' data-k='investor' value='${esc(round?.investor ?? '')}'></label>

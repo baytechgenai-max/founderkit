@@ -56,6 +56,15 @@ function followUpRow(f: FollowUpItem): string {
 /** Confirm-twice state of "Record as sent" (cleared by any other render-causing action). */
 let pendingRecord = false;
 
+/**
+ * Disarms "Click again to record as sent". The shell calls this on any other click, change, view switch or new
+ * result, so an armed confirmation never survives leaving the button or the view (it used to record on one click
+ * after a tab switch, with no visible sign it was armed).
+ */
+export function resetUpdateConfirm(): void {
+  pendingRecord = false;
+}
+
 const update: ViewDefinition = {
   id: 'update',
   label: 'Investor update',

@@ -40,6 +40,30 @@ const base = {
 };
 
 describe('cap table view: secondary sales', () => {
+  it('the Secondary sales Total row sits under the same columns as the sale rows: shares under Shares sold, proceeds under Proceeds (QA round 46)', () => {
+    // The Total row once began with an extra empty cell, so the shares total showed under Price and the proceeds
+    // total under Seller after. The flattened text looked right because the empty cells vanish in it.
+    const ws = wsOf(base);
+    const html = render(ws);
+    const start = html.indexOf('Secondary sales</caption>');
+    const body = html.slice(start, html.indexOf('</table>', start));
+    const cellsOf = (tr: string): string[] => tr.split(/<t[hd][^>]*>/).slice(1).map((c) => c.replace(/<[^>]+>/g, ' ').trim());
+    const rows = [...body.matchAll(/<tr[^>]*>[\s\S]*?<\/tr>/g)].map((m) => cellsOf(m[0]));
+    const header = rows[0]!;
+    expect(header).toEqual(['Seller', 'Buyer', 'Shares sold', 'Price', 'Proceeds', 'Seller after', 'Buyer after']);
+    const total = rows.at(-1)!;
+    expect(total).toHaveLength(header.length);
+    for (const row of rows) expect(row).toHaveLength(header.length);
+    const at = (col: string): string => total[header.indexOf(col)]!;
+    expect(at('Seller')).toBe('Total');
+    expect(at('Buyer')).toBe('');
+    expect(at('Shares sold')).toBe('1,000,000');
+    expect(at('Price')).toBe('');
+    expect(at('Proceeds')).toBe('$444K');
+    expect(at('Seller after')).toBe('');
+    expect(at('Buyer after')).toBe('');
+  });
+
   it('shows the sale, the buyer row, the exit payout and the same figures as the text', () => {
     const ws = wsOf(base);
     const html = render(ws);

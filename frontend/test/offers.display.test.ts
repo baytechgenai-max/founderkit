@@ -9,7 +9,7 @@ import { randomInput, rng } from '../../code/test/review/random';
 import { fmtMoney } from '@founderkit/core';
 import type { State, UiContext, Workspace } from '../src/ui/types';
 import captable from '../src/ui/views/captable';
-import { nextOffer, offersSection } from '../src/ui/views/offers';
+import { nextOffer, offersSection, roundFromOffer } from '../src/ui/views/offers';
 
 const wsOf = (capTable: unknown): Workspace =>
   ({
@@ -214,6 +214,76 @@ describe('cap table view: compare term sheets', () => {
     // A lesser series (exact terms from the assistant) is shown in words.
     const shadow = offersSection(wsOf({ ...p2p, offers: [p2p.offers[0], { name: 'Shadow', preMoney: 6e6, investment: 2e6, payToPlay: { convertTo: { name: 'Shadow', multiple: 0.5 } } }] }), ctx());
     expect(table(shadow, 'Term sheets side by side').get('Pay-to-play')).toEqual(['none', 'non-participants convert to a lesser series &#34;Shadow&#34; (0.5x non-participating)']);
+  });
+
+  it('roundFromOffer: "Use as the round" keeps the round name, close date and pro rata, takes the offer terms and drops a pool top-up', () => {
+    // QA round 46: a round with a pool top-up next to an offer with a pool-after percent kept both fields, which
+    // the model refuses ("Give either poolTopUp or targetPoolPct, not both.") and the store then saves with the
+    // offer's pool-after percent cleared to 0, so the offer's pool silently stopped applying.
+    const current = {
+      name: 'Seed',
+      investor: 'Seed VC',
+      preMoney: 12e6,
+      investment: 3e6,
+      targetPoolPct: 0,
+      poolTopUp: { shares: 500_000 },
+      closeDate: '2027-01-15',
+      proRataPct: 20,
+      liquidation: { multiple: 2, participating: true },
+      payToPlay: { participating: ['seed'] },
+    };
+    const offer = { name: 'Offer A', preMoney: 15e6, investment: 5e6, targetPoolPct: 10, liquidation: { multiple: 1.5 } };
+    const next = roundFromOffer(offer, current);
+    expect(next).toEqual({ name: 'Seed', investor: 'Offer A', preMoney: 15e6, investment: 5e6, targetPoolPct: 10, closeDate: '2027-01-15', proRataPct: 20, liquidation: { multiple: 1.5 } });
+    expect(next.poolTopUp).toBeUndefined();
+    expect(next.payToPlay).toBeUndefined();
+    // The round it builds is one the cap table view models (no conflict banner), and shows the offer's 10% pool.
+    const holders = [{ id: 'f', name: 'F', kind: 'founder', shares: 4_000_000 }];
+    const render = (round: unknown): string => captable.render({ view: 'captable', today: '2026-12-20', month: '2026-12', workspace: wsOf({ holders, safes: [], optionsGranted: 0, optionPoolAvailable: 0, round }), draft: false } as State, ctx());
+    const html = render(next);
+    expect(html).not.toContain('Give either poolTopUp or targetPoolPct');
+    expect(html).toContain('Unissued option pool');
+    // Pinned: a round carrying both the old top-up and the offer's percentage is what broke the view.
+    const broken = render({ ...next, poolTopUp: { shares: 500_000 }, targetPoolPct: 10 });
+    expect(broken).toContain('Give either poolTopUp or targetPoolPct, not both.');
+    // Without a priced round there is nothing to keep; the offer's own terms stand alone.
+    expect(roundFromOffer(offer, null)).toEqual({ investor: 'Offer A', preMoney: 15e6, investment: 5e6, targetPoolPct: 10, liquidation: { multiple: 1.5 } });
+    expect(roundFromOffer({ name: 'Offer B', preMoney: 20e6, investment: 5e6 }, current)).toEqual({ name: 'Seed', investor: 'Offer B', preMoney: 20e6, investment: 5e6, targetPoolPct: 0, closeDate: '2027-01-15', proRataPct: 20 });
+  });
+
+  it('the focus menu lists SAFE and note holders, exercised option holders and option grants, and names a focus it cannot list', () => {
+    const cap = {
+      ...hand,
+      safes: [{ id: 's1', investor: 'Angel', amount: 250_000, kind: 'post-money', cap: 10_000_000 }],
+      notes: [{ id: 'n1', investor: 'Note Co', principal: 300_000, cap: 8_000_000 }],
+      optionGrants: [
+        { id: 'g1', holder: 'Sam', shares: 500_000, strikePrice: 0.5, exercised: 100_000 },
+        { id: 'g2', holder: 'Una', shares: 50_000, strikePrice: 0.5 },
+      ],
+      optionsGranted: 0,
+    };
+    const menu = offersSection(wsOf(cap), ctx());
+    for (const n of ['Angel', 'Note Co', 'Sam', 'Options granted']) expect(menu, n).toContain(`<option value='${n}'>${n}</option>`);
+    // An unexercised grant holder has no row in the cap table, so it is not offered (the comparison would fall back).
+    expect(menu).not.toContain("value='Una'");
+    // Option grants without the plain total: the option holders are offered, and selected when focused.
+    const grantsOnly = offersSection(wsOf({ ...hand, optionsGranted: 0, optionGrants: [{ id: 'g1', holder: 'Sam', shares: 500_000, strikePrice: 0.5 }] }), ctx({ compareFocus: 'Options granted' }));
+    expect(grantsOnly).toContain("<option value='Options granted' selected>Options granted</option>");
+    expect(table(grantsOnly, 'Term sheets side by side').has('Options granted own after')).toBe(true);
+    // A SAFE holder focused by the assistant is shown as that holder, not left on "Founders".
+    const safeFocus = offersSection(wsOf(cap), ctx({ compareFocus: 'Angel' }));
+    expect(safeFocus).toContain("<option value='Angel' selected>Angel</option>");
+    expect(table(safeFocus, 'Term sheets side by side').has('Angel own after')).toBe(true);
+    // A focus given as a holder id shows the holder's name in the menu.
+    const byId = offersSection(wsOf({ ...hand, holders: [{ id: 'holder-abc123', name: 'Ann', kind: 'founder', shares: 6_000_000 }, { id: 'bo', name: 'Bo', kind: 'founder', shares: 4_000_000 }] }), ctx({ compareFocus: 'holder-abc123' }));
+    expect(byId).toContain("<option value='holder-abc123' selected>Ann</option>");
+    expect(table(byId, 'Term sheets side by side').has('Ann own after')).toBe(true);
+    // An unknown name still falls back to the founders, and adds no option that would claim otherwise.
+    const unknown = offersSection(wsOf(cap), ctx({ compareFocus: 'Nobody' }));
+    expect(unknown).not.toContain("value='Nobody'");
+    expect(unknown).toContain('Warning: No holder, SAFE or note is called &#34;Nobody&#34;, so the comparison is for the founders.');
+    // "Founders" itself (as the assistant may pass it) selects the founders option.
+    expect(offersSection(wsOf(cap), ctx({ compareFocus: 'Founders' }))).toContain("<option value='' selected>Founders</option>");
   });
 
   it('escapes names (a term sheet called <script> is text)', () => {

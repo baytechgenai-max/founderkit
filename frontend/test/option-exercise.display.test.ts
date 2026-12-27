@@ -39,6 +39,41 @@ const base = {
 };
 
 describe('cap table view: option grants and exercise', () => {
+  it('the Option grants Total row sits under the same columns as the grant rows: cash under Cash to company, not Shares after (QA round 46)', () => {
+    // The Total row once began with an extra empty cell, so every figure showed one column to the right in the
+    // table: total options under Strike, vested under Unvested, exercised under Unexercised, cash under Shares after.
+    const ws = wsOf({
+      ...base,
+      optionGrants: [
+        { id: 'g1', holder: 'Alice', shares: 1_000_000, strikePrice: 0.1, exercised: 400_000 },
+        { id: 'g2', holder: 'Bob', shares: 250_000, strikePrice: 0.5 },
+      ],
+    });
+    const html = render(ws, 10_000_000);
+    const start = html.indexOf('Option grants</caption>');
+    const body = html.slice(start, html.indexOf('</table>', start));
+    const cellsOf = (tr: string): string[] => tr.split(/<t[hd][^>]*>/).slice(1).map((c) => c.replace(/<[^>]+>/g, ' ').trim());
+    const rows = [...body.matchAll(/<tr[^>]*>[\s\S]*?<\/tr>/g)].map((m) => cellsOf(m[0]));
+    const header = rows[0]!;
+    expect(header).toEqual(['Holder', 'Options', 'Strike', 'Vested', 'Unvested', 'Exercised', 'Unexercised', 'Cash to company', 'Shares after', 'At round price']);
+    expect(rows.slice(1)).toHaveLength(3); // two grants and the Total row
+    const total = rows.at(-1)!;
+    expect(total).toHaveLength(header.length);
+    const at = (col: string): string => total[header.indexOf(col)]!;
+    expect(at('Holder')).toBe('Total');
+    expect(at('Options')).toBe('1,250,000');
+    expect(at('Strike')).toBe('');
+    expect(at('Vested')).toBe('1,250,000');
+    expect(at('Unvested')).toBe('0');
+    expect(at('Exercised')).toBe('400,000');
+    expect(at('Unexercised')).toBe('850,000');
+    expect(at('Cash to company')).toBe('$40K');
+    expect(at('Shares after')).toBe('');
+    expect(at('At round price')).toBe('');
+    // Every grant row has the same number of cells as the header too.
+    for (const row of rows) expect(row).toHaveLength(header.length);
+  });
+
   it('shows the grant, the exercised common row, the options left, the spread at an exit and the same figures as the text', () => {
     const ws = wsOf(base);
     const html = render(ws);
