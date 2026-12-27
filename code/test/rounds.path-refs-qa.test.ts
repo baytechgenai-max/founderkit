@@ -93,6 +93,8 @@ describe('round 42: references to a renamed holder keep naming that holder', () 
 
   it('a secondary sale that buys under a path id (id round-1) and is resold in a later sale resolves as with an ordinary sale id', () => {
     // Alice sells 200k to Carol (the sale's id is the buyer row id: round-1), then Carol sells 50k of it to Dave.
+    // The resale names the buyer by the id computeCapTable gave the sale as sent (its old id); a reference written
+    // as the fresh id instead (`secondary:round-1` when the holder is `round-2`) names nobody (QA round 43).
     const table = (hid: string, sid: string, resell: string) => ({
       holders: [{ id: hid, name: 'Alice', kind: 'founder' as const, shares: 1_000_000 }],
       round,
@@ -105,7 +107,7 @@ describe('round 42: references to a renamed holder keep naming that holder', () 
     for (const [hid, sid, resell] of [
       ['f1', 'round-1', 'round-1'],
       ['round-1', 'round-2', 'round-2'],
-      ['round-2', 'round-1', 'secondary:round-1'],
+      ['round-2', 'round-1', 'round-1'],
     ] as const) {
       const path = computeRoundPath(table(hid, sid, resell));
       expect(salesByName(path), `${hid} / ${sid}`).toEqual(salesByName(plain));
@@ -114,6 +116,8 @@ describe('round 42: references to a renamed holder keep naming that holder', () 
       expect(path.final.rows.find((r) => r.name === 'Dave')?.sharesAfter).toBe(50_000);
       expectUniqueStageIds(path);
     }
+    expect(() => computeRoundPath(table('round-2', 'round-1', 'secondary:round-1'))).toThrow('no holder with id or name "secondary:round-1"');
+    expect(() => computeCapTable(table('round-2', 'round-1', 'secondary:round-1'))).toThrow('no holder with id or name "secondary:round-1"');
   });
 
   it('a secondary sale id with surrounding spaces is trimmed, as the cap table trims it, and gets a fresh id', () => {
@@ -339,3 +343,200 @@ describe('round 42: references to a renamed holder keep naming that holder', () 
     expect(JSON.stringify(input)).toBe(before);
   });
 });
+
+/**
+ * QA round 43 (2026-12-27): the round-42 renaming left three gaps, each shown by a differential against the same
+ * table with ordinary ids:
+ * - a secondary buyer renamed to a fresh id (`secondary:<id>`) was not remapped in a later round's
+ *   `payToPlay.participating`, so it silently converted (or the path's `round-<n>` investor row took its seat) and
+ *   a holder's `proRataGroup` naming its old id did not follow it into the group in a later round;
+ * - a fresh id could equal a string the cap table compares with row ids that is not a row id: another holder's or
+ *   buyer's name (a secondary sale naming that holder by name then sold the renamed row), another holder's
+ *   `proRataGroup` (two groups merged, or merged with a converted SAFE), or an unmatched `participating`, `seller`
+ *   or `noteProtections[].id` string (the reference then bound to the renamed row).
+ */
+describe('round 43: secondary buyers and fresh id collisions', () => {
+  it('a later round payToPlay.participating naming a renamed secondary buyer makes that buyer participate, as with an ordinary id', () => {
+    // Alice (preferred, $2 a share) sells 200k to Carol; Series A (down) lists the sale's id as participating.
+    const table = (sid: string) => ({
+      holders: [
+        { id: 'f1', name: 'Alice', kind: 'investor' as const, shares: 1_000_000, preferred: { invested: 2_000_000, multiple: 1 } },
+        { id: 'b1', name: 'Bob', kind: 'founder' as const, shares: 1_000_000 },
+      ],
+      round,
+      secondaries: [{ id: sid, seller: 'f1', shares: 200_000, pricePerShare: 1, buyer: { name: 'Carol', kind: 'investor' as const } }],
+      laterRounds: [{ name: 'Series A', preMoney: 4_000_000, investment: 2_000_000, payToPlay: { participating: [sid], convertTo: 'common' as const } }],
+    });
+    const plain = computeRoundPath(table('sec1'));
+    expect(p2pByName(plain)[1]).toContainEqual(['Carol', 'participated', null]);
+    for (const sid of ['pro-rata:x', 'round-3']) {
+      const path = computeRoundPath(table(sid));
+      expect(p2pByName(path)[1], sid).toEqual(p2pByName(plain)[1]);
+      expect(proRataByName(path)[1], sid).toEqual(proRataByName(plain)[1]);
+      expect(stagesByName(path), sid).toEqual(stagesByName(plain));
+      expect(path.final.rows.find((r) => r.name === 'Carol')?.id).toBe(`secondary:${sid}`);
+      expect(path.results[1]!.warnings.filter((w) => w.includes('payToPlay.participating names')), sid).toEqual([]);
+      expectUniqueStageIds(path);
+    }
+    // round-1: the renamed buyer participates and the old id still names the path's own Round 1 investor row, as a
+    // renamed holder's old id does.
+    const path1 = computeRoundPath(table('round-1'));
+    const actions = Object.fromEntries(path1.results[1]!.payToPlay.map((o) => [o.name, o.action]));
+    expect(actions['Carol']).toBe('participated');
+    expect(actions['New investors (Seed)']).toBe('participated');
+    expectUniqueStageIds(path1);
+  });
+
+  it('a holder\'s proRataGroup naming a renamed secondary buyer joins that buyer in a later round, as with an ordinary id', () => {
+    // Alice (100% pro-rata, group = the sale's id) and Carol, the buyer, are one claim in Series A; Bob is separate.
+    const table = (bid: string, group: string) => ({
+      holders: [
+        { id: 'a1', name: 'Alice', kind: 'founder' as const, shares: 1_000_000, proRataPct: 100, proRataGroup: group },
+        { id: 'b1', name: 'Bob', kind: 'founder' as const, shares: 1_000_000, proRataPct: 50 },
+      ],
+      round,
+      secondaries: [{ id: bid, seller: 'b1', shares: 200_000, pricePerShare: 1, buyer: { name: 'Carol', kind: 'investor' as const } }],
+      laterRounds,
+    });
+    const plain = computeRoundPath(table('sec1', 'sec1'));
+    expect(proRataByName(plain)[1]!.map((t) => t[0])).toEqual(['Bob', 'Carol']);
+    const path = computeRoundPath(table('round-1', 'round-1'));
+    expect(proRataByName(path)).toEqual(proRataByName(plain));
+    expect(stagesByName(path)).toEqual(stagesByName(plain));
+    expect(proRataByName(path)[1]!.map((t) => t[0])).toEqual(['Bob', 'Carol']);
+    expectUniqueStageIds(path);
+  });
+
+  it('a fresh id avoids another holder\'s proRataGroup: a renamed holder or SAFE does not merge two groups', () => {
+    // Bob's group is literally `safe:round-1`, the id a renamed SAFE (`round-1`) would take. With ordinary ids the
+    // SAFE's converted row shares a group with Alice only; in the hostile table it must not also absorb Bob.
+    const safeTable = (sid: string, grpA: string, grpB: string) => ({
+      holders: [
+        { id: 'a1', name: 'Alice', kind: 'founder' as const, shares: 1_000_000, proRataPct: 100, proRataGroup: grpA },
+        { id: 'b1', name: 'Bob', kind: 'founder' as const, shares: 1_000_000, proRataPct: 50, proRataGroup: grpB },
+      ],
+      safes: [{ id: sid, investor: 'Kestrel', amount: 500_000, kind: 'post-money' as const, cap: 8_000_000, proRataPct: 100 }],
+      round,
+      laterRounds,
+    });
+    const plainSafe = computeRoundPath(safeTable('s1', 's1', 'safe:s1'));
+    const hostileSafe = computeRoundPath(safeTable('round-1', 'round-1', 'safe:round-1'));
+    expect(proRataByName(hostileSafe)).toEqual(proRataByName(plainSafe));
+    expect(stagesByName(hostileSafe)).toEqual(stagesByName(plainSafe));
+    expect(hostileSafe.final.rows.find((r) => r.name === 'Kestrel')?.id).toBe('safe:round-1#2');
+    expectUniqueStageIds(hostileSafe);
+
+    // Bob's group is `holder:round-1`, the id the renamed holder Alice (`round-1`) would take: Bob must stay out of
+    // Alice's group in Series A.
+    const holderTable = (hid: string, group: string) => ({
+      holders: [
+        { id: hid, name: 'Alice', kind: 'founder' as const, shares: 1_000_000, proRataPct: 100 },
+        { id: 'b1', name: 'Bob', kind: 'founder' as const, shares: 1_000_000, proRataPct: 50, proRataGroup: group },
+      ],
+      round,
+      laterRounds,
+    });
+    const plainHolder = computeRoundPath(holderTable('f1', 'holder:f1'));
+    const hostileHolder = computeRoundPath(holderTable('round-1', 'holder:round-1'));
+    expect(proRataByName(hostileHolder)).toEqual(proRataByName(plainHolder));
+    expect(stagesByName(hostileHolder)).toEqual(stagesByName(plainHolder));
+    expect(hostileHolder.final.rows.find((r) => r.name === 'Alice')?.id).toBe('holder:round-1#2');
+    expect(hostileHolder.final.rows.find((r) => r.name === 'Bob')?.pctAfter).not.toBeUndefined();
+    expectUniqueStageIds(hostileHolder);
+  });
+
+  it('a fresh id avoids a holder\'s or buyer\'s name: a sale naming that holder by name still sells that holder', () => {
+    // Bob is named `holder:round-1`; Alice is the renamed holder (`round-1`). The seller `holder:round-1` is Bob.
+    const holderName = (hid: string) => ({
+      holders: [
+        { id: hid, name: 'Alice', kind: 'founder' as const, shares: 1_000_000 },
+        { id: 'b1', name: 'holder:round-1', kind: 'founder' as const, shares: 1_000_000 },
+      ],
+      round,
+      secondaries: [{ seller: 'holder:round-1', shares: 100_000, pricePerShare: 1, buyer: { name: 'Early bird' } }],
+    });
+    expect(computeCapTable(holderName('round-1')).secondarySales[0]!.sellerName).toBe('holder:round-1');
+    const path = computeRoundPath(holderName('round-1'));
+    expect(salesByName(path)[0]).toEqual([['holder:round-1', 'Early bird', 100_000, 100_000]]);
+    expect(path.final.rows.find((r) => r.name === 'Alice')?.id).toBe('holder:round-1#2');
+    expect(path.final.rows.find((r) => r.name === 'Alice')?.sharesAfter).toBe(1_000_000);
+    expect(path.final.rows.find((r) => r.name === 'holder:round-1')?.sharesAfter).toBe(900_000);
+    expectUniqueStageIds(path);
+
+    // Bob is named `secondary:round-1`; the first sale's buyer id `round-1` must not become that name.
+    const buyerName = (sid: string) => ({
+      holders: [
+        { id: 'f1', name: 'Alice', kind: 'founder' as const, shares: 1_000_000 },
+        { id: 'b1', name: 'secondary:round-1', kind: 'founder' as const, shares: 1_000_000 },
+      ],
+      round,
+      secondaries: [
+        { id: sid, seller: 'f1', shares: 200_000, pricePerShare: 1, buyer: { name: 'Carol' } },
+        { seller: 'secondary:round-1', shares: 100_000, pricePerShare: 1, buyer: { name: 'Dave' } },
+      ],
+    });
+    const plainBuyer = computeRoundPath(buyerName('sec1'));
+    const hostileBuyer = computeRoundPath(buyerName('round-1'));
+    expect(salesByName(plainBuyer)[0]).toContainEqual(['secondary:round-1', 'Dave', 100_000, 100_000]);
+    expect(salesByName(hostileBuyer)).toEqual(salesByName(plainBuyer));
+    expect(stagesByName(hostileBuyer)).toEqual(stagesByName(plainBuyer));
+    expect(hostileBuyer.final.rows.find((r) => r.name === 'Carol')?.id).toBe('secondary:round-1#2');
+    expectUniqueStageIds(hostileBuyer);
+  });
+
+  it('a proRataGroup that is a path row id but names no row does not merge with the path\'s own later investor row', () => {
+    // Alice's group is literally `round-1`. No holder has that id, so computeCapTable treats it as a label; in
+    // Series A the path's Seed investor row has id `round-1`, and Alice's group must not join it (QA round 43).
+    const table = (group: string) => ({
+      holders: [
+        { id: 'a1', name: 'Alice', kind: 'founder' as const, shares: 1_000_000, proRataPct: 100, proRataGroup: group },
+        { id: 'b1', name: 'Bob', kind: 'founder' as const, shares: 1_000_000, proRataPct: 50 },
+      ],
+      round,
+      laterRounds,
+    });
+    const plain = computeRoundPath(table('g1'));
+    expect(proRataByName(plain)[1]!.map((t) => t[0])).toEqual(['Alice', 'Bob']);
+    const path = computeRoundPath(table('round-1'));
+    expect(proRataByName(path)).toEqual(proRataByName(plain));
+    expect(stagesByName(path)).toEqual(stagesByName(plain));
+    expect(proRataByName(path)[1]!.map((t) => t[0])).toEqual(['Alice', 'Bob']);
+    expect(path.final.rows.find((r) => r.name === 'New investors (Seed)')?.pctAfter).toBe(plain.final.rows.find((r) => r.name === 'New investors (Seed)')?.pctAfter);
+    expectUniqueStageIds(path);
+  });
+
+  it('a fresh id avoids participating, seller and noteProtections strings that named nobody in the direct table', () => {
+    // participating: `holder:round-1` names no holder in computeCapTable (the holder is only `holder:round-1` after
+    // renaming), so Alice converts and a warning says the id matched nobody.
+    const p2p = (hid: string, part: string) => ({
+      holders: [
+        { id: hid, name: 'Alice', kind: 'investor' as const, shares: 1_000_000, preferred: { invested: 2_000_000, multiple: 1 } },
+        { id: 'b1', name: 'Bob', kind: 'founder' as const, shares: 1_000_000 },
+      ],
+      round: { name: 'Seed', preMoney: 2_000_000, investment: 2_000_000, payToPlay: { participating: [part], convertTo: 'common' as const } },
+    });
+    expect(computeCapTable(p2p('round-1', 'holder:round-1')).payToPlay.map((o) => [o.name, o.action])).toEqual([['Alice', 'converted']]);
+    const path = computeRoundPath(p2p('round-1', 'holder:round-1'));
+    expect(path.results[0]!.payToPlay.map((o) => [o.name, o.action])).toEqual([['Alice', 'converted']]);
+    expect(path.results[0]!.warnings.some((w) => w.includes('participating names "holder:round-1"'))).toBe(true);
+
+    // seller: `holder:round-1` names no holder, as in computeCapTable.
+    const sale = (hid: string, seller: string) => ({
+      holders: [{ id: hid, name: 'Alice', kind: 'founder' as const, shares: 1_000_000 }],
+      round,
+      secondaries: [{ seller, shares: 100_000, pricePerShare: 1 }],
+    });
+    expect(() => computeCapTable(sale('round-1', 'holder:round-1'))).toThrow('no holder with id or name "holder:round-1"');
+    expect(() => computeRoundPath(sale('round-1', 'holder:round-1'))).toThrow('no holder with id or name "holder:round-1"');
+
+    // noteProtections: `holder:round-1` names no holder, as in computeCapTable.
+    const prot = (hid: string, pid: string) => ({
+      holders: [{ id: hid, name: 'Alice', kind: 'founder' as const, shares: 1_000_000 }],
+      round,
+      noteProtections: [{ id: pid, amount: 100_000, conversionPrice: 1, antiDilution: 'broad-based' as const }],
+    });
+    expect(() => computeCapTable(prot('round-1', 'holder:round-1'))).toThrow('noteProtections: no holder with id "holder:round-1"');
+    expect(() => computeRoundPath(prot('round-1', 'holder:round-1'))).toThrow('noteProtections: no holder with id "holder:round-1"');
+  });
+});
+

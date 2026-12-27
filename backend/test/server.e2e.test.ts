@@ -194,6 +194,14 @@ describe('founderkit server over stdio', () => {
     expect(byName.get('cap_table_modeler').description).toContain("into the exit's company proceeds");
     expect(byName.get('cap_table_modeler').description).toContain('in a dissolution the exercise cash already received is part of the amount left to distribute');
     expect(byName.get('runway_simulator').description).toContain('includes the cash the company received from option exercises');
+    // QA round 43: the safe_scenarios description states the preMoneys schema bounds (1 to 10), not "5 to 10".
+    const safeScenarios = byName.get('safe_scenarios');
+    const preMoneys = safeScenarios.inputSchema.properties.preMoneys;
+    expect(preMoneys.minItems).toBe(1);
+    expect(preMoneys.maxItems).toBe(10);
+    expect(safeScenarios.description).toContain(`across ${preMoneys.minItems} to ${preMoneys.maxItems} next-round pre-money valuations`);
+    expect(safeScenarios.description).toContain(`preMoneys: ${preMoneys.minItems} to ${preMoneys.maxItems} positive next-round pre-money valuations`);
+    expect(safeScenarios.description).not.toContain('5 to 10');
   });
 
   it('serves the UI resource with the MCP Apps mime type', async () => {

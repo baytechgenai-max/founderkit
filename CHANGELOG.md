@@ -4,6 +4,22 @@ All notable changes are listed here. Versions follow semantic versioning.
 
 ## 0.1.0 (unreleased)
 
+- **QA round 43 fixes** (the dilution path's secondary-buyer references and fresh-id collisions, and the
+  `safe_scenarios` description):
+  - `computeRoundPath` / `round_forecast`: a later round's `payToPlay.participating` naming a renamed secondary
+    buyer now makes that buyer participate, and a holder's `proRataGroup` naming the buyer's old id joins the
+    buyer's group in a later round. Before, the buyer converted (or the path's Seed investor row took the
+    participating seat) and the pro-rata group split from the buyer.
+  - A fresh id now avoids every string `computeCapTable` compares with a row id: holder and buyer names (before, a
+    sale naming a holder `holder:round-1` by name sold the holder whose id `round-1` was renamed to that id),
+    other holders' `proRataGroup` (two groups merged, or a group merged with a converted SAFE), and unmatched
+    `participating`, `seller` and `noteProtections[].id` strings (the reference bound to the renamed row). A
+    `proRataGroup` that is a path row id but names no row (e.g. `round-1`) is renamed (`group:round-1`) so it
+    cannot join the path's own investor row in a later round. A reference written as a fresh id that named nobody
+    in `computeCapTable` (a resale from `secondary:round-1` when the holder is `round-2`) no longer resolves.
+  - `safe_scenarios`: the tool description opened "across 5 to 10 next-round pre-money valuations"; it now says 1
+    to 10, matching the `preMoneys` schema and the README/ACCURACY text (`backend/test/server.e2e.test.ts` checks
+    the description against the schema bounds).
 - **QA round 42 fixes** (references to the dilution path's reserved ids, and a shadowed holder):
   - `computeRoundPath` / `round_forecast`: a holder, SAFE, note or secondary sale whose id is one the path creates
     itself (`round-1`..`round-5`, `pro-rata:...`) is now given a fresh id that no other row uses (`holder:round-1`,

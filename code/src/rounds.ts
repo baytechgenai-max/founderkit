@@ -328,14 +328,16 @@ function pathRoundInvestorBefore(id: string, roundNo: number): boolean {
  * every reference to a renamed row pointed at its new id (QA round 42).
  *
  * A renamed row gets a *fresh* id (`holder:round-1`, else `holder:round-1#2`, ...) that no other row in the input
- * uses, so a row that already had that id never changes, and no row's id shifts. References are keyed by the ids
- * computeCapTable gives the input's rows before the renaming (a repeated id already got its `holder:` prefix
- * there), and remapped:
+ * uses and that is no other string the cap table compares with a row id — a holder's or secondary buyer's name, a
+ * holder's `proRataGroup`, a `payToPlay.participating` entry, a secondary `seller` or a `noteProtections[].id` — so
+ * a row that already had that id or name never changes and no reference gains or changes its target (QA round 43).
+ * References are keyed by the ids computeCapTable gives the input's rows before the renaming (a repeated id
+ * already got its `holder:` prefix there), and remapped:
  * - a secondary sale's `seller` (holder ids, then earlier buyers, before names);
  * - `payToPlay.participating` in the priced round (holders) and in later rounds (holders, converted SAFEs and
- *   notes), where an old `round-<n>` id keeps naming the path's own investor row of that round too, if it exists
- *   by then (before round 41 both rows shared the id and both matched);
- * - a holder's `proRataGroup` (a holder, SAFE or note id);
+ *   notes, and earlier secondary buyers), where an old `round-<n>` id keeps naming the path's own investor row
+ *   of that round too, if it exists by then (before round 41 both rows shared the id and both matched);
+ * - a holder's `proRataGroup` (a holder, SAFE, note or secondary buyer id: the rows a later round carries);
  * - `noteProtections[].id` (a converted note's holder id).
  * Without it, a secondary sale whose seller was a renamed holder threw "no holder with id or name", a
  * `participating` holder silently stopped participating, and a holder that already had the new id (`holder:round-1`
@@ -371,14 +373,49 @@ function reservePathRowIds(input: CapTableInput): CapTableInput {
     return nextFreeId(taken, 'secondary', secondaryGiven(s, i));
   });
 
+  // Strings the cap table compares with row ids that are not row ids: a holder's or secondary buyer's name (a
+  // secondary sale's seller matches by id, then by trimmed case-insensitive name), a holder's proRataGroup, a
+  // payToPlay.participating entry (trimmed), a secondary seller (trimmed) and a noteProtections id. A fresh id
+  // equal to one of them would shadow or bind the wrong reference (QA round 43).
+  const avoid = new Set<string>();
+  const avoidNames = new Set<string>();
+  const addName = (name: unknown): void => {
+    if (typeof name === 'string' && name.trim()) avoidNames.add(name.trim().toLowerCase());
+  };
+  let holderNo = 0;
+  for (const h of rawHolders) {
+    if (!h || !(num(h.shares) > 0)) continue;
+    holderNo += 1;
+    addName(h.name || `Holder ${holderNo}`);
+    if (typeof h.proRataGroup === 'string' && h.proRataGroup) avoid.add(h.proRataGroup);
+  }
+  for (const s of rawSecondaries) {
+    if (!s || !(num(s.shares) > 0)) continue;
+    if (typeof s.seller === 'string' && s.seller.trim()) avoid.add(s.seller.trim());
+    const b = s.buyer && typeof s.buyer === 'object' && !Array.isArray(s.buyer) ? (s.buyer as { name?: unknown }) : {};
+    const bName = typeof b.name === 'string' && b.name.trim() ? b.name.trim() : 'Secondary buyer';
+    addName(bName.slice(0, 80));
+  }
+  const addParticipating = (round: PricedRound | null | undefined): void => {
+    const parts = round?.payToPlay?.participating;
+    if (!Array.isArray(parts)) return;
+    for (const p of parts) if (typeof p === 'string' && p.trim()) avoid.add(p.trim());
+  };
+  addParticipating(input.round);
+  if (Array.isArray(input.laterRounds)) for (const r of input.laterRounds) addParticipating(r);
+  if (Array.isArray(input.noteProtections)) {
+    for (const p of input.noteProtections) if (p && typeof p.id === 'string') avoid.add(p.id);
+  }
+
   const used = new Set<string>(taken);
   const freshTaken = new Set<string>();
   // A renamed row always gets its list's prefix (the bare id belongs to the path now), avoiding every existing
-  // row's id and every other fresh id. Its own old id is free (it is unique to the row), so a buyer the cap table
-  // already prefixed (`secondary:round-1` because a holder held `round-1`) can keep that id unless another
-  // renamed row has taken it.
+  // row's id, every other fresh id and every string listed in `avoid`. Its own old id is free (it is unique to the
+  // row, and any reference string equal to it names this row), so a buyer the cap table already prefixed
+  // (`secondary:round-1` because a holder held `round-1`) can keep that id unless another renamed row has taken it.
   const freshId = (prefix: string, id: string, oldId: string): string => {
-    const isTaken = (x: string): boolean => (used.has(x) && x !== oldId) || freshTaken.has(x);
+    const isTaken = (x: string): boolean =>
+      (used.has(x) && x !== oldId) || freshTaken.has(x) || (x !== oldId && (avoid.has(x) || avoidNames.has(x.toLowerCase())));
     let out = `${prefix}:${id}`;
     for (let n = 2; isTaken(out); n++) out = `${prefix}:${id}#${n}`;
     freshTaken.add(out);
@@ -425,11 +462,13 @@ function reservePathRowIds(input: CapTableInput): CapTableInput {
     return { ...s, id: fresh };
   });
 
-  const groupRenames = new Map<string, string>([...holderRenames, ...safeRenames, ...noteRenames]);
-  // A seller is matched by id among the holder rows and earlier buyers only (SAFEs and notes are not rows yet).
+  // A group names a holder or any row a later round carries as a holder (a converted SAFE, note or secondary
+  // buyer); a seller is matched by id among the holder rows and earlier buyers only (SAFEs and notes are not rows
+  // yet); participating names holders: the input's, and (in later rounds) converted SAFEs, notes and earlier buyers.
+  const rowRenames = new Map<string, string>([...holderRenames, ...safeRenames, ...noteRenames, ...secondaryRenames]);
+  const groupRenames = rowRenames;
   const sellerRenames = new Map<string, string>([...holderRenames, ...secondaryRenames]);
-  // Participating names holders: the input's, and (in later rounds) converted SAFEs and notes, now holder rows.
-  const participatingRenames = groupRenames;
+  const participatingRenames = rowRenames;
   const remapParticipating = (round: PricedRound | null | undefined, roundNo: number): PricedRound | null | undefined => {
     const p2p = round?.payToPlay;
     if (!p2p || !Array.isArray(p2p.participating)) return round;
@@ -450,12 +489,32 @@ function reservePathRowIds(input: CapTableInput): CapTableInput {
     return changed ? { ...round!, payToPlay: { ...p2p, participating: out } } : round;
   };
 
-  const anyRename = holderRenames.size + safeRenames.size + noteRenames.size + secondaryRenames.size > 0;
+  // A holder's proRataGroup that is a path row id (`round-<n>`, `pro-rata:...`) but names no renamed row would
+  // merge with the path's own row carried into a later round (the new investor's row has id `round-<n>`, a carried
+  // pro-rata row a `pro-rata:` id, and a row without a group is its own group): give the group its own name.
+  const orphanGroupRenames = new Map<string, string>();
+  const groupNames = new Set<string>(avoid);
+  const freshGroup = (g: string): string => {
+    const takenGroup = (x: string): boolean => used.has(x) || freshTaken.has(x) || groupNames.has(x);
+    let out = `group:${g}`;
+    for (let n = 2; takenGroup(out); n++) out = `group:${g}#${n}`;
+    groupNames.add(out);
+    return out;
+  };
+  for (const h of rawHolders) {
+    if (!h || !(num(h.shares) > 0)) continue;
+    const g = h.proRataGroup;
+    if (typeof g === 'string' && g && !groupRenames.has(g) && isPathRowId(g) && !orphanGroupRenames.has(g)) orphanGroupRenames.set(g, freshGroup(g));
+  }
+
+  const anyRename = holderRenames.size + safeRenames.size + noteRenames.size + secondaryRenames.size + orphanGroupRenames.size > 0;
   if (!anyRename) return input;
 
-  const holdersOut = renamedHolders.map((h) =>
-    h && typeof h.proRataGroup === 'string' && groupRenames.has(h.proRataGroup) ? { ...h, proRataGroup: groupRenames.get(h.proRataGroup)! } : h,
-  );
+  const holdersOut = renamedHolders.map((h) => {
+    if (!h || typeof h.proRataGroup !== 'string') return h;
+    const to = groupRenames.get(h.proRataGroup) ?? orphanGroupRenames.get(h.proRataGroup);
+    return to === undefined ? h : { ...h, proRataGroup: to };
+  });
   const secondariesOut = renamedSecondaries.map((s) => {
     if (!s || typeof s.seller !== 'string') return s;
     const to = sellerRenames.get(s.seller.trim());
