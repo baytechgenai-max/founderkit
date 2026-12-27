@@ -4,7 +4,26 @@ All notable changes are listed here. Versions follow semantic versioning.
 
 ## 0.1.0 (unreleased)
 
+- **QA round 46 fixes** (the dilution path's with/without pay-to-play comparison claim groups, carried purchase
+  identity, and carried group ids):
+  - `computeRoundPath`: a participant's comparison purchase now follows its own pro-rata claim group (the holder's
+    `proRataGroup`, else its row id; a converted SAFE/note, buyer or exercised row is its own group; a carried
+    purchase its creation group) and only a holder claim in that group is added. Before, the group was guessed from
+    the outcome's id: a participant whose group is a label other than its id lost its comparison purchase (20% / $2M
+    instead of 28.33% / $2,208,333.33 for a 50% right), and another claim whose group equalled the outcome's id
+    (another holder's group, a SAFE id) was read as its own.
+  - `computeRoundPath`: a carried pro-rata purchase is matched in the comparison run only by its creation take (its
+    round, group and claim kind), no longer by a shared id and name first. When a holder's claim made no purchase in
+    the run without pay-to-play, a SAFE claim that then took the group carried the same row id under the same
+    investor name, and the outcome read the SAFE's purchase (5% / $500,000 instead of the row being absent).
+  - `computeRoundPath` / `round_forecast`: a later round's `payToPlay.participating` naming a carried pro-rata
+    purchase by its group's old id (`pro-rata:<old group>:<round>`, or the bumped
+    `pro-rata:pro-rata:<old group>:<round>`) now follows the renamed group (`holder:`, `safe:`, `note:`,
+    `secondary:` or an orphan's `group:`). Before, renaming a holder, SAFE, note or buyer whose id was the group
+    — or an orphan path-id group — changed the carried row's id and the reference missed it, so the purchase
+    converted instead of participating.
 - **QA round 45 fixes** (the dilution path's sale seller renames, exercised grant row ids, and the with/without
+  pay-to-play comparison for carried pro-rata purchases): (the dilution path's sale seller renames, exercised grant row ids, and the with/without
   pay-to-play comparison for carried pro-rata purchases):
   - `computeRoundPath`: a secondary sale's `seller` now follows only the renames of holders and of earlier sales. A
     string equal to a renamed later sale's old id (or the sale's own) is not a buyer at that lookup; when it named a

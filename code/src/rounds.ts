@@ -515,6 +515,30 @@ function reservePathRowIds(input: CapTableInput): CapTableInput {
   const rowRenames = new Map<string, string>([...holderRenames, ...safeRenames, ...noteRenames, ...secondaryRenames]);
   const groupRenames = rowRenames;
   const participatingRenames = rowRenames;
+  // A carried pro-rata purchase of a group whose name changed with the renames (a renamed holder's own id or a
+  // renamed SAFE, note or buyer id, `round-1` -> `holder:round-1`; or a holder's orphan group, `round-1` ->
+  // `group:round-1`): its row id in a later round follows the new group, `pro-rata:<group>:<round>` ->
+  // `pro-rata:<new group>:<round>` (twice the prefix when a SAFE or note claim sharing the group name took after
+  // the holder claim: `pro-rata:pro-rata:<group>:<round>`), so a `participating` entry naming the carried row by
+  // the id it would have had (or had before the renames) follows it.
+  const carriedGroupId = (id: string, roundNo: number): string | undefined => {
+    const prefix = 'pro-rata:';
+    if (!id.startsWith(prefix)) return undefined;
+    const rest = id.slice(prefix.length);
+    const bodies: Array<{ bumps: number; text: string }> = [{ bumps: 0, text: rest }];
+    if (rest.startsWith(prefix)) bodies.push({ bumps: 1, text: rest.slice(prefix.length) });
+    for (const { bumps, text } of bodies) {
+      for (const map of [rowRenames, orphanGroupRenames]) {
+        for (const [oldGroup, newGroup] of map) {
+          const head = `${oldGroup}:`;
+          if (!text.startsWith(head)) continue;
+          const round = Number(text.slice(head.length));
+          if (Number.isInteger(round) && round >= 1 && round < roundNo) return `${prefix}${prefix.repeat(bumps)}${newGroup}:${round}`;
+        }
+      }
+    }
+    return undefined;
+  };
   const remapParticipating = (round: PricedRound | null | undefined, roundNo: number): PricedRound | null | undefined => {
     const p2p = round?.payToPlay;
     if (!p2p || !Array.isArray(p2p.participating)) return round;
@@ -524,7 +548,13 @@ function reservePathRowIds(input: CapTableInput): CapTableInput {
       const id = typeof raw === 'string' ? raw.trim() : '';
       const to = id ? participatingRenames.get(id) : undefined;
       if (to === undefined) {
-        out.push(raw);
+        const carried = id ? carriedGroupId(id, roundNo) : undefined;
+        if (carried === undefined) {
+          out.push(raw);
+          continue;
+        }
+        changed = true;
+        out.push(carried);
         continue;
       }
       changed = true;
@@ -610,14 +640,14 @@ function reservePathRowIds(input: CapTableInput): CapTableInput {
 
 /** The priced round and its later rounds, with or without the notes' anti-dilution and the rounds' pay-to-play. */
 function runPath(
-  raw: RoundPathInput,
+  reserved: RoundPathInput,
   antiDilution: boolean,
   payToPlay: boolean,
 ): { first: CapTableResult; results: CapTableResult[]; stages: RoundStage[]; warnings: string[]; ignored: boolean } {
-  // Reserve the ids on the input as sent, before pay-to-play is stripped for the comparison run: a fresh id avoids
-  // the `payToPlay.participating` strings, so reserving the stripped input would let the two runs give the same row
-  // different ids (the comparison then looked the row up under the main run's id and missed it) (QA round 44).
-  const reserved = reservePathRowIds(raw);
+  // `reserved` is the input with the path's row ids reserved (see `reservePathRowIds`), done once in
+  // `computeRoundPath` on the input as sent, before pay-to-play is stripped for the comparison run: a fresh id
+  // avoids the `payToPlay.participating` strings, so reserving the stripped input would let the two runs give the
+  // same row different ids (the comparison then looked the row up under the main run's id and missed it) (QA round 44).
   const source = payToPlay ? reserved : withoutPayToPlay(reserved);
   const later = laterRoundsOf(source);
   const warnings: string[] = [];
@@ -677,7 +707,15 @@ function runPath(
 /** The priced round and every later round, in order. Throws as `computeCapTable` does, naming the round. */
 export function computeRoundPath(raw: RoundPathInput): RoundPath {
   const later = laterRoundsOf(raw);
-  const main = runPath(raw, true, true);
+  // Reserve the path's row ids once, on the input as sent, and use it for the main run and both comparisons (the
+  // same ids as the main run in every run). `holderGroup` is each input holder's pro-rata claim group, as the cap
+  // table reads it (`proRataGroup`, else its row id); a carried pro-rata purchase's group is its creation take's.
+  const reserved = reservePathRowIds(raw);
+  const holderGroup = new Map<string, string>();
+  for (const { id, holder } of resolveHolders(reserved.holders)) {
+    holderGroup.set(id, typeof holder.proRataGroup === 'string' && holder.proRataGroup ? holder.proRataGroup : id);
+  }
+  const main = runPath(reserved, true, true);
   const { first, results, stages } = main;
   const warnings = [...main.warnings];
   if (main.ignored) return { stages, results: [], final: first, finalRoundName: null, antiDilution: [], payToPlay: [], finalWithoutPayToPlay: null, optionCash: first.optionCash, warnings, insights: [] };
@@ -686,8 +724,8 @@ export function computeRoundPath(raw: RoundPathInput): RoundPath {
   // what each one changes. Taken separately, so one comparison does not hide the other.
   const anyProtected = first.noteConversions.some((c) => c.antiDilution !== 'none' && c.shares > 0 && c.price !== null);
   const anyPayToPlay = raw.round?.payToPlay !== undefined || later.some((r) => r.payToPlay !== undefined);
-  const plain = anyProtected ? runPath(raw, false, true) : null;
-  const plainP2P = anyPayToPlay ? runPath(raw, true, false) : null;
+  const plain = anyProtected ? runPath(reserved, false, true) : null;
+  const plainP2P = anyPayToPlay ? runPath(reserved, true, false) : null;
   const currency = raw.currency || 'USD';
   const insights: string[] = [];
   if (later.length && first.founderPctBefore > 0) {
@@ -750,11 +788,12 @@ export function computeRoundPath(raw: RoundPathInput): RoundPath {
   // The main and no-pay-to-play runs can give the same row different generated ids: with pay-to-play a pro-rata
   // purchase is carried as `pro-rata:<group>:<round>`, which a group whose id is `<group>:<round>` takes as its own
   // new `pro-rata:<group>` row in the run without it, a take the main run made can push another take to `#2` or
-  // `pro-rata:pro-rata:...`, and a purchase that exists only because of participation has no row there at all. A
-  // row is the outcome's if its id and name match. Otherwise, when the outcome row is a pro-rata purchase carried
-  // from an earlier round r, it is the comparison run's carried row for the take that made it — the same group and
-  // claim kind in round r — or no row when the comparison run makes no such take; a name alone is not enough when
-  // two rows share one (QA rounds 44-45). Every other row keeps its id in both runs.
+  // `pro-rata:pro-rata:...`, and a purchase that exists only because of participation has no row there at all.
+  // Every holder row keeps its id in both runs. A carried pro-rata purchase is found only by the take that made it:
+  // the same group and claim kind in its creation round r, then that take's carried row `pro-rata:<id>:<r>` (or no
+  // row when the comparison run makes no such take). Its id and name are not enough: when a holder claim is absent
+  // from the comparison run, the SAFE or note claim that then takes its group can carry the same id under the same
+  // name (QA rounds 44-46).
   const compared = plainP2P?.results ?? null;
   const carriedTake = (o: PayToPlayOutcome, i: number): { round: number; group: string; continues: boolean } | null => {
     for (let r = 1; r <= i; r++) {
@@ -764,33 +803,38 @@ export function computeRoundPath(raw: RoundPathInput): RoundPath {
     return null;
   };
   const outcomeRow = (rows: CapTableResult['rows'], o: PayToPlayOutcome, i: number): CapTableResult['rows'][number] | undefined => {
-    const byId = rows.find((x) => x.id === o.id && x.name === o.name);
-    if (byId) return byId;
     const take = carriedTake(o, i);
-    if (!take || !compared) return undefined;
+    if (!take) return rows.find((x) => x.id === o.id && x.name === o.name);
+    if (!compared) return rows.find((x) => x.id === o.id && x.name === o.name);
     const made = compared[take.round - 1];
     const same = made ? made.proRata.filter((t) => t.group === take.group && t.continues === take.continues) : [];
     if (!same.length) return undefined;
     const match = same.length === 1 ? same[0] : same.find((t) => `${t.name} (pro rata, ${made!.roundName})` === o.name);
     return match ? rows.find((x) => x.id === `${match.id}:${take.round}`) : undefined;
   };
-  // The pro-rata claim a participant's purchase belongs to in the comparison run: its own take when the row's
-  // group is its id (a holder), else the take of the group a carried pro-rata purchase keeps from its creation
-  // round (carryForward carries `proRataGroup` with the purchase), else the matched row's id.
-  const takeGroupIn = (res: CapTableResult, o: PayToPlayOutcome, own: { id: string } | undefined, i: number): string | undefined => {
-    if (res.proRata.some((t) => t.group === o.id)) return o.id;
+  // The pro-rata claim a participant's purchase belongs to in the comparison run: the carried purchase's creation
+  // group when its claim continues (carryForward carries `proRataGroup` with the purchase), else its row id there;
+  // a holder's own group (its `proRataGroup`, else its id); a converted SAFE/note, buyer or exercised row is its
+  // own group (its id). The group is read from the held row, never guessed from a claim that merely shares its id.
+  const takeGroupIn = (o: PayToPlayOutcome, own: { id: string } | undefined, i: number): string => {
     const take = carriedTake(o, i);
-    if (take && take.continues && res.proRata.some((t) => t.group === take.group)) return take.group;
-    return own?.id;
+    if (take) return take.continues ? take.group : own?.id ?? o.id;
+    return holderGroup.get(o.id) ?? own?.id ?? o.id;
+  };
+  // The participant's own take in a result: a holder claim in its group (not a SAFE's or note's claim that has the
+  // same group name, a separate row in both results), matching the take the cap table adds to its outcome.
+  const ownTake = (res: CapTableResult, o: PayToPlayOutcome, row: { id: string } | undefined, i: number) => {
+    if (!row || o.action !== 'participated') return undefined;
+    const group = takeGroupIn(o, row, i);
+    return res.proRata.find((t) => t.group === group && t.continues);
   };
   // A holder's ownership in a result. A participant's includes its pro-rata purchase (as its outcome's pctAfter
   // does); for a converted or unchanged holder its own pro-rata right, if any, is a separate pro-rata row in
   // both results and is left out on both sides, so the comparison is like for like.
   const pctAfterIn = (res: CapTableResult, o: PayToPlayOutcome, i: number): number => {
     const row = outcomeRow(res.rows, o, i);
-    const group = takeGroupIn(res, o, row, i);
-    const bought = row && o.action === 'participated' && group !== undefined ? res.proRata.filter((t) => t.group === group).reduce((s, t) => s + t.shares, 0) : 0;
-    return res.totalAfter > 0 && row ? ((row.sharesAfter + bought) / res.totalAfter) * 100 : o.pctAfter;
+    const take = ownTake(res, o, row, i);
+    return res.totalAfter > 0 && row ? ((row.sharesAfter + (take?.shares ?? 0)) / res.totalAfter) * 100 : o.pctAfter;
   };
   // A holder's liquidation preference in a result: its preferred terms on the shares it holds there (0 for
   // common), plus, for a participant, the preference of its pro-rata purchase (round terms).
@@ -799,12 +843,9 @@ export function computeRoundPath(raw: RoundPathInput): RoundPath {
     const own = outcomeRow(res.rows, o, i);
     const c = own ? res.exit.find((x) => x.id === own.id && x.name === own.name) : undefined;
     let p = c ? c.terms.multiple * c.invested : 0;
-    if (own && o.action === 'participated') {
-      const g = takeGroupIn(res, o, own, i);
-      const t = g !== undefined ? res.proRata.find((x) => x.group === g) : undefined;
-      const pr = t ? res.exit.find((x) => x.id === t.id) : undefined;
-      if (pr) p += pr.terms.multiple * pr.invested;
-    }
+    const t = ownTake(res, o, own, i);
+    const pr = t ? res.exit.find((x) => x.id === t.id) : undefined;
+    if (pr) p += pr.terms.multiple * pr.invested;
     return p;
   };
   const existingOf = (res: CapTableResult): number => res.rows.filter((row) => row.kind !== 'new-investor').reduce((s, row) => s + row.pctAfter, 0);

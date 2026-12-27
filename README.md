@@ -485,10 +485,13 @@ Carta-class tooling keep the official records.
   option (`option:exercise:<grant>`) row ids the cap table creates before it, so a sale sent with id `pro-rata:gA`
   gets the bumped id `computeCapTable` gives it, and a secondary sale's `seller` follows only the renames of holders
   and of earlier sales; a grant keeps the id `computeCapTable` gives it as sent (e.g. `grant:round-1` when a holder
-  held `round-1`), so its exercised row keeps that id too. The with/without pay-to-play comparison keeps the same
+  held `round-1`), so its exercised row keeps that id too; a later round's `payToPlay.participating` naming a
+  carried pro-rata purchase by its group's old id (`pro-rata:<old group>:<round>`) follows the renamed group
+  (`holder:`, `safe:`, `note:`, `secondary:` or `group:`). The with/without pay-to-play comparison keeps the same
   row ids and finds a carried pro-rata purchase in the run without the provision by the take that made it (its
-  round and group), so duplicate names cannot pair an outcome with another row and a participant's comparison
-  includes its carried pro-rata purchase. Model an earlier closed round by entering the resulting share counts as
+  round, group and claim kind), so duplicate names cannot pair an outcome with another row; a participant's
+  comparison purchase is its own claim group's holder take (its `proRataGroup`, else its id), so a labelled group
+  keeps it and another claim sharing the id is not read. Model an earlier closed round by entering the resulting share counts as
   holders.
 - **Pay-to-play** (`round.payToPlay`, on the priced round or a later round): a down-round term. An existing
   preferred holder that does not participate (is not in `participating`) and whose series is priced below its own
