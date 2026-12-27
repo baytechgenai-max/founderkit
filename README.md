@@ -477,8 +477,8 @@ Carta-class tooling keep the official records.
   holders and keep their own preferences and pro-rata rights in every later round. A holder, SAFE, note or
   secondary sale whose id is one the dilution path creates itself (`round-1`..`round-5`, or starting `pro-rata:`)
   gets a fresh id with its list's prefix (`holder:`, `safe:`, `note:`, `secondary:`, avoiding existing ids, holder
-  and buyer names and pro-rata groups), so it keeps its own row in later rounds, in the view's Later rounds table
-  and in `round_forecast`; references to it (a secondary sale's `seller`, `payToPlay.participating` in the priced
+  and buyer names, pro-rata groups and reference strings), so it keeps its own row in later rounds, in the view's
+  Later rounds table and in `round_forecast`; references to it (a secondary sale's `seller`, `payToPlay.participating` in the priced
   round and later rounds, a holder's `proRataGroup`, `noteProtections[].id`) follow the fresh id, and a
   `proRataGroup` written as a path row id (`round-1`) but naming no row gets its own name so it cannot join the
   path's investor row. A secondary sale's id is checked against the pro-rata (`pro-rata:<group>`) and exercised
