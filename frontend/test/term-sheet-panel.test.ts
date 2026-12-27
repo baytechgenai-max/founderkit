@@ -182,7 +182,8 @@ describe('draft term sheet panel (round 37)', () => {
     vi.stubGlobal('navigator', { clipboard: { writeText: vi.fn(async (t: string) => void written.push(t)) } });
     const { api, calls, statuses } = copyApi(draft.markdown);
     expect(runAction(TERM_SHEET_COPY_ACTION, api)).toBe(true);
-    await vi.waitFor(() => expect(written).toEqual([draft.markdown]));
+    // 10 s, not vitest's 1 s default: the write resolves on a microtask, but a loaded machine can hold the event loop.
+    await vi.waitFor(() => expect(written).toEqual([draft.markdown]), { timeout: 10_000 });
     expect(written[0]).toBe(payload.markdown);
     expect(calls).toEqual([]); // no select/execCommand when the clipboard API works
     expect(statuses).toContainEqual(['Copied the term sheet Markdown.', 'ok']);
@@ -207,7 +208,7 @@ describe('draft term sheet panel (round 37)', () => {
     vi.stubGlobal('navigator', { clipboard: { writeText: vi.fn(async () => { throw new Error('NotAllowedError'); }) } });
     const rejected = copyApi(draft.markdown);
     runAction(TERM_SHEET_COPY_ACTION, rejected.api);
-    await vi.waitFor(() => expect(rejected.calls).toEqual(['focus', 'select', 'exec:copy']));
+    await vi.waitFor(() => expect(rejected.calls).toEqual(['focus', 'select', 'exec:copy']), { timeout: 10_000 });
     expect(rejected.statuses).toContainEqual(['Copied the term sheet Markdown.', 'ok']);
   });
 
