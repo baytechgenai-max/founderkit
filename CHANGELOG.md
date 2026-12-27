@@ -4,6 +4,17 @@ All notable changes are listed here. Versions follow semantic versioning.
 
 ## 0.1.0 (unreleased)
 
+- **QA round 42 fixes** (references to the dilution path's reserved ids, and a shadowed holder):
+  - `computeRoundPath` / `round_forecast`: a holder, SAFE, note or secondary sale whose id is one the path creates
+    itself (`round-1`..`round-5`, `pro-rata:...`) is now given a fresh id that no other row uses (`holder:round-1`,
+    else `holder:round-1#2`, ...) and every reference to it is remapped: a secondary sale's `seller`,
+    `payToPlay.participating` (the priced round and later rounds), a holder's `proRataGroup` and
+    `noteProtections[].id`. Before, a sale from a renamed holder threw "no holder with id or name", a
+    `participating` holder silently converted instead of participating, a pro-rata group split, and a holder that
+    already had the id `holder:round-1` was shadowed by a holder `round-1` renamed to `holder:round-1` (a sale or
+    participation went to the wrong holder). A secondary sale id with surrounding spaces is trimmed before the
+    reserved-id check, as the cap table trims it.
+  - `backend/test/lock.clock.test.ts`: comment only (the takeover test keeps its 1.5 s stale time from round 41).
 - **QA round 41 fixes** (the Founder split panel's validation and weight wording, the dilution path's reserved ids,
   and the Windows retry fence):
   - The Founder split panel no longer rejects a valid `cofounder_split` result whose points all round to 0 at 4

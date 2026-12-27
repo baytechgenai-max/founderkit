@@ -77,10 +77,12 @@ describe('the save lock under clock skew (review 2026-12-13)', () => {
 
   it('refuses the write of a holder whose lock was taken over while it ran, so the newer save is kept', async () => {
     const dir = tmp();
-    // 1.5 s, not 300 ms: on a loaded Windows runner a save's rename can take longer than 300 ms
-    // (renameReplacing retries while another process holds the file open), crossing the fence
-    // (stale time minus the margin) and throwing LockLost from the takeover save itself — CI run
-    // 52021282831 failed that way. The store still ages the lock on its own clock; the test waits.
+    // 1.5 s, not 300 ms: the fence margin is a tenth of the stale time (min(250 ms, staleMs / 10)), so a 300 ms
+    // lock left a takeover save only 270 ms from creating its lock to passing its fence (cleanup, read, write,
+    // rename). On a loaded Windows runner a save's rename can take longer than that (renameReplacing retries while
+    // another process holds the file open), crossing the fence and throwing LockLost from the takeover save itself
+    // — CI run 52021282831 failed that way. At 1.5 s the margin is 150 ms and the budget is 1,350 ms; the test
+    // still ages the lock on the store's own monotonic clock and only waits longer (1.5 s).
     const a = new Store(dir, { lockStaleMs: 1500 });
     const b = new Store(dir, { lockStaleMs: 1500 });
     await a.update((w) => void (w.runway.cash = 1));
@@ -89,7 +91,7 @@ describe('the save lock under clock skew (review 2026-12-13)', () => {
     // Hung long enough by any measure (the round 1 rule read the file time).
     const old = new Date(Date.now() - 60_000);
     utimesSync(`${a.file}.lock`, old, old);
-    // b waits until a's lock is 300 ms old on the monotonic clock (the file time is not trusted), then takes it over.
+    // b waits until a's lock is 1.5 s old on the monotonic clock (the file time is not trusted), then takes it over.
     await b.update((w) => void (w.runway.cash = 3));
     held.release();
     await expect(held.done).rejects.toThrow(/another FounderKit process took over/);

@@ -186,7 +186,7 @@ stable element ids, so a view can be rearranged without touching `main.ts`.
 ## Why a single-file view
 
 MCP Apps hosts render one HTML resource; relative script and CSS URLs would 404. Vite's single-file plugin inlines
-everything; the resource is about 761 kB (220 kB gzipped, 2026-12-27 build). The MCP SDK's client and core modules are marked side-effect
+everything; the resource is about 764 kB (222 kB gzipped, 2026-12-27 build). The MCP SDK's client and core modules are marked side-effect
 free in `frontend/vite.config.ts`; `frontend/scripts/sdk-treeshake-smoke.mjs` checks that the protocol still works
 with that setting (rerun it after an SDK upgrade). The same file opens directly in a
 browser for design work, where it runs in demo mode on bundled sample data.
