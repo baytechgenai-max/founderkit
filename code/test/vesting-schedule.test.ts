@@ -8,7 +8,7 @@
  * without totalMonths is not time-based (all its shares are vested, schedule empty). Every number is worked out by
  * hand in the comments.
  */
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { addMonths, computeCapTable, vestedShares, vestingSchedule, type OptionGrant } from '../src/index';
 
 // Founders 8M; Alice 1,000,000 options at $0.10, 48-month monthly vesting with a 12-month cliff, granted
@@ -202,12 +202,18 @@ describe('vestingSchedule: non-time-based grants, filtering and read-only', () =
 
   it('defaults asOf to today (local date) and does not mutate the input', () => {
     const before = JSON.stringify(cap);
-    const r = vestingSchedule(cap);
-    const d = new Date();
-    const today = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-    expect(r.asOf).toBe(today);
-    expect(r.grants).toHaveLength(5);
-    expect(JSON.stringify(cap)).toBe(before);
+    // Freeze the clock: read from the real clock twice (in vestingSchedule and here), a run crossing local midnight
+    // would fail. 12:00 local is the same calendar date in every time zone.
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(2026, 11, 24, 12, 0, 0));
+    try {
+      const r = vestingSchedule(cap);
+      expect(r.asOf).toBe('2026-12-24');
+      expect(r.grants).toHaveLength(5);
+      expect(JSON.stringify(cap)).toBe(before);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

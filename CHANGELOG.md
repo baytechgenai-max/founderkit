@@ -4,6 +4,12 @@ All notable changes are listed here. Versions follow semantic versioning.
 
 ## 0.1.0 (unreleased)
 
+- **Test robustness (round 46)** (test-only; no product change): `backend/test/summaries.test.ts` builds its sample
+  from a local noon instead of a UTC noon, so the snapshot's local calendar dates no longer move a day at UTC+12
+  and east (`TZ=Pacific/Kiritimati` failed it before); `code/test/vesting-schedule.test.ts`'s default-`asOf` test
+  freezes the clock instead of reading the real clock twice; the four `vi.waitFor` clipboard checks in
+  `frontend/test/founder-split-panel.test.ts` and `frontend/test/term-sheet-panel.test.ts` get a 10 s timeout
+  instead of Vitest's 1 s default.
 - **QA round 45 fixes** (the dilution path's sale seller renames, exercised grant row ids, and the with/without
   pay-to-play comparison for carried pro-rata purchases):
   - `computeRoundPath`: a secondary sale's `seller` now follows only the renames of holders and of earlier sales. A

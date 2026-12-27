@@ -9,7 +9,9 @@ import { summarize, type View } from '../src/summaries';
 import { emptyWorkspace, repairWorkspace, sampleWorkspace, type Workspace } from '../src/store';
 import { largeWorkspace } from './fixtures/large-workspace';
 
-const NOW = new Date('2026-12-11T12:00:00Z');
+// Local noon, not 12:00Z: the sample's pipeline dates are local calendar dates (isoDate), and a UTC noon falls on
+// the next local day at UTC+12 and east (NZ, Kiribati, Tonga), moving the expected 2026-12-08 overdue step a day.
+const NOW = new Date(2026, 11, 11, 12, 0, 0);
 const TODAY = '2026-12-11';
 const FILE = '/home/founder/.founderkit/workspace.json';
 const VIEWS: View[] = ['overview', 'runway', 'captable', 'metrics', 'pipeline', 'update'];

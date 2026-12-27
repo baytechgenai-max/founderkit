@@ -369,7 +369,8 @@ describe('founder split panel (round 40)', () => {
     vi.stubGlobal('navigator', { clipboard: { writeText: vi.fn(async (t: string) => void written.push(t)) } });
     const { api, calls, statuses } = copyApi(payload.markdown as string);
     expect(runAction(FOUNDER_SPLIT_COPY_ACTION, api)).toBe(true);
-    await vi.waitFor(() => expect(written).toEqual([payload.markdown]));
+    // 10 s, not vitest's 1 s default: the write resolves on a microtask, but a loaded machine can hold the event loop.
+    await vi.waitFor(() => expect(written).toEqual([payload.markdown]), { timeout: 10_000 });
     expect(written[0]).toBe(payload.markdown);
     expect(calls).toEqual([]); // no select/execCommand when the clipboard API works
     expect(statuses).toContainEqual(['Copied the founder split Markdown.', 'ok']);
@@ -394,7 +395,7 @@ describe('founder split panel (round 40)', () => {
     vi.stubGlobal('navigator', { clipboard: { writeText: vi.fn(async () => { throw new Error('NotAllowedError'); }) } });
     const rejected = copyApi(payload.markdown as string);
     runAction(FOUNDER_SPLIT_COPY_ACTION, rejected.api);
-    await vi.waitFor(() => expect(rejected.calls).toEqual(['focus', 'select', 'exec:copy']));
+    await vi.waitFor(() => expect(rejected.calls).toEqual(['focus', 'select', 'exec:copy']), { timeout: 10_000 });
     expect(rejected.statuses).toContainEqual(['Copied the founder split Markdown.', 'ok']);
   });
 
