@@ -137,6 +137,9 @@ part of the post.]
 > - Split founder equity among cofounders from weighted role, commitment, idea and capital scores, with vesting —
 >   the cap table view shows the split as a Founder split panel (each share to two decimals, the factor weights, a
 >   monthly vesting schedule) with Copy Markdown / Download .md.
+- Plan option grants for your next hires right in the cap table view — shares or a percent of fully diluted,
+  strike, vesting and cliff, before or after the next round — and watch the option pool cost and dilution update
+  as you type; one click adds the grants to your option grants.
 > - It also drafts the monthly investor update from the same numbers, each with the change since the update you
 >   last recorded as sent, and follows up last month's goals and asks.
 > - MIT. Built for MCP Apps hosts such as Claude and VS Code. So far it is tested in a local test host built on

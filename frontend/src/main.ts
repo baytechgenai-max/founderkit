@@ -87,6 +87,7 @@ import { ocfBlocker, ocfExportHtml, ocfPreviewHtml } from './ui/ocf';
 import { summaryExportHtml } from './ui/summary';
 import { capTableAuditAfterResult, CAP_TABLE_AUDIT_DISMISS_ACTION, type CapTableAuditView } from './ui/cap-table-audit';
 import { founderSplitAfterResult, founderSplitFileName, FOUNDER_SPLIT_DOWNLOAD_ACTION, type FounderSplitView } from './ui/founder-split';
+import { addGrantRow, getGrantPlannerState, GRANT_PLANNER_KEEP, resetGrantPlanner, seedGrantPlannerFromResult } from './ui/grant-planner';
 import { investorReturnsAfterResult, type InvestorReturnsView } from './ui/investor-returns';
 import { termSheetAfterResult, termSheetFileName, type TermSheetDraftView } from './ui/term-sheet';
 import { updateExportNotes } from './ui/update-export';
@@ -350,6 +351,9 @@ function accept(payload: unknown, fromView = false): string | null {
   const nextSplit = founderSplitAfterResult(founderSplitView, p, fromView);
   const splitChanged = nextSplit !== founderSplitView;
   founderSplitView = nextSplit;
+  // equity_grant_planner: a valid plan seeds the grant planner's rows (the cap table view's panel) and opens it;
+  // any other result leaves the founder's own plan alone (the planner is an editable draft, not a result panel).
+  if (!fromView && seedGrantPlannerFromResult(p)) panels.set(GRANT_PLANNER_KEEP, true);
   let workspace: Workspace;
   let revisions: Revisions | undefined;
   let stale: Section[] = [];
@@ -2406,6 +2410,16 @@ if (demo) {
     const ws = demoWorkspace();
     const audit = auditCapTable({ company: ws.company, capTable: ws.capTable }, { asOf: localIso(new Date()) });
     accept({ view: 'captable', workspace: ws, ok: audit.ok, empty: audit.empty, counts: audit.counts, findings: audit.findings });
+  } else if (params.has('grantplan')) {
+    // ?grantplan: the grant planner panel opened on a sample plan (as an equity_grant_planner result seeds it):
+    // a 0.25% grant and a 150,000-share grant over 24 months with a 6-month cliff.
+    const ws = demoWorkspace();
+    resetGrantPlanner();
+    const plan = getGrantPlannerState();
+    Object.assign(addGrantRow(plan), { name: 'Senior engineer', mode: 'pct', pct: '0.25' });
+    Object.assign(addGrantRow(plan), { name: 'Designer', shares: '150000', months: '24', cliff: '6' });
+    panels.set(GRANT_PLANNER_KEEP, true);
+    accept({ view: 'captable', workspace: ws });
   } else {
     accept({
       view: viewRegistry.has(hash) ? hash : 'overview',
