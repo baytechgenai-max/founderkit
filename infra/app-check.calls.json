@@ -53,6 +53,15 @@
     "factorWeights": { "role": 40, "commitment": 35, "idea": 25 },
     "vesting": { "startDate": "2026-12-01", "cliffMonths": 12, "totalMonths": 48 }
   },
+  "equity_grant_planner": {
+    "grants": [
+      { "name": "CTO", "pct": 1.5 },
+      { "name": "Senior engineer", "pct": 0.25 },
+      { "name": "Designer", "shares": 50000 }
+    ],
+    "vesting": { "grantDate": "2026-12-01", "totalMonths": 48, "cliffMonths": 12 },
+    "asOf": "2026-12-01"
+  },
   "saas_metrics_scorecard": {
     "mrr": 42000,
     "newMrr": 5200,

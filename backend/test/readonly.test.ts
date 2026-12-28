@@ -67,7 +67,7 @@ async function readEverything(home: string): Promise<string[]> {
     const { tools } = await client.listTools();
     const readOnly = tools.filter((t) => t.annotations?.readOnlyHint === true);
     // The read-only tools there are today; a new one is picked up by the loop below.
-    expect(readOnly.map((t) => t.name).sort()).toEqual(expect.arrayContaining(['cap_table_audit', 'cap_table_diff', 'cofounder_split', 'compare_runway_plans', 'exit_scenarios', 'export_financials_csv', 'export_investor_update', 'export_ocf', 'export_summary', 'fk_get_state', 'founder_dashboard', 'hiring_plan', 'investor_returns', 'round_forecast', 'round_scenarios', 'runway_table', 'safe_scenarios', 'term_sheet_draft', 'vesting_schedule']));
+    expect(readOnly.map((t) => t.name).sort()).toEqual(expect.arrayContaining(['cap_table_audit', 'cap_table_diff', 'cofounder_split', 'compare_runway_plans', 'equity_grant_planner', 'exit_scenarios', 'export_financials_csv', 'export_investor_update', 'export_ocf', 'export_summary', 'fk_get_state', 'founder_dashboard', 'hiring_plan', 'investor_returns', 'round_forecast', 'round_scenarios', 'runway_table', 'safe_scenarios', 'term_sheet_draft', 'vesting_schedule']));
     const argsFor: Record<string, Record<string, unknown>> = {
       exit_scenarios: { exitPrices: [10_000_000] },
       investor_returns: { exitPrices: [10_000_000] },
@@ -79,10 +79,11 @@ async function readEverything(home: string): Promise<string[]> {
       term_sheet_draft: { preMoney: 24_000_000, investment: 6_000_000 },
       export_financials_csv: { kind: 'all' },
       cofounder_split: { cofounders: [{ name: 'Ana', scores: { role: 3 } }, { name: 'Ben', scores: { role: 1 } }] },
+      equity_grant_planner: { grants: [{ name: 'CTO', pct: 2 }] },
     };
     for (const t of readOnly) {
       const required = (t.inputSchema as { required?: string[] }).required ?? [];
-      const want = t.name === 'exit_scenarios' || t.name === 'investor_returns' ? ['exitPrices'] : t.name === 'round_scenarios' ? ['raise', 'preMoneys'] : t.name === 'round_forecast' ? ['rounds'] : t.name === 'compare_runway_plans' ? ['a', 'b'] : t.name === 'term_sheet_draft' ? ['preMoney', 'investment'] : t.name === 'export_financials_csv' ? ['kind'] : t.name === 'cofounder_split' ? ['cofounders'] : [];
+      const want = t.name === 'exit_scenarios' || t.name === 'investor_returns' ? ['exitPrices'] : t.name === 'round_scenarios' ? ['raise', 'preMoneys'] : t.name === 'round_forecast' ? ['rounds'] : t.name === 'compare_runway_plans' ? ['a', 'b'] : t.name === 'term_sheet_draft' ? ['preMoney', 'investment'] : t.name === 'export_financials_csv' ? ['kind'] : t.name === 'cofounder_split' ? ['cofounders'] : t.name === 'equity_grant_planner' ? ['grants'] : [];
       expect({ tool: t.name, required }).toEqual({ tool: t.name, required: want });
       await call(t.name, argsFor[t.name] ?? {});
       called.push(t.name);

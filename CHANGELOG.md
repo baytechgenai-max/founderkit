@@ -4,6 +4,21 @@ All notable changes are listed here. Versions follow semantic versioning.
 
 ## 0.1.0 (unreleased)
 
+- **Equity grant planner (`equity_grant_planner`)** (round 47): a read-only MCP tool that plans option grants for
+  planned hires or a grant plan against the saved cap table: 1 to 50 grants, each as whole shares or as a percent
+  of fully diluted shares before the plan (converted to whole shares by rounding), with optional strike, vesting
+  (defaults: 48 months with a 12-month cliff from `asOf`; `totalMonths: 0` = no vesting; per-grant overrides) and
+  `afterRound`. Each grant is added to the saved option grants and priced through the same cap table model as
+  `cap_table_modeler` (`computeCapTable` / `capTableDiff`; no separate math) and the same monthly vesting as
+  `vesting_schedule` (`vestingSchedule`; no separate math). Shares granted before the saved round come out of the
+  unissued option pool (a shortfall floors the pool at 0 and adds shares, diluting existing holders; a saved plain
+  `optionsGranted` total is carried beside the plan; an `afterRound` grant comes out of the post-round pool), and
+  the strike defaults to the grant's, else the plan's, else the saved round's price per share, else 0. The report
+  gives each grant's shares and percent of fully diluted before and after, its vesting and month-by-month schedule,
+  the option pool before and after (shares used, shortfall) and the cap table effect (changed rows, added rows and
+  the fully diluted totals) as text and `structuredContent`. Core in `code/src/grant-plan.ts` (`planOptionGrants`),
+  schema `equityGrantPlanSchema`, report `equityGrantPlanReport`, tool in `backend/src/tools/grants.ts`; tool
+  count 37 -> 38.
 - **QA round 46 fixes** (the dilution path's with/without pay-to-play comparison claim groups, carried purchase
   identity, and carried group ids):
   - `computeRoundPath`: a participant's comparison purchase now follows its own pro-rata claim group (the holder's
