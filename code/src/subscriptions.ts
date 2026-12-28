@@ -253,6 +253,8 @@ export interface SubscriptionProfile {
 }
 
 const squash = (s: string): string => s.trim().toLowerCase().replace(/\s+/g, ' ');
+/** A lookup in a plain object table by text from the file: own keys only, never `Object.prototype` members. */
+const own = <T>(table: Record<string, T>, key: string): T | undefined => (Object.prototype.hasOwnProperty.call(table, key) ? table[key] : undefined);
 const heading = (s: string): string => squash(s.replace(/_/g, ' ')).replace(/\s*\(utc\)$/, '');
 const ym = (y: number, m: number): string => `${y}-${String(m).padStart(2, '0')}`;
 const monthOf = (t: number): string => {
@@ -284,7 +286,7 @@ function findHeader(rows: CsvLine[], profile: SubscriptionProfile): Header | nul
     const refused: string[] = [];
     rows[i]!.cells.forEach((c, k) => {
       const h = heading(c);
-      const col = profile.headings[h];
+      const col = own(profile.headings, h);
       if (col && !cols.has(col)) cols.set(col, k);
       else if (profile.amountRefusal?.headings.has(h)) refused.push(c.trim());
       else if (c.trim()) unused.push(c.trim());
@@ -324,7 +326,7 @@ export function readSubscriptionDate(raw: string): number | null | { error: stri
     const sign = z.startsWith('-') ? -1 : 1;
     t -= sign * (Number(z.slice(1, 3)) * 60 + Number(z.slice(3, 5))) * 60_000;
   } else if (zone && !/^z$/i.test(zone)) {
-    const minutes = ZONE_MINUTES[zone.toUpperCase()];
+    const minutes = own(ZONE_MINUTES, zone.toUpperCase());
     if (minutes === undefined) {
       return { error: `"${s}" uses the time zone "${zone}", which FounderKit does not read safely (most abbreviations read as two places); export again with the site time zone set to UTC` };
     }
@@ -372,7 +374,8 @@ function intervalFromPeriod(startRaw: string, endRaw: string): { unit: 'day' | '
 function readInterval(raw: string): { unit: 'day' | 'week' | 'month' | 'year'; count: number } | null {
   const s = squash(raw).replace(/^every\s+/, '');
   const synonyms: Record<string, string> = { monthly: 'month', yearly: 'year', annual: 'year', annually: 'year', weekly: 'week', daily: 'day' };
-  if (synonyms[s]) return { unit: synonyms[s] as 'month', count: 1 };
+  const synonym = own(synonyms, s);
+  if (synonym) return { unit: synonym as 'month', count: 1 };
   // ISO 8601 durations (RevenueCat's product_duration): P1D, P1W, P1M, P3M, P1Y.
   const iso = /^p(\d+)([dwmy])$/.exec(s);
   if (iso) {
@@ -534,7 +537,7 @@ export function readSubscriptions(profile: SubscriptionProfile, text: string, na
     if (start === 'bad' || Object.values(d).includes('bad')) continue;
     for (const t of [start, d.canceledAt, d.endedAt, d.periodStart]) if (typeof t === 'number' && t > latest) latest = t;
 
-    const rule = profile.statuses[statusKey];
+    const rule = own(profile.statuses, statusKey);
     if (!rule) {
       fail(r, `status "${cell(r, 'status')}" is not one of ${vendor}'s subscription statuses (${profile.statusList}).`);
       continue;

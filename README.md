@@ -313,7 +313,7 @@ next question you ask is answered from current numbers.
 | `import_stripe` | The same as `import_subscriptions` with `source` "stripe" (kept as an alias for existing callers), including `amountIs` for quantities above 1 |
 | `export_ocf` | The cap table as an Open Cap Table Format (OCF 1.2.1) `.ocf.zip`, the open standard Carta, Pulley and law firms' systems import: shareholders, stock classes with their preferred terms, option grants (each grant for its whole shares at its strike, any exercised shares as an OCF exercise of the grant into common stock issued from the plan at the strike) and pool, SAFEs and notes; lists what OCF cannot hold and every required field it had to fill in. Read-only; the cap table view's "Download OCF package" saves the same file |
 | `export_summary` | A printable one-page company summary as one self-contained HTML file (inline CSS, no scripts, no external requests; open it in any browser or print it to PDF): the company name; the ownership table (holder, shares, % fully diluted, after the last modelled round); the option pool (granted, unissued, total); the latest round (amount, pre-money, post-money, price per share); runway (months, cash-out date, default alive or dead) when runway numbers are entered; the key metrics that are filled in (MRR, growth, customers, burn multiple, round committed and the graded SaaS metrics); and the date in the footer. The same computed values as the views and text summaries; names are HTML-escaped; empty sections say so. Read-only; the overview view's "Download company summary (HTML)" saves the same file (`asOf` defaults to today) |
-| `export_investor_update` | This month's investor update as a file: `format` `html` (default: one self-contained HTML file, inline CSS, no scripts, no external requests, print-friendly, A4 `@page` and `@media print` rules) or `markdown` (plain text). It holds the company name, the month, the key numbers with the change since the last update recorded as sent (rows with nothing entered left out), what became of last update's goals and asks (those with a status), highlights, lowlights, goals for next month and asks (an empty section says "None added yet."), the signoff and a footer with the date; the coaching flags are left out. Built by the same `buildInvestorUpdate` as `investor_update` and the update view, so every number matches; HTML is escaped and Markdown escapes `& < >`, so no raw script or markup; no links or external URLs are made. Attached as a `text/html` or `text/markdown` resource, opens the investor update view; `month` (YYYY-MM, default the month of `asOf`) and `asOf` (YYYY-MM-DD, default today) optional. Read-only; the update view's "Download investor update (HTML)" and "(Markdown)" save the same files |
+| `export_investor_update` | This month's investor update as a file: `format` `html` (default: one self-contained HTML file, inline CSS, no scripts, no external requests, print-friendly, A4 `@page` and `@media print` rules) or `markdown` (plain text). It holds the company name, the month, the key numbers with the change since the last update recorded as sent (rows with nothing entered left out), what became of last update's goals and asks (those with a status), highlights, lowlights, goals for next month and asks (an empty section says "None added yet."), the signoff and a footer with the date; the coaching flags are left out. Built by the same `buildInvestorUpdate` as `investor_update` and the update view, so every number matches; HTML is escaped and Markdown escapes `& < >` and Markdown punctuation (`` \ ` * _ [ ] | ~ # ``), so no raw script or markup and no link or image is made (`[text](url)` and `![img](url)` stay text); no external URLs are made. Attached as a `text/html` or `text/markdown` resource, opens the investor update view; `month` (YYYY-MM, default the month of `asOf`) and `asOf` (YYYY-MM-DD, default today) optional. Read-only; the update view's "Download investor update (HTML)" and "(Markdown)" save the same files |
 | `export_cap_table_csv` | The cap table as a round-trip CSV (see [Cap table CSV](#cap-table-csv)): a holder row per shareholder and an optionGrant row per option grant, with ids, strike, exercised, afterRound and vesting; attached as a `.cap-table.csv` file. Read-only; the cap table view's "Download cap table CSV" saves the same file |
 | `export_financials_csv` | The founder's numbers as CSV (see [Financials CSV](#financials-csv)), `kind` required: `runway` (the `runway_table` rows: month, cash, revenue, costs, netBurn, endCash), `cap_table` (exactly the `export_cap_table_csv` rows), `vesting` (every option grant month by month: grantId, holder, month, date, shares, vested, unvested) or `all` (one CSV with a `# runway`, `# cap_table` and `# vesting` section separated by a blank line). Optional `asOf` (YYYY-MM-DD, default today) and `months` (runway rows shown, default 12, at most the horizon). RFC 4180 quoting, LF line endings, plain numbers, ISO dates; attached as `<company>-<as of>.<kind>.csv` (`.financials.csv` for `all`); `structuredContent` is `{ kind, rows, columns, csv }`. An empty workspace gets a short message instead of a CSV. Read-only |
 | `import_cap_table_csv` | Import that CSV back: holders and option grants with ids, strike, exercised, afterRound and vesting. Strict: unknown columns, bad numbers, dates, kinds, vesting or duplicate ids are refused with the line number and nothing is saved; without `save: true` it only previews what would replace the saved shareholders and option grants |
@@ -341,8 +341,11 @@ type,id,name,kind,shares,holder,strikePrice,exercised,grantDate,totalMonths,clif
   and `afterRound` (`true` when granted after the priced round's close). Blank cells for `grantDate`, `totalMonths`,
   `cliffMonths`, `afterRound` and an option grant's `kind` mean not set; `exercised` 0 means none exercised.
 - A cell with a comma, double quote, newline or leading/trailing space is quoted, double quotes doubled
-  (`"Ada, ""The CEO"" Lovelace"`). Rows are written holders first (in saved order), then option grants (in saved
-  order). The file is named `<company>-<as of date>.cap-table.csv`.
+  (`"Ada, ""The CEO"" Lovelace"`). A cell that starts with `=`, `+`, `-`, `@`, a tab or a CR — which a spreadsheet
+  would run as a formula — is written with a leading single quote and always in double quotes
+  (`"'=SUM(A1)"`, CSV formula-injection guard), so it opens as text; the readers below take that one quote off a
+  quoted guarded cell again, so a hostile name round-trips exactly. Rows are written holders first (in saved order),
+  then option grants (in saved order). The file is named `<company>-<as of date>.cap-table.csv`.
 
 `import_cap_table_csv` (preview first; `save: true` replaces), `fk_import_holders` with `capTableCsv` (or a `csv`
 whose header is this one) and the cap table view's **Import from CSV** box all read the same CSV back into the
@@ -380,7 +383,8 @@ terms. The rules and limits are in
   reply is the empty-workspace message.
 
 Cells with a comma, double quote, newline or leading/trailing space are quoted RFC 4180 style (as in
-[Cap table CSV](#cap-table-csv)), lines end in LF with a final newline, numbers are plain (no currency symbols or
+[Cap table CSV](#cap-table-csv)), and a cell a spreadsheet would run as a formula (`= + - @`, tab or CR first) gets
+the same leading-quote guard there; lines end in LF with a final newline, numbers are plain (no currency symbols or
 thousands separators) and dates are ISO. The CSV is the text reply (after a short note) and is attached as a
 `text/csv` file; `structuredContent` is `{ kind, rows, columns, csv }` — the data row count (headers and `# kind`
 lines not counted; for `all` the three sections added up), the column names in order (for `all`, the three sections'
@@ -407,14 +411,17 @@ written. On the bundled sample the note says so.
 `workspace.json` are the same format). It is strict on the file before anything is touched: a text that is not JSON,
 JSON that is not an object, a `version` other than 1, an object with none of `company`, `runway`, `capTable` or
 `metrics`, or a section that is not a JSON object is refused with the reason (`Nothing was imported or changed.`) and
-the saved workspace is left byte for byte as it was. A file that passes is made whole by the store's own
+the saved workspace is left byte for byte as it was (text over 5,000,000 characters is refused before parsing, as
+in the web demo). A file that passes is made whole by the store's own
 `repairWorkspace` — the same repair an install runs when it loads a hand-edited or older file: missing fields take
 their defaults, numbers are clamped, bad dates dropped and text cut to the lengths the tools accept (a company name
 80 characters, currency 5, stage 40, an investor's firm 80, next step 200, notes 2,000 and intro 120, a hire or
 one-off title 80, a round or investor name 80), and a row that cannot be read at all (a shareholder with no name, a
 SAFE with no investor, a note with no investor, a sent update with no figures or date) is left out. Every row left
 out is listed by list (`Left out: 1 of 3 shareholder rows in the file could not be read (or are beyond the limit
-saved in one file) and were left out.`).
+saved in one file) and were left out.`). Each list is capped at the tools' limits — holders 1,000, option grants 200,
+SAFEs and notes 100 each, hires 200, raises 50, one-offs 100, investors 1,000, later rounds and offers 4 each,
+secondaries 50, sent updates 36 — and rows past a cap are counted in the same `Left out` lines.
 Without `save` it only previews: the company and what the file holds, the saved workspace and what it holds, the
 sections that differ (company profile, runway, cap table, SaaS metrics, pipeline, investor updates), the rows left
 out, and whether saving would change anything at all; nothing is written. With `save: true` the file replaces the

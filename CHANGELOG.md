@@ -4,6 +4,38 @@ All notable changes are listed here. Versions follow semantic versioning.
 
 ## 0.1.0 (unreleased)
 
+- **Security hardening of the exporters, templates, file loaders and OCF/zip parsing** (round 49, 2026-12-28):
+  - **CSV formula injection**: `export_cap_table_csv` and `export_financials_csv` write a cell that starts with `=`,
+    `+`, `-`, `@`, a tab or a CR with a leading single quote and always in double quotes (`"'=SUM(A1)"`), so a
+    spreadsheet shows it as text instead of running it; `parseCapTableCsv` and `parseHoldersCsv` take that one quote
+    off a quoted guarded cell again, so a hostile name round-trips exactly and the guard never changes data.
+  - **Markdown injection**: `export_investor_update` (format `markdown`) now escapes Markdown punctuation
+    (`` \ ` * _ [ ] | ~ # ``) as `term_sheet_draft` does, so `[text](url)` and `![img](url)` in a company name,
+    highlight, goal, ask, follow-up or signoff stay text. The HTML exports were already fully escaped (and are
+    covered by hostile-text tests now).
+  - **Prototype-key lookups**: input used as a key into a plain object table is looked up on own keys only. Before, a
+    holders CSV role of `constructor` became the `Object` function as the holder kind; a Profit and Loss row labelled
+    `constructor` wrote a bogus field into the month; a spreadsheet column named `constructor` was read as a data
+    column; a subscription with status `constructor` counted as active MRR and an interval of `constructor` gave
+    NaN; a stock plan type or holder kind of `constructor` was read from `Object.prototype`; an OCF `object_type`,
+    `file_type` or `plan_security_type` of `constructor` was accepted instead of refused as unknown.
+  - **OCF import (DoS and cycles)**: a transfer loop (A -> B, B -> A via `resulting_security_ids`) made the
+    `successorOf` chain cyclic and the option-pool replay loop forever — a successor link that would close a cycle
+    is now refused with an error. A package is capped at 50 files, 25,000 records in all and 100 stock class splits;
+    OCF Numeric values over 330 characters are refused (a 100,000-digit quantity reached `BigInt`); untrusted text
+    echoed in error messages is cut to 60 characters; the option pool is replayed in linear time (was plans x
+    securities, quadratic) and transactions are indexed once instead of scanned per reissuance.
+  - **Zip reader**: refuses an entry whose path is absolute or has a `..` segment, refuses two entries with the same
+    file name and skips symbolic links; keeps its 500-entry, 10 MB per file, 20 MB total, no-ZIP64, no-encryption,
+    size and CRC checks (the 20 MB and 10 MB limits are checked on declared sizes before inflating).
+  - **Workspace file limits**: `parseWorkspaceFile` enforces its 5,000,000-character limit itself (before parsing);
+    the store's `repairWorkspace` caps holders at 1,000, SAFEs at 100, hires at 200, raises at 50, one-offs at 100
+    and investors at 1,000 (the tools' limits; notes, grants, later rounds, offers, secondaries and sent updates
+    were already capped), so a hostile workspace file cannot flood the views or exporters, and `import_workspace`'s
+    `Left out` lines report the rows cut.
+  - **Tests**: `code/test/security-hardening.test.ts` (28) and `backend/test/security-hardening.test.ts` (5).
+    Docs: README (Cap table CSV, Financials CSV, Workspace file, `export_investor_update`) and docs/ACCURACY.md.
+
 - **Workspace file export and import (`export_workspace`, `import_workspace`)** (round 48, 2026-12-28): the whole
   workspace as one portable JSON file — the file an install keeps at `~/.founderkit/workspace.json` and the one the
   web demo's Export downloads (`founderkit-<company>-<date>.json`). `export_workspace` (read-only) attaches it as

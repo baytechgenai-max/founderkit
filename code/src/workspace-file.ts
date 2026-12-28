@@ -164,12 +164,20 @@ const NO_SECTIONS = 'This is not a FounderKit workspace file: it has no company,
  * and nothing should be imported. Pure: never throws.
  */
 export function parseWorkspaceFile(text: string): WorkspaceFileParse {
+  if (text.length > MAX_WORKSPACE_CHARS) {
+    return {
+      ok: false,
+      errors: [`The workspace file is larger than ${MAX_WORKSPACE_CHARS.toLocaleString('en-US')} characters (${text.length.toLocaleString('en-US')} characters); nothing was imported.`],
+    };
+  }
   if (text.trim() === '') return { ok: false, errors: ['The workspace file is empty.'] };
   let raw: unknown;
   try {
     raw = JSON.parse(text);
-  } catch (err) {
-    return { ok: false, errors: [`That is not valid JSON: ${err instanceof Error ? err.message : String(err)}`] };
+  } catch {
+    // No parser detail: JSON.parse's message quotes a snippet of the input, which could be part of a secret in a
+    // file the founder picked by mistake (round 49).
+    return { ok: false, errors: ['That is not valid JSON: check for a missing quote, comma or bracket.'] };
   }
   if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return { ok: false, errors: [NOT_A_WORKSPACE] };
   const obj = raw as Record<string, unknown>;

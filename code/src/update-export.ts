@@ -88,15 +88,20 @@ const slug = (s: string): string =>
 /** Text on one line with runs of whitespace collapsed (for headings and single-line labels). */
 const oneLine = (s: unknown): string => String(s ?? '').replace(/\s+/g, ' ').trim();
 
-/** Text for Markdown: `& < >` become entities, so no raw HTML tag or script reaches a Markdown renderer. */
+/**
+ * Text for Markdown: runs of whitespace collapse, `& < >` become entities (no raw HTML or script), and Markdown
+ * punctuation that can change meaning (`\` `` ` `` `* _ [ ] | ~ #`) is backslash-escaped, so a highlight such as
+ * `[click](url)` or `![pixel](url)` renders as text, not as a link or an image (as `term-sheet.ts` does).
+ */
 const mdText = (s: unknown): string =>
   oneLine(s)
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;');
+    .replace(/>/g, '&gt;')
+    .replace(/([\\`*_[\]|~#])/g, '\\$1');
 
-/** A Markdown table cell: `mdText`, with pipes escaped so they cannot split the cell. */
-const mdCell = (s: unknown): string => mdText(s).replace(/\|/g, '\\|');
+/** A Markdown table cell: `mdText` (which already escapes pipes). */
+const mdCell = (s: unknown): string => mdText(s);
 
 const CSS = `
 @page { size: A4; margin: 14mm; }

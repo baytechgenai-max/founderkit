@@ -154,6 +154,9 @@ const CASH_ROWS = new Set(['total bank accounts', 'total bank', 'total cash and 
 /** Account rows that are costs but not cash. */
 const NON_CASH = /depreciation|amorti[sz]ation/i;
 
+/** A lookup in a plain object table by text from the file: own keys only, never `Object.prototype` members. */
+const own = <T>(table: Record<string, T>, key: string): T | undefined => (Object.prototype.hasOwnProperty.call(table, key) ? table[key] : undefined);
+
 /** Month-by-row CSV headers. */
 const GENERIC: Record<string, 'month' | 'cash' | 'revenue' | 'costs' | 'mrr'> = {
   month: 'month',
@@ -202,10 +205,10 @@ function findHeader(rows: CsvLine[]): Header | null {
     const generic = new Map<number, string>();
     cells.forEach((c, k) => {
       const h = squash(c);
-      if (GENERIC[h] || GENERIC_REFUSED[h]) generic.set(k, h);
+      if (own(GENERIC, h) || own(GENERIC_REFUSED, h)) generic.set(k, h);
     });
-    const hasMonthCol = [...generic.values()].some((h) => GENERIC[h] === 'month');
-    if (hasMonthCol && [...generic.values()].some((h) => GENERIC[h] && GENERIC[h] !== 'month')) {
+    const hasMonthCol = [...generic.values()].some((h) => own(GENERIC, h) === 'month');
+    if (hasMonthCol && [...generic.values()].some((h) => own(GENERIC, h) && own(GENERIC, h) !== 'month')) {
       return { index: i, months: new Map(), generic, score: generic.size };
     }
     const months = new Map<number, string>();
@@ -278,7 +281,7 @@ function readReport(name: string, rows: CsvLine[], header: Header, delimiter: Cs
   if (/profit\s*(?:and|&)\s*loss|income statement|\bp&l\b/.test(all)) out.kind = 'profit-and-loss';
   else if (/balance sheet/.test(all)) out.kind = 'balance-sheet';
   else if (labels.some((l) => CASH_ROWS.has(l))) out.kind = 'balance-sheet';
-  else if (labels.some((l) => PL_ROWS[l])) out.kind = 'profit-and-loss';
+  else if (labels.some((l) => own(PL_ROWS, l) !== undefined)) out.kind = 'profit-and-loss';
   out.source =
     /\bnet profit\b|^total bank$|trading income|less operating expenses|less cost of sales|plus other income/m.test(all) ? 'Xero'
     : /\bnet income\b|net operating income|total bank accounts|distribution account|accrual basis|cash basis/m.test(all) ? 'QuickBooks Online'
@@ -332,7 +335,7 @@ function readReport(name: string, rows: CsvLine[], header: Header, delimiter: Cs
   for (const row of body) {
     const label = squash(row.cells[0] ?? '');
     if (!label) continue;
-    const field: keyof FinancialMonth | undefined = out.kind === 'balance-sheet' ? (CASH_ROWS.has(label) ? 'cash' : undefined) : PL_ROWS[label];
+    const field: keyof FinancialMonth | undefined = out.kind === 'balance-sheet' ? (CASH_ROWS.has(label) ? 'cash' : undefined) : own(PL_ROWS, label);
     const nonCash = out.kind === 'profit-and-loss' && !label.startsWith('total') && NON_CASH.test(label);
     if (!field && !nonCash) continue;
     if (field) {
@@ -402,8 +405,9 @@ function readMonthly(name: string, rows: CsvLine[], header: Header, delimiter: C
   rows[header.index]!.cells.forEach((c, k) => {
     const h = squash(c);
     if (!h) return;
-    const f = map.has(k) ? GENERIC[h] : undefined;
-    if (GENERIC_REFUSED[h]) out.notImported.push(`${name}: column "${c.trim()}": ${GENERIC_REFUSED[h]}.`);
+    const f = map.has(k) ? own(GENERIC, h) : undefined;
+    const refused = own(GENERIC_REFUSED, h);
+    if (refused) out.notImported.push(`${name}: column "${c.trim()}": ${refused}.`);
     else if (!f) out.notImported.push(`${name}: column "${c.trim()}": not a column FounderKit imports (month, cash, revenue, costs, MRR).`);
     else if (used.has(f)) out.notImported.push(`${name}: column "${c.trim()}": a second ${f} column; the first one is used.`);
     else {

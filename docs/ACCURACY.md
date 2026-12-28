@@ -5,6 +5,8 @@ compare it with something written independently of the code, and what it leaves 
 read for this page; "not checked" means the formula is a common convention that was not compared with a primary
 source. Nothing here is legal, tax or investment advice.
 
+Last reviewed: 2026-12-28 (round 49 security hardening — exporters, templates, file loaders, zip/OCF parsing: CSV exports guard formula-leading cells (``= + - @``, tab, CR) with a leading single quote and the cap table and holders CSV readers undo it; `export_investor_update` Markdown escapes Markdown punctuation as `term-sheet.ts` does; input used as a table key in the CSV, financials, subscriptions and OCF loaders is looked up on own keys only; OCF import caps a package at 50 files, 25,000 records and 100 stock class splits, refuses `successorOf` cycles (a transfer loop used to hang it), Numeric values over 330 characters and echoes of long untrusted text cut to 60 characters, and replays the option pool in linear time; the zip reader refuses absolute and `../` entry names and duplicate file names and skips symlinks; `parseWorkspaceFile` enforces its 5,000,000-character limit; the workspace repair caps every list at the tools' limits. Tests: `code/test/security-hardening.test.ts` (28) and `backend/test/security-hardening.test.ts` (5). No formula or number changed.)
+
 Last reviewed: 2026-12-28 (round 48: the cap table view's **Grant planner** panel runs `planOptionGrants` directly for its live plan (no separate math; defaults 48 months / 12-month cliff, blank as-of measured at today, blank strike = the saved round price per share else 0) and **Add … to my option grants** saves the plan's grants (resolved shares, strike, `grantDate`/`totalMonths`/`cliffMonths`, `afterRound`) into the saved `optionGrants`, carrying a saved plain `optionsGranted` total with no individual grants as one grant named `Options granted` at strike 0 (`optionsGranted` set to 0) and lowering `optionPoolAvailable` by the planned shares granted before the saved round (every planned share with no priced round, floored at 0), so the saved cap table gives the plan's after side (same fully diluted total, unissued pool and ownership as `plan.after`; `code/test/grant-plan.test.ts`). The panel's draft rows are view-only (not in the workspace JSON) and are seeded from an `equity_grant_planner` result via its `asOf` and each grant's `holder`/`shares`/`requestedPct`/`strikePrice`/`afterRound`/`totalMonths`/`cliffMonths`/`grantDate`. Code: `frontend/src/ui/grant-planner.ts`.)
 
 Last reviewed: 2026-12-28 (round 48: workspace file — `exportWorkspaceFile`, `parseWorkspaceFile`, `export_workspace` and `import_workspace` write and read the whole workspace as one JSON file: the file an install keeps at `~/.founderkit/workspace.json` (two-space indented JSON ending in a newline — the same text `Store.write` writes) and the one the web demo's Export downloads (`founderkit-<company>-<date>.json`; the company name as a file-name part is lowercased Latin letters and digits, runs of anything else as one dash, no dash at either end, at most 40 characters, `company` when nothing is left). No new math: the file is the workspace object as stored and the counts are list lengths. An import is checked first — not JSON, not an object, a `version` other than 1, none of company/runway/capTable/metrics, or a section that is not an object is refused and nothing changes — then made whole by the store's own `repairWorkspace` (the same repair `Store.read` runs on a hand-edited or older file, so clamps, date drops and defaults are its rules), and rows it cannot read are left out and listed by list. Code: `code/src/workspace-file.ts`, `backend/src/tools/workspace.ts`.)
@@ -1146,7 +1148,14 @@ authorized shares, legends, valuations, financings, documents.
 that was not chosen, OCF 2.x, a record pointing at a stakeholder, class or security that is not in the package, a
 security id issued twice, a transaction dated before its security or on one already removed, removing more than is
 left, quantities that do not add up, an unknown transaction type, more than one currency (or a currency other than
-the workspace's), a preferred conversion that is not a share ratio, bounds of the tools (1,000 rows, 100 SAFEs).
+the workspace's), a preferred conversion that is not a share ratio, bounds of the tools (1,000 rows, 100 SAFEs), and
+the package bounds (round 49): more than 50 files, more than 25,000 records in all (stakeholders, classes, plans and
+transactions), more than 100 stock class splits, a `successorOf` link that would form a cycle, a Numeric longer than
+330 characters (every finite double fits), and `object_type`, `file_type` or `plan_security_type` values that are
+only names on `Object.prototype` (`constructor`, `__proto__`: unknown, not read as a record). The `.ocf.zip` reader
+refuses entries with an absolute path or `..` segment and two entries with the same file name, skips symbolic links
+and already refuses more than 500 entries, a declared file over 10 MB, more than 20 MB in all, encrypted entries,
+ZIP64 and a size or CRC mismatch (inflating stops at the declared size).
 
 ### Independent checks
 
@@ -1232,8 +1241,9 @@ period label follows the month unless the draft sets a period).
 entities) on the company name, period, numbers, follow-up lines, words and signoff; the document has no
 `<script>`, `<link>`, `<img>`, `<iframe>`, `src=`, `href=`, `url(...)`, `@import`, event-handler attribute or
 `http(s)://` URL, and its inline `<style>` is A4 `@page` with `@media print` page-break rules. Markdown escapes
-`& < >` (and `|` in table cells), so a `<script>` in a name or highlight is text (`&lt;script&gt;`), and a URL in
-the founder's words stays plain text: no link is made. Empty sections and an empty workspace are handled in words,
+`& < >` and Markdown punctuation (`` \ ` * _ [ ] | ~ # ``, round 49: `[text](url)` and `![img](url)` stay text), so a
+`<script>` in a name or highlight is text (`&lt;script&gt;`), and a URL in the founder's words stays plain text: no
+link or image is made. Empty sections and an empty workspace are handled in words,
 never `NaN` or `undefined`.
 
 **Tests**: `code/test/update-export.test.ts` (the sample company's numbers hand-checked and compared with
@@ -1400,7 +1410,7 @@ shares, strikePrice, exercised, grantDate, totalMonths, cliffMonths, afterRound)
 
 | Rule | Detail |
 |---|---|
-| Quoting | A cell containing a comma, double quote, CR, LF or leading/trailing space is quoted and its quotes doubled (RFC 4180). Names, holders, ids, dates and kinds go through it; numbers are plain decimals. |
+| Quoting | A cell containing a comma, double quote, CR, LF or leading/trailing space is quoted and its quotes doubled (RFC 4180). Names, holders, ids, dates and kinds go through it; numbers are plain decimals. A cell starting with `=`, `+`, `-`, `@`, tab or CR is guarded (round 49) with a leading single quote and always in double quotes (`"'=SUM(A1)"`) so a spreadsheet shows it as text; `parseCapTableCsv` and `parseHoldersCsv` take that one quote off a quoted guarded cell again, so a round trip keeps the exact name. |
 | Order | Holders in saved order, then option grants in saved order. Ids are written and read back as given, so a round trip keeps the same rows. The file is `<company>-<as of>.cap-table.csv`. |
 | Values | Holder `kind` blank = `other` (the store's default); option grant `kind` blank = not set (`employee` when the common row is created); `exercised` 0 or blank = not set; `totalMonths` / `cliffMonths` 0 or blank = not set; `afterRound` blank or `false` = not set. |
 | Accepted on import | A UTF-8 BOM, CRLF or LF line endings, blank lines anywhere (trailing ones included), the known columns in any order, optional columns omitted, quoted or unquoted cells. |
@@ -1434,7 +1444,7 @@ three sections in one CSV). No new math; each section reuses the function that a
 
 | Rule | Detail |
 |---|---|
-| Format | RFC 4180 quoting through the same helper as the cap table CSV (comma, quote, CR, LF, leading/trailing space; quotes doubled); LF line endings with one final newline; numbers plain (no currency symbols or thousands separators); dates ISO `YYYY-MM-DD`. |
+| Format | RFC 4180 quoting through the same helper as the cap table CSV (comma, quote, CR, LF, leading/trailing space; quotes doubled; a formula-leading cell gets the same leading-quote guard, round 49); LF line endings with one final newline; numbers plain (no currency symbols or thousands separators); dates ISO `YYYY-MM-DD`. |
 | Counts | `rows` is the data row count (headers and `# kind` lines not counted; for `all` the three sections added up). `columns` is the column names in order. |
 | Empty | Nothing saved for the requested kind (`runway`: status `not-started`; `cap_table`: no holders and no option grants; `vesting`: no option grants; `all`: all three) returns a short message, with `{ kind, rows: 0, columns: [], csv: '', empty: true }`, not a CSV. In `all`, one empty section is written header-only. |
 | Refused | A `kind` other than the four (schema enum; the core function throws a clear Error too), unknown fields, a non-calendar or out-of-range `asOf` (1970-01-01 to 2100-12-31), `months` outside 1 to 120. |
