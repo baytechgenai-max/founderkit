@@ -107,5 +107,6 @@
     "save": true
   },
   "export_summary": { "asOf": "2026-12-01" },
-  "export_investor_update": { "format": "html", "asOf": "2026-12-01" }
+  "export_investor_update": { "format": "html", "asOf": "2026-12-01" },
+  "starter_scenarios": { "id": "seed-round" }
 }

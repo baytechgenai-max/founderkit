@@ -121,7 +121,7 @@ describe('founderkit server over stdio', () => {
 
   it('annotates every tool accurately: local-only, read-only only where nothing is written, destructive only where data is removed', async () => {
     const { tools } = await rpc('tools/list');
-    expect(tools).toHaveLength(37);
+    expect(tools).toHaveLength(38);
     // [readOnly, destructive, idempotent] per tool. Strict reading (2026-12-11): every tool that can write is
     // destructive; the two read-only tools are not. A proposal to relax this waits for the owner (2026-12-20 record).
     const expected: Record<string, [boolean, boolean, boolean]> = {
@@ -143,6 +143,7 @@ describe('founderkit server over stdio', () => {
       safe_scenarios: [true, false, true],
       cofounder_split: [true, false, true],
       term_sheet_draft: [true, false, true],
+      starter_scenarios: [true, false, true],
       saas_metrics_scorecard: [false, true, true],
       fundraising_pipeline: [false, true, true],
       set_company_profile: [false, true, true],
@@ -4082,6 +4083,111 @@ describe('export_financials_csv over stdio (2026-12-26)', () => {
       expect(res.content[0].text).toContain('Nothing to export yet');
       expect(res.structuredContent).toMatchObject({ kind, rows: 0, columns: [], csv: '', empty: true });
     }
+    expect(readFileSync(workspaceFile, 'utf8')).toBe(before);
+  });
+});
+
+describe('starter_scenarios over stdio (2026-12-28)', () => {
+  const IDS = ['seed-round', 'safe-conversion', 'two-round-path', 'hire-two-engineers', 'bridge-raise', 'saas-scorecard'];
+
+  it('lists the six scenarios by name and changes nothing', async () => {
+    await tool('reset_workspace', { mode: 'sample' });
+    const before = readFileSync(workspaceFile, 'utf8');
+    const res = await tool('starter_scenarios', {});
+    expect(res.isError).toBeFalsy();
+    const text = res.content[0].text as string;
+    expect(text).toContain('Starter scenarios: 6 ready-made what-ifs.');
+    for (const [id, name] of [
+      ['seed-round', 'Seed round at $24M pre'],
+      ['safe-conversion', 'SAFE converting in a seed'],
+      ['two-round-path', 'Seed now, Series A later'],
+      ['hire-two-engineers', 'Hiring two engineers'],
+      ['bridge-raise', 'Bridge round extends runway'],
+      ['saas-scorecard', 'SaaS metrics scorecard'],
+    ] as const) {
+      expect(text).toContain(`- ${id} — ${name} (`);
+    }
+    expect(res.structuredContent.scenarios.map((s: any) => s.id)).toEqual(IDS);
+    expect(Object.keys(res.structuredContent.scenarios[0]).sort()).toEqual(['id', 'name', 'question', 'section', 'summary', 'tryThis']);
+    expect(res.structuredContent.view).toBe('overview');
+    expect(readFileSync(workspaceFile, 'utf8')).toBe(before);
+  });
+
+  it('loads each scenario as an unsaved what-if draft in its own view, with the saved revisions, changing nothing', async () => {
+    await tool('reset_workspace', { mode: 'sample' });
+    const saved = await tool('fk_get_state', { view: 'captable' });
+    const before = readFileSync(workspaceFile, 'utf8');
+    const seed = await tool('starter_scenarios', { id: 'seed-round' });
+    expect(seed.isError).toBeFalsy();
+    expect(seed.structuredContent).toMatchObject({ view: 'captable', draft: true, scenario: { id: 'seed-round', name: 'Seed round at $24M pre', section: 'capTable' } });
+    expect(seed.structuredContent.revisions).toEqual(saved.structuredContent.revisions);
+    expect(seed.structuredContent.workspace.capTable.holders.map((h: any) => h.name)).toEqual(['Alex (CEO)', 'Sam (CTO)', 'Advisors']);
+    expect(seed.structuredContent.workspace.capTable.round.preMoney).toBe(24_000_000);
+    // A blank example company: no sample or saved number is mixed into the what-if.
+    expect(seed.structuredContent.workspace.runway.cash).toBe(0);
+    expect(seed.structuredContent.workspace.isSample).toBe(false);
+    const text = seed.content[0].text as string;
+    expect(text.startsWith('Starter scenario: Seed round at $24M pre (seed-round).')).toBe(true);
+    expect(text).toContain('Cap table after Seed: Alex (CEO) 33.8%, Sam (CTO) 26.3%, Seed lead (Seed) 20%, Option pool (unissued) 10%, Angel SAFE 4.6%, Options granted 4.5%.');
+    expect(text).toContain('Keep it in the view to save this section, or discard it.');
+
+    const safe = await tool('starter_scenarios', { id: 'safe-conversion' });
+    expect(safe.structuredContent.view).toBe('captable');
+    expect(safe.content[0].text).toContain('Seed: $4M at $12M pre-money buys 25%; post-money is $16M.');
+    const path = await tool('starter_scenarios', { id: 'two-round-path' });
+    expect(path.content[0].text).toContain('Dilution path to Series A: Alex (CEO) 30.2%, Sam (CTO) 24.2%, Series A lead (Series A) 20%, Seed lead (Seed) 15.6%, Option pool (unissued) 10%.');
+
+    const hire = await tool('starter_scenarios', { id: 'hire-two-engineers' });
+    expect(hire.structuredContent).toMatchObject({ view: 'runway', draft: true });
+    expect(hire.structuredContent.workspace.runway.hires).toHaveLength(2);
+    expect(hire.content[0].text).toContain('Runway: 11.0 months, default dead.');
+    const bridge = await tool('starter_scenarios', { id: 'bridge-raise' });
+    expect(bridge.structuredContent.view).toBe('runway');
+    expect(bridge.content[0].text).toContain('Runway: beyond 36 months, default alive.');
+    const saas = await tool('starter_scenarios', { id: 'saas-scorecard' });
+    expect(saas.structuredContent).toMatchObject({ view: 'metrics', draft: true });
+    expect(saas.structuredContent.workspace.metrics.mrr).toBe(50_000);
+    expect(saas.content[0].text).toContain('Magic number 1.71x (great)');
+    // Case and surrounding spaces do not matter for the id.
+    const again = await tool('starter_scenarios', { id: '  SAAS-SCORECARD ' });
+    expect(again.isError).toBeFalsy();
+    expect(again.structuredContent.scenario.id).toBe('saas-scorecard');
+    // Every call was a question, not a save: the file is byte for byte the same.
+    expect(readFileSync(workspaceFile, 'utf8')).toBe(before);
+  });
+
+  it("Keep in the view saves the scenario's section over the saved one (fk_save_section with the revisions the draft carried)", async () => {
+    for (const [id, section] of [['seed-round', 'capTable'], ['hire-two-engineers', 'runway'], ['saas-scorecard', 'metrics']] as const) {
+      await tool('reset_workspace', { mode: 'empty' });
+      const draft = await tool('starter_scenarios', { id });
+      const kept = await tool('fk_save_section', {
+        section,
+        data: draft.structuredContent.workspace[section],
+        expectedRevision: draft.structuredContent.revisions[section],
+        view: draft.structuredContent.view,
+      });
+      expect({ id, error: kept.isError ? kept.content[0].text : undefined }).toEqual({ id, error: undefined });
+      const disk = onDisk()[section];
+      if (section === 'capTable') expect(disk.holders).toEqual(draft.structuredContent.workspace.capTable.holders);
+      if (section === 'runway') expect(disk).toMatchObject({ cash: 1_500_000, monthlyPayroll: 130_000 });
+      if (section === 'metrics') expect(disk).toMatchObject({ mrr: 50_000, customers: 120 });
+    }
+  });
+
+  it('refuses an unknown id (naming the ids) and unknown fields, saving nothing', async () => {
+    await tool('reset_workspace', { mode: 'sample' });
+    const before = readFileSync(workspaceFile, 'utf8');
+    const bad = await tool('starter_scenarios', { id: 'nope' });
+    expect(bad.isError).toBe(true);
+    expect(bad.content[0].text).toBe(
+      'Unknown starter scenario "nope". The starter scenarios are: seed-round, safe-conversion, two-round-path, hire-two-engineers, bridge-raise, saas-scorecard. Call starter_scenarios with no id to see what each one shows.',
+    );
+    const extra = await tool('starter_scenarios', { id: 'seed-round', save: true });
+    expect(extra.isError).toBe(true);
+    expect(extra.content[0].text).toContain('Unknown field save. Valid fields: id.');
+    const blank = await tool('starter_scenarios', { id: '  ' });
+    expect(blank.isError).toBe(true);
+    expect(blank.content[0].text).toContain('id');
     expect(readFileSync(workspaceFile, 'utf8')).toBe(before);
   });
 });

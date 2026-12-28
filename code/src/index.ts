@@ -24,3 +24,4 @@ export * from './cap-table-audit';
 export * from './financials-csv';
 export * from './safe-scenarios';
 export * from './cofounder-split';
+export * from './starter-scenarios';

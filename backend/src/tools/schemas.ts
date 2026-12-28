@@ -624,6 +624,17 @@ export const safeScenariosSchema = modelInput({
   }
 });
 
+/** starter_scenarios input: optional id of the scenario to load; no id lists them. No save field: nothing is saved. */
+export const starterScenariosSchema = modelInput({
+  id: z
+    .string()
+    .min(1, 'id must not be empty')
+    .max(60, 'id must be at most 60 characters')
+    .refine((v) => v.trim() !== '', 'id must not be blank')
+    .optional()
+    .describe('A starter scenario id from the list (e.g. "seed-round", "safe-conversion", "two-round-path", "hire-two-engineers", "bridge-raise", "saas-scorecard"): loads that scenario into the view as an unsaved what-if. Omit to list the scenarios by name.'),
+});
+
 /** A factor score of cofounder_split: 0 to MAX_COFOUNDER_SCORE (fractions allowed, e.g. 7.5). */
 const cofounderScore = z
   .number()
