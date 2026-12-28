@@ -4,6 +4,19 @@ All notable changes are listed here. Versions follow semantic versioning.
 
 ## 0.1.0 (unreleased)
 
+- **Starter scenarios** (`starter_scenarios`, 2026-12-28, round 47): six named, ready-to-run what-if scenarios a
+  founder can load in one call to see what FounderKit does, with no setup — `seed-round` (a $6M seed at $24M pre
+  with a 10% option pool top-up, a converting post-money SAFE and two founders), `safe-conversion` (two post-money
+  SAFEs in a $4M seed at $12M pre: the $500K at an $8M cap binds at its cap, the $1M at a $12M cap with a 20%
+  discount at its discount), `two-round-path` (a $4M seed at $16M pre then a $10M Series A at $40M pre),
+  `hire-two-engineers` (two senior engineers at $16K a month from months 2 and 4; 11.0 months of runway against 14.2
+  without them), `bridge-raise` (one hire and a $1.5M bridge in month 4), and `saas-scorecard` (one month of $50K
+  MRR, growth, churn and CAC numbers). No `id` lists them by name (what each shows, the question it answers, what to
+  try); an `id` loads that scenario as an unsaved what-if draft and opens its view (cap table, runway or metrics),
+  where Keep saves that section and Discard drops it. Each scenario is one complete workspace section for an example
+  company (USD); every number shown is computed by the existing models (`computeCapTable`, `computeRoundPath`,
+  `simulateRunway`, `computeMetrics`), on a blank workspace holding only that section, so no saved or sample number
+  is mixed in. Nothing is saved and the saved workspace is not read; unknown ids are an error naming the ids.
 - **QA round 46 fixes** (the dilution path's with/without pay-to-play comparison claim groups, carried purchase
   identity, and carried group ids):
   - `computeRoundPath`: a participant's comparison purchase now follows its own pro-rata claim group (the holder's
