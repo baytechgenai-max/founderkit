@@ -68,6 +68,11 @@ import {
   type SafeScenario,
   type SafeScenarioInstrument,
   type SafeScenariosOptions,
+  starterScenarioInfo,
+  starterScenarios,
+  type StarterScenario,
+  type StarterScenarioInfo,
+  type StarterScenarioSection,
   runwayTable,
   runwayTableMonthRows,
   runwayText,
@@ -1459,6 +1464,46 @@ export function updateLines(ws: Workspace, today: string): string[] {
   }
   lines.push('Draft text (what the founder will send), between the triple quotes:', '"""', u.text, '"""');
   return lines;
+}
+
+// ---------------------------------------------------------------------------
+// Starter scenarios (starter_scenarios): named, ready-to-run what-ifs
+// ---------------------------------------------------------------------------
+
+/** The view a starter scenario opens: the view of the section it fills (capTable -> captable, runway -> runway, metrics -> metrics). */
+export function starterScenarioView(section: StarterScenarioSection): View {
+  return section === 'capTable' ? 'captable' : section === 'runway' ? 'runway' : 'metrics';
+}
+
+const STARTER_VIEW_LABELS: Record<StarterScenarioSection, string> = {
+  capTable: 'cap table view',
+  runway: 'runway view',
+  metrics: 'metrics view',
+};
+
+/** The list of starter scenarios by id and name: what each shows, the question it answers and what to try. */
+export function starterScenariosReport(): { scenarios: StarterScenarioInfo[]; lines: string[] } {
+  const scenarios = starterScenarios().map(starterScenarioInfo);
+  const lines = [
+    `Starter scenarios: ${scenarios.length} ready-made what-ifs. Call starter_scenarios with one id to load it into the view as an unsaved what-if (nothing is saved; keep or discard it there).`,
+    ...scenarios.flatMap((s) => [
+      '',
+      `- ${s.id} — ${s.name} (${STARTER_VIEW_LABELS[s.section]})`,
+      `  ${s.summary}`,
+      `  Question: ${s.question}`,
+      `  Try: ${s.tryThis}`,
+    ]),
+  ];
+  return { scenarios, lines };
+}
+
+/** The note in front of the view's summary when a starter scenario is loaded: its name, question and what to try. */
+export function starterScenarioNote(sc: Pick<StarterScenario, 'id' | 'name' | 'section' | 'summary' | 'question' | 'tryThis'>): string {
+  return [
+    `Starter scenario: ${sc.name} (${sc.id}). ${sc.summary}`,
+    `Question: ${sc.question} Try: ${sc.tryThis}`,
+    `This is an example company (USD) shown as an unsaved what-if in the ${STARTER_VIEW_LABELS[sc.section]}; your saved workspace is unchanged. Keep it in the view to save this section, or discard it.`,
+  ].join('\n');
 }
 
 export function summarize(view: View, ws: Workspace, today: string, file: string, ui: UiSupport = 'unknown', opts: { dissolution?: boolean; exitDate?: string } = {}): string {

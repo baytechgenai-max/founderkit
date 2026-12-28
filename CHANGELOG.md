@@ -4,6 +4,19 @@ All notable changes are listed here. Versions follow semantic versioning.
 
 ## 0.1.0 (unreleased)
 
+- **Starter scenarios** (`starter_scenarios`, 2026-12-28, round 47): six named, ready-to-run what-if scenarios a
+  founder can load in one call to see what FounderKit does, with no setup — `seed-round` (a $6M seed at $24M pre
+  with a 10% option pool top-up, a converting post-money SAFE and two founders), `safe-conversion` (two post-money
+  SAFEs in a $4M seed at $12M pre: the $500K at an $8M cap binds at its cap, the $1M at a $12M cap with a 20%
+  discount at its discount), `two-round-path` (a $4M seed at $16M pre then a $10M Series A at $40M pre),
+  `hire-two-engineers` (two senior engineers at $16K a month from months 2 and 4; 11.0 months of runway against 14.2
+  without them), `bridge-raise` (one hire and a $1.5M bridge in month 4), and `saas-scorecard` (one month of $50K
+  MRR, growth, churn and CAC numbers). No `id` lists them by name (what each shows, the question it answers, what to
+  try); an `id` loads that scenario as an unsaved what-if draft and opens its view (cap table, runway or metrics),
+  where Keep saves that section and Discard drops it. Each scenario is one complete workspace section for an example
+  company (USD); every number shown is computed by the existing models (`computeCapTable`, `computeRoundPath`,
+  `simulateRunway`, `computeMetrics`), on a blank workspace holding only that section, so no saved or sample number
+  is mixed in. Nothing is saved and the saved workspace is not read; unknown ids are an error naming the ids.
 - **Equity grant planner (`equity_grant_planner`)** (round 47): a read-only MCP tool that plans option grants for
   planned hires or a grant plan against the saved cap table: 1 to 50 grants, each as whole shares or as a percent
   of fully diluted shares before the plan (converted to whole shares by rounding), with optional strike, vesting
@@ -18,8 +31,7 @@ All notable changes are listed here. Versions follow semantic versioning.
   the option pool before and after (shares used, shortfall) and the cap table effect (changed rows, added rows and
   the fully diluted totals) as text and `structuredContent`. Core in `code/src/grant-plan.ts` (`planOptionGrants`),
   schema `equityGrantPlanSchema`, report `equityGrantPlanReport`, tool in `backend/src/tools/grants.ts`; tool
-  count 37 -> 38.
-- **QA round 46 fixes** (the dilution path's with/without pay-to-play comparison claim groups, carried purchase
+  count 38 -> 39 (with `starter_scenarios`).- **QA round 46 fixes** (the dilution path's with/without pay-to-play comparison claim groups, carried purchase
   identity, and carried group ids):
   - `computeRoundPath`: a participant's comparison purchase now follows its own pro-rata claim group (the holder's
     `proRataGroup`, else its row id; a converted SAFE/note, buyer or exercised row is its own group; a carried
