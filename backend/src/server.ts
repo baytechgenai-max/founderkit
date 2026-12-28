@@ -278,7 +278,8 @@ export function createFounderKitServer({ store, html }: ServerDeps): McpServer {
   registerSummaryTools(server, deps);
   registerCofounderTools(server, deps);
   registerGrantTools(server, deps);
-  registerStarterTools(server, deps);  registerViewTools(server, deps);
+  registerStarterTools(server, deps);
+  registerViewTools(server, deps);
 
   // ---- Prompts (shown in the host's prompt menu) ----------------------------
 

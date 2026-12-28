@@ -4,6 +4,25 @@ All notable changes are listed here. Versions follow semantic versioning.
 
 ## 0.1.0 (unreleased)
 
+- **QA round 47 fixes** (merged-tree QA of `starter_scenarios` and `equity_grant_planner`):
+  - What-if Keep (`frontend/src/ui/whatif.ts`, `frontend/src/ui/sync.ts`) now sends `delta: false`, and
+    `withSyncArgs` keeps a caller's own `delta`, so the reply is the whole saved workspace. Before, the
+    compact reply (only the saved section) was merged into the view's draft workspace, which for a starter
+    scenario is a blank example company: after Keep, every other view (Runway, Metrics, Pipeline and the
+    header company name) showed the blank example numbers until a reload (the server had saved correctly).
+  - `equity_grant_planner`: with a saved round whose option pool top-up is a fixed `poolTopUp: { shares }`,
+    shares granted before the round beyond the unissued pool (`optionPoolAvailable`) are not covered by a
+    bigger top-up and add to fully diluted shares before the round; the warning now names the fixed top-up
+    and those shares (before, it said a pool target topped the pool up again, which holds only for a percent
+    target: `targetPoolPct` or `poolTopUp.percentOfPost`). The pool numbers keep their documented definitions.
+  - Docs: the round-47 and round-46 entries in `CHANGELOG.md` and the two round-47 `Last reviewed` lines in
+    `docs/ACCURACY.md` ran together on one line — split; `backend/src/server.ts` registers the starter and
+    view tools on separate lines; `starter_scenarios`' description and comment, the CHANGELOG and STATUS no
+    longer say the saved workspace is not read (it is loaded for its section revisions, which Keep checks
+    against; no saved number is used); `docs/UI_LAYER.md` documents Keep's `delta: false`.
+  - Tests: `frontend/test/actions.test.ts` (Keep sends `delta: false`), `frontend/test/sync.test.ts` (+1),
+    `code/test/grant-plan.test.ts` (+2, 21), `backend/test/equity-grant-planner.test.ts` (+1, 14),
+    `backend/test/server.e2e.test.ts` (+1: `delta: false` returns the whole saved workspace).
 - **Starter scenarios** (`starter_scenarios`, 2026-12-28, round 47): six named, ready-to-run what-if scenarios a
   founder can load in one call to see what FounderKit does, with no setup — `seed-round` (a $6M seed at $24M pre
   with a 10% option pool top-up, a converting post-money SAFE and two founders), `safe-conversion` (two post-money
@@ -16,7 +35,8 @@ All notable changes are listed here. Versions follow semantic versioning.
   where Keep saves that section and Discard drops it. Each scenario is one complete workspace section for an example
   company (USD); every number shown is computed by the existing models (`computeCapTable`, `computeRoundPath`,
   `simulateRunway`, `computeMetrics`), on a blank workspace holding only that section, so no saved or sample number
-  is mixed in. Nothing is saved and the saved workspace is not read; unknown ids are an error naming the ids.
+  is mixed in. Nothing is saved and no saved number is used (the saved workspace is loaded only for its section
+  revisions, which Keep checks against); unknown ids are an error naming the ids.
 - **Equity grant planner (`equity_grant_planner`)** (round 47): a read-only MCP tool that plans option grants for
   planned hires or a grant plan against the saved cap table: 1 to 50 grants, each as whole shares or as a percent
   of fully diluted shares before the plan (converted to whole shares by rounding), with optional strike, vesting
@@ -31,7 +51,8 @@ All notable changes are listed here. Versions follow semantic versioning.
   the option pool before and after (shares used, shortfall) and the cap table effect (changed rows, added rows and
   the fully diluted totals) as text and `structuredContent`. Core in `code/src/grant-plan.ts` (`planOptionGrants`),
   schema `equityGrantPlanSchema`, report `equityGrantPlanReport`, tool in `backend/src/tools/grants.ts`; tool
-  count 38 -> 39 (with `starter_scenarios`).- **QA round 46 fixes** (the dilution path's with/without pay-to-play comparison claim groups, carried purchase
+  count 38 -> 39 (with `starter_scenarios`).
+- **QA round 46 fixes** (the dilution path's with/without pay-to-play comparison claim groups, carried purchase
   identity, and carried group ids):
   - `computeRoundPath`: a participant's comparison purchase now follows its own pro-rata claim group (the holder's
     `proRataGroup`, else its row id; a converted SAFE/note, buyer or exercised row is its own group; a carried

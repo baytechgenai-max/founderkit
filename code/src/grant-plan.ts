@@ -368,6 +368,11 @@ export function planOptionGrants(saved: CapTableInput, input: EquityGrantPlanInp
 
   // Resolve pct to whole shares and build the planned option grants.
   const hasRound = saved.round !== null && typeof saved.round === 'object' && !Array.isArray(saved.round) && num(saved.round.preMoney) > 0 && num(saved.round.investment) > 0;
+  // A fixed `round.poolTopUp: { shares }` does not grow for the plan; a percent target (`targetPoolPct`, or
+  // `poolTopUp.percentOfPost`) is topped up again to its percent by computeCapTable.
+  const roundObj = hasRound && saved.round && typeof saved.round === 'object' && !Array.isArray(saved.round) ? (saved.round as unknown as Record<string, unknown>) : undefined;
+  const topUpObj = roundObj && roundObj.poolTopUp && typeof roundObj.poolTopUp === 'object' && !Array.isArray(roundObj.poolTopUp) ? (roundObj.poolTopUp as Record<string, unknown>) : undefined;
+  const fixedTopUp = topUpObj !== undefined && topUpObj.shares !== undefined && topUpObj.percentOfPost === undefined;
   const resolved: ResolvedGrant[] = parsed.map((g, i) => {
     let shares: number;
     if (g.shares !== null) shares = g.shares;
@@ -468,9 +473,21 @@ export function planOptionGrants(saved: CapTableInput, input: EquityGrantPlanInp
       `The plan grants ${fmtNum(planShares)} shares, more than the ${fmtNum(poolBefore)} shares in the unissued option pool: the ${fmtNum(shortfall)}-share shortfall raises fully diluted shares by ${fmtNum(Math.max(0, newSharesIssued))} and dilutes existing holders (see the cap table effect).`,
     );
   } else if (newSharesIssued > 0) {
-    warnings.push(
-      `The plan raises fully diluted shares by ${fmtNum(newSharesIssued)} and dilutes existing holders: the saved round's option pool target tops the pool up again for the shares the plan uses.`,
-    );
+    // `shortfall` compares the plan with the pool after the saved round (its top-up included). With a fixed
+    // `poolTopUp: { shares }`, shares granted before the round beyond the unissued pool (`optionPoolAvailable`)
+    // are not covered by a bigger top-up: they count before the round and dilute (the pool after the round is
+    // only the fixed top-up again). With a percent target, the round tops the pool up again instead.
+    const uncovered = Math.max(0, fromAvailable - savedAvailable);
+    if (fixedTopUp && uncovered > 0) {
+      const roundLabel = typeof roundObj?.name === 'string' && roundObj.name.trim() !== '' ? roundObj.name.trim() : 'round';
+      warnings.push(
+        `The plan grants ${fmtNum(fromAvailable)} shares before the saved ${roundLabel} but the saved unissued option pool holds only ${fmtNum(savedAvailable)}: the ${fmtNum(uncovered)} shares beyond the pool are not covered by the round's fixed option pool top-up (${fmtNum(num(topUpObj!.shares))} shares, unchanged by the plan), so they count as fully diluted before the round; fully diluted shares rise by ${fmtNum(newSharesIssued)} and existing holders are diluted (see the cap table effect).`,
+      );
+    } else {
+      warnings.push(
+        `The plan raises fully diluted shares by ${fmtNum(newSharesIssued)} and dilutes existing holders: the saved round's option pool target tops the pool up again for the shares the plan uses.`,
+      );
+    }
   }
   for (const g of resolved) {
     if (g.afterRound && !hasRound) {

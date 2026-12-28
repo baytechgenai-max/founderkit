@@ -194,6 +194,32 @@ describe('equity_grant_planner report: the grants, the pool and the cap table ef
     expect(t).toContain('Cap table effect (saved cap table -> with the plan; fully diluted 12,500,000 -> 12,500,000 shares, new shares issued 0):');
   });
 
+  it('with a fixed poolTopUp, a plan beyond the unissued pool dilutes and the warning names the fixed top-up, not a pool target', () => {
+    // Ana 6M, Ben 2M, 100k unissued pool; Seed $20M pre / $4M with a fixed 400k top-up: 10.2M fully diluted
+    // before (pool 500k); a 300k pre-round grant: pool 0 + 400k top-up = 400k after, fully diluted 10.44M.
+    const ws = wsWith({
+      holders: [
+        { id: 'ana', name: 'Ana', kind: 'founder', shares: 6_000_000 },
+        { id: 'ben', name: 'Ben', kind: 'founder', shares: 2_000_000 },
+      ],
+      optionPoolAvailable: 100_000,
+      round: { name: 'Seed', investor: 'Lead', preMoney: 20_000_000, investment: 4_000_000, poolTopUp: { shares: 400_000 } },
+    });
+    const r = equityGrantPlanReport(ws, { grants: [{ name: 'Engineer', shares: 300_000 }], asOf: AS_OF });
+    const t = r.lines.join('\n');
+    expect(r.lines[1]).toBe('Saved cap table after Seed: 10,200,000 fully diluted shares before the plan; vesting measured at 2026-12-28.');
+    expect(r.pool).toEqual({ before: 500_000, used: 300_000, after: 400_000, shortfall: 0, sufficient: true, pctUsed: 60, pctBefore: 4.9, pctAfter: 3.83 });
+    expect(r.totals).toEqual({ fullyDilutedBefore: 10_200_000, fullyDilutedAfter: 10_440_000, newSharesIssued: 240_000 });
+    expect(t).toContain('- Unissued pool: 500,000 shares before (4.9% of fully diluted) -> 400,000 after (3.83%).');
+    expect(t).toContain('- The plan uses 300,000 shares (60% of the pool): the pool covers the plan, but fully diluted shares rise by 240,000 (see the cap table effect).');
+    expect(t).toContain('Cap table effect (saved cap table -> with the plan; fully diluted 10,200,000 -> 10,440,000 shares, new shares issued +240,000):');
+    expect(r.warnings).toEqual([
+      "The plan grants 300,000 shares before the saved Seed but the saved unissued option pool holds only 100,000: the 200,000 shares beyond the pool are not covered by the round's fixed option pool top-up (400,000 shares, unchanged by the plan), so they count as fully diluted before the round; fully diluted shares rise by 240,000 and existing holders are diluted (see the cap table effect).",
+    ]);
+    expect(t).toContain('Warnings:\n- The plan grants 300,000 shares before the saved Seed');
+    expect(t).not.toContain('option pool target');
+  });
+
   it('prints a grant with no vesting, a grant with a custom schedule and plan-level vesting defaults', () => {
     const r = equityGrantPlanReport(BASE, {
       grants: [

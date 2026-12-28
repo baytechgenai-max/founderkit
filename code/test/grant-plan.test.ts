@@ -226,6 +226,53 @@ describe('planOptionGrants: saved priced round, strike default and afterRound gr
     expect(plan.grants.map((g) => g.strikePrice)).toEqual([0.5, 0.25]);
   });
 
+  it('with a fixed poolTopUp, shares granted beyond the unissued pool before the round dilute; the warning names the fixed top-up', () => {
+    // Ana 6M + Ben 2M, 100k unissued pool; Seed $20M pre / $4M with a fixed 400k top-up: pre-money 8.5M shares,
+    // price $2.3529, 1.7M new shares -> 10.2M fully diluted before the plan (pool 500k = 100k + 400k).
+    // A 300k grant before the round lowers optionPoolAvailable to 0: the 200k beyond the 100k pool are not
+    // covered by the fixed top-up (still 400k), so they count before the round: pre-money 8.7M, new shares
+    // 1.74M -> 10.44M fully diluted, +240,000 (200k uncovered + 40k to the new investor on the higher price base).
+    const fixed: CapTableInput = {
+      holders: [
+        { id: 'ana', name: 'Ana', kind: 'founder', shares: 6_000_000 },
+        { id: 'ben', name: 'Ben', kind: 'founder', shares: 2_000_000 },
+      ],
+      optionPoolAvailable: 100_000,
+      round: { name: 'Seed', investor: 'Lead', preMoney: 20_000_000, investment: 4_000_000, poolTopUp: { shares: 400_000 } },
+    };
+    const plan = planOptionGrants(fixed, { grants: [{ name: 'Engineer', shares: 300_000 }], asOf: AS_OF });
+    expect(plan.totals).toEqual({ fullyDilutedBefore: 10_200_000, fullyDilutedAfter: 10_440_000, newSharesIssued: 240_000 });
+    expect(plan.pool).toEqual({ before: 500_000, used: 300_000, after: 400_000, shortfall: 0, sufficient: true, pctUsed: 60, pctBefore: 4.9, pctAfter: 3.83 });
+    expect(plan.warnings).toHaveLength(1);
+    expect(plan.warnings[0]).toContain('before the saved Seed but the saved unissued option pool holds only 100,000');
+    expect(plan.warnings[0]).toContain('fixed option pool top-up (400,000 shares, unchanged by the plan)');
+    expect(plan.warnings[0]).toContain('fully diluted shares rise by 240,000');
+    expect(plan.warnings[0]).not.toContain('pool target');
+    // The cap table effect matches computeCapTable on the same what-if cap table (no separate math).
+    const direct = computeCapTable({ ...fixed, optionGrants: [{ id: 'plan-1', holder: 'Engineer', shares: 300_000, strikePrice: 0 }], optionPoolAvailable: 0, asOf: AS_OF });
+    expect(direct.totalAfter).toBe(plan.totals.fullyDilutedAfter);
+  });
+
+  it('with a percent pool target (targetPoolPct or poolTopUp.percentOfPost), the round tops the pool up again and the warning says so', () => {
+    // Ana 8M, 400k unissued pool; Seed $24M pre / $6M with a 10% post-money pool target: fully diluted
+    // 11,428,571.43 before (pool 1,142,857.14). A 300k grant before the round is covered by the target: pool
+    // 1,185,714.29 after, fully diluted 11,857,142.86 (+428,571.43 = 300k grant + 42,857.14 more pool + 85,714.29
+    // more new investor shares on the higher price base).
+    for (const round of [
+      { name: 'Seed', investor: 'Lead', preMoney: 24_000_000, investment: 6_000_000, targetPoolPct: 10 },
+      { name: 'Seed', investor: 'Lead', preMoney: 24_000_000, investment: 6_000_000, poolTopUp: { percentOfPost: 10 } },
+    ]) {
+      const target: CapTableInput = { holders: [{ id: 'ana', name: 'Ana', kind: 'founder', shares: 8_000_000 }], optionPoolAvailable: 400_000, round };
+      const plan = planOptionGrants(target, { grants: [{ name: 'Engineer', shares: 300_000 }], asOf: AS_OF });
+      expect(plan.totals.newSharesIssued).toBeCloseTo(428_571.4286, 3);
+      expect(plan.pool.shortfall).toBe(0);
+      expect(plan.pool.after).toBeCloseTo(1_185_714.2857, 3);
+      expect(plan.warnings).toEqual([
+        "The plan raises fully diluted shares by 428,571 and dilutes existing holders: the saved round's option pool target tops the pool up again for the shares the plan uses.",
+      ]);
+    }
+  });
+
   it('an afterRound grant comes out of the post-round pool and does not change fully diluted shares', () => {
     // Before: sPre 8M + 2M pool = 10M, price 0.8, 2.5M new shares -> 12.5M fully diluted; pool after the round 2M.
     const withPool: CapTableInput = { ...saved, optionPoolAvailable: 2_000_000 };

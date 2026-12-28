@@ -270,7 +270,10 @@ stored values are type-checked. UI preferences stay out of the workspace JSON.
 - What-if scenarios: a tool result with `draft: true` sets `state.draft` and
   `state.draftSection` (`runway`, `capTable` or `metrics`, from the result's `view`).
   Editing stays blocked; the banner offers **Keep these numbers** (`fk_save_section`
-  with the whole changed section and, as `expectedRevision`, the revision of that
+  with the whole changed section, `delta: false` — the reply is the whole saved
+  workspace, because a draft can be a blank example company (`starter_scenarios`) or
+  have the sample's numbers dropped, so a compact reply merged into it would blank
+  the other views until a reload — and, as `expectedRevision`, the revision of that
   section in the *saved* workspace the what-if was made from) and **Discard what-if**
   (`fk_get_state`). If the section was saved elsewhere since, Keep is refused, the
   what-if stays on screen and the status points at Discard. No new server tool was
@@ -292,8 +295,10 @@ record: `key_decisions/2026-12-11-response-shape.md`.
 what-if result carries the saved workspace's revisions, not the draft's.
 
 **Outgoing saves.** `withSyncArgs(tool, args, revisions)` adds `delta: true` to the three
-view save tools (`fk_save_section`, `fk_save_investor`, `fk_import_holders`) and, unless
-the caller already set one (Keep does), `expectedRevision` for the guarded section:
+view save tools (`fk_save_section`, `fk_save_investor`, `fk_import_holders`) unless the
+caller set its own `delta` (what-if Keep sends `delta: false` for the whole saved
+workspace) and, unless the caller already set one (Keep does), `expectedRevision` for
+the guarded section:
 `guardedSection()` returns the saved section for `fk_save_section`, `pipeline` for
 `fk_save_investor`, and nothing for `fk_import_holders` (replace mode replaces by intent,
 append appends on the server). Other tools are sent unchanged.
