@@ -97,6 +97,8 @@ async function launch() {
       '--no-first-run',
       '--no-default-browser-check',
       '--disable-gpu',
+      '--use-mock-keychain',
+      '--password-store=basic',
       '--allow-file-access-from-files',
       'about:blank',
     ],
@@ -427,6 +429,7 @@ const AUDIT_ROUTES = [
   ['classic', '#captable', '&audit', 'captable-audit'],
   ['classic', '#captable', '&investorreturns', 'captable-investorreturns'],
   ['classic', '#captable', '&foundersplit', 'captable-foundersplit'],
+  ['classic', '#captable', '&grantplan', 'captable-grantplan'],
   ['classic', '#runway', '&whatif', 'runway-whatif'],
   ['classic', '#overview', '&empty', 'overview-empty'],
   ['classic', '#pipeline', '&empty', 'pipeline-empty'],
@@ -530,6 +533,7 @@ async function longText(page) {
     ['?ui=classic&audit', '.audit-findings li .audit-msg', 'audit finding'],
     ['?ui=classic&foundersplit', '#founder-split .fs-table th[scope="row"]', 'founder split cofounder'],
     ['?ui=classic&foundersplit', '#founder-split .fs-weights li b', 'founder split factor weight'],
+    ['?ui=classic&grantplan', '#grant-planner .gp-table th[scope="row"]', 'grant planner planned hire'],
   ]) {
     await page.viewport(320, 800, false);
     await page.goto(query, '#captable');
@@ -907,7 +911,52 @@ async function hostSave(page) {
   check('host: the second click starts an empty workspace', !/^Sample company/.test(second.banner) && /Nothing entered yet/.test(second.banner) && /empty workspace/i.test(second.status), second);
 }
 
-const suites = { clickSwallow, tabFlow, liveRegion, keyboard, layouts, responsive, longText, a11y, axe, fieldErrors, whatIf, recentViews, shareRounding, hostSave };
+/**
+ * The Grant planner panel on the cap table view (`?grantplan` loads a sample plan on the sample cap table;
+ * the demo build keeps the plan in the page and saves nothing).
+ */
+async function grantPlanner(page) {
+  await page.viewport(390);
+  await page.goto('?ui=classic&grantplan', '#captable');
+  const start = await page.eval(`(() => { const d = document.getElementById('grant-planner'); return {
+    open: !!d?.open, rows: d?.querySelectorAll('.gprow').length ?? 0, table: !!d?.querySelector('.gp-table'),
+    effect: !!d?.querySelector('.gp-effect'), apply: d?.querySelector('#gp-apply')?.textContent ?? '',
+    total: d?.querySelector('.gp-table tr.total')?.textContent.replace(/\\s+/g, ' ').trim() ?? '' }; })()`);
+  check('grant planner: a seeded plan opens with its rows, grants table, dilution and add button', start.open && start.rows === 2 && start.table && start.effect && start.apply === 'Add 2 planned grants to my option grants' && /186,620/.test(start.total), start);
+  const fit = await page.eval(`({ sw: document.documentElement.scrollWidth, w: window.innerWidth })`);
+  check('grant planner: fits a 390 px phone (the tables scroll inside their own region)', fit.sw <= fit.w + 1, fit);
+
+  // A typed edit commits on Tab: the plan, the tiles and the status (announced) update, and Tab keeps moving.
+  await page.click('#gp-r2-amount');
+  await page.selectAll('#gp-r2-amount');
+  await page.type('250000');
+  await page.key('Tab', 'Tab', 9);
+  await page.flush();
+  const edited = await page.eval(`({ amount: document.getElementById('gp-r2-amount')?.value ?? null, total: document.querySelector('#grant-planner .gp-table tr.total')?.textContent.replace(/\\s+/g, ' ').trim() ?? '', status: document.querySelector('[data-status]')?.textContent ?? '', focus: document.activeElement?.id ?? '' })`);
+  check('grant planner: editing a planned hire updates the plan on Tab, keeps focus on the next field and announces the summary', edited.amount === '250000' && /286,620/.test(edited.total) && /Plan: 2 planned grants, 286,620 shares/.test(edited.status) && edited.focus === 'gp-r2-strike', edited);
+
+  // Clear the first row's name (a change event on the focused field, as a user clearing it): the row is skipped with a message.
+  await page.eval(`(() => { const el = document.getElementById('gp-r1-name'); el.focus(); el.value = ''; el.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+  await page.flush();
+  const unnamed = await page.eval(`({ msg: document.getElementById('gp-r1-msg')?.textContent ?? '', total: document.querySelector('#grant-planner .gp-table tr.total')?.textContent.replace(/\\s+/g, ' ').trim() ?? '', status: document.querySelector('[data-status]')?.textContent ?? '', name: document.getElementById('gp-r1-name')?.value ?? null })`);
+  check('grant planner: a row without a name is skipped with a message and the plan counts only the ready row', unnamed.name === '' && /Add a name for this planned hire/.test(unnamed.msg) && /250,000/.test(unnamed.total) && /1 planned hire not counted yet/.test(unnamed.status), unnamed);
+
+  // Add a planned hire (focus lands in its name field), then remove it (focus lands on the panel).
+  await page.click('#gp-add');
+  const added = await page.eval(`({ rows: document.querySelectorAll('#grant-planner .gprow').length, focus: document.activeElement?.id ?? '', status: document.querySelector('[data-status]')?.textContent ?? '' })`);
+  check('grant planner: Add a planned hire adds a row and focuses its name field', added.rows === 3 && added.focus === 'gp-r3-name' && /Added a planned hire/.test(added.status), added);
+  await page.click('#gp-r3-remove');
+  const removed = await page.eval(`({ rows: document.querySelectorAll('#grant-planner .gprow').length, focus: document.activeElement?.id ?? '', status: document.querySelector('[data-status]')?.textContent ?? '' })`);
+  check('grant planner: removing a planned hire removes its row and keeps focus in the panel', removed.rows === 2 && removed.focus === 'gp-r2-remove' && /Removed the planned hire/.test(removed.status), removed);
+
+  // Add the ready grant to the demo cap table: saved locally only, the rows clear and the panel stays open.
+  await page.click('#gp-apply');
+  await page.flush();
+  const applied = await page.eval(`({ rows: document.querySelectorAll('#grant-planner .gprow').length, open: !!document.getElementById('grant-planner')?.open, empty: document.querySelector('#grant-planner .gp-empty')?.textContent ?? '', status: document.querySelector('[data-status]')?.textContent ?? '', focus: document.activeElement?.id ?? '' })`);
+  check('grant planner: Add to my option grants in the demo applies locally, clears the applied row (the unfinished one stays) and says it is not saved', applied.rows === 1 && applied.open && /1 planned hire not counted yet/.test(applied.empty) && /Added 1 planned grant to your option grants\. \(demo, not saved\)/.test(applied.status) && applied.focus === 'gp-add', applied);
+}
+
+const suites = { clickSwallow, tabFlow, liveRegion, keyboard, layouts, responsive, longText, a11y, axe, fieldErrors, whatIf, recentViews, shareRounding, hostSave, grantPlanner };
 
 const browser = await launch();
 try {

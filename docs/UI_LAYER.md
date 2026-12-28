@@ -1,6 +1,6 @@
 # The pluggable UI layer
 
-Last verified against the code: **2026-12-27**.
+Last verified against the code: **2026-12-28**.
 
 The view ships as one self-contained HTML file, so "pluggable" here means *code
 seams*, not a runtime plugin loader. Every screen and every layout is a plain object
@@ -26,7 +26,11 @@ renders the counts and findings by severity at the top of the cap table view, Cl
 `ui/investor-returns.ts` (the investor returns panel: reads the `investor_returns` result,
 renders the proceeds-by-investor table on the cap table view), `ui/founder-split.ts` (the
 founder split panel: reads the `cofounder_split` result, renders the cofounder shares, factor
-weights, vesting terms and monthly vesting schedule on the cap table view, Copy Markdown) and
+weights, vesting terms and monthly vesting schedule on the cap table view, Copy Markdown),
+`ui/grant-planner.ts` (the grant planner panel: an interactive plan of option grants for planned
+hires on the cap table view — view-only draft rows and defaults, `planOptionGrants` from core,
+actions `gp:add` / `gp:remove` / `gp:edit` / `gp:apply`, seeded by an `equity_grant_planner`
+result; see [The grant planner panel](#the-grant-planner-panel-uigrant-plannerts)) and
 `ui/sync.ts` (section revisions and compact save replies; see
 [Staying in sync](#staying-in-sync-with-the-saved-workspace-uisyncts)).
 
@@ -229,7 +233,9 @@ stored values are type-checked. UI preferences stay out of the workspace JSON.
   `investor_returns` result: the same clearing and keeping rules; demo `?investorreturns`
   loads one), the cofounder split the assistant last showed (`founderSplitView`, from a
   `cofounder_split` result: the same clearing and keeping rules; demo `?foundersplit` loads
-  one), open
+  one), the grant planner draft's seeding from an `equity_grant_planner` result
+  (`seedGrantPlannerFromResult`, which opens the panel; the draft itself lives in
+  `ui/grant-planner.ts`; demo `?grantplan` loads a sample plan), open
   `details[data-keep]` panels (a `Map` fed by a capture-phase
   `toggle` listener, so panels keep their state across view switches), the last
   deletion for Undo. (The interim `sampleEdited` flag is gone: the server now adopts the
@@ -281,6 +287,54 @@ stored values are type-checked. UI preferences stay out of the workspace JSON.
 
 It must never contain view markup, financial math, layout chrome, or branches on
 "which view is this".
+
+## The grant planner panel (`ui/grant-planner.ts`)
+
+The cap table view shows a `<details class='detail gp-panel' data-keep='grant-planner'>` at the top
+(after the assistant's panels): an interactive plan of option grants for planned hires. Its
+state is a view-only draft in the module (`getGrantPlannerState()`), not in the workspace:
+`rows` (each `{ id, name, mode: 'shares' | 'pct', shares, pct, strike, months, cliff, date,
+afterRound }`, numbers kept as the text the founder typed) and plan-level defaults (`asOf`,
+`grantDate`, `months` 48, `cliff` 12, `strike` blank = the saved round's price per share, else 0).
+`evaluateGrantPlan(ws, state, today)` validates each row in plain words (blank rows are not
+errors; an incomplete or invalid row says what is missing and is not counted), builds the
+`planOptionGrants` input from the ready rows (per-hire overrides only where the row gives them)
+and calls `planOptionGrants` from `@founderkit/core` — the same function the
+`equity_grant_planner` tool runs, no separate math — cached by its inputs (the view re-renders on
+every edit). Core's errors are shown as text; an empty saved cap table and `grants[i]` in a core
+message are rewritten to the view's words ("planned hire N").
+
+- **Actions** (registered through `ui/actions.ts`, dispatched by `data-act`; every control
+  carries its own `id` so focus and caret survive the re-render): `gp:add` appends a blank row and
+  focuses its name field; `gp:remove` removes a row and focuses the next remove button (or Add);
+  `gp:edit` (an input or select on change, `data-row` and `data-k`) writes the row or default and
+  announces the plan summary (grants, shares, share of fully diluted, pool, dilution, rows not
+  counted yet) through `setStatus`; `gp:apply` (`mutates: true`, so refused with the standard
+  notice during a what-if) saves the plan.
+- **Apply** (`grantsForCapTable`): the plan's grants as core modelled them (outcome shares,
+  strike, `grantDate`/`totalMonths`/`cliffMonths`, `afterRound`), after the saved grants; a saved
+  plain `optionsGranted` total with no individual grants is carried as one grant named
+  `Options granted` at strike 0 and `optionsGranted` becomes 0 (grants listed are the granted
+  options); `optionPoolAvailable` falls by the planned shares granted before the saved round
+  (every planned share when no priced round is saved). The save goes through `fk_save_section`
+  (`section: 'capTable'`, the same guarded path as a field edit); when it succeeds the applied
+  rows are removed and the rest stay. Demo mode applies locally. The saved cap table then gives
+  the plan's after side (`code/test/grant-plan.test.ts`).
+- **Seeding from the assistant**: `main.ts` `accept()` calls `seedGrantPlannerFromResult(p)`
+  for a result that is not the view's own save. A valid `equity_grant_planner` payload (its
+  report: `asOf` and each grant's `holder`, `shares`, `requestedPct`, `strikePrice`,
+  `afterRound`, `totalMonths`, `cliffMonths`, `grantDate`) replaces the draft rows (first
+  grant's vesting as the defaults, each grant's resolved strike and differing vesting/date as
+  its own overrides) so the panel shows the same numbers; `main.ts` also opens the panel
+  (`panels.set('grant-planner', true)`). Any other result leaves the founder's draft alone —
+  unlike the result panels above, an editable draft is not cleared by the next chat answer.
+  Demo `?grantplan` seeds a two-hire sample plan.
+- **Markup**: rows wrap like the option grants editor (`.grantrow`), each with name, Grant as,
+  Shares / % of fully diluted, Strike, Vesting months, Cliff months, Grant date, Granted (before
+  or after the round) and a remove button, all labelled `planned hire N`; the results are four
+  tiles, a grants table, the pool lines and warnings, and the cap table effect table, each table
+  in a named focusable `.scroll` region. Unit-tested in
+  `frontend/test/grant-planner-panel.test.ts`.
 
 ## Staying in sync with the saved workspace (`ui/sync.ts`)
 
@@ -423,9 +477,12 @@ The browser check runs click-swallow, Tab flow, live-region, keyboard, layout,
 responsive (320/390/768, light/dark, screenshots in `$TMPDIR/fk-ui-shots`), a
 built-in contrast/structure audit that proves itself against planted defects, inline
 field messages (read back from Chrome's accessibility tree), what-if Keep / Discard
-on `?whatif` and share rounding (a typed fraction; the `?fractional` state). Its shared route
-list covers the update view, the four cap-table panels
-(`?termsheet`, `?audit`, `?investorreturns`, `?foundersplit`), `?whatif` and the empty workspace; the
+on `?whatif`, share rounding (a typed fraction; the `?fractional` state) and the grant planner
+(`grantPlanner`, on `?grantplan` at 390 px: seeded rows and tables, a typed edit committed on Tab
+updates the plan and announces it, a row without a name is skipped with its message, Add / remove
+with focus kept, and the demo Apply). Its shared route
+list covers the update view, the five cap-table panels
+(`?termsheet`, `?audit`, `?investorreturns`, `?foundersplit`, `?grantplan`), `?whatif` and the empty workspace; the
 long-text suite adds 80-character names with no spaces (through the view's own add
 flows for a shareholder and an investor) at 320 and 390 px in both themes and checks
 that the empty cap table keeps its editor open and focused after the first shareholder.
@@ -458,5 +515,10 @@ All three were run on 2026-12-15 on the current build: `view-e2e` 14/14, the `--
   the same row or field is refused. Whole-list saves (Keep) and saves from registered
   actions (`ActionApi.save()` takes no `base`) are still checked per section, and the
   second writer is refused and reloads.
+- The grant planner draft is view-only: it lives in memory for the page session (not in the
+  workspace JSON, not in a read-only link, not synced across windows), so a reload starts empty;
+  a new `equity_grant_planner` result replaces it. It has no per-hire `kind` field (planned
+  grants are saved as `employee`, the core default) and no row reordering; editing the workspace
+  elsewhere while a plan is typed re-measures the same rows on the new cap table.
 - Delete has Undo for the most recent row deletion only.
 - No live MCP host (Claude, VS Code) has been run against these changes yet.

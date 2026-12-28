@@ -5,8 +5,8 @@
  * vestingSchedule, with the option pool cost and the cap table effect. Hand-checked on small cap tables.
  */
 import { describe, expect, it } from 'vitest';
-import { computeCapTable, vestingSchedule, type CapTableInput } from '../src/captable';
-import { MAX_PLAN_GRANTS, planOptionGrants } from '../src/grant-plan';
+import { computeCapTable, vestingSchedule, type CapTableInput, type OptionGrant } from '../src/captable';
+import { MAX_PLAN_GRANTS, planOptionGrants, type EquityGrantPlan } from '../src/grant-plan';
 
 /** Ana 6M, Ben 2M, pool 2M: 10,000,000 fully diluted shares. */
 const BASE: CapTableInput = {
@@ -415,5 +415,127 @@ describe('planOptionGrants: bad input throws a clear Error naming the field', ()
       "grants[0] (Tiny): pct 0.000001% of the saved cap table's 10,000,000 fully diluted shares rounds to 0 shares; raise pct or give shares.",
     );
     expect(() => planOptionGrants({ holders: [] }, { grants: [{ name: 'Dev', shares: 10 }], asOf: AS_OF })).toThrow('The cap table needs at least one holder with shares.');
+  });
+});
+
+/**
+ * What the view's Grant planner ("Add … to my option grants") saves: the plan's grants as option grants (the
+ * outcomes already carry the resolved shares, strike, vesting and after-round setting), a saved plain
+ * `optionsGranted` total with no grants carried as one grant as `planOptionGrants` models it, and the unissued
+ * pool lowered by the shares granted before the saved round (every share when no priced round is saved).
+ */
+function appliedCapTable(saved: CapTableInput, plan: EquityGrantPlan): CapTableInput {
+  const existing = saved.optionGrants ?? [];
+  const hasGrants = existing.some((g) => (Number(g.shares) || 0) > 0);
+  const plain = hasGrants ? 0 : Math.max(0, Number(saved.optionsGranted) || 0);
+  const round = saved.round;
+  const hasRound = !!round && (Number(round.preMoney) || 0) > 0 && (Number(round.investment) || 0) > 0;
+  const carried: OptionGrant[] = plain > 0 ? [{ id: 'options-granted-carried', holder: 'Options granted', shares: plain, strikePrice: 0 }] : [];
+  const planned: OptionGrant[] = plan.grants.map((g) => ({
+    id: g.id,
+    holder: g.holder,
+    shares: g.shares,
+    strikePrice: g.strikePrice,
+    kind: g.kind,
+    ...(g.afterRound ? { afterRound: true } : {}),
+    ...(g.totalMonths !== null && g.totalMonths > 0 && g.grantDate !== null ? { grantDate: g.grantDate, totalMonths: g.totalMonths, cliffMonths: g.cliffMonths ?? 0 } : {}),
+  }));
+  const fromAvailable = plan.grants.reduce((t, g) => t + (!(hasRound && g.afterRound) ? g.shares : 0), 0);
+  return {
+    ...saved,
+    optionGrants: [...existing, ...carried, ...planned],
+    ...(plain > 0 ? { optionsGranted: 0 } : {}),
+    ...(fromAvailable > 0 ? { optionPoolAvailable: Math.max(0, (Number(saved.optionPoolAvailable) || 0) - fromAvailable) } : {}),
+    asOf: plan.asOf,
+  };
+}
+
+/** The saved cap table after a plan: the same fully diluted shares, unissued pool and ownership as the plan's after side. */
+function expectAppliedMatchesPlan(saved: CapTableInput, plan: EquityGrantPlan): void {
+  const after = computeCapTable(appliedCapTable(saved, plan));
+  expect(after.totalAfter).toBeCloseTo(plan.totals.fullyDilutedAfter, 6);
+  const poolRow = after.rows.find((r) => r.name === 'Option pool (unissued)');
+  if (plan.pool.after > 0 || plan.pool.before > 0) expect(poolRow?.sharesAfter ?? 0).toBeCloseTo(plan.pool.after, 6);
+  for (const h of plan.after.holders) {
+    const row = after.rows.find((r) => r.name === h.holder);
+    if (row) expect(row.sharesAfter, h.holder).toBeCloseTo(h.shares, 6);
+  }
+}
+
+describe('planOptionGrants: applying a plan to the saved cap table gives the plan\'s after state (round 48, the view\'s Save)', () => {
+  it('with no round: the planned grants and the lowered pool are the plan\'s after side', () => {
+    const plan = planOptionGrants(
+      BASE,
+      {
+        grants: [
+          { name: 'CTO', pct: 2 },
+          { name: 'Designer', shares: 75_000, strikePrice: 1.5, totalMonths: 24, cliffMonths: 6 },
+          { name: 'Flat', shares: 10_000, totalMonths: 0 },
+        ],
+        vesting: { totalMonths: 48, cliffMonths: 12 },
+        asOf: AS_OF,
+      },
+      { today: AS_OF },
+    );
+    expectAppliedMatchesPlan(BASE, plan);
+    // The saved grants by hand: 2% = 200,000; 75,000; 10,000; the pool drops by all 285,000.
+    const applied = appliedCapTable(BASE, plan);
+    expect(applied.optionPoolAvailable).toBe(2_000_000 - 285_000);
+    expect(applied.optionGrants!.map((g) => [g.id, g.holder, g.shares, g.totalMonths ?? null])).toEqual([
+      ['plan-1', 'CTO', 200_000, 48],
+      ['plan-2', 'Designer', 75_000, 24],
+      ['plan-3', 'Flat', 10_000, null],
+    ]);
+  });
+
+  it('a saved plain optionsGranted total is carried as a grant, so it stays granted options, and a percent pool top-up still matches', () => {
+    const saved: CapTableInput = {
+      holders: [{ id: 'ana', name: 'Ana', kind: 'founder', shares: 4_000_000 }],
+      optionsGranted: 500_000,
+      optionPoolAvailable: 300_000,
+      round: { name: 'Seed', investor: 'Lead', preMoney: 12_000_000, investment: 3_000_000, targetPoolPct: 10 },
+    };
+    const plan = planOptionGrants(saved, { grants: [{ name: 'Engineer', shares: 400_000, strikePrice: 1.25 }, { name: 'Advisor', pct: 0.5 }], asOf: AS_OF }, { today: AS_OF });
+    expect(plan.warnings.some((w) => /records 500,000 options granted as a total/.test(w))).toBe(true);
+    const applied = appliedCapTable(saved, plan);
+    expect(applied.optionsGranted).toBe(0);
+    expect(applied.optionGrants![0]).toEqual({ id: 'options-granted-carried', holder: 'Options granted', shares: 500_000, strikePrice: 0 });
+    expect(applied.optionPoolAvailable).toBe(0);
+    expectAppliedMatchesPlan(saved, plan);
+  });
+
+  it('a fixed pool top-up and an after-round grant still match the plan\'s after side', () => {
+    const saved: CapTableInput = {
+      holders: [
+        { id: 'ana', name: 'Ana', kind: 'founder', shares: 6_000_000 },
+        { id: 'ben', name: 'Ben', kind: 'founder', shares: 2_000_000 },
+      ],
+      optionPoolAvailable: 500_000,
+      round: { name: 'Seed', investor: 'Lead', preMoney: 10_000_000, investment: 2_500_000, poolTopUp: { shares: 250_000 } },
+    };
+    const plan = planOptionGrants(
+      saved,
+      { grants: [{ name: 'Before', shares: 700_000, afterRound: false }, { name: 'After', shares: 120_000, afterRound: true, totalMonths: 36, cliffMonths: 12 }], asOf: AS_OF },
+      { today: AS_OF },
+    );
+    const applied = appliedCapTable(saved, plan);
+    // 700,000 before the round lowers the 500,000 pool to 0; the after-round grant does not lower optionPoolAvailable.
+    expect(applied.optionPoolAvailable).toBe(0);
+    expect(applied.optionGrants!.find((g) => g.holder === 'After')!.afterRound).toBe(true);
+    expectAppliedMatchesPlan(saved, plan);
+  });
+
+  it('saved individual grants keep their plan ids clear of the saved ones and match the plan', () => {
+    const saved: CapTableInput = {
+      holders: [{ id: 'ana', name: 'Ana', kind: 'founder', shares: 1_000_000 }],
+      optionPoolAvailable: 500_000,
+      optionGrants: [{ id: 'plan-1', holder: 'Ana', shares: 100_000, strikePrice: 1 }],
+    };
+    const plan = planOptionGrants(saved, { grants: [{ name: 'Senior Engineer', shares: 20_000 }], asOf: AS_OF }, { today: AS_OF });
+    const applied = appliedCapTable(saved, plan);
+    expect(applied.optionGrants!.map((g) => g.id)).toEqual(['plan-1', 'plan-1-1']);
+    expect(applied.optionsGranted).toBeUndefined();
+    expect(applied.optionPoolAvailable).toBe(480_000);
+    expectAppliedMatchesPlan(saved, plan);
   });
 });

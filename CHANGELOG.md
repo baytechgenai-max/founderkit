@@ -4,6 +4,29 @@ All notable changes are listed here. Versions follow semantic versioning.
 
 ## 0.1.0 (unreleased)
 
+- **Grant planner panel in the cap table view** (round 48): a `Grant planner` disclosure on the cap table view
+  (collapsed until it has rows) where a founder plans option grants for planned hires without leaving the view:
+  per-hire name, shares or a percent of fully diluted shares, strike, vesting months and cliff, grant date, and
+  before or after the priced round, with plan-level defaults (date vesting is measured at, grant date, vesting
+  months 48, cliff 12, strike = the saved round price per share). The plan updates as you type and shows four
+  tiles, the grants table (shares, percent of fully diluted before and after the plan, strike, vesting with the
+  cliff date, vested and unvested at the as-of date), the unissued option pool before and after with the
+  warnings, and the cap table effect (each changed holder's shares and ownership before and after). Every number
+  comes from `planOptionGrants` in `@founderkit/core` (the same maths as `equity_grant_planner`; no separate
+  math); blank, incomplete or invalid rows are skipped with a plain message under the row and a plan-level
+  problem is shown as text. **Add N planned grants to my option grants** saves the plan through
+  `fk_save_section`: the grants are appended to the saved option grants with their resolved strike, vesting and
+  after-round setting, a saved plain `optionsGranted` total is carried as a grant named `Options granted`
+  (`optionsGranted` becomes 0), and `optionPoolAvailable` falls by the planned shares granted before the round,
+  so the saved cap table gives the plan's after state; the applied rows are cleared and unfinished ones stay
+  (`frontend/src/ui/grant-planner.ts`, `frontend/src/ui/views/captable.ts`). An `equity_grant_planner` result
+  from the assistant seeds the panel with its plan (to adjust in place) and opens it; any other result leaves
+  the founder's draft alone. Demo `?grantplan` loads a sample plan. Keyboard and focus kept on every row control,
+  named controls and scroll regions at 390 px, live announcement of the plan summary; `frontend/scripts/browser-check.mjs`
+  gains `?grantplan` audit/responsive routes and a `grantPlanner` suite; tests in
+  `frontend/test/grant-planner-panel.test.ts` (20), `code/test/grant-plan.test.ts` (+4, apply invariant) and
+  `backend/test/equity-grant-planner.test.ts` (+1, result fields the view seeds from).
+
 - **QA round 47 fixes** (merged-tree QA of `starter_scenarios` and `equity_grant_planner`):
   - What-if Keep (`frontend/src/ui/whatif.ts`, `frontend/src/ui/sync.ts`) now sends `delta: false`, and
     `withSyncArgs` keeps a caller's own `delta`, so the reply is the whole saved workspace. Before, the

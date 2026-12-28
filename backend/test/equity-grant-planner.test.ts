@@ -265,3 +265,55 @@ describe('equity_grant_planner report: the grants, the pool and the cap table ef
     );
   });
 });
+
+describe('equity_grant_planner result fields the view\u2019s grant planner seeds from (round 48)', () => {
+  it('carries asOf and each grant\u2019s holder, shares, requestedPct, strikePrice, afterRound, totalMonths, cliffMonths and grantDate', () => {
+    const ws = wsWith({
+      holders: [
+        { id: 'ana', name: 'Ana', kind: 'founder', shares: 6_000_000 },
+        { id: 'ben', name: 'Ben', kind: 'founder', shares: 2_000_000 },
+      ],
+      optionPoolAvailable: 2_000_000,
+      round: { name: 'Seed', investor: 'Acme', preMoney: 12_000_000, investment: 3_000_000, targetPoolPct: 10 },
+    });
+    const report = equityGrantPlanReport(
+      ws,
+      {
+        grants: [
+          { name: 'CTO', pct: 1 },
+          { name: 'Designer', shares: 75_000, strikePrice: 1.5, totalMonths: 24, cliffMonths: 6, grantDate: '2026-11-01' },
+          { name: 'Flat', shares: 10_000, totalMonths: 0 },
+          { name: 'Next year', shares: 20_000, afterRound: true },
+        ],
+        vesting: { totalMonths: 48, cliffMonths: 12 },
+        asOf: AS_OF,
+      },
+      { today: AS_OF },
+    );
+    // What the cap table view's Grant planner reads back (frontend/src/ui/grant-planner.ts, seedGrantPlannerFromResult):
+    // a JSON round trip of the structured result keeps these exact fields, so the panel reproduces the plan.
+    const structured = JSON.parse(JSON.stringify(report)) as typeof report;
+    expect(structured.asOf).toBe(AS_OF);
+    const read = structured.grants.map((g) => ({
+      holder: g.holder,
+      shares: g.shares,
+      requestedPct: g.requestedPct,
+      strikePrice: g.strikePrice,
+      afterRound: g.afterRound,
+      totalMonths: g.totalMonths,
+      cliffMonths: g.cliffMonths,
+      grantDate: g.grantDate,
+    }));
+    expect(read.map((g) => [g.holder, g.shares, g.requestedPct])).toEqual([
+      ['CTO', 125_000, 1], // 1% of the 12,500,000 fully diluted shares after the saved Seed round's 10% pool top-up
+      ['Designer', 75_000, null],
+      ['Flat', 10_000, null],
+      ['Next year', 20_000, null],
+    ]);
+    expect(read[1]).toMatchObject({ strikePrice: 1.5, afterRound: false, totalMonths: 24, cliffMonths: 6, grantDate: '2026-11-01' });
+    expect(read[2]).toMatchObject({ totalMonths: null, cliffMonths: null, grantDate: null });
+    expect(read[3]!.afterRound).toBe(true);
+    expect(read[3]!.strikePrice).toBeGreaterThan(0); // the saved round's price per share
+    for (const g of structured.grants) expect(typeof g.afterRound).toBe('boolean');
+  });
+});
