@@ -45,7 +45,10 @@ registerAction({
     const expectedRevision = s.revisions?.[section];
     await a.callTool(
       'fk_save_section',
-      { section, data, ...(view ? { view } : {}), ...(expectedRevision ? { expectedRevision } : {}) },
+      // `delta: false`: the draft can be a blank example company (starter_scenarios) or have the sample's numbers
+      // dropped (a sample what-if), so a compact reply (only this section) merged into it would blank every other
+      // view until a reload. The whole saved workspace replaces the draft in the view.
+      { section, data, ...(view ? { view } : {}), ...(expectedRevision ? { expectedRevision } : {}), delta: false },
       { ok: `Kept the what-if ${label} numbers. Saved.` },
     );
   },

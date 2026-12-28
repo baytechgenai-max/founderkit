@@ -4247,6 +4247,41 @@ describe('starter_scenarios over stdio (2026-12-28)', () => {
     }
   });
 
+  it('Keep with delta: false (what the view sends) returns the whole saved workspace, not just the one section', async () => {
+    // The view sends delta: false on what-if Keep: a starter scenario draft is a blank example company, so a
+    // compact reply (the changed section only) merged into the draft would blank the other views until reload.
+    await tool('reset_workspace', { mode: 'sample' });
+    const draft = await tool('starter_scenarios', { id: 'seed-round' });
+    const kept = await tool('fk_save_section', {
+      section: 'capTable',
+      data: draft.structuredContent.workspace.capTable,
+      expectedRevision: draft.structuredContent.revisions.capTable,
+      view: 'runway',
+      delta: false,
+    });
+    expect(kept.isError).toBeFalsy();
+    const sc = kept.structuredContent;
+    expect(sc.delta).toBeUndefined();
+    expect(sc.view).toBe('runway');
+    expect(sc.workspace.capTable.holders.map((h: { name: string }) => h.name)).toEqual(['Alex (CEO)', 'Sam (CTO)', 'Advisors']);
+    // The other sections are the saved sample's (adopted in place), not the blank example company's.
+    expect(sc.workspace.runway.cash).toBe(1_450_000);
+    expect(sc.workspace.metrics.mrr).toBe(42_000);
+    expect(sc.workspace.isSample).toBe(false);
+    // A compact reply (delta: true) carries only the saved section and revisions, by contrast.
+    await tool('reset_workspace', { mode: 'sample' });
+    const draft2 = await tool('starter_scenarios', { id: 'seed-round' });
+    const compact = await tool('fk_save_section', {
+      section: 'capTable',
+      data: draft2.structuredContent.workspace.capTable,
+      expectedRevision: draft2.structuredContent.revisions.capTable,
+      view: 'runway',
+      delta: true,
+    });
+    expect(compact.structuredContent.workspace).toBeUndefined();
+    expect(Object.keys(compact.structuredContent.delta.sections).sort()).toEqual(['capTable', 'company']);
+  });
+
   it('refuses an unknown id (naming the ids) and unknown fields, saving nothing', async () => {
     await tool('reset_workspace', { mode: 'sample' });
     const before = readFileSync(workspaceFile, 'utf8');

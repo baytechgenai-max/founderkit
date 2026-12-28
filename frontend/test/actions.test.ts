@@ -185,13 +185,16 @@ describe('what-if Keep / Discard (built on the same registry)', () => {
     expect(banner(state('runway'), { demo: false })).not.toContain('What-if');
   });
 
-  it('Keep saves exactly the changed section with the existing view tool', async () => {
+  it('Keep saves exactly the changed section with the existing view tool, and asks for the whole saved workspace', async () => {
+    // `delta: false`: a what-if draft can be a blank example company (starter_scenarios) or have the sample's
+    // numbers dropped (a sample what-if), so a compact reply (one section) merged into the draft would leave
+    // every other section blank in the view until it reloaded. The full workspace replaces it.
     const s = draft();
     const { api, calls } = fakeApi(s);
     expect(runAction('whatif-keep', api)).toBe(true);
     await new Promise((r) => setTimeout(r, 0));
     expect(calls).toEqual([
-      ['callTool', 'fk_save_section', { section: 'runway', data: s.workspace.runway, view: 'runway' }, { ok: 'Kept the what-if runway numbers. Saved.' }],
+      ['callTool', 'fk_save_section', { section: 'runway', data: s.workspace.runway, view: 'runway', delta: false }, { ok: 'Kept the what-if runway numbers. Saved.' }],
     ]);
   });
 
@@ -200,7 +203,7 @@ describe('what-if Keep / Discard (built on the same registry)', () => {
     const { api, calls } = fakeApi(s);
     runAction('whatif-keep', api);
     await new Promise((r) => setTimeout(r, 0));
-    expect(calls[0]?.[2]).toEqual({ section: 'runway', data: s.workspace.runway, view: 'runway', expectedRevision: 'saved-runway-rev' });
+    expect(calls[0]?.[2]).toEqual({ section: 'runway', data: s.workspace.runway, view: 'runway', expectedRevision: 'saved-runway-rev', delta: false });
   });
 
   it('Keep in demo mode ends the scenario locally', async () => {

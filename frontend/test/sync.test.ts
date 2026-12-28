@@ -42,6 +42,17 @@ describe('request arguments', () => {
     expect(withSyncArgs('fk_save_section', { section: 'runway', data: {} }, undefined)).not.toHaveProperty('expectedRevision');
   });
 
+  it("keeps a caller's own delta: false (what-if Keep needs the whole saved workspace) and still adds the revision", () => {
+    // A what-if draft can be a blank example company (starter_scenarios) or lack the sample's numbers: merging
+    // a compact reply's one section into it would blank the other views, so Keep asks for the whole workspace.
+    expect(withSyncArgs('fk_save_section', { section: 'capTable', data: { holders: [] }, delta: false }, revs)).toEqual({
+      section: 'capTable',
+      data: { holders: [] },
+      delta: false,
+      expectedRevision: 'k1',
+    });
+  });
+
   it('leaves every other tool untouched', () => {
     const args = { view: 'runway' };
     expect(withSyncArgs('fk_get_state', args, revs)).toBe(args);

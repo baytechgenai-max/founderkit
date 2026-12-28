@@ -177,9 +177,10 @@ export function guardedSection(tool: string, args: Record<string, unknown>): Sec
 }
 
 /**
- * The arguments to send: asks for a compact reply from the view's save tools, and adds
- * the latest known revision of the guarded section unless the caller set one (Keep sets
- * the revision of the saved workspace the what-if was made from).
+ * The arguments to send: asks for a compact reply from the view's save tools (unless the
+ * caller set its own `delta`, e.g. what-if Keep's `delta: false` for the whole saved
+ * workspace), and adds the latest known revision of the guarded section unless the
+ * caller set one (Keep sets the revision of the saved workspace the what-if was made from).
  */
 export function withSyncArgs(
   tool: string,
@@ -188,7 +189,8 @@ export function withSyncArgs(
   options: { unverified?: boolean } = {},
 ): Record<string, unknown> {
   if (!COMPACT_TOOLS.has(tool)) return args;
-  const out: Record<string, unknown> = { ...args, delta: true };
+  // A caller's own `delta` wins: what-if Keep asks for `delta: false` (the whole saved workspace).
+  const out: Record<string, unknown> = { delta: true, ...args };
   // A self-checked save made on a copy that has since been replaced: let the server check its rows and fields.
   if (options.unverified) {
     delete out.expectedRevision;
