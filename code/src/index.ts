@@ -26,3 +26,5 @@ export * from './safe-scenarios';
 export * from './cofounder-split';
 export * from './grant-plan';
 export * from './starter-scenarios';
+export * from './workspace-file';
+

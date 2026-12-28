@@ -121,7 +121,7 @@ describe('founderkit server over stdio', () => {
 
   it('annotates every tool accurately: local-only, read-only only where nothing is written, destructive only where data is removed', async () => {
     const { tools } = await rpc('tools/list');
-    expect(tools).toHaveLength(39);
+    expect(tools).toHaveLength(41);
     // [readOnly, destructive, idempotent] per tool. Strict reading (2026-12-11): every tool that can write is
     // destructive; the two read-only tools are not. A proposal to relax this waits for the owner (2026-12-20 record).
     const expected: Record<string, [boolean, boolean, boolean]> = {
@@ -164,6 +164,8 @@ describe('founderkit server over stdio', () => {
       import_cap_table_csv: [false, true, true],
       export_summary: [true, false, true],
       export_investor_update: [true, false, true],
+      export_workspace: [true, false, true],
+      import_workspace: [false, true, true],
     };
     const got = Object.fromEntries(
       tools.map((t: any) => [t.name, [t.annotations?.readOnlyHint, t.annotations?.destructiveHint, t.annotations?.idempotentHint]]),
@@ -4296,6 +4298,82 @@ describe('starter_scenarios over stdio (2026-12-28)', () => {
     const blank = await tool('starter_scenarios', { id: '  ' });
     expect(blank.isError).toBe(true);
     expect(blank.content[0].text).toContain('id');
+    expect(readFileSync(workspaceFile, 'utf8')).toBe(before);
+  });
+});
+
+describe('export_workspace and import_workspace over stdio (2026-12-28, round 48)', () => {
+  it('exports the whole workspace, previews an import without saving, then restores it exactly', async () => {
+    await tool('reset_workspace', { mode: 'empty' });
+    await tool('set_company_profile', { name: 'Acme Robotics', currency: 'USD', stage: 'seed' });
+    const set = await tool('cap_table_modeler', {
+      holders: [
+        { id: 'h1', name: 'Ada Lovelace', kind: 'founder', shares: 8_000_000 },
+        { id: 'h2', name: 'Seed Fund', kind: 'investor', shares: 1_000_000, preferred: { invested: 1_000_000, series: 'Seed' }, proRataPct: 50 },
+      ],
+      optionGrants: [{ id: 'g1', holder: 'Alice Chen', shares: 200_000, strikePrice: 0.1, kind: 'employee', grantDate: '2026-01-01', totalMonths: 48, cliffMonths: 12 }],
+      optionPoolAvailable: 800_000,
+      safes: [{ id: 's1', investor: 'Angel', amount: 250_000, cap: 10_000_000 }],
+    });
+    expect(set.isError).toBeFalsy();
+    const runway = await tool('runway_simulator', {
+      cash: 500_000,
+      monthlyPayroll: 60_000,
+      monthlyOpex: 10_000,
+      monthlyRevenue: 20_000,
+      hires: [{ month: 2, monthlyCost: 8_000, title: 'Engineer' }],
+      oneOffs: [{ month: 3, amount: 5_000, label: 'Audit' }],
+    });
+    expect(runway.isError).toBeFalsy();
+    expect((await tool('saas_metrics_scorecard', { mrr: 20_000, customers: 12 })).isError).toBeFalsy();
+    expect((await tool('upsert_investor', { name: 'Priya Raman', firm: 'Northwind', stage: 'meeting', checkSize: 500_000 })).isError).toBeFalsy();
+
+    const before = readFileSync(workspaceFile, 'utf8');
+    const exported = await tool('export_workspace');
+    expect(exported.isError).toBeFalsy();
+    const file = exported.content.find((c: any) => c.type === 'resource');
+    expect(file.resource.mimeType).toBe('application/json');
+    expect(file.resource.uri).toMatch(/^file:\/\/\/founderkit-acme-robotics-\d{4}-\d{2}-\d{2}\.json$/);
+    // The attached file is the workspace as the store keeps it: the same JSON, two-space indented with a final newline.
+    expect(JSON.parse(file.resource.text)).toEqual(JSON.parse(before));
+    expect(file.resource.text).toBe(`${JSON.stringify(exported.structuredContent.workspace, null, 2)}\n`);
+    expect(exported.structuredContent.workspaceExport.counts).toMatchObject({ holders: 2, optionGrants: 1, safes: 1, hires: 1, oneOffs: 1, investors: 1 });
+    expect(readFileSync(workspaceFile, 'utf8')).toBe(before); // read-only: nothing written
+
+    // Start over, then bring the exported file back: preview first (nothing saved), then save.
+    await tool('reset_workspace', { mode: 'empty' });
+    const empty = readFileSync(workspaceFile, 'utf8');
+    const prev = await tool('import_workspace', { json: file.resource.text });
+    expect(prev.isError).toBeFalsy();
+    expect(prev.content[0].text).toContain('Preview, nothing saved yet.');
+    expect(prev.content[0].text).toContain('This workspace file holds Acme Robotics (USD, seed): 2 shareholders, 1 option grant, 1 SAFE, 1 hire, 1 one-off cost, 1 investor.');
+    expect(prev.structuredContent.workspaceImport).toMatchObject({ preview: true, changed: true, company: 'Acme Robotics' });
+    expect(readFileSync(workspaceFile, 'utf8')).toBe(empty);
+
+    const imp = await tool('import_workspace', { json: file.resource.text, save: true });
+    expect(imp.isError).toBeFalsy();
+    expect(imp.content[0].text).toContain('Imported Acme Robotics (USD, seed) from the workspace file: 2 shareholders, 1 option grant, 1 SAFE, 1 hire, 1 one-off cost, 1 investor. It replaced the saved workspace.');
+    const restored = onDisk();
+    const original = JSON.parse(before);
+    expect({ ...restored, updatedAt: '' }).toEqual({ ...original, updatedAt: '' });
+    // The restored workspace is the same content: every section has the revision it had before.
+    const view = await tool('founder_dashboard');
+    expect(view.structuredContent.revisions).toEqual(exported.structuredContent.revisions);
+  });
+
+  it('refuses a file that is not a workspace and unknown fields, saving nothing', async () => {
+    await tool('reset_workspace', { mode: 'empty' });
+    await tool('set_company_profile', { name: 'Keep Me', currency: 'USD' });
+    const before = readFileSync(workspaceFile, 'utf8');
+    const bad = await tool('import_workspace', { json: '{"version":2,"company":{"name":"Future"}}', save: true });
+    expect(bad.isError).toBe(true);
+    expect(bad.content[0].text).toBe('Nothing was imported or changed.\nThis workspace file has version 2; this FounderKit reads version 1.');
+    const notJson = await tool('import_workspace', { json: 'hello', save: true });
+    expect(notJson.isError).toBe(true);
+    expect(notJson.content[0].text).toContain('Nothing was imported or changed.\nThat is not valid JSON: ');
+    const extra = await tool('import_workspace', { json: '{}', save: true, force: true });
+    expect(extra.isError).toBe(true);
+    expect(extra.content[0].text).toContain('Unknown field force. Valid fields: json, save.');
     expect(readFileSync(workspaceFile, 'utf8')).toBe(before);
   });
 });
