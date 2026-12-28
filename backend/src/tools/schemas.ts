@@ -9,7 +9,7 @@
  */
 import { z } from 'zod';
 import type { StandardSchemaWithJSON } from '@modelcontextprotocol/server';
-import { COFOUNDER_FACTORS, DATE_MAX, DATE_MIN, MAX_COFOUNDERS, MAX_COFOUNDER_SCORE, MAX_EXIT_PRICES, MAX_FACTOR_WEIGHT, MAX_OPTION_GRANTS, MAX_ROUND_FORECAST_ROUNDS, MAX_ROUND_SCENARIO_POOL_PCT, MAX_ROUND_SCENARIOS, MAX_SAFE_SCENARIO_PREMONEYS, MAX_SECONDARIES, MAX_VESTING_MONTHS, MIN_COFOUNDERS, STAGES, dayNumber, plausibleDate, type FounderFactor } from '@founderkit/core';
+import { COFOUNDER_FACTORS, DATE_MAX, DATE_MIN, DEFAULT_GRANT_CLIFF_MONTHS, DEFAULT_GRANT_TOTAL_MONTHS, MAX_COFOUNDERS, MAX_COFOUNDER_SCORE, MAX_EXIT_PRICES, MAX_FACTOR_WEIGHT, MAX_GRANT_SHARES, MAX_GRANT_STRIKE, MAX_GRANT_VESTING_MONTHS, MAX_OPTION_GRANTS, MAX_PLAN_GRANTS, MAX_ROUND_FORECAST_ROUNDS, MAX_ROUND_SCENARIO_POOL_PCT, MAX_ROUND_SCENARIOS, MAX_SAFE_SCENARIO_PREMONEYS, MAX_SECONDARIES, MAX_VESTING_MONTHS, MIN_COFOUNDERS, STAGES, dayNumber, plausibleDate, type FounderFactor } from '@founderkit/core';
 
 type Shape = Record<string, z.ZodType>;
 
@@ -728,6 +728,117 @@ export const cofounderSplitSchema = modelInput({
   const weightOf = (f: FounderFactor): number => (fw ? (fw[f] ?? 0) : v.cofounders.some((c) => (c.scores[f] ?? 0) > 0) ? 1 : 0);
   const total = v.cofounders.reduce((sum, c) => sum + factors.reduce((t, f) => t + weightOf(f) * (c.scores[f] ?? 0), 0), 0);
   if (!(total > 0)) ctx.addIssue({ code: 'custom', message: 'At least one cofounder needs a positive score for a weighted factor.', path: ['cofounders'] });
+});
+
+/** One planned grant of equity_grant_planner: the hire or holder, shares or a percent of fully diluted shares, and optional overrides. */
+const equityGrantPlanGrantRow = strictWithHint({
+  name: z
+    .string()
+    .min(1, 'A name (or role) is needed.')
+    .max(80, 'A name must be at most 80 characters.')
+    .refine((v) => v.trim() !== '', 'A name (or role) is needed.')
+    .describe('The planned hire or holder label, e.g. "CTO" or "Senior engineer".'),
+  shares: z
+    .number()
+    .int('Use a whole number of shares.')
+    .min(1, 'shares must be at least 1 (to leave a grant out, omit it from grants)')
+    .max(MAX_GRANT_SHARES, `shares must be at most ${MAX_GRANT_SHARES}`)
+    .optional()
+    .describe('Shares to grant (a whole number from 1 to 10,000,000,000,000). Give shares or pct, not both.'),
+  pct: z
+    .number()
+    .gt(0, 'pct must be more than 0 (to leave a grant out, omit it from grants)')
+    .max(100, 'pct must be at most 100')
+    .optional()
+    .describe("Grant as a percent of the saved cap table's fully diluted shares before the plan (more than 0 to 100, e.g. 0.25 for 0.25%), converted to whole shares by rounding. Give shares or pct, not both."),
+  strikePrice: z
+    .number()
+    .min(0, 'strikePrice must be 0 or more.')
+    .max(MAX_GRANT_STRIKE, `strikePrice must be at most ${MAX_GRANT_STRIKE}`)
+    .optional()
+    .describe("Exercise (strike) price per share. Default: the plan strikePrice, else the saved priced round's price per share, else 0."),
+  grantDate: isoDate.optional().describe('YYYY-MM-DD vesting starts. Default: the plan vesting.grantDate, else asOf.'),
+  totalMonths: z
+    .number()
+    .int('totalMonths must be a whole number')
+    .min(0, 'totalMonths must be 0 or more')
+    .max(MAX_GRANT_VESTING_MONTHS, `totalMonths must be at most ${MAX_GRANT_VESTING_MONTHS}`)
+    .optional()
+    .describe('Vesting period in months, 0 to 600; 0 = no vesting (all shares vested). Default: the plan vesting.totalMonths, else 48.'),
+  cliffMonths: z
+    .number()
+    .int('cliffMonths must be a whole number')
+    .min(0, 'cliffMonths must be 0 or more')
+    .max(MAX_GRANT_VESTING_MONTHS, `cliffMonths must be at most ${MAX_GRANT_VESTING_MONTHS}`)
+    .optional()
+    .describe('Cliff in months (0 to totalMonths): nothing vests before it. Default: the plan vesting.cliffMonths, else 12 (0 when totalMonths is 0).'),
+  kind: z.enum(['founder', 'investor', 'employee', 'advisor', 'other']).optional().describe("Kind of the common row an exercise creates. Default 'employee'."),
+  afterRound: z
+    .boolean()
+    .optional()
+    .describe('true = granted AFTER the saved priced round closes, out of the post-round pool: not in the round pre-money and the unissued pool falls by the grant. Default false (granted before the round; with no saved round, a grant today).'),
+});
+
+/** equity_grant_planner input: 1 to 50 planned grants, optional vesting defaults and strike, optional asOf. No save field: nothing is saved. */
+export const equityGrantPlanSchema = modelInput({
+  grants: z
+    .array(equityGrantPlanGrantRow)
+    .min(1, 'Give at least 1 planned grant.')
+    .max(MAX_PLAN_GRANTS, `At most ${MAX_PLAN_GRANTS} planned grants can be planned at once.`)
+    .describe("1 to 50 planned option grants, each for a planned hire or holder: { name, shares? | pct?, strikePrice?, grantDate?, totalMonths?, cliffMonths?, kind?, afterRound? }. Give shares (whole shares) or pct (percent of the saved cap table's fully diluted shares before the plan), not both."),
+  vesting: strictWithHint({
+    grantDate: isoDate.optional().describe('YYYY-MM-DD vesting starts for every grant that gives no grantDate. Default asOf.'),
+    totalMonths: z
+      .number()
+      .int('totalMonths must be a whole number')
+      .min(0, 'totalMonths must be 0 or more')
+      .max(MAX_GRANT_VESTING_MONTHS, `totalMonths must be at most ${MAX_GRANT_VESTING_MONTHS}`)
+      .optional()
+      .describe('Vesting period in months, 0 to 600 (0 = no vesting). Default 48.'),
+    cliffMonths: z
+      .number()
+      .int('cliffMonths must be a whole number')
+      .min(0, 'cliffMonths must be 0 or more')
+      .max(MAX_GRANT_VESTING_MONTHS, `cliffMonths must be at most ${MAX_GRANT_VESTING_MONTHS}`)
+      .optional()
+      .describe('Cliff in months (0 to totalMonths). Default 12 (0 when totalMonths is 0).'),
+  })
+    .superRefine((v, ctx) => {
+      if (v.cliffMonths !== undefined && v.cliffMonths > 0 && v.totalMonths === 0) {
+        ctx.addIssue({ code: 'custom', message: 'cliffMonths needs a vesting period (totalMonths): totalMonths 0 means no vesting.', path: ['cliffMonths'] });
+      } else if (v.cliffMonths !== undefined && v.totalMonths !== undefined && v.cliffMonths > v.totalMonths) {
+        ctx.addIssue({ code: 'custom', message: `cliffMonths (${v.cliffMonths}) cannot be more than totalMonths (${v.totalMonths}).`, path: ['cliffMonths'] });
+      }
+    })
+    .optional()
+    .describe('Vesting defaults shared by the planned grants. Defaults: a 12-month cliff, a 48-month period, starting at asOf. A grant can override grantDate, totalMonths and cliffMonths.'),
+  strikePrice: z
+    .number()
+    .min(0, 'strikePrice must be 0 or more.')
+    .max(MAX_GRANT_STRIKE, `strikePrice must be at most ${MAX_GRANT_STRIKE}`)
+    .optional()
+    .describe("Strike price per share for every grant that does not give its own. Default: the saved priced round's price per share, else 0."),
+  asOf: isoDate.optional().describe('YYYY-MM-DD vesting is measured at and the default grant date. Default today.'),
+}).superRefine((v, ctx) => {
+  const vd = v.vesting;
+  v.grants.forEach((g, i) => {
+    if (g.shares !== undefined && g.pct !== undefined) {
+      ctx.addIssue({ code: 'custom', message: 'Give shares or pct, not both.', path: ['grants', i, 'pct'] });
+    } else if (g.shares === undefined && g.pct === undefined) {
+      ctx.addIssue({ code: 'custom', message: 'Give shares or pct (a percent of fully diluted shares).', path: ['grants', i, 'shares'] });
+    }
+    const total = g.totalMonths ?? vd?.totalMonths ?? DEFAULT_GRANT_TOTAL_MONTHS;
+    let cliff: number;
+    if (g.cliffMonths !== undefined) cliff = g.cliffMonths;
+    else if (g.totalMonths === 0) cliff = 0;
+    else if (vd?.cliffMonths !== undefined) cliff = vd.cliffMonths;
+    else cliff = total === 0 ? 0 : DEFAULT_GRANT_CLIFF_MONTHS;
+    if (total === 0 && cliff > 0) {
+      ctx.addIssue({ code: 'custom', message: 'cliffMonths needs a vesting period (totalMonths): totalMonths 0 means no vesting.', path: ['grants', i, 'cliffMonths'] });
+    } else if (cliff > total) {
+      ctx.addIssue({ code: 'custom', message: `cliffMonths (${cliff}) cannot be more than totalMonths (${total}).`, path: ['grants', i, 'cliffMonths'] });
+    }
+  });
 });
 
 /** Board composition for term_sheet_draft: total seats, seats the new investors designate, optional founder / independent seats. */

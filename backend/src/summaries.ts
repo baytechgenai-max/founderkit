@@ -28,6 +28,11 @@ import {
   computeMetrics,
   computeRoundPath,
   dayNumber,
+  planOptionGrants,
+  type EquityGrantPlan,
+  type EquityGrantPlanInput,
+  type EquityGrantPlanOptions,
+  type PlannedGrantOutcome,
   exitScenarios,
   exitWaterfall,
   hiringPlan,
@@ -1177,6 +1182,99 @@ export function cofounderSplitReport(input: CofounderSplitInput, opts: Cofounder
     for (const w of res.warnings) lines.push(`- ${w}`);
   }
   return { ...res, lines, markdown: cofounderSplitMarkdown(res) };
+}
+
+/** The equity grant plan report (equity_grant_planner): the plan, pool and cap table effect, plus the model's text. */
+export interface EquityGrantPlanReport extends EquityGrantPlan {
+  lines: string[];
+}
+
+/** How one planned grant's vesting reads in the grants table: its month-by-month schedule stays in structuredContent. */
+function grantVestingText(g: PlannedGrantOutcome): string {
+  if (g.totalMonths === null || g.grantDate === null) return 'No vesting';
+  if (g.cliffMonths !== null && g.cliffMonths > 0) return `${g.totalMonths} mo, cliff ${g.cliffMonths} (${g.cliffDate}); granted ${g.grantDate}`;
+  return `${g.totalMonths} mo, no cliff; granted ${g.grantDate}`;
+}
+
+/**
+ * The equity grant plan for planned hires (equity_grant_planner): `planOptionGrants` in core does the math (the
+ * same `computeCapTable` / `capTableDiff` model as cap_table_modeler and `vestingSchedule` as vesting_schedule,
+ * no separate math here). Text: a grants table (holder, shares, % of fully diluted before and after the plan,
+ * strike, vesting, vested and unvested at asOf; a total row), the option pool before and after, the cap table
+ * effect (each changed holder, added rows and the fully diluted totals) and the warnings. Bad inputs throw a
+ * clear Error.
+ */
+export function equityGrantPlanReport(ws: Workspace, input: EquityGrantPlanInput, opts: EquityGrantPlanOptions = {}): EquityGrantPlanReport {
+  const c = ws.company.currency;
+  const res = planOptionGrants({ ...ws.capTable, currency: c }, input, opts);
+  const lines: string[] = [];
+  lines.push(`Equity grant plan: ${plural(res.grants.length, 'planned grant')} (${c}; planning model, not legal or tax advice):`);
+  const roundNote = res.before.roundName ? ` after ${res.before.roundName}` : '';
+  lines.push(`Saved cap table${roundNote}: ${fmtNum(res.before.fullyDilutedShares)} fully diluted shares before the plan; vesting measured at ${res.asOf}.`);
+  lines.push('');
+
+  const grantRows = res.grants.map((g) => [
+    g.holder,
+    fmtNum(g.shares),
+    fmtPct(g.pctOfFullyDiluted, 4),
+    fmtPct(g.pctAfter, 4),
+    g.strikePrice > 0 ? fmtSharePrice(g.strikePrice, c) : `${c} 0`,
+    grantVestingText(g),
+    fmtNum(g.vestedAtAsOf),
+    fmtNum(g.unvestedAtAsOf),
+  ]);
+  grantRows.push(['Total', fmtNum(res.totalShares), fmtPct(res.pctOfFullyDiluted, 4), fmtPct(res.pctAfter, 4), '', '', '', '']);
+  lines.push(`Planned grants (% of fully diluted shares before the plan and after it; vested at ${res.asOf}):`);
+  lines.push(...alignedTable(['Holder', 'Shares', '% FD before', '% FD after', 'Strike', 'Vesting', 'Vested', 'Unvested'], grantRows).map((l) => `  ${l}`));
+  lines.push('');
+
+  const pool = res.pool;
+  const nsi = res.totals.newSharesIssued;
+  lines.push('Option pool:');
+  lines.push(`- Unissued pool: ${fmtNum(pool.before)} shares before (${fmtPct(pool.pctBefore, 2)} of fully diluted) -> ${fmtNum(pool.after)} after (${fmtPct(pool.pctAfter, 2)}).`);
+  if (pool.before > 0) {
+    const usedPct = pool.pctUsed === null ? '0%' : fmtPct(pool.pctUsed, 1);
+    const cover = pool.sufficient
+      ? nsi > 0
+        ? `the pool covers the plan, but fully diluted shares rise by ${fmtNum(nsi)} (see the cap table effect).`
+        : 'the pool covers the plan.'
+      : `the pool is short by ${fmtNum(pool.shortfall)} shares; fully diluted shares change by ${signedShares(nsi)} (see the cap table effect).`;
+    lines.push(`- The plan uses ${fmtNum(pool.used)} shares (${usedPct} of the pool): ${cover}`);
+  } else {
+    lines.push(`- No unissued pool before the plan: the ${fmtNum(pool.used)} planned shares add to fully diluted shares and dilute existing holders.`);
+  }
+  lines.push('');
+
+  lines.push(
+    `Cap table effect (saved cap table -> with the plan; fully diluted ${fmtNum(res.totals.fullyDilutedBefore)} -> ${fmtNum(res.totals.fullyDilutedAfter)} shares, new shares issued ${signedShares(nsi)}):`,
+  );
+  const changed = res.holders.filter((h) => h.deltaShares !== 0 || h.deltaPct !== 0);
+  if (changed.length) {
+    const rows = changed.map((h) => [
+      h.holder,
+      fmtNum(h.beforeShares),
+      fmtNum(h.afterShares),
+      signedShares(h.deltaShares),
+      fmtPct(h.beforePct),
+      fmtPct(h.afterPct),
+      signedPoints(h.deltaPct),
+    ]);
+    lines.push(...alignedTable(['Holder', 'Shares before', 'Shares after', 'Δ shares', '% before', '% after', 'Δ %'], rows).map((l) => `  ${l}`));
+  } else if (res.added.length === 0 && res.removed.length === 0) {
+    lines.push('No row of the cap table changes.');
+  }
+  const listed = (xs: CapTableDiffChange[]): string => xs.map((x) => `${x.holder} ${fmtNum(x.shares)} shares (${fmtPct(x.pct)})`).join('; ');
+  if (res.added.length) lines.push(`- Added: ${listed(res.added)}.`);
+  if (res.removed.length) lines.push(`- Removed: ${listed(res.removed)}.`);
+  lines.push('');
+  lines.push(
+    "Notes: each planned grant is added to the saved option grants and counts as fully diluted from the start; grants granted before the saved round come out of the unissued option pool (an afterRound grant comes out of the post-round pool). The saved priced round and its pool top-up still apply; later rounds and term sheets are not modelled. Vesting is the same monthly vesting as vesting_schedule (nothing before the cliff; 1/totalMonths a month, vested shares rounded down). Strike defaults to the plan strikePrice, else the saved round's price per share, else 0, and does not change share counts or ownership.",
+  );
+  if (res.warnings.length) {
+    lines.push('', 'Warnings:');
+    for (const w of res.warnings) lines.push(`- ${w}`);
+  }
+  return { ...res, lines };
 }
 
 /**

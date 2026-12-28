@@ -121,7 +121,7 @@ describe('founderkit server over stdio', () => {
 
   it('annotates every tool accurately: local-only, read-only only where nothing is written, destructive only where data is removed', async () => {
     const { tools } = await rpc('tools/list');
-    expect(tools).toHaveLength(38);
+    expect(tools).toHaveLength(39);
     // [readOnly, destructive, idempotent] per tool. Strict reading (2026-12-11): every tool that can write is
     // destructive; the two read-only tools are not. A proposal to relax this waits for the owner (2026-12-20 record).
     const expected: Record<string, [boolean, boolean, boolean]> = {
@@ -142,6 +142,7 @@ describe('founderkit server over stdio', () => {
       cap_table_audit: [true, false, true],
       safe_scenarios: [true, false, true],
       cofounder_split: [true, false, true],
+      equity_grant_planner: [true, false, true],
       term_sheet_draft: [true, false, true],
       starter_scenarios: [true, false, true],
       saas_metrics_scorecard: [false, true, true],
@@ -3025,6 +3026,78 @@ describe('cofounder_split over stdio (2026-12-26)', () => {
     expect(noPoints.isError).toBe(true);
     expect(noPoints.content[0].text).toContain('cofounders: At least one cofounder needs a positive score for a weighted factor.');
     expect(readFileSync(workspaceFile, 'utf8')).toBe(before);
+  });
+});
+
+describe('equity_grant_planner over stdio (2026-12-28)', () => {
+  it('plans grants for planned hires on the saved cap table and changes nothing', async () => {
+    await tool('reset_workspace', { mode: 'empty' });
+    const saved = await tool('cap_table_modeler', {
+      holders: [
+        { name: 'Ana', kind: 'founder', shares: 6_000_000 },
+        { name: 'Ben', kind: 'founder', shares: 2_000_000 },
+      ],
+      optionPoolAvailable: 2_000_000,
+      save: true,
+    });
+    expect(saved.isError).toBeFalsy();
+    const before = readFileSync(workspaceFile, 'utf8');
+    const res = await tool('equity_grant_planner', {
+      grants: [
+        { name: 'CTO', pct: 2 },
+        { name: 'Senior engineer', pct: 0.25 },
+        { name: 'Designer', shares: 75_000 },
+      ],
+      asOf: '2026-12-28',
+    });
+    expect(res.isError).toBeFalsy();
+    const text = res.content[0].text as string;
+    expect(text.startsWith('Equity grant plan: 3 planned grants (USD; planning model, not legal or tax advice):')).toBe(true);
+    expect(text).toMatch(/ {2}CTO +200,000 +2% +2% +USD 0 +48 mo, cliff 12 \(2027-12-28\); granted 2026-12-28 +0 +200,000/);
+    expect(text).toMatch(/ {2}Total +300,000 +3% +3%/);
+    expect(text).toContain('- The plan uses 300,000 shares (15% of the pool): the pool covers the plan.');
+    expect(text).toMatch(/ {2}Option pool \(unissued\) +2,000,000 +1,700,000 +-300,000 +20% +17% +-3\.0 pts/);
+    const sc = res.structuredContent;
+    expect(sc.view).toBe('captable');
+    expect(sc.asOf).toBe('2026-12-28');
+    expect(sc.grants.map((g: { shares: number }) => g.shares)).toEqual([200_000, 25_000, 75_000]);
+    expect(sc.grants[0].schedule).toHaveLength(37);
+    expect(sc.grants[0].schedule[0]).toEqual({ date: '2027-12-28', vested: 50_000 });
+    expect(sc.pool).toEqual({ before: 2_000_000, used: 300_000, after: 1_700_000, shortfall: 0, sufficient: true, pctUsed: 15, pctBefore: 20, pctAfter: 17 });
+    expect(sc.totals).toEqual({ fullyDilutedBefore: 10_000_000, fullyDilutedAfter: 10_000_000, newSharesIssued: 0 });
+    expect(sc.warnings).toEqual([]);
+    expect(readFileSync(workspaceFile, 'utf8')).toBe(before);
+  });
+
+  it('warns on a pool shortfall and refuses bad arguments without saving', async () => {
+    await tool('reset_workspace', { mode: 'empty' });
+    await tool('cap_table_modeler', {
+      holders: [
+        { name: 'Ana', kind: 'founder', shares: 4_500_000 },
+        { name: 'Ben', kind: 'founder', shares: 4_500_000 },
+      ],
+      optionPoolAvailable: 100_000,
+      save: true,
+    });
+    const res = await tool('equity_grant_planner', { grants: [{ name: 'Engineer', shares: 150_000 }], asOf: '2026-12-28' });
+    expect(res.isError).toBeFalsy();
+    expect(res.structuredContent.pool).toMatchObject({ before: 100_000, after: 0, shortfall: 50_000, sufficient: false });
+    expect(res.structuredContent.totals).toEqual({ fullyDilutedBefore: 9_100_000, fullyDilutedAfter: 9_150_000, newSharesIssued: 50_000 });
+    expect(res.structuredContent.warnings).toHaveLength(1);
+    const before = readFileSync(workspaceFile, 'utf8');
+    const unknown = await tool('equity_grant_planner', { grants: [{ name: 'Engineer', shares: 1 }], save: false });
+    expect(unknown.isError).toBe(true);
+    expect(unknown.content[0].text).toContain('Unknown field save. Valid fields: grants, vesting, strikePrice, asOf.');
+    const neither = await tool('equity_grant_planner', { grants: [{ name: 'Engineer' }] });
+    expect(neither.isError).toBe(true);
+    expect(neither.content[0].text).toContain('grants.0.shares: Give shares or pct (a percent of fully diluted shares).');
+    expect(readFileSync(workspaceFile, 'utf8')).toBe(before);
+    await tool('reset_workspace', { mode: 'empty' });
+    const emptyBefore = readFileSync(workspaceFile, 'utf8');
+    const noTable = await tool('equity_grant_planner', { grants: [{ name: 'Engineer', shares: 10_000 }] });
+    expect(noTable.isError).toBe(true);
+    expect(noTable.content[0].text).toContain('The cap table needs at least one holder with shares.');
+    expect(readFileSync(workspaceFile, 'utf8')).toBe(emptyBefore);
   });
 });
 
