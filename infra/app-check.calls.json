@@ -117,5 +117,10 @@
   },
   "export_summary": { "asOf": "2026-12-01" },
   "export_investor_update": { "format": "html", "asOf": "2026-12-01" },
+  "export_workspace": {},
+  "import_workspace": {
+    "json": "{\"version\":1,\"company\":{\"name\":\"Acme Robotics\",\"currency\":\"USD\"},\"runway\":{\"cash\":500000},\"capTable\":{\"holders\":[{\"name\":\"Ada\",\"kind\":\"founder\",\"shares\":1000000}]},\"metrics\":{\"mrr\":5000}}",
+    "save": false
+  },
   "starter_scenarios": { "id": "seed-round" }
 }

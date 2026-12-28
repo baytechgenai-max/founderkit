@@ -335,7 +335,7 @@ describe('HTTP transport', () => {
       const got = await rpc(port, 'tools/list', {});
       expect(got.status).toBe(200);
       expect(got.headers['access-control-allow-origin']).toBeUndefined();
-      expect(got.json.result.tools).toHaveLength(39);
+      expect(got.json.result.tools).toHaveLength(41);
     });
 
     it('refuses a foreign Origin before any tool runs, with no CORS headers', async () => {
@@ -401,7 +401,7 @@ describe('HTTP transport', () => {
     it('accepts /mcp with a query string', async () => {
       const got = await rpc(port, 'tools/list', {}, { path: '/mcp?source=test' });
       expect(got.status).toBe(200);
-      expect(got.json.result.tools).toHaveLength(39);
+      expect(got.json.result.tools).toHaveLength(41);
     });
 
     it('is stateless: no session id is issued, a client-sent one is ignored, GET/DELETE are 405', async () => {
@@ -528,7 +528,7 @@ describe('HTTP transport', () => {
       const body = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} });
       const noHeader = await request(port, 'POST', '/mcp', { headers: { 'content-type': 'application/json', accept: ACCEPT }, body });
       expect(noHeader.status).toBe(200);
-      expect(message(noHeader.text).result.tools).toHaveLength(39);
+      expect(message(noHeader.text).result.tools).toHaveLength(41);
     });
 
     it('refuses a 2026-07-28 header without the per-request envelope (400 -32602)', async () => {
@@ -608,7 +608,7 @@ describe('HTTP transport', () => {
     it('keeps serving after an oversized request', async () => {
       const got = await rpc(port, 'tools/list', {});
       expect(got.status).toBe(200);
-      expect(got.json.result.tools).toHaveLength(39);
+      expect(got.json.result.tools).toHaveLength(41);
     });
   });
 
@@ -765,7 +765,7 @@ describe('HTTP timeouts', () => {
   it('answers a normal request sent in one piece well within the limits', async () => {
     const got = await rpc(port, 'tools/list', {});
     expect(got.status).toBe(200);
-    expect(got.json.result.tools).toHaveLength(39);
+    expect(got.json.result.tools).toHaveLength(41);
   });
 
   it('refuses non-positive timeout options', () => {

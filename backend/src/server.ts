@@ -46,6 +46,7 @@ import { registerSummaryTools } from './tools/summary';
 import { registerCofounderTools } from './tools/cofounder';
 import { registerGrantTools } from './tools/grants';
 import { registerStarterTools } from './tools/starter';
+import { registerWorkspaceTools } from './tools/workspace';
 export type { View };
 
 export const VERSION = '0.1.0';
@@ -279,6 +280,7 @@ export function createFounderKitServer({ store, html }: ServerDeps): McpServer {
   registerCofounderTools(server, deps);
   registerGrantTools(server, deps);
   registerStarterTools(server, deps);
+  registerWorkspaceTools(server, deps);
   registerViewTools(server, deps);
 
   // ---- Prompts (shown in the host's prompt menu) ----------------------------
