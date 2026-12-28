@@ -380,7 +380,7 @@ export function parseHoldersCsv(text: string, options: { maxRows?: number } = {}
       result.errors.push(`Stopped at ${maxRows} shareholders; the rest of the file was not imported.`);
       break;
     }
-    const name = (row.cells[nameIndex] ?? '').trim();
+    const name = unguardCsvFormula((row.cells[nameIndex] ?? '').trim(), row.quoted[nameIndex] === true);
     if (!name) {
       result.errors.push(`${where}: missing a name.`);
       continue;
@@ -432,9 +432,11 @@ export function parseHoldersCsv(text: string, options: { maxRows?: number } = {}
       seen.set(key, row.line);
     }
     let kind: HolderKind = 'other';
-    const rawKind = (row.cells[kindIndex] ?? '').trim();
+    const rawKind = unguardCsvFormula((row.cells[kindIndex] ?? '').trim(), row.quoted[kindIndex] === true);
     if (rawKind) {
-      const mapped = KIND_ALIASES[squash(rawKind)];
+      // Own keys only: a role named "constructor" or "__proto__" is an unknown role, not a member of Object.prototype.
+      const role = squash(rawKind);
+      const mapped = Object.prototype.hasOwnProperty.call(KIND_ALIASES, role) ? KIND_ALIASES[role] : undefined;
       if (mapped) kind = mapped;
       else result.warnings.push(`${where}: unknown role "${rawKind}", used "other".`);
     }
@@ -454,13 +456,34 @@ export function parseHoldersCsv(text: string, options: { maxRows?: number } = {}
 /** One row of a CSV file as `tokenize` reads it: the cells and the 1-based line it starts on. */
 export interface CsvLine {
   cells: string[];
+  /** Which cells were written in double quotes (the cap table CSV import uses it to undo the formula guard). */
+  quoted: boolean[];
   line: number;
+}
+
+/** The characters a spreadsheet reads as the start of a formula (OWASP CSV injection: `=`, `+`, `-`, `@`, tab, CR). */
+const FORMULA_LEAD = /^[=+\-@\t\r]/;
+
+/**
+ * A cell text made safe for a spreadsheet: one that starts with a formula lead gets a single quote in front
+ * (spreadsheets then show it as text instead of running it). Paired with `unguardCsvFormula` on import.
+ */
+export function guardCsvFormula(value: string): string {
+  return FORMULA_LEAD.test(value) ? `'${value}` : value;
+}
+
+/**
+ * The reverse of `guardCsvFormula`: a quoted cell that is a single quote then a formula lead (what `csvQuoteCell`
+ * writes) gives back the text. A quoted name that merely starts with an apostrophe is left as written.
+ */
+export function unguardCsvFormula(value: string, quoted = false): string {
+  return quoted && value.length > 1 && value[0] === "'" && FORMULA_LEAD.test(value.slice(1)) ? value.slice(1) : value;
 }
 
 /** Reads CSV text into rows with the same tokenizer the cap table import uses (quotes, CRLF, `#` banners). */
 export function readCsvRows(text: string, delimiter: CsvDelimiter): { rows: CsvLine[]; error: string | null } {
   const { rows, error } = tokenize(text.replace(/^\uFEFF/, ''), delimiter);
-  return { rows: rows.map((r) => ({ cells: r.cells, line: r.line })), error };
+  return { rows: rows.map((r) => ({ cells: r.cells, quoted: r.quoted, line: r.line })), error };
 }
 
 /** The decimal mark of a money amount: "." (1,234.56) or "," (1.234,56). */

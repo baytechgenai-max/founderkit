@@ -179,6 +179,7 @@ export async function unzipJsonFiles(bytes: Uint8Array): Promise<ZipJsonFile[]> 
   let total = 0;
   let p = cdOffset;
   const decoder = new TextDecoder('utf-8', { fatal: true });
+  const seen = new Set<string>();
   for (let n = 0; n < count; n += 1) {
     if (p + 46 > bytes.length || u32(p) !== 0x02014b50) throw new Error('The zip file is damaged (bad directory entry).');
     const flags = u16(p + 8);
@@ -189,12 +190,24 @@ export async function unzipJsonFiles(bytes: Uint8Array): Promise<ZipJsonFile[]> 
     const nameLen = u16(p + 28);
     const extraLen = u16(p + 30);
     const commentLen = u16(p + 32);
+    const external = u32(p + 38);
     const local = u32(p + 42);
+    if (p + 46 + nameLen > bytes.length) throw new Error('The zip file is damaged (bad directory entry).');
     const path = new TextDecoder().decode(bytes.subarray(p + 46, p + 46 + nameLen));
     p += 46 + nameLen + extraLen + commentLen;
 
-    const base = path.split('/').pop() ?? '';
-    if (path.endsWith('/') || path.startsWith('__MACOSX/') || base.startsWith('._') || !/\.json$/i.test(base)) continue;
+    // Names are never written to disk here, but a name that leaves the folder or is absolute marks a hostile
+    // archive: refuse it rather than silently treating `../Transactions.ocf.json` as a package file.
+    const normal = path.replace(/\\/g, '/');
+    if (/^\/|^[A-Za-z]:/.test(normal)) throw new Error(`The zip has an entry with an absolute path ("${path}"); an OCF package holds plain .json files.`);
+    const segments = normal.split('/').filter((seg) => seg !== '' && seg !== '.');
+    if (segments.includes('..')) throw new Error(`The zip has an entry with a path outside its folder ("${path}"); an OCF package holds plain .json files.`);
+    const base = segments[segments.length - 1] ?? '';
+    if (path.endsWith('/') || path.startsWith('__MACOSX/') || segments.includes('__MACOSX') || base.startsWith('._') || !/\.json$/i.test(base)) continue;
+    // A symbolic link (Unix mode S_IFLNK in the external attributes) is not a JSON file: never read its text.
+    if (((external >>> 16) & 0o170000) === 0o120000) continue;
+    if (seen.has(base)) throw new Error(`The zip has two files named ${base}; an OCF package has one of each.`);
+    seen.add(base);
     if (flags & 1) throw new Error(`${base} is encrypted; export the package without a password.`);
     if (size > MAX_FILE) throw new Error(`${base} is larger than 10 MB.`);
     total += size;

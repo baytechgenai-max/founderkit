@@ -205,6 +205,17 @@ const ID_PREFIX: Record<RowList | 'investors' | 'notes' | 'grants', string> = {
 
 /** Longest id the save tools accept (`schemas.ts`). */
 const MAX_ID = 60;
+/**
+ * Most rows of each list a workspace file can hold (the tools' schema limits): a hostile 5 MB workspace file
+ * with 150,000 holders is cut to 1,000 like any other invalid row, and `import_workspace` lists what was left
+ * out. Keeps every downstream computation and the view's HTML bounded.
+ */
+const MAX_HOLDERS = 1000;
+const MAX_SAFES = 100;
+const MAX_HIRES = 200;
+const MAX_RAISES = 50;
+const MAX_ONEOFFS = 100;
+const MAX_INVESTORS = 1000;
 
 function repairHire(input: unknown): Hire | null {
   const h = dict(input);
@@ -404,9 +415,9 @@ function repairRunway(input: unknown, base: RunwayInput): RunwayInput {
     monthlyPayroll: Math.max(0, numOr(r.monthlyPayroll, base.monthlyPayroll)),
     monthlyOpex: Math.max(0, numOr(r.monthlyOpex, base.monthlyOpex)),
     opexGrowthPct: numOr(r.opexGrowthPct, base.opexGrowthPct),
-    hires: withRowIds(list(r.hires, repairHire), 'hires'),
-    raises: withRowIds(list(r.raises, repairCashEvent), 'raises'),
-    oneOffs: withRowIds(list(r.oneOffs, repairCashEvent), 'oneOffs'),
+    hires: withRowIds(list(r.hires, repairHire).slice(0, MAX_HIRES), 'hires'),
+    raises: withRowIds(list(r.raises, repairCashEvent).slice(0, MAX_RAISES), 'raises'),
+    oneOffs: withRowIds(list(r.oneOffs, repairCashEvent).slice(0, MAX_ONEOFFS), 'oneOffs'),
     horizonMonths: clamp(Math.round(numOr(r.horizonMonths, base.horizonMonths ?? 36)), 1, 120),
     startMonth: typeof r.startMonth === 'string' ? r.startMonth : base.startMonth,
   };
@@ -537,8 +548,8 @@ function repairCapTable(input: unknown, base: CapTableInput): CapTableInput {
   const c = dict(input);
   const list = <T>(v: unknown, repair: (row: unknown) => T | null): T[] =>
     Array.isArray(v) ? v.map(repair).filter((row): row is T => row !== null) : [];
-  const holders = withRowIds(list(c.holders, repairHolder), 'holders');
-  const safes = withRowIds(list(c.safes, repairSafe), 'safes');
+  const holders = withRowIds(list(c.holders, repairHolder).slice(0, MAX_HOLDERS), 'holders');
+  const safes = withRowIds(list(c.safes, repairSafe).slice(0, MAX_SAFES), 'safes');
   const round = dict(c.round);
   const repairedRound: PricedRound | null =
     numOr(round.preMoney) > 0 && numOr(round.investment) > 0
@@ -773,7 +784,7 @@ export function repairWorkspace(input: unknown): Workspace {
   const company = dict(w.company);
   const pipeline = dict(w.pipeline);
   const investors = Array.isArray(pipeline.investors)
-    ? withRowIds(pipeline.investors.map(repairInvestor).filter((i): i is Investor => i !== null), 'investors')
+    ? withRowIds(pipeline.investors.map(repairInvestor).filter((i): i is Investor => i !== null).slice(0, MAX_INVESTORS), 'investors')
     : [];
   return {
     version: 1,

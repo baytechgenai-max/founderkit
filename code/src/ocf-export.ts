@@ -148,6 +148,8 @@ export function pricedIssuances(shares: number, invested: number): Array<{ quant
 }
 
 const REL: Record<string, string> = { founder: 'FOUNDER', investor: 'INVESTOR', employee: 'EMPLOYEE', advisor: 'ADVISOR', other: 'OTHER' };
+/** The OCF relationship for a holder kind: own keys only (a hostile kind such as `constructor` is not one). */
+const relOf = (kind: unknown): string | undefined => (typeof kind === 'string' && Object.prototype.hasOwnProperty.call(REL, kind) ? REL[kind] : undefined);
 
 const slug = (s: string): string =>
   s
@@ -347,8 +349,8 @@ export function exportOcf(source: OcfExportSource, options: OcfExportOptions = {
   let common = 0;
   for (const row of live) {
     const { h, name } = row;
-    const kind = h.kind && REL[h.kind] ? h.kind : 'other';
-    const sh = addStakeholder(name, kind === 'investor' ? 'INSTITUTION' : 'INDIVIDUAL', REL[kind]!, num(h.proRataPct) > 0 ? [`Pro rata right (FounderKit): buys ${ocfNumeric(num(h.proRataPct))}% of its pro rata share of each priced round.`] : undefined);
+    const kind = relOf(h.kind) ? h.kind! : 'other';
+    const sh = addStakeholder(name, kind === 'investor' ? 'INSTITUTION' : 'INDIVIDUAL', relOf(kind)!, num(h.proRataPct) > 0 ? [`Pro rata right (FounderKit): buys ${ocfNumeric(num(h.proRataPct))}% of its pro rata share of each priced round.`] : undefined);
     if (nameCount.get(name) === 1) holderStakeholder.set(name, sh);
     if (num(h.proRataPct) > 0) proRataLines.push(`${name} ${ocfNumeric(num(h.proRataPct))}%`);
     if (typeof h.proRataGroup === 'string' && h.proRataGroup && h.proRataGroup !== h.id) groupNames.set(h.proRataGroup, [...(groupNames.get(h.proRataGroup) ?? []), name]);
@@ -399,7 +401,7 @@ export function exportOcf(source: OcfExportSource, options: OcfExportOptions = {
     for (const g of grants) {
       let sh = holderStakeholder.get(g.name) ?? grantStakeholder.get(g.name);
       if (!sh) {
-        sh = addStakeholder(g.name, 'INDIVIDUAL', REL[g.kind] ?? 'EMPLOYEE');
+        sh = addStakeholder(g.name, 'INDIVIDUAL', relOf(g.kind) ?? 'EMPLOYEE');
         grantStakeholder.set(g.name, sh);
       }
       optionGrantsWritten += 1;

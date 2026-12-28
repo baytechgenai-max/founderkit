@@ -199,14 +199,19 @@ const TEN = BigInt(10);
 const ZERO = BigInt(0);
 const ONE_DEC = TEN ** BigInt(10);
 const NUMERIC = /^[+-]?[0-9]+(\.[0-9]{1,10})?$/;
+/**
+ * Longest OCF Numeric read (sign, 309 whole digits, point and 10 decimals: every finite JavaScript double
+ * written out, 1e308 = 309 digits). A hostile 10 MB digit string is refused before BigInt sees it.
+ */
+const MAX_NUMERIC_CHARS = 330;
 
-/** Parses an OCF Numeric ("1000000.00", "+5", "0.0001"); null when it is not one. */
+/** Parses an OCF Numeric ("1000000.00", "+5", "0.0001"); null when it is not one (or is absurdly long). */
 export function parseOcfNumeric(v: unknown): bigint | null {
   let s: string;
   if (typeof v === 'string') s = v.trim();
   else if (typeof v === 'number' && Number.isFinite(v)) s = String(v);
   else return null;
-  if (!NUMERIC.test(s)) return null;
+  if (s.length > MAX_NUMERIC_CHARS || !NUMERIC.test(s)) return null;
   const neg = s.startsWith('-');
   const body = s.replace(/^[+-]/, '');
   const [whole, frac = ''] = body.split('.') as [string, string?];
@@ -243,6 +248,13 @@ const fmtAmt = (d: bigint, currency: string | null): string =>
 type Dict = Record<string, unknown>;
 const isDict = (v: unknown): v is Dict => !!v && typeof v === 'object' && !Array.isArray(v);
 const str = (v: unknown): string => (typeof v === 'string' ? v : '');
+/** A lookup in a plain object table by text from the file: own keys only, never `Object.prototype` members. */
+const own = <T>(table: Record<string, T>, key: string): T | undefined => (Object.prototype.hasOwnProperty.call(table, key) ? table[key] : undefined);
+/** Untrusted text echoed in a message, cut to a readable length (never the whole 10 MB cell). */
+const short = (v: unknown, max = 60): string => {
+  const s = typeof v === 'string' ? v : String(v ?? '');
+  return s.length > max ? `${s.slice(0, max - 1)}…` : s;
+};
 
 const FILE_TYPES = {
   OCF_MANIFEST_FILE: 'manifest',
@@ -266,8 +278,16 @@ const MANIFEST_LISTS: Array<[string, FileKind, string]> = [
   ['transactions_files', 'transactions', 'transactions'],
 ];
 
-/** Most errors listed one by one; the rest are counted. */
+/** Most errors listed one by one; counted, not saved. */
 const MAX_LISTED_ERRORS = 25;
+/**
+ * Bounds of one OCF package: 50 files, 25,000 records in all (stakeholders, stock classes, plans and transactions
+ * together) and 100 stock class splits. Real packages are far below these; a hostile 10 MB package is refused
+ * before it is replayed. Also bounds the zip reader's 500 entries and 20 MB.
+ */
+const MAX_OCF_FILES = 50;
+const MAX_OCF_ITEMS = 25_000;
+const MAX_SPLITS = 100;
 /** Bounds of the tools' schemas. */
 const MAX_HOLDERS = 1000;
 const MAX_SAFES = 100;
@@ -334,12 +354,16 @@ class Ctx {
   errors: string[] = [];
   excluded: OcfExcluded[] = [];
   notes: string[] = [];
+  private noteSet = new Set<string>();
   currencies = new Map<string, string>();
   error(text: string): void {
     this.errors.push(text);
   }
   note(text: string): void {
-    if (!this.notes.includes(text)) this.notes.push(text);
+    // A Set, not notes.includes: thousands of distinct notes would make every add scan all the earlier ones.
+    if (this.noteSet.has(text)) return;
+    this.noteSet.add(text);
+    this.notes.push(text);
   }
   /** Records a Monetary's currency; a second currency is an error (FounderKit has one per workspace). */
   money(v: unknown, where: string): bigint | null {
@@ -347,7 +371,7 @@ class Ctx {
     const amount = parseOcfNumeric(v.amount);
     const currency = str(v.currency).toUpperCase();
     if (amount === null) {
-      this.error(`${where}: the amount "${String(v.amount)}" is not a number.`);
+      this.error(`${where}: the amount "${short(v.amount)}" is not a number.`);
       return null;
     }
     if (currency && !this.currencies.has(currency)) this.currencies.set(currency, where);
@@ -355,18 +379,25 @@ class Ctx {
   }
 }
 
-const label = (tx: Tx): string => `${tx.type} "${tx.id}" (${tx.date})`;
+const label = (tx: Tx): string => `${short(tx.type, 60)} "${short(tx.id)}" (${short(tx.date, 20)})`;
 
 function readFiles(files: OcfFileInput[], ctx: Ctx): Map<FileKind, Array<{ name: string; doc: Dict }>> {
   const byKind = new Map<FileKind, Array<{ name: string; doc: Dict }>>();
+  let itemCount = 0;
+  let overItems = false;
+  if (files.length > MAX_OCF_FILES) {
+    ctx.error(`The package has ${files.length} files; FounderKit reads up to ${MAX_OCF_FILES} files in one package.`);
+    return byKind;
+  }
   files.forEach((file, i) => {
-    const name = file.name?.trim() || `file ${i + 1}`;
+    const name = short(file.name?.trim() || `file ${i + 1}`, 80);
     let doc: unknown = file.json;
     if (doc === undefined) {
       try {
         doc = JSON.parse((file.text ?? '').replace(/^\uFEFF/, ''));
-      } catch (err) {
-        ctx.error(`${name} is not valid JSON (${err instanceof Error ? err.message : String(err)}).`);
+      } catch {
+        // No parser detail (it quotes a snippet of the file's text: a secret in a wrongly picked file would be echoed).
+        ctx.error(`${name} is not valid JSON (check for a missing quote, comma or bracket).`);
         return;
       }
     }
@@ -374,14 +405,22 @@ function readFiles(files: OcfFileInput[], ctx: Ctx): Map<FileKind, Array<{ name:
       ctx.error(`${name} is not an OCF file: it has no "file_type".`);
       return;
     }
-    const kind = (FILE_TYPES as Record<string, FileKind | undefined>)[doc.file_type];
+    const kind = own(FILE_TYPES as Record<string, FileKind>, doc.file_type);
     if (!kind) {
-      ctx.error(`${name} has an unknown file_type "${doc.file_type}".`);
+      ctx.error(`${name} has an unknown file_type "${short(doc.file_type)}".`);
       return;
     }
-    if (kind !== 'manifest' && !Array.isArray(doc.items)) {
-      ctx.error(`${name} (${doc.file_type}) has no "items" list.`);
-      return;
+    if (kind !== 'manifest') {
+      if (!Array.isArray(doc.items)) {
+        ctx.error(`${name} (${short(doc.file_type)}) has no "items" list.`);
+        return;
+      }
+      itemCount += doc.items.length;
+      if (itemCount > MAX_OCF_ITEMS) {
+        if (!overItems) ctx.error(`The package has more than ${MAX_OCF_ITEMS.toLocaleString('en-US')} records; FounderKit reads up to ${MAX_OCF_ITEMS.toLocaleString('en-US')} records in one package.`);
+        overItems = true;
+        return;
+      }
     }
     byKind.set(kind, [...(byKind.get(kind) ?? []), { name, doc }]);
   });
@@ -450,7 +489,7 @@ function safeTerms(raw: Dict, ctx: Ctx, where: string): { kind: 'post-money' | '
     let discount: number | null = null;
     if (m.conversion_discount !== undefined) {
       const d = parseOcfNumeric(m.conversion_discount);
-      if (d === null || d < ZERO || d > ONE_DEC) ctx.error(`${where}: the discount "${String(m.conversion_discount)}" is not a fraction between 0 and 1.`);
+      if (d === null || d < ZERO || d > ONE_DEC) ctx.error(`${where}: the discount "${short(m.conversion_discount)}" is not a fraction between 0 and 1.`);
       else discount = toNum(d) * 100;
     }
     const timing = str(m.conversion_timing);
@@ -498,7 +537,7 @@ function noteTerms(raw: Dict, ctx: Ctx, where: string): { ratePct: number; start
   let ratePct = 0;
   if (r0) {
     const d = parseOcfNumeric(r0.rate);
-    if (d === null || d < ZERO || d > ONE_DEC) return { not: `its interest rate "${String(r0.rate)}" is not a fraction between 0 and 1` };
+    if (d === null || d < ZERO || d > ONE_DEC) return { not: `its interest rate "${short(r0.rate)}" is not a fraction between 0 and 1` };
     ratePct = toNum(d) * 100;
   }
   const start = r0 && dayNumber(str(r0.accrual_start_date)) !== null ? str(r0.accrual_start_date) : null;
@@ -506,7 +545,7 @@ function noteTerms(raw: Dict, ctx: Ctx, where: string): { ratePct: number; start
   let discount: number | null = null;
   if (m.conversion_discount !== undefined) {
     const d = parseOcfNumeric(m.conversion_discount);
-    if (d === null || d < ZERO || d > ONE_DEC) return { not: `its discount "${String(m.conversion_discount)}" is not a fraction between 0 and 1` };
+    if (d === null || d < ZERO || d > ONE_DEC) return { not: `its discount "${short(m.conversion_discount)}" is not a fraction between 0 and 1` };
     discount = toNum(d) * 100;
   }
   const said: string[] = [];
@@ -637,7 +676,7 @@ export function importOcf(files: OcfFileInput[]): OcfImport {
       continue;
     }
     const reserved = parseOcfNumeric(item.initial_shares_reserved);
-    if (reserved === null || reserved < ZERO) ctx.error(`Stock plan "${str(item.plan_name) || id}": initial_shares_reserved "${String(item.initial_shares_reserved)}" is not a number of shares.`);
+    if (reserved === null || reserved < ZERO) ctx.error(`Stock plan "${short(str(item.plan_name) || id)}": initial_shares_reserved "${short(item.initial_shares_reserved)}" is not a number of shares.`);
     plans.set(id, { id, name: str(item.plan_name) || id, reserved: reserved ?? ZERO, returned: ZERO, known: true });
   }
 
@@ -667,7 +706,7 @@ export function importOcf(files: OcfFileInput[]): OcfImport {
   // issuance of the shares it creates).
   const secs = new Map<string, Security>();
   for (const tx of txs) {
-    const family = ISSUANCES[tx.type];
+    const family = own(ISSUANCES, tx.type);
     if (!family) continue;
     const r = tx.raw;
     const secId = str(r.security_id);
@@ -693,12 +732,12 @@ export function importOcf(files: OcfFileInput[]): OcfImport {
     } else {
       if (r.quantity !== undefined) {
         issued = parseOcfNumeric(r.quantity);
-        if (issued === null) ctx.error(`${label(tx)}: quantity "${String(r.quantity)}" is not a number.`);
+        if (issued === null) ctx.error(`${label(tx)}: quantity "${short(r.quantity)}" is not a number.`);
       } else if (family !== 'warrant') {
         ctx.error(`${label(tx)} has no quantity.`);
       }
       if (family === 'equity') {
-        subtype = str(r.compensation_type) || PLAN_SECURITY_TYPES[str(r.plan_security_type)] || '';
+        subtype = str(r.compensation_type) || own(PLAN_SECURITY_TYPES, str(r.plan_security_type)) || '';
         if (!subtype) ctx.error(`${label(tx)} has no compensation_type.`);
       }
     }
@@ -725,14 +764,18 @@ export function importOcf(files: OcfFileInput[]): OcfImport {
 
   // Phase 2: everything else, in date order (file order within a day).
   const splits: Array<{ tx: Tx; classId: string; ratio: { num: bigint; den: bigint } }> = [];
+  let tooManySplits = false;
+  /** Transaction by id, for reissuances naming their split: one map, not a scan per reissuance. */
+  const txById = new Map<string, Tx>();
+  for (const tx of txs) if (!txById.has(tx.id)) txById.set(tx.id, tx);
   let vestingCount = 0;
   let authorizedCount = 0;
   let partialNoBalance = 0;
-  const ordered = txs.filter((t) => !ISSUANCES[t.type]).sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : a.index - b.index));
+  const ordered = txs.filter((t) => !own(ISSUANCES, t.type)).sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : a.index - b.index));
 
   const familyOf = (type: string): Family | null => {
     const m = /^TX_(STOCK|EQUITY_COMPENSATION|CONVERTIBLE|WARRANT)_/.exec(type);
-    return m ? FAMILY_OF[m[1]!]! : null;
+    return m ? own(FAMILY_OF, m[1]!)! : null;
   };
   /** The security a transaction acts on, if it is outstanding and of the right family. */
   const target = (tx: Tx, family: Family): Security | null => {
@@ -759,7 +802,7 @@ export function importOcf(files: OcfFileInput[]): OcfImport {
   const qtyOf = (tx: Tx, field: string, isMoney = false): bigint | null => {
     const v = isMoney ? ctx.money(tx.raw[field], label(tx)) : parseOcfNumeric(tx.raw[field]);
     if (v === null) {
-      if (!isMoney) ctx.error(`${label(tx)}: ${field} "${String(tx.raw[field] ?? '')}" is not a number.`);
+      if (!isMoney) ctx.error(`${label(tx)}: ${short(field, 40)} "${short(tx.raw[field])}" is not a number.`);
       return null;
     }
     if (v < ZERO) {
@@ -771,6 +814,19 @@ export function importOcf(files: OcfFileInput[]): OcfImport {
   const close = (sec: Security, tx: Tx): void => {
     sec.remaining = ZERO;
     sec.closedOn = tx.date;
+  };
+  /**
+   * Sets `child.successorOf = parent` unless that would close a loop (parent already follows child, directly
+   * or through other securities): a package with A -> B and B -> A used to make the pool replay walk forever.
+   */
+  const linkSuccessor = (child: Security, parent: Security, tx: Tx | null): void => {
+    for (let p: Security | null = parent; p; p = p.successorOf) {
+      if (p === child) {
+        ctx.error(`${tx ? `${label(tx)}: ` : ''}security "${short(child.id)}" cannot follow "${short(parent.id)}": they would form a cycle of successors.`);
+        return;
+      }
+    }
+    child.successorOf = parent;
   };
   const unit = (sec: Security): string => (sec.family === 'convertible' ? 'of' : 'shares of');
   const show = (sec: Security, d: bigint): string => (sec.family === 'convertible' ? fmtAmt(d, [...ctx.currencies.keys()][0] ?? null) : fmtQty(d));
@@ -785,7 +841,7 @@ export function importOcf(files: OcfFileInput[]): OcfImport {
       else {
         if (family !== 'any' && s.family !== family) ctx.error(`${label(tx)}: resulting security "${id}" is ${FAMILY_WORD[s.family]}, not ${FAMILY_WORD[family]}.`);
         if (s.date !== tx.date && s.date > tx.date) ctx.error(`${label(tx)}: resulting security "${id}" is issued later (${s.date}).`);
-        s.successorOf = source;
+        linkSuccessor(s, source, tx);
         found.push(s);
       }
     }
@@ -831,7 +887,7 @@ export function importOcf(files: OcfFileInput[]): OcfImport {
           ctx.error(`${label(tx)}: the balance security "${balanceId}" holds ${show(sec, bal.issued ?? ZERO)}, but ${show(sec, rem)} - ${show(sec, q)} = ${show(sec, rem - q)} were left.`);
         }
         if (bal.stakeholderId !== sec.stakeholderId) ctx.error(`${label(tx)}: the balance security "${balanceId}" belongs to another stakeholder.`);
-        bal.successorOf = sec;
+        linkSuccessor(bal, sec, tx);
       }
       close(sec, tx);
       return;
@@ -924,10 +980,11 @@ export function importOcf(files: OcfFileInput[]): OcfImport {
         if (results.length) {
           const got = sumIssued(results);
           if (splitId) {
-            const split = txs.find((x) => x.id === splitId && x.type === 'TX_STOCK_CLASS_SPLIT');
-            const ratio = split ? readRatio(split.raw.split_ratio, label(split), ctx) : null;
-            if (!split) ctx.error(`${label(tx)} names split "${splitId}", which is not a stock class split in the package.`);
-            else if (str(split.raw.stock_class_id) !== sec.classId) ctx.error(`${label(tx)} names split "${splitId}" of another stock class.`);
+            const split = txById.get(splitId);
+            const splitOk = split && split.type === 'TX_STOCK_CLASS_SPLIT' ? split : undefined;
+            const ratio = splitOk ? readRatio(splitOk.raw.split_ratio, label(splitOk), ctx) : null;
+            if (!splitOk) ctx.error(`${label(tx)} names split "${short(splitId)}", which is not a stock class split in the package.`);
+            else if (str(splitOk.raw.stock_class_id) !== sec.classId) ctx.error(`${label(tx)} names split "${short(splitId)}" of another stock class.`);
             else if (ratio && got * ratio.den !== rem * ratio.num) {
               ctx.error(`${label(tx)}: ${fmtQty(rem)} shares split ${fmtQty(ratio.num)}-for-${fmtQty(ratio.den)} are ${fmtQty((rem * ratio.num) / ratio.den)}, but the reissued securities hold ${fmtQty(got)}.`);
             }
@@ -954,7 +1011,7 @@ export function importOcf(files: OcfFileInput[]): OcfImport {
           });
         } else {
           if (result.issued !== total) ctx.error(`${label(tx)}: the consolidated security "${resultId}" holds ${fmtQty(result.issued ?? ZERO)}, but the securities it replaces held ${fmtQty(total)}.`);
-          if (sources[0]) result.successorOf = sources[0];
+          if (sources[0]) linkSuccessor(result, sources[0], tx);
         }
         for (const s of sources) close(s, tx);
         break;
@@ -990,7 +1047,7 @@ export function importOcf(files: OcfFileInput[]): OcfImport {
         if (balanceId) {
           const bal = secs.get(balanceId);
           if (!bal) ctx.error(`${label(tx)}: the balance convertible "${balanceId}" is not in the package.`);
-          else bal.successorOf = sec;
+          else linkSuccessor(bal, sec, tx);
         }
         close(sec, tx);
         break;
@@ -1012,8 +1069,13 @@ export function importOcf(files: OcfFileInput[]): OcfImport {
       case 'TX_STOCK_CLASS_SPLIT': {
         const classId = str(r.stock_class_id);
         const ratio = readRatio(r.split_ratio, label(tx), ctx);
-        if (!classes.has(classId)) ctx.error(`${label(tx)} splits stock class "${classId}", which is not in the stock classes file.`);
-        else if (ratio) splits.push({ tx, classId, ratio });
+        if (!classes.has(classId)) ctx.error(`${label(tx)} splits stock class "${short(classId)}", which is not in the stock classes file.`);
+        else if (ratio) {
+          if (splits.length >= MAX_SPLITS) {
+            if (!tooManySplits) ctx.error(`The package has more than ${MAX_SPLITS} stock class splits; FounderKit reads up to ${MAX_SPLITS} splits in one package.`);
+            tooManySplits = true;
+          } else splits.push({ tx, classId, ratio });
+        }
         break;
       }
       case 'TX_STOCK_CLASS_CONVERSION_RATIO_ADJUSTMENT': {
@@ -1084,7 +1146,7 @@ export function importOcf(files: OcfFileInput[]): OcfImport {
     if (multipleRaw === undefined) said.push('no liquidation_preference_multiple, read as 1x');
     else {
       const m = parseOcfNumeric(multipleRaw);
-      if (m === null || m < ZERO || toNum(m) > 10) ctx.error(`Stock class "${c.name}": liquidation_preference_multiple "${String(multipleRaw)}" is not a multiple from 0 to 10.`);
+      if (m === null || m < ZERO || toNum(m) > 10) ctx.error(`Stock class "${short(c.name)}": liquidation_preference_multiple "${short(multipleRaw)}" is not a multiple from 0 to 10.`);
       else multiple = toNum(m);
     }
     const capRaw = c.raw.participation_cap_multiple;
@@ -1093,7 +1155,7 @@ export function importOcf(files: OcfFileInput[]): OcfImport {
     if (capRaw === undefined) said.push('non-participating (OCF has no participation field, and no participation cap is given)');
     else {
       const cap = parseOcfNumeric(capRaw);
-      if (cap === null || cap < ZERO || toNum(cap) > 20) ctx.error(`Stock class "${c.name}": participation_cap_multiple "${String(capRaw)}" is not a multiple from 0 to 20.`);
+      if (cap === null || cap < ZERO || toNum(cap) > 20) ctx.error(`Stock class "${short(c.name)}": participation_cap_multiple "${short(capRaw)}" is not a multiple from 0 to 20.`);
       else if (toNum(cap) > multiple) {
         participating = true;
         participationCap = toNum(cap);
@@ -1260,18 +1322,26 @@ export function importOcf(files: OcfFileInput[]): OcfImport {
   // The unissued pool, by OCF-Tools' rules: a plan's reserve (the last pool adjustment replaces
   // it) less every grant or stock issuance that names the plan, once per security (a balance or
   // a resulting security carries the charge of the one it replaces), plus explicit returns.
-  for (const s of secs.values()) if (s.planId && (s.family === 'equity' || s.family === 'stock')) planOf(s.planId);
+  // One pass over the securities to total each plan's drawn shares (was plans x securities: quadratic).
+  const drawnByPlan = new Map<string, bigint>();
+  const steps = secs.size + 1;
+  for (const s of secs.values()) {
+    if (!s.planId || (s.family !== 'equity' && s.family !== 'stock')) continue;
+    planOf(s.planId);
+    let carried = false;
+    let n = 0;
+    for (let p = s.successorOf; p && n < steps; p = p.successorOf, n += 1) {
+      if (p.planId === s.planId) {
+        carried = true;
+        break;
+      }
+    }
+    if (!carried) drawnByPlan.set(s.planId, (drawnByPlan.get(s.planId) ?? ZERO) + (s.issued ?? ZERO));
+  }
   let pool: bigint | null = ZERO;
   const unknownPlans: string[] = [];
   for (const plan of plans.values()) {
-    let drawn = ZERO;
-    for (const s of secs.values()) {
-      if (s.planId !== plan.id || (s.family !== 'equity' && s.family !== 'stock')) continue;
-      let carried = false;
-      for (let p = s.successorOf; p; p = p.successorOf) if (p.planId === plan.id) carried = true;
-      if (!carried) drawn += s.issued ?? ZERO;
-    }
-    drawn -= plan.returned;
+    const drawn = (drawnByPlan.get(plan.id) ?? ZERO) - plan.returned;
     if (!plan.known || plan.reserved === null) {
       unknownPlans.push(plan.id);
       continue;

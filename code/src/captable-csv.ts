@@ -27,7 +27,7 @@ import {
   type HolderKind,
   type OptionGrant,
 } from './captable';
-import { readCsvRows } from './csv';
+import { guardCsvFormula, readCsvRows, unguardCsvFormula } from './csv';
 
 /** The header row, in its stable order. Documented in README.md. */
 export const CAPTABLE_CSV_COLUMNS = [
@@ -82,10 +82,15 @@ export interface CapTableCsvImport {
 }
 
 /**
- * A CSV cell: quoted when it contains a comma, quote, CR or LF, or has leading or trailing white space.
- * Shared with `exportFinancialsCsv` so every export quotes the same way.
+ * A CSV cell: guarded against spreadsheet formula injection (`=`, `+`, `-`, `@`, tab or CR at the start get a
+ * leading single quote, always in double quotes so the import can tell), and quoted when it contains a comma,
+ * quote, CR or LF, or has leading or trailing white space. Shared with `exportFinancialsCsv` so every export
+ * quotes the same way; `parseCapTableCsv` and `parseHoldersCsv` take the guard off again.
  */
-export const csvQuoteCell = (value: string): string => (/^[\s]|[\s]$|[",\r\n]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value);
+export const csvQuoteCell = (value: string): string => {
+  const guarded = guardCsvFormula(value);
+  return guarded !== value || /^[\s]|[\s]$|[",\r\n]/.test(guarded) ? `"${guarded.replace(/"/g, '""')}"` : guarded;
+};
 const quoteCell = csvQuoteCell;
 
 const numberText = (n: unknown): string => (typeof n === 'number' && Number.isFinite(n) ? String(n) : '0');
@@ -229,7 +234,8 @@ export function parseCapTableCsv(text: string): CapTableCsvImport {
     }
     const cell = (col: CapTableCsvColumn): string => {
       const i = at[col];
-      return i === undefined ? '' : (rawCells[i] ?? '');
+      // The export's formula guard (`'` then `=`/`+`/`-`/`@`/tab/CR, quoted) comes off here.
+      return i === undefined ? '' : unguardCsvFormula(rawCells[i] ?? '', row.quoted[i] === true);
     };
     const rowErrors: string[] = [];
     const bad = (message: string): void => void rowErrors.push(`Line ${line}: ${message}`);
