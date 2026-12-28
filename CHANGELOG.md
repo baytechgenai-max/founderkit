@@ -4,6 +4,29 @@ All notable changes are listed here. Versions follow semantic versioning.
 
 ## 0.1.0 (unreleased)
 
+- **View startup race (slow hosts)** (round 49, 2026-12-28): the view's 1.5 s fallback reload (`fk_get_state`, for hosts
+  that re-mount a view without replaying the tool result) could overwrite a tool result that arrived while that reload
+  was in flight: on a slow or loaded host the view switched back to the Overview after the model had opened a view
+  (runway, cap table, ...). The fallback reply is now ignored when the state is already set (`frontend/src/main.ts`);
+  `backend/scripts/view-e2e.mjs` holds the fallback reply until after the model's result and checks the view stays put.
+- **Workspace file recovery, empty-label repair and file safety** (round 49, 2026-12-28): a workspace file saved
+  with a leading UTF-8 BOM (an editor such as Windows Notepad saves one) is accepted — `parseWorkspaceFile` and the
+  store's `Store.read` strip it before reading the JSON, so a BOM-prefixed export imports (`import_workspace` and the
+  web demo's Import) and a BOM-prefixed `workspace.json` loads its rows instead of being kept as corrupt; the bytes
+  on disk stay as they are until the next save, and a BOM with nothing after it is an empty file. CRLF line endings
+  were already fine. `repairWorkspace` now leaves out a shareholder with an empty name, a SAFE or convertible note
+  with an empty investor (the tool schemas require at least one character, so such a row could never be saved back;
+  an option grant row being filled in keeps its empty holder, as the view saves it) — `import_workspace` lists them
+  in its `Left out:` lines. No change to the file format, the tool list or the maths. New tests: an exported file cut
+  off at every offset, a `workspace.json` cut off at interesting points (the sample is shown, the file is untouched,
+  and the next save keeps it as `workspace.json.corrupt-*`), older or wrong-typed sections and unknown top-level
+  keys, a save whose rename fails leaving the old `workspace.json` byte for byte the same with no temp file or lock,
+  and a leftover `.tmp` file from a crashed save cleaned by the next `import_workspace` save. Browser checks: the
+  Grant planner at 390 px (the panel fits, no two controls or blocks overlap, every control stays inside the
+  viewport, both tables in named focusable scroll regions) and keyboard-only Enter on Add and on a row's remove
+  button (`browser-check.mjs`); a cut-off workspace file refused with plain text and no stack in the view, and the
+  Grant planner at 390 px inside the real host (`view-e2e.mjs`); a cut-off file refused, a BOM-prefixed file and a
+  blank-name row imported, and the exported file importing back (`infra/web-demo/check.mjs`).
 - **Workspace file export and import (`export_workspace`, `import_workspace`)** (round 48, 2026-12-28): the whole
   workspace as one portable JSON file — the file an install keeps at `~/.founderkit/workspace.json` and the one the
   web demo's Export downloads (`founderkit-<company>-<date>.json`). `export_workspace` (read-only) attaches it as

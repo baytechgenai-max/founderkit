@@ -183,6 +183,8 @@ describe('parseWorkspaceFile: what is a FounderKit workspace file', () => {
     expect(errors('{"version":2,"company":{"name":"X"}}')).toEqual(['This workspace file has version 2; this FounderKit reads version 1.']);
     expect(errors('{"version":"1","company":{"name":"X"}}')).toEqual(['This workspace file has version "1"; this FounderKit reads version 1.']);
     expect(errors('{"version":0,"company":{}}')).toEqual(['This workspace file has version 0; this FounderKit reads version 1.']);
+    expect(errors('{"version":null,"company":{}}')).toEqual(['This workspace file has version null; this FounderKit reads version 1.']);
+    expect(errors('{"version":true,"company":{}}')).toEqual(['This workspace file has version true; this FounderKit reads version 1.']);
   });
 
   it('refuses a section that is not a JSON object and lists every one of them', () => {
@@ -195,6 +197,40 @@ describe('parseWorkspaceFile: what is a FounderKit workspace file', () => {
       'The pipeline section must be a JSON object (found a boolean).',
       'The updates section must be a JSON object (found a string).',
     ]);
+  });
+
+  it('accepts a file saved with a UTF-8 BOM (Windows Notepad) and CRLF line endings, and a BOM alone is empty', () => {
+    const text = exportWorkspaceFile(FULL, { asOf: '2026-12-28' }).text;
+    const bom = `\uFEFF${text}`;
+    const r = parseWorkspaceFile(bom);
+    expect(r.ok).toBe(true);
+    if (r.ok) expect(r.file).toEqual(JSON.parse(text));
+    expect(parseWorkspaceFile(bom.replace(/\n/g, '\r\n')).ok).toBe(true);
+    expect(parseWorkspaceFile(bom.replace(/\n/g, '\r\n')).ok && parseWorkspaceFile(bom.replace(/\n/g, '\r\n'))).toEqual(r);
+    // A BOM with nothing after it is an empty file, as is a BOM and spaces.
+    expect(errors('\uFEFF')).toEqual(['The workspace file is empty.']);
+    expect(errors('\uFEFF  \r\n')).toEqual(['The workspace file is empty.']);
+    // Only a leading BOM is stripped: one inside the text is still not JSON.
+    expect(errors(text.replace('{', '{\uFEFF'))[0]).toMatch(/^That is not valid JSON: /);
+  });
+
+  it('refuses an exported file cut off at any point, with one plain reason and never a throw', () => {
+    // Every prefix that lost at least one character of content is refused; the full text minus only its final
+    // newline is the whole document and still parses.
+    const full = exportWorkspaceFile(FULL, { asOf: '2026-12-28' }).text;
+    const text = full.replace(/\n$/, '');
+    expect(parseWorkspaceFile(text).ok).toBe(true);
+    for (let i = 1; i < text.length; i++) {
+      let r: ReturnType<typeof parseWorkspaceFile> | undefined;
+      expect(() => (r = parseWorkspaceFile(text.slice(0, i)))).not.toThrow();
+      expect(r!.ok, `cut at ${i}`).toBe(false);
+      if (r && !r.ok) {
+        expect(r.errors, `cut at ${i}`).toHaveLength(1);
+        expect(r.errors[0], `cut at ${i}`).toMatch(/^That is not valid JSON: /);
+        // One plain sentence: no stack trace, no multi-line error.
+        expect(r.errors[0], `cut at ${i}`).not.toMatch(/\n\s+at |Error:.*\n/);
+      }
+    }
   });
 
   it('pins the version and the size limit', () => {

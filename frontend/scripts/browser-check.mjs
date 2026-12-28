@@ -925,6 +925,30 @@ async function grantPlanner(page) {
   check('grant planner: a seeded plan opens with its rows, grants table, dilution and add button', start.open && start.rows === 2 && start.table && start.effect && start.apply === 'Add 2 planned grants to my option grants' && /186,620/.test(start.total), start);
   const fit = await page.eval(`({ sw: document.documentElement.scrollWidth, w: window.innerWidth })`);
   check('grant planner: fits a 390 px phone (the tables scroll inside their own region)', fit.sw <= fit.w + 1, fit);
+  // 390 px layout: no two controls (or two blocks) overlap, every control stays inside the viewport, the panel fits,
+  // and both tables scroll inside named focusable regions.
+  const phone = await page.eval(`(() => {
+    const panel = document.getElementById('grant-planner');
+    const vis = (el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 ? r : null; };
+    const controls = [...panel.querySelectorAll('input, select, button')].map((el) => ({ el, id: el.id || el.tagName, r: vis(el) })).filter((c) => c.r);
+    const blocks = [...panel.querySelectorAll('.grantrow, .gp-actions, .gp-tiles, .gp-list, .gp-notes')].map((el) => ({ el, id: el.id || el.className || el.tagName, r: vis(el) })).filter((c) => c.r);
+    const hit = (a, b) => Math.min(a.right, b.right) - Math.max(a.left, b.left) > 0.5 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 0.5;
+    // A parent and its child contain each other by design; only unrelated boxes must not intersect.
+    const pair = (list) => { const out = []; for (let i = 0; i < list.length; i++) for (let j = i + 1; j < list.length; j++) { const a = list[i], b = list[j]; if (a.el.contains(b.el) || b.el.contains(a.el)) continue; if (hit(a.r, b.r)) out.push([a.id, b.id]); } return out; };
+    const pr = panel.getBoundingClientRect();
+    const regions = [...panel.querySelectorAll('[role=region]')].map((r) => ({ label: r.getAttribute('aria-label') ?? '', tab: r.getAttribute('tabindex') ?? '' }));
+    return { iw: innerWidth, sw: document.documentElement.scrollWidth, controls: controls.length, blocks: blocks.length,
+      controlOverlaps: pair(controls), blockOverlaps: pair(blocks),
+      outside: controls.filter((c) => c.r.left < -1 || c.r.right > innerWidth + 1).map((c) => c.id),
+      panel: { l: pr.left, r: pr.right }, regions };
+  })()`);
+  check(
+    'grant planner: at 390 px the panel fits, no two controls or blocks overlap, every control stays inside the viewport and both tables are named focusable regions',
+    phone.sw <= phone.iw + 1 && phone.controls >= 20 && phone.blocks >= 6 && phone.controlOverlaps.length === 0 && phone.blockOverlaps.length === 0 &&
+      phone.outside.length === 0 && phone.panel.l >= -1 && phone.panel.r <= phone.iw + 1 && phone.regions.length === 2 &&
+      phone.regions.every((r) => r.tab === '0' && /scrollable/.test(r.label)),
+    phone,
+  );
 
   // A typed edit commits on Tab: the plan, the tiles and the status (announced) update, and Tab keeps moving.
   await page.click('#gp-r2-amount');
@@ -1008,6 +1032,22 @@ async function grantPlanner(page) {
   const regionsOk = desktop.regions.length === 2 && desktop.regions.every((r) => r.tab === '0' && /scrollable/.test(r.label));
   check('grant planner: at 1280 px the panel fits, its tables scroll inside two named focusable regions and the plan keeps its rows and tiles', desktop.sw <= desktop.w + 1 && desktop.rows === 2 && desktop.tiles === 4 && regionsOk, desktop);
   await page.viewport(390, 800, false);
+
+  // Keyboard only (no pointer): Enter on Add adds a row and focuses its name field; Enter on that row's remove button
+  // removes it and moves focus to the next remove button — the native button behaviour a keyboard user relies on.
+  await page.goto('?ui=classic&grantplan', '#captable');
+  await page.eval(`document.getElementById('gp-add').focus()`);
+  await page.key('Enter', 'Enter', 13);
+  const kAdded = await page.eval(`({ rows: document.querySelectorAll('#grant-planner .gprow').length, focus: document.activeElement?.id ?? '', status: document.querySelector('[data-status]')?.textContent ?? '' })`);
+  await page.eval(`document.getElementById('gp-r3-remove').focus()`);
+  await page.key('Enter', 'Enter', 13);
+  const kRemoved = await page.eval(`({ rows: document.querySelectorAll('#grant-planner .gprow').length, focus: document.activeElement?.id ?? '', status: document.querySelector('[data-status]')?.textContent ?? '' })`);
+  check(
+    'grant planner: from the keyboard, Enter on Add adds a row and focuses its name field, and Enter on its remove button removes it',
+    kAdded.rows === 3 && kAdded.focus === 'gp-r3-name' && /Added a planned hire/.test(kAdded.status) &&
+      kRemoved.rows === 2 && kRemoved.focus === 'gp-r2-remove' && /Removed the planned hire/.test(kRemoved.status),
+    { kAdded, kRemoved },
+  );
 }
 
 const suites = { clickSwallow, tabFlow, liveRegion, keyboard, layouts, responsive, longText, a11y, axe, fieldErrors, whatIf, recentViews, shareRounding, hostSave, grantPlanner };

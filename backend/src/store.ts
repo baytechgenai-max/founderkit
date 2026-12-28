@@ -278,7 +278,9 @@ const maturityFirst = (issue: unknown, maturity: unknown): boolean => {
 
 function repairHolder(input: unknown): Holder | null {
   const h = dict(input);
-  if (typeof h.name !== 'string') return null;
+  // An empty name is no name: the tool schemas require at least one character (z.string().min(1)), and a hand-edited
+  // or imported row with `name: ""` could never be saved back. Left out like a row with no name at all.
+  if (typeof h.name !== 'string' || h.name === '') return null;
   const preferred = repairPreferred(h.preferred);
   return {
     id: strOr(h.id) || undefined,
@@ -292,7 +294,7 @@ function repairHolder(input: unknown): Holder | null {
 
 function repairSafe(input: unknown): Safe | null {
   const s = dict(input);
-  if (typeof s.investor !== 'string') return null;
+  if (typeof s.investor !== 'string' || s.investor === '') return null;
   return {
     id: strOr(s.id) || undefined,
     investor: strOr(s.investor, 'SAFE').slice(0, 80),
@@ -308,7 +310,7 @@ function repairSafe(input: unknown): Safe | null {
  *  Anti-dilution and MFN (2026-12-22) are stored only when set, so older files keep their revisions. */
 export function repairNote(input: unknown): ConvertibleNote | null {
   const n = dict(input);
-  if (typeof n.investor !== 'string') return null;
+  if (typeof n.investor !== 'string' || n.investor === '') return null;
   return {
     id: strOr(n.id) || undefined,
     investor: strOr(n.investor, 'Note').slice(0, 80),
@@ -1140,7 +1142,9 @@ export class Store {
       return { ws: this.unsavedSample(), corrupt: false };
     }
     try {
-      return { ws: repairWorkspace(JSON.parse(text)), corrupt: false };
+      // A leading UTF-8 BOM (an editor such as Windows Notepad saves one) is not part of the JSON; the bytes
+      // on disk stay as they are until a save writes the store's own text.
+      return { ws: repairWorkspace(JSON.parse(text.charCodeAt(0) === 0xfeff ? text.slice(1) : text)), corrupt: false };
     } catch {
       // Left as it is: the first save keeps it as a backup (`apply`) before writing the sample.
       return { ws: this.unsavedSample(), corrupt: true };

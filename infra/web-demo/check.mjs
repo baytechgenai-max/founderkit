@@ -1173,6 +1173,35 @@ try {
   const refused = await op.locator('#own-status').filter({ hasText: /not a FounderKit workspace/ }).innerText({ timeout: 10000 }).catch(() => '');
   check('a file that is not a workspace is refused and nothing is replaced', /nothing was imported/.test(refused) && /Acme Robotics/.test(await h1Of()), refused);
 
+  // Round 49: a workspace file cut off mid-file is refused in plain words (no stack) and nothing is replaced; a file
+  // saved with a UTF-8 BOM (Windows Notepad) imports, and a shareholder row with an empty name is left out by the
+  // shared repair. The exported file then still imports back.
+  const cutPath = path.join(SHOTS, 'own-export-cut.json');
+  const exportText = readFileSync(exportPath, 'utf8');
+  writeFileSync(cutPath, exportText.slice(0, Math.floor(exportText.length / 2)));
+  await op.locator('#own-import').setInputFiles(cutPath);
+  const cutRefused = await op.locator('#own-status').filter({ hasText: /is not a JSON file/ }).innerText({ timeout: 10000 }).catch(() => '');
+  check(
+    'a workspace file cut off mid-file is refused in plain words, with no stack, and nothing is replaced',
+    /own-export-cut\.json is not a JSON file; nothing was imported\./.test(cutRefused) && !/\n\s+at |Error:/.test(cutRefused) && /Acme Robotics/.test(await h1Of()),
+    cutRefused,
+  );
+  const bomPath = path.join(SHOTS, 'own-export-bom.json');
+  const bomRaw = JSON.parse(exportText);
+  bomRaw.company = { ...bomRaw.company, name: 'Bom Co' };
+  bomRaw.capTable = { ...bomRaw.capTable, holders: [{ id: 'h1', name: 'Founder', kind: 'founder', shares: 1_000_000 }, { id: 'h2', name: '', kind: 'founder', shares: 50 }] };
+  writeFileSync(bomPath, `\uFEFF${JSON.stringify(bomRaw, null, 2)}\n`);
+  await opNavigate(() => op.locator('#own-import').setInputFiles(bomPath), 'own');
+  const bomImported = { h1: await h1Of(), status: await op.locator('#own-status').innerText() };
+  check(
+    'a file saved with a UTF-8 BOM (Windows Notepad) imports, and a shareholder row with an empty name is left out',
+    /Bom Co/.test(bomImported.h1) && /Imported Bom Co from own-export-bom\.json: 1 shareholder, \d+ investors?, .*It replaced what was here\./.test(bomImported.status),
+    bomImported,
+  );
+  await opNavigate(() => op.locator('#own-import').setInputFiles(exportPath), 'own');
+  const restoredAgain = { h1: await h1Of(), status: await op.locator('#own-status').innerText() };
+  check('the exported workspace file imports back after the refusals', /Acme Robotics/.test(restoredAgain.h1) && /Imported Acme Robotics from own-export\.json/.test(restoredAgain.status), restoredAgain);
+
   // Round 12: the cap table as an Open Cap Table Format package, the standard Carta, Pulley and lawyers' systems
   // import. A cap table with a founder, a preferred seed investor, options, a pool and a SAFE; "Download the cap
   // table as OCF" saves the .ocf.zip from the page (the server in the page builds it, nothing leaves the browser),

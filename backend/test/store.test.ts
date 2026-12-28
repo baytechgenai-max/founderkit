@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
@@ -197,6 +197,140 @@ describe('store', () => {
     ]);
     // A file without offers gets no offers key (its revision does not change).
     expect(repairWorkspace({ capTable: { holders: [] } }).capTable).not.toHaveProperty('offers');
+  });
+});
+
+describe('destroyed, cut-off and older workspace files (round 49)', () => {
+  it('reads a workspace.json saved with a UTF-8 BOM (Windows Notepad), leaves it alone on read, and the next save writes plain JSON', async () => {
+    const dir = tmp();
+    const seed = new Store(dir);
+    await seed.update((w) => {
+      w.isSample = false;
+      w.company.name = 'Notepad Co';
+      w.capTable.holders = [{ id: 'h1', name: 'Ada', kind: 'founder', shares: 1_000 }];
+    });
+    const plain = readFileSync(seed.file, 'utf8');
+    const bom = Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(plain, 'utf8')]);
+    writeFileSync(seed.file, bom);
+    const ws = await seed.load();
+    expect(ws.isSample).toBe(false);
+    expect(ws.company.name).toBe('Notepad Co');
+    expect(ws.capTable.holders.map((h) => h.name)).toEqual(['Ada']);
+    // Reading changed nothing: the BOM is still there (a read never writes).
+    expect(readFileSync(seed.file).equals(bom)).toBe(true);
+    // The next save writes the store's own bytes (no BOM) and keeps no corrupt backup.
+    await seed.update((w) => void (w.runway.cash = 12_345));
+    expect(readFileSync(seed.file)[0]).toBe('{'.charCodeAt(0));
+    expect(JSON.parse(readFileSync(seed.file, 'utf8')).runway.cash).toBe(12_345);
+    expect(readdirSync(dir).filter((f) => f.includes('.corrupt-') || f.endsWith('.tmp') || f.endsWith('.lock'))).toEqual([]);
+  });
+
+  it('reads a workspace.json cut off at any point as the sample without touching it, then keeps the cut-off file as a backup on the next save', async () => {
+    const dir = tmp();
+    const seed = new Store(dir);
+    await seed.update((w) => {
+      w.isSample = false;
+      w.company.name = 'Cut Off Co';
+      w.capTable.holders = [{ id: 'h1', name: 'Ada', kind: 'founder', shares: 1_000 }];
+    });
+    const good = readFileSync(seed.file, 'utf8').replace(/\n$/, '');
+    // The whole document without its final newline is still the workspace.
+    const fullHome = tmp();
+    const fullStore = new Store(fullHome);
+    mkdirSync(fullHome, { recursive: true });
+    writeFileSync(fullStore.file, good);
+    expect((await fullStore.load()).company.name).toBe('Cut Off Co');
+    // Every cut that drops content: start, 1 char, mid-key, mid-string, mid-row, just before the end.
+    const cuts = [0, 1, 2, 17, Math.floor(good.length * 0.25), Math.floor(good.length * 0.5), Math.floor(good.length * 0.75), good.length - 2, good.length - 1];
+    for (const cut of cuts) {
+      const home = tmp();
+      const store = new Store(home);
+      const text = good.slice(0, cut);
+      writeFileSync(store.file, text);
+      const ws = await store.load();
+      expect(ws.isSample, `cut at ${cut}`).toBe(true);
+      expect(ws.capTable.holders.length).toBeGreaterThan(0); // the bundled sample, not an empty workspace
+      expect(readdirSync(home), `cut at ${cut} after read`).toEqual(['workspace.json']);
+      expect(readFileSync(store.file, 'utf8'), `cut at ${cut}`).toBe(text);
+      await store.update((w) => void (w.runway.cash = 4_321));
+      const backups = readdirSync(home).filter((f) => f.startsWith('workspace.json.corrupt-'));
+      expect(backups, `cut at ${cut}`).toHaveLength(1);
+      expect(readFileSync(path.join(home, backups[0]!), 'utf8')).toBe(text);
+      expect(JSON.parse(readFileSync(store.file, 'utf8')).runway.cash).toBe(4_321);
+      expect(readdirSync(home).filter((f) => f.endsWith('.tmp') || f.endsWith('.lock'))).toEqual([]);
+    }
+  });
+
+  it('a save whose rename fails leaves the old workspace.json byte for byte the same, with no temp file or lock left', async () => {
+    const { promises } = await import('node:fs');
+    const dir = tmp();
+    const store = new Store(dir);
+    await store.update((w) => {
+      w.isSample = false;
+      w.company.name = 'Old Co';
+      w.runway.cash = 1_234;
+    });
+    const before = readFileSync(store.file);
+    const rename = vi.spyOn(promises, 'rename').mockRejectedValueOnce(Object.assign(new Error('no space left'), { code: 'ENOSPC' }));
+    try {
+      await expect(store.update((w) => void (w.runway.cash = 9_999))).rejects.toThrow(/^Not saved: /);
+    } finally {
+      rename.mockRestore();
+    }
+    // Atomic replace: the old file was never written to, and the temp copy is gone.
+    expect(readFileSync(store.file).equals(before)).toBe(true);
+    expect(readdirSync(dir).filter((f) => f.endsWith('.tmp') || f.endsWith('.lock'))).toEqual([]);
+    expect(JSON.parse(readFileSync(store.file, 'utf8')).runway.cash).toBe(1_234);
+    // The next save works and lands.
+    await store.update((w) => void (w.runway.cash = 9_999));
+    expect(JSON.parse(readFileSync(store.file, 'utf8')).runway.cash).toBe(9_999);
+  });
+
+  it('repairs older-schema top-level shapes (wrong-typed sections, a missing section, unknown keys) without throwing', async () => {
+    const shapes: Array<[Record<string, unknown>, string]> = [
+      [{ company: { name: 'A' }, runway: 'oops' }, 'A'],
+      [{ company: { name: 'B' }, capTable: [] }, 'B'],
+      [{ company: { name: 'C' }, metrics: null }, 'C'],
+      [{ company: { name: 'D' }, pipeline: 'x' }, 'D'],
+      [{ company: { name: 'E' }, updates: 5 }, 'E'],
+      [{ company: { name: 'F' }, legacySection: { old: true }, version: '1' }, 'F'],
+      [{ company: { name: 'G' }, currency: 'EUR' }, 'G'],
+    ];
+    for (const [input, name] of shapes) {
+      const ws = repairWorkspace(input);
+      expect(ws.version, name).toBe(1);
+      expect(ws.company.name, name).toBe(name);
+      expect(ws.runway.horizonMonths, name).toBe(36);
+      expect(ws.metrics, name).toEqual({ mrr: 0 });
+      expect(ws.pipeline, name).toEqual({ target: null, investors: [] });
+      expect(ws.updates, name).toEqual({ draft: null, sent: [] });
+    }
+    // Saved through the store, the old keys are gone and the file is the current shape.
+    const dir = tmp();
+    const store = new Store(dir);
+    writeFileSync(store.file, JSON.stringify({ company: { name: 'Old Co', currency: 'GBP' }, legacySection: { old: true }, runway: { cash: 500 } }));
+    await store.update((w) => void (w.metrics.mrr = 100));
+    const saved = JSON.parse(readFileSync(store.file, 'utf8'));
+    expect(saved).not.toHaveProperty('legacySection');
+    expect(saved.version).toBe(1);
+    expect(saved.company).toEqual({ name: 'Old Co', currency: 'GBP' });
+  });
+
+  it('leaves out rows whose required label is an empty string (shareholder name, SAFE investor, note investor), keeping the rest', () => {
+    const ws = repairWorkspace({
+      company: { name: 'Rows' },
+      capTable: {
+        holders: [{ name: 'Ada', shares: 100 }, { name: '', shares: 50 }, { shares: 7 }, null],
+        safes: [{ investor: '', amount: 1_000 }, { investor: 'Angel', amount: 2_000 }],
+        notes: [{ investor: '', principal: 500 }, { investor: 'Note holder', principal: 1_000 }],
+        // An option grant row being filled in keeps its empty holder (the view saves such a row; server.e2e pins it).
+        optionGrants: [{ holder: '', shares: 0, strikePrice: 0 }, { holder: 'Bob', shares: 10 }],
+      },
+    });
+    expect(ws.capTable.holders.map((h) => h.name)).toEqual(['Ada']);
+    expect((ws.capTable.safes ?? []).map((s) => s.investor)).toEqual(['Angel']);
+    expect((ws.capTable.notes ?? []).map((n) => n.investor)).toEqual(['Note holder']);
+    expect((ws.capTable.optionGrants ?? []).map((g) => g.holder)).toEqual(['', 'Bob']);
   });
 });
 
