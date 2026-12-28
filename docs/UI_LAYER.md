@@ -478,11 +478,13 @@ responsive (320/390/768, light/dark, screenshots in `$TMPDIR/fk-ui-shots`), a
 built-in contrast/structure audit that proves itself against planted defects, inline
 field messages (read back from Chrome's accessibility tree), what-if Keep / Discard
 on `?whatif`, share rounding (a typed fraction; the `?fractional` state) and the grant planner
-(`grantPlanner`, on `?grantplan` at 390 px: seeded rows and tables, a typed edit committed on Tab
-updates the plan and announces it, a row without a name is skipped with its message, Add / remove
-with focus kept, the demo Apply, the disclosure's name and keyboard toggle, Tab order through every
-row control, a zero-share row's linked message, a bad default as a `role=alert` banner, and the
-1280 px layout with its two named focusable scroll regions). Its shared route
+(`grantPlanner`, on `?grantplan` at 390 px: seeded rows and tables, the panel fits with no two
+controls or blocks overlapping, every control inside the viewport and both tables in named focusable
+scroll regions, a typed edit committed on Tab updates the plan and announces it, a row without a
+name is skipped with its message, Add / remove with focus kept, keyboard-only Enter on Add and on a
+row's remove button, the demo Apply, the disclosure's name and keyboard toggle, Tab order through
+every row control, a zero-share row's linked message, a bad default as a `role=alert` banner, and
+the 1280 px layout with its two named focusable scroll regions). Its shared route
 list covers the update view, the five cap-table panels
 (`?termsheet`, `?audit`, `?investorreturns`, `?foundersplit`, `?grantplan`), `?whatif` and the empty workspace; the
 long-text suite adds 80-character names with no spaces (through the view's own add
@@ -502,9 +504,14 @@ allowed / Discard
 Since round 48 it also checks the Grant planner's **Add to my option grants** save through
 `fk_save_section` (the plan's grants and the plan's `pool.after`, the applied rows cleared) and a
 workspace file through `export_workspace` → `import_workspace` (attached file, a preview that writes
-nothing, `save: true` restoring every section), 22 checks. `view-e2e` 22/22 was last run on
-2026-12-28 (round-48 QA) with the browser check 65/65; the `--host` suite 8/8 and the `?selftest`
-what-if leg passed on 2026-12-15 (`STATUS.md`, demo and verification pass).
+nothing, `save: true` restoring every section). Round 49 adds a cut-off workspace file refused with
+plain text and no stack (the saved workspace and the view unchanged), the Grant planner at 390 px
+inside the host (the panel fits, no controls or blocks overlap, every control inside the viewport,
+both tables named focusable scroll regions) and the startup race (the view's 1.5 s fallback
+`fk_get_state` reply is held until after the model's `runway_simulator` result and must not replace
+it): 25 checks. `view-e2e` 25/25 was last run on 2026-12-28 (round 49) with the browser check
+67/67; the `--host` suite 8/8 and the `?selftest` what-if leg passed on 2026-12-15 (`STATUS.md`,
+demo and verification pass).
 
 ## Known limits
 

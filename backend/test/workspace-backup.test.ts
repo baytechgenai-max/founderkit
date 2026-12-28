@@ -15,7 +15,7 @@ import { afterAll, describe, expect, it } from 'vitest';
 import { Client, InMemoryTransport } from '@modelcontextprotocol/client';
 import type { SentUpdate } from '@founderkit/core';
 import { createFounderKitServer } from '../src/server';
-import { Store, isoDate, repairWorkspace, sectionRevisions, type Workspace } from '../src/store';
+import { Store, isoDate, lockMachine, repairWorkspace, saveTempFile, sectionRevisions, type Workspace } from '../src/store';
 import { describeIssue } from '../src/tools/schemas';
 import { droppedRows, workspaceExportSchema, workspaceImportSchema } from '../src/tools/workspace';
 
@@ -363,6 +363,9 @@ describe('import_workspace refuses what is not a workspace file and changes noth
     ['no sections', '{"hello":"world"}', /This is not a FounderKit workspace file: it has no company, runway, cap table or metrics section\./],
     ['version 2', '{"version":2,"company":{"name":"Future"}}', /This workspace file has version 2; this FounderKit reads version 1\./],
     ['a section that is an array', '{"company":{"name":"X"},"capTable":[]}', /The capTable section must be a JSON object \(found an array\)\./],
+    ['a section that is a string', '{"company":{"name":"X"},"runway":"oops"}', /The runway section must be a JSON object \(found a string\)\./],
+    ['a null section', '{"company":null}', /The company section must be a JSON object \(found null\)\./],
+    ['a number section', '{"company":{"name":"X"},"metrics":5}', /The metrics section must be a JSON object \(found a number\)\./],
   ];
 
   for (const [label, json, message] of cases) {
@@ -399,6 +402,97 @@ describe('import_workspace refuses what is not a workspace file and changes noth
     }
   });
 
+  it('refuses an export cut off at any point with save=true and leaves the saved workspace byte for byte the same', async () => {
+    const home = path.join(tmp(), 'home');
+    const { call, close, store } = await connect(home);
+    try {
+      await seedAcme(store);
+      const before = readFileSync(path.join(home, 'workspace.json'), 'utf8');
+      const exported = resourceOf(await call('export_workspace'))!.text!;
+      const trimmed = exported.replace(/\n$/, '');
+      const cuts = [1, 2, Math.floor(trimmed.length * 0.3), Math.floor(trimmed.length * 0.6), trimmed.length - 2, trimmed.length - 1];
+      for (const cut of cuts) {
+        const res = await call('import_workspace', { json: trimmed.slice(0, cut), save: true });
+        expect(res.isError, `cut at ${cut}`).toBe(true);
+        expect(textOf(res)).toMatch(/^Nothing was imported or changed\.\n/);
+        expect(textOf(res)).toMatch(/That is not valid JSON: /);
+        // No stack trace in the refusal, and the saved file never moved.
+        expect(textOf(res)).not.toMatch(/\n\s+at |Error:.*\n/);
+        expect(res.structuredContent.workspaceImport.ok).toBe(false);
+        expect(readFileSync(path.join(home, 'workspace.json'), 'utf8'), `cut at ${cut}`).toBe(before);
+      }
+    } finally {
+      await close();
+    }
+  });
+
+  it('accepts a workspace file saved with a UTF-8 BOM (Windows Notepad) and CRLF line endings, and strips the BOM on save', async () => {
+    const home = path.join(tmp(), 'home');
+    const { call, close, store } = await connect(home);
+    try {
+      await seedAcme(store);
+      const exported = resourceOf(await call('export_workspace'))!.text!;
+      const bomCrlf = `\uFEFF${exported.replace(/\n/g, '\r\n')}`;
+      await store.update((w) => {
+        Object.assign(w, repairWorkspace({ company: { name: 'Blank Co', currency: 'USD' } }));
+      });
+      const preview = await call('import_workspace', { json: bomCrlf, save: false });
+      expect(preview.isError).toBeFalsy();
+      expect(textOf(preview)).toContain('Preview, nothing saved yet.');
+      expect(textOf(preview)).toContain('This workspace file holds Acme Robotics (USD, seed): 2 shareholders, 1 option grant, 1 SAFE, 1 convertible note, 1 hire, 1 raise, 1 one-off cost, 1 investor, 1 sent update.');
+      // The preview wrote nothing: still empty.
+      const previewed = JSON.parse(readFileSync(path.join(home, 'workspace.json'), 'utf8'));
+      expect(previewed.capTable.holders).toEqual([]);
+      const saved = await call('import_workspace', { json: bomCrlf, save: true });
+      expect(saved.isError).toBeFalsy();
+      expect(textOf(saved)).toContain('Imported Acme Robotics (USD, seed) from the workspace file');
+      const onDisk = readFileSync(path.join(home, 'workspace.json'));
+      expect(onDisk[0]).toBe('{'.charCodeAt(0)); // no BOM written back
+      const ws = JSON.parse(onDisk.toString('utf8'));
+      expect(ws.company.name).toBe('Acme Robotics');
+      expect(ws.capTable.holders.map((h: { name: string }) => h.name)).toEqual(['Ada Lovelace', 'Seed Fund']);
+      expect(ws.updates.sent).toHaveLength(1);
+    } finally {
+      await close();
+    }
+  });
+
+  it('leaves out rows with an empty name or investor and lists each one, then saves the rest', async () => {
+    const home = path.join(tmp(), 'home');
+    const { call, close, store } = await connect(home);
+    try {
+      const json = JSON.stringify({
+        version: 1,
+        company: { name: 'Blank Rows', currency: 'USD' },
+        capTable: {
+          holders: [{ name: 'Ada', shares: 100 }, { name: '', shares: 50 }],
+          safes: [{ investor: '', amount: 1_000 }, { investor: 'Angel', amount: 2_000 }],
+          notes: [{ investor: '', principal: 500 }, { investor: 'Note holder', principal: 1_000 }],
+        },
+      });
+      const preview = await call('import_workspace', { json, save: false });
+      expect(preview.isError).toBeFalsy();
+      expect(textOf(preview)).toContain('Preview, nothing saved yet.');
+      expect(textOf(preview)).toContain('Left out: 1 of 2 shareholder rows in the file could not be read (or are beyond the limit saved in one file) and were left out.');
+      expect(textOf(preview)).toContain('Left out: 1 of 2 SAFE rows in the file could not be read (or are beyond the limit saved in one file) and were left out.');
+      expect(textOf(preview)).toContain('Left out: 1 of 2 convertible note rows in the file could not be read (or are beyond the limit saved in one file) and were left out.');
+      expect(existsSync(path.join(home, 'workspace.json'))).toBe(false); // preview wrote nothing
+      expect(preview.structuredContent.workspaceImport.dropped).toEqual([
+        { label: 'shareholder', total: 2, dropped: 1 },
+        { label: 'SAFE', total: 2, dropped: 1 },
+        { label: 'convertible note', total: 2, dropped: 1 },
+      ]);
+      const saved = await call('import_workspace', { json, save: true });
+      expect(saved.isError).toBeFalsy();
+      const ws = await store.load();
+      expect(ws.capTable.holders.map((h) => h.name)).toEqual(['Ada']);
+      expect((ws.capTable.safes ?? []).map((s) => s.investor)).toEqual(['Angel']);
+      expect((ws.capTable.notes ?? []).map((n) => n.investor)).toEqual(['Note holder']);
+    } finally {
+      await close();
+    }
+  });
+
   it('drops rows the repair cannot read: droppedRows counts them per list', () => {
     const file = { capTable: { holders: [{ name: 'A' }, { shares: 1 }], safes: 'x' }, pipeline: { investors: [{ name: 'P' }, {}] } };
     expect(droppedRows(file, repairWorkspace(file))).toEqual([
@@ -424,6 +518,29 @@ describe('import_workspace after a corrupt workspace file', () => {
       const kept = readdirSync(home).filter((n) => n.startsWith('workspace.json.corrupt-'));
       expect(kept).toHaveLength(1);
       expect(readFileSync(path.join(home, kept[0]!), 'utf8')).toBe('{ not json');
+    } finally {
+      await close();
+    }
+  });
+
+  it('cleans a partial temp file left by a crashed save on the next import save, and writes a whole valid file', async () => {
+    const home = path.join(tmp(), 'home');
+    const { call, close, store } = await connect(home);
+    try {
+      await seedAcme(store);
+      // A save that died between writing its temp file and renaming it: half a JSON document beside the good file.
+      const leftover = saveTempFile(path.join(home, 'workspace.json'), 2 ** 30 + 7, lockMachine(), 'ab12cd34');
+      writeFileSync(leftover, '{"version":1,"company":{"name":"Half');
+      // A preview reads and removes nothing.
+      const preview = await call('import_workspace', { json: JSON.stringify({ company: { name: 'After Crash', currency: 'USD' } }), save: false });
+      expect(preview.isError).toBeFalsy();
+      expect(existsSync(leftover)).toBe(true);
+      expect(JSON.parse(readFileSync(path.join(home, 'workspace.json'), 'utf8')).company.name).toBe('Acme Robotics');
+      const saved = await call('import_workspace', { json: JSON.stringify({ company: { name: 'After Crash', currency: 'USD' } }), save: true });
+      expect(saved.isError).toBeFalsy();
+      expect(existsSync(leftover)).toBe(false);
+      expect(readdirSync(home)).toEqual(['workspace.json']);
+      expect(JSON.parse(readFileSync(path.join(home, 'workspace.json'), 'utf8')).company.name).toBe('After Crash');
     } finally {
       await close();
     }

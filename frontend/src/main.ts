@@ -2437,7 +2437,11 @@ if (demo) {
         if (state) return;
         app
           .callServerTool({ name: 'fk_get_state', arguments: {} })
-          .then((res) => accept(res.structuredContent))
+          .then((res) => {
+            // A tool result that came in while this reload was in flight already set the state: the fallback reload
+            // must not replace it (it would switch back to the overview from the view the result opened).
+            if (!state) accept(res.structuredContent);
+          })
           .catch(() => undefined);
       }, 1500);
     })

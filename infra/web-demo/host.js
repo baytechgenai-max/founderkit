@@ -638,7 +638,8 @@ if (own) {
     if (file.size > MAX_IMPORT_BYTES) return ownStatus(`${file.name} is too large for a FounderKit workspace (over 5 MB); nothing was imported.`);
     let raw;
     try {
-      raw = JSON.parse(await file.text());
+      // A leading UTF-8 BOM (Windows Notepad) is not part of the JSON (the server's import_workspace strips it too).
+      raw = JSON.parse((await file.text()).replace(/^\uFEFF/, ''));
     } catch {
       return ownStatus(`${file.name} is not a JSON file; nothing was imported.`);
     }

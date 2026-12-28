@@ -171,9 +171,17 @@ const bridge = new AppBridge(null, { name: 'fk-view-e2e', version: '0' },
   // notification on no transport and rejects with "Not connected" (an uncaught page error).
   { hostContext: { theme: 'light' } });
 window.fkCalls = [];
+/** Round 49: hold the reply to the view's fk_get_state for this many ms (a slow host), then mark it delivered. */
+window.fkHoldGetState = 0;
+window.__getStateDelivered = false;
 bridge.oncalltool = async (params) => {
   window.fkCalls.push({ name: params.name, args: params.arguments ?? {} });
-  return relay(params.name, params.arguments ?? {});
+  const result = await relay(params.name, params.arguments ?? {});
+  if (params.name === 'fk_get_state') {
+    if (window.fkHoldGetState > 0) await new Promise((r) => setTimeout(r, window.fkHoldGetState));
+    window.__getStateDelivered = true;
+  }
+  return result;
 };
 bridge.onupdatemodelcontext = async () => ({});
 bridge.onmessage = async () => ({});
@@ -300,8 +308,17 @@ async function main() {
   // The host page's module script defines fkModelTool; wait for it in the page.
   await evaluate(`new Promise((resolve) => { const t = () => (typeof window.fkModelTool === 'function' ? resolve(true) : setTimeout(t, 20)); t(); })`);
   await evaluate('window.fkInitialized');
+  // Round 49: the startup fallback race. The view asks fk_get_state 1.5 s after it connects if no result has come in
+  // yet (for hosts that re-mount a view without replaying the tool result). A host slow to deliver the first result
+  // makes that fallback fire; held here so its reply lands AFTER the model's runway_simulator result, it must not
+  // replace the state (it would switch back to the overview and lose the view the result opened).
+  await evaluate('window.fkHoldGetState = 2500; true');
+  await evaluate('new Promise((r) => setTimeout(() => r(true), 1600))');
   await evaluate("window.fkModelTool('runway_simulator', {})");
   await waitFor('runway view', `return d.querySelector(${JSON.stringify(CASH)}) ? true : false`);
+  await evaluate('new Promise((resolve) => { const t = () => (window.__getStateDelivered ? resolve(true) : setTimeout(t, 20)); t(); })');
+  const afterRace = await inView(`return { view: d.querySelector('[data-nav] .on')?.dataset.view ?? null, cash: d.querySelector(${JSON.stringify(CASH)})?.value ?? null }`);
+  check('a late startup fk_get_state reply (slow host) does not replace the tool result or the view it opened', afterRace.view === 'runway' && afterRace.cash === '1000000', afterRace);
   check('view renders the model tool result', Number(await fieldValue(CASH)) === 1_000_000, await fieldValue(CASH));
 
   // 1. A normal save: compact reply with the section's revision.
@@ -426,6 +443,54 @@ async function main() {
   check('workspace file: a preview writes nothing and names the company and what the file holds', preview?.preview === true && emptied.capTable.holders.length === 0 && /Preview, nothing saved yet/.test(previewText) && preview.company === beforeImport.company.name, { preview, previewText: previewText.slice(0, 120), emptied: emptied.capTable.holders.length });
   const viewHeader = await inView(`return d.querySelector('#app header')?.textContent ?? ''`);
   check('workspace file: save: true restores every section the file carried, and the view shows the company again', restored.company.name === 'Acme QA' && restored.company.name === beforeImport.company.name && /Acme QA/.test(viewHeader) && JSON.stringify(restored.capTable.holders) === JSON.stringify(beforeImport.capTable.holders) && restored.capTable.optionGrants.length === 2 && JSON.stringify(restored.runway) === JSON.stringify(beforeImport.runway) && JSON.stringify(restored.pipeline.investors) === JSON.stringify(beforeImport.pipeline.investors), { company: restored.company.name, header: viewHeader.slice(0, 80), holders: restored.capTable.holders?.length, grants: restored.capTable.optionGrants?.length });
+
+  // 10. Round 49: a workspace file cut off mid-file is refused with plain text (no stack); the saved workspace and
+  // the numbers on screen stay as they were.
+  const beforeBad = readFileSync(wsFile, 'utf8');
+  const truncated = fileJson.slice(0, Math.floor(fileJson.length / 2));
+  await evaluate(`window.fkModelTool('import_workspace', { json: ${JSON.stringify(truncated)}, save: true }).then(() => true)`);
+  const badResult = await evaluate(`(() => { const r = window.fkLast.result; return { isError: !!r.isError, text: (r.content ?? []).filter((c) => c.type === 'text').map((c) => c.text).join('\\n') }; })()`);
+  const badStatus = await status();
+  const afterBad = readFileSync(wsFile, 'utf8');
+  const viewAfterBad = await inView(`return d.querySelector('#app header')?.textContent ?? ''`);
+  check(
+    'workspace file: a cut-off file is refused with plain text and no stack, and changes neither the saved workspace nor the view',
+    badResult.isError === true && /^Nothing was imported or changed\.\nThat is not valid JSON: /.test(badResult.text) && !/\n\s+at |Error:/.test(badResult.text) &&
+      afterBad === beforeBad && /The last FounderKit call failed: Nothing was imported or changed\./.test(badStatus) && /That is not valid JSON:/.test(badStatus) &&
+      !/\n\s+at |Error:/.test(badStatus) && /Acme QA/.test(viewAfterBad),
+    { text: badResult.text.slice(0, 160), status: badStatus.slice(0, 240), header: viewAfterBad.slice(0, 60) },
+  );
+
+  // 11. Round 49: the Grant planner at 390 px inside the real host (the view in a ~390 px frame): the panel fits the
+  // phone width, no two controls or blocks overlap, every control stays inside the viewport, and both tables scroll in
+  // named focusable regions. (The iframe goes back to 960 px afterwards.)
+  await evaluate("window.fkModelTool('equity_grant_planner', { grants: [{ name: 'Senior engineer', pct: 0.5 }, { name: 'Designer', shares: 120000, totalMonths: 24, cliffMonths: 6, grantDate: '2026-01-15' }] })");
+  await waitFor('grant planner seeded again', `const d0 = d.getElementById('grant-planner'); return d0 && d0.open && d0.querySelectorAll('.gprow').length === 2 ? true : ''`);
+  await evaluate(`document.getElementById('view').style.width = '390px'; new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(true))))`);
+  const phone = await inView(`
+    const panel = d.getElementById('grant-planner');
+    const w = d.defaultView;
+    const vis = (el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 ? r : null; };
+    const controls = [...panel.querySelectorAll('input, select, button')].map((el) => ({ el, id: el.id || el.tagName, r: vis(el) })).filter((c) => c.r);
+    const blocks = [...panel.querySelectorAll('.grantrow, .gp-actions, .gp-tiles, .gp-list, .gp-notes')].map((el) => ({ el, id: el.id || el.className || el.tagName, r: vis(el) })).filter((c) => c.r);
+    const hit = (a, b) => Math.min(a.right, b.right) - Math.max(a.left, b.left) > 0.5 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 0.5;
+    // A parent and its child contain each other by design; only unrelated boxes must not intersect.
+    const pair = (list) => { const out = []; for (let i = 0; i < list.length; i++) for (let j = i + 1; j < list.length; j++) { const a = list[i], b = list[j]; if (a.el.contains(b.el) || b.el.contains(a.el)) continue; if (hit(a.r, b.r)) out.push([a.id, b.id]); } return out; };
+    const pr = panel.getBoundingClientRect();
+    const regions = [...panel.querySelectorAll('[role=region]')].map((r) => ({ label: r.getAttribute('aria-label') ?? '', tab: r.getAttribute('tabindex') ?? '' }));
+    return { iw: w.innerWidth, sw: d.documentElement.scrollWidth, controls: controls.length, blocks: blocks.length,
+      controlOverlaps: pair(controls), blockOverlaps: pair(blocks),
+      outside: controls.filter((c) => c.r.left < -1 || c.r.right > w.innerWidth + 1).map((c) => c.id),
+      panel: { l: pr.left, r: pr.right }, regions };
+  `);
+  check(
+    'grant planner at 390 px in the host: the panel fits, no controls or blocks overlap, every control is inside the viewport and both tables are named focusable regions',
+    phone.iw >= 380 && phone.iw <= 390 && phone.sw <= phone.iw + 1 && phone.controls >= 20 && phone.blocks >= 6 && phone.controlOverlaps.length === 0 && phone.blockOverlaps.length === 0 &&
+      phone.outside.length === 0 && phone.panel.l >= -1 && phone.panel.r <= phone.iw + 1 && phone.regions.length === 2 &&
+      phone.regions.every((r) => r.tab === '0' && /scrollable/.test(r.label)),
+    phone,
+  );
+  await evaluate(`document.getElementById('view').style.width = '960px'; new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(true))))`);
 
   check('no page errors', errors.length === 0, errors);
 }

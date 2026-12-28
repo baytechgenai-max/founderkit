@@ -164,10 +164,13 @@ const NO_SECTIONS = 'This is not a FounderKit workspace file: it has no company,
  * and nothing should be imported. Pure: never throws.
  */
 export function parseWorkspaceFile(text: string): WorkspaceFileParse {
-  if (text.trim() === '') return { ok: false, errors: ['The workspace file is empty.'] };
+  // A leading UTF-8 BOM (Windows Notepad saves one) is not part of the JSON: stripped like the CSV, YAML and OCF
+  // importers do. A BOM with nothing after it is an empty file.
+  const json = text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
+  if (json.trim() === '') return { ok: false, errors: ['The workspace file is empty.'] };
   let raw: unknown;
   try {
-    raw = JSON.parse(text);
+    raw = JSON.parse(json);
   } catch (err) {
     return { ok: false, errors: [`That is not valid JSON: ${err instanceof Error ? err.message : String(err)}`] };
   }
