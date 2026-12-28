@@ -11,6 +11,9 @@ import type { ToolDeps } from './deps';
 import { DELETE, OVERWRITE, UPSERT } from './annotations';
 import { defined, investorShape, modelInput, pipelineMetaShape } from './schemas';
 
+/** Thrown inside a store update that turns out to have nothing to do, so nothing is written. */
+class NothingToRemove extends Error {}
+
 export function upsertInvestor(w: Workspace, args: z.infer<z.ZodObject<typeof investorShape>>): Investor {
   const today = isoDate();
   const now = new Date().toISOString();
@@ -98,16 +101,21 @@ export function registerPipelineTools(server: McpServer, deps: ToolDeps): void {
     },
     async ({ id, name }) => {
       if (!id && !name) return fail('Pass an investor id or name.');
+      // Read first: an unmatched removal must not write (the refusal says "Nothing was removed", and a save
+      // would create or rewrite workspace.json, bumping updatedAt, for a removal that removed nothing).
       let removed = 0;
       const ws = await store.update((w) => {
         const wanted = name?.trim().toLowerCase();
         const before = w.pipeline.investors.length;
-        w.pipeline.investors = w.pipeline.investors.filter(
-          (i) => !(id ? i.id === id : i.name.trim().toLowerCase() === wanted),
-        );
-        removed = before - w.pipeline.investors.length;
+        const kept = w.pipeline.investors.filter((i) => !(id ? i.id === id : i.name.trim().toLowerCase() === wanted));
+        removed = before - kept.length;
+        if (removed === 0) throw new NothingToRemove();
+        w.pipeline.investors = kept;
+      }).catch((err: unknown) => {
+        if (err instanceof NothingToRemove) return null;
+        throw err;
       });
-      if (removed === 0) return fail('No investor matched. Nothing was removed.');
+      if (ws === null) return fail('No investor matched. Nothing was removed.');
       return payload('pipeline', ws, `Removed ${removed} investor${removed === 1 ? '' : 's'}.`);
     },
   );

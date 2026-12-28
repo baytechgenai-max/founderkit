@@ -13,13 +13,16 @@ import { COFOUNDER_FACTORS, DATE_MAX, DATE_MIN, DEFAULT_GRANT_CLIFF_MONTHS, DEFA
 
 type Shape = Record<string, z.ZodType>;
 
-/** A strict object whose unknown-key error lists the fields the model may use. */
+/**
+ * A strict object whose unknown-key error lists the fields the model may use. A tool with no fields at all
+ * (export_workspace) says so instead of "Valid fields: .".
+ */
 function strictWithHint<S extends Shape>(shape: S) {
   const valid = Object.keys(shape).join(', ');
   return z.strictObject(shape, {
     error: (iss) =>
       iss.code === 'unrecognized_keys'
-        ? `Unknown field${iss.keys.length === 1 ? '' : 's'} ${iss.keys.join(', ')}. Valid fields: ${valid}.`
+        ? `Unknown field${iss.keys.length === 1 ? '' : 's'} ${iss.keys.join(', ')}. ${valid ? `Valid fields: ${valid}.` : 'This tool takes no fields.'}`
         : undefined,
   });
 }
