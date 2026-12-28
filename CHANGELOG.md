@@ -4,6 +4,24 @@ All notable changes are listed here. Versions follow semantic versioning.
 
 ## 0.1.0 (unreleased)
 
+- **Workspace file export and import (`export_workspace`, `import_workspace`)** (round 48, 2026-12-28): the whole
+  workspace as one portable JSON file — the file an install keeps at `~/.founderkit/workspace.json` and the one the
+  web demo's Export downloads (`founderkit-<company>-<date>.json`). `export_workspace` (read-only) attaches it as
+  `application/json` (two-space indented, a final newline: the bytes the store writes) and lists what it holds
+  (`structuredContent.workspaceExport`: `fileName`, `bytes`, `counts`, `isSample`): company profile, runway plan
+  (hires, raises, one-offs), cap table (holders with preferred terms and pro rata, option grants with vesting, pool,
+  SAFEs, notes, the priced round, later rounds, term-sheet offers, secondaries), metrics, pipeline and investor
+  updates (draft and sent) — everything `export_ocf` and the CSV exports leave out. `import_workspace` takes the
+  file's text as `json`: strict on the file (not JSON, not an object, a `version` other than 1, none of
+  company/runway/capTable/metrics, or a section that is not a JSON object is refused with the reason and nothing
+  changes), then made whole by the store's own `repairWorkspace` (the repair an install runs on a hand-edited or
+  older file); rows it cannot read (a shareholder with no name, a SAFE with no investor, a sent update with no
+  figures) are left out and listed per list. Without `save` it previews what would replace the saved workspace (the
+  company, what the file holds, what the saved workspace holds, the sections that differ); `save: true` replaces the
+  whole saved workspace. Export → import round-trips every section exactly. Core in `code/src/workspace-file.ts`
+  (`exportWorkspaceFile`, `parseWorkspaceFile`, `workspaceFileCounts`, `describeWorkspaceFileCounts`,
+  `workspaceFileName`), schemas and tools in `backend/src/tools/workspace.ts`; tool count 39 -> 41 (37 for the model,
+  4 view-only); `infra/app-check.calls.json` +2.
 - **QA round 47 fixes** (merged-tree QA of `starter_scenarios` and `equity_grant_planner`):
   - What-if Keep (`frontend/src/ui/whatif.ts`, `frontend/src/ui/sync.ts`) now sends `delta: false`, and
     `withSyncArgs` keeps a caller's own `delta`, so the reply is the whole saved workspace. Before, the

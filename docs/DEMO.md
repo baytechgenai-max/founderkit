@@ -56,7 +56,9 @@ cofounder's share with two decimals, the factor weights, the vesting terms, the 
 Markdown, which copies the exact Markdown the tool returned); `app.html?demo&foundersplit` loads it directly. The
 founder types the numbers and the update's words in the view, copies the email and records it as sent.
 **Export** downloads the workspace file exactly as an install keeps it
-(`~/.founderkit/workspace.json`); **Import** reads one back through the store's own repair. The page says plainly
+(`~/.founderkit/workspace.json`); **Import** reads one back through the store's own repair. In a chat the same file
+round-trips with `export_workspace` and `import_workspace` (the import previews first and lists any row it could not
+read; see README's "Workspace file"). The page says plainly
 that it is stored only in this browser and that clearing site data deletes it. A link can open it directly:
 `https://founderkit-a48.pages.dev/?mode=own` (`?mode=sample` opens the sample; a shared `#s=` link wins over both).
 
