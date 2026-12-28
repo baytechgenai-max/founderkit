@@ -411,10 +411,10 @@ the saved workspace is left byte for byte as it was. A file that passes is made 
 `repairWorkspace` — the same repair an install runs when it loads a hand-edited or older file: missing fields take
 their defaults, numbers are clamped, bad dates dropped and text cut to the lengths the tools accept (a company name
 80 characters, currency 5, stage 40, an investor's firm 80, next step 200, notes 2,000 and intro 120, a hire or
-one-off title 80, a round or investor name 80), and a row that cannot be read at all (a
-shareholder with no name, a SAFE with no investor, a note with no investor, a sent update with no figures or date) is
-left out. Every
-row left out is listed by list (`Left out: 1 of 3 shareholder rows in the file could not be read (or are beyond the limit saved in one file) and were left out.`).
+one-off title 80, a round or investor name 80), and a row that cannot be read at all (a shareholder with no name, a
+SAFE with no investor, a note with no investor, a sent update with no figures or date) is left out. Every row left
+out is listed by list (`Left out: 1 of 3 shareholder rows in the file could not be read (or are beyond the limit
+saved in one file) and were left out.`).
 Without `save` it only previews: the company and what the file holds, the saved workspace and what it holds, the
 sections that differ (company profile, runway, cap table, SaaS metrics, pipeline, investor updates), the rows left
 out, and whether saving would change anything at all; nothing is written. With `save: true` the file replaces the

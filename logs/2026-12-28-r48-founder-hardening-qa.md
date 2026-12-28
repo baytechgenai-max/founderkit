@@ -41,8 +41,7 @@ workspace import flow; docs claims; fix real bugs failing-first.
   invalid JSON, trailing commas, 50,000-deep arrays and objects, `version` 2 / `"1"` / `null`, no sections, sections
   as null/array/string/number/boolean, `__proto__` at the top and inside sections, `constructor.prototype`,
   `isSample: "true"`, `1e999` (JSON gives `Infinity`) in every numeric field, 300 holders, bad row types, control
-  characters and lone surrogates, unicode and RTL names, extra keys, and a 300-holder file — each with `save`
-  false and true; then every tool called again on the imported workspace, and `export_workspace` → `import_workspace`
+  characters and lone surrogates, unicode and RTL names and extra keys — each with `save` false and true; then every tool called again on the imported workspace, and `export_workspace` → `import_workspace`
   round-tripped between two fresh workspaces. (A scratch probe also imported a 4.7 MB valid file, the largest
   under the 5,000,000-character limit.) `equity_grant_planner` across 35 edge plans (50/51 grants, empty,
   both/neither of `shares`/`pct`, `pct` 1e-300/100/100.000001, `shares` 1e13/1e13+1/fraction/negative/0, strike
@@ -117,6 +116,16 @@ workspace import flow; docs claims; fix real bugs failing-first.
      `aria-describedby` and is left out of the plan with the status saying so; a cliff longer than the vesting period
      is a `role=alert` banner naming both numbers, and the plan returns when it is fixed; at 1280 px the panel fits
      and its two tables are named focusable scroll regions.
+   - The first runs of the new checks caught bugs in the checks themselves, not the view, all fixed: a date input
+     holds several tab stops of its own (month, day, year), so the Tab-order check collapses repeated ids; the
+     bad-default check read the banner with `getElementById('grant-planner .gp-banner')` (always null) and expected
+     a cliff of 999 to reach the "longer than the vesting period" message when 999 is rejected earlier by the 0-600
+     range (now 60 and `querySelector`); in `view-e2e.mjs` the new checks wrapped their body in an extra IIFE
+     without `return` (the harness `inView` helper returns the body's value), a pool-line regex was over-escaped,
+     and a focus-after-apply assertion was dropped: the harness clicks programmatically inside a frame that does
+     not hold document focus, and the view deliberately does not take focus from the chat box then
+     (`if (restoreTo && document.hasFocus())` in `main.ts`); the demo check, where the view is the top document,
+     covers that focus.
    - `backend/scripts/view-e2e.mjs` (+8 checks, 14 -> 22): an `equity_grant_planner` result seeds and opens the
      Grant planner; its table shows the tool's own total; **Add 2 planned grants to my option grants** sends
      `fk_save_section` with both grants and sets `optionPoolAvailable` to the plan's `pool.after` (the saved grants
@@ -138,6 +147,9 @@ workspace import flow; docs claims; fix real bugs failing-first.
   prototype keys never reach the saved workspace; `Object.prototype` stays clean.
 - The Grant planner's keyboard order, focus retention, message linking, `role=alert` banner and scroll regions at
   390 and 1280 px; the Import flow's preview/save through the real host; no page errors.
+- axe-core 4.14.1 found no serious or critical violations on the 18 audit routes in light and dark: the only
+  findings are 32 moderate `region` ones (content in the page body that is not inside a landmark), which predate
+  round 48 and are not a regression; the check (serious and critical only) passes, and the JSON report lists them.
 
 ## Docs claims
 
@@ -157,9 +169,18 @@ workspace import flow; docs claims; fix real bugs failing-first.
   1,440,318 bytes, `app.html` 805,171 bytes). Exit 0.
 - `npm run check:pack`: passed — 5 files, **752.6 kB packed**, 3.3 MB unpacked, **41 tools** over HTTP, `/health`
   200 `{"ok":true,"version":"0.1.0"}`, `founder_dashboard` answered, SIGTERM exit 0.
-- Browser gates (demo:check, browser-check.mjs, view-e2e.mjs): queued behind the machine-wide headless lock, which a
-  long-running sibling job (`/tmp/e2e-wave15.sh`, a skydive e2e batch) held from 16:46 through this commit. Recorded
-  in the amended log / final report when they run.
+- `npm run demo:check` (built web demo, cached Playwright Chromium 1255 from a patched cache copy of `check.mjs`
+  placed in `infra/web-demo/` for the run and removed afterwards, under the shared headless lock): **86/86 passed,
+  0 failed**.
+- `frontend/scripts/browser-check.mjs --axe` (built view, cached Chromium 1255, axe-core 4.14.1 from a cache copy,
+  under the shared headless lock): **65/65 passed, 0 failed** (60 before; +5 Grant planner checks; the filtered
+  `--only grantPlanner` run is 13/13); the a11y audit passes in light and dark; axe: no serious or critical
+  violations (32 moderate `region` findings only, see above).
+- `backend/scripts/view-e2e.mjs` (built view in the SDK AppBridge host, real server over stdio, cached Chromium):
+  **22/22 passed, 0 failed** (14 before; +8 round-48 checks).
 
 Not run: `npm run check:app` (downloads `mcp-app-check` from GitHub; network unavailable), `npm run check:git`, a
 Docker rebuild, any live MCP host, and a screen reader (axe-core and Chrome's accessibility tree stand in).
+
+The browser gates waited about an hour for the machine-wide headless lock, which a long sibling job
+(`/tmp/e2e-wave15.sh`, a skydive e2e batch) held from 16:46; nothing in this branch held it while idle.

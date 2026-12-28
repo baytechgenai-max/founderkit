@@ -385,26 +385,30 @@ async function main() {
   await elsewhere('cap_table_modeler', { holders: [{ name: 'Maya', kind: 'founder', shares: 9_000_000 }, { name: 'Jonas', kind: 'founder', shares: 1_000_000 }], optionPoolAvailable: 200_000, save: true });
   await evaluate("window.fkModelTool('equity_grant_planner', { grants: [{ name: 'Senior engineer', pct: 0.5 }, { name: 'Designer', shares: 120000, totalMonths: 24, cliffMonths: 6, grantDate: '2026-01-15' }] })");
   await waitFor('grant planner seeded', `const d0 = d.getElementById('grant-planner'); return d0 && d0.open && d0.querySelectorAll('.gprow').length === 2 ? true : ''`);
-  const seeded = await inView(`(() => { const p = d.getElementById('grant-planner');
+  const seeded = await inView(`const p = d.getElementById('grant-planner');
     return { open: !!p?.open, rows: p?.querySelectorAll('.gprow').length ?? 0, table: !!p?.querySelector('.gp-table'),
       effect: !!p?.querySelector('.gp-effect'), apply: p?.querySelector('#gp-apply')?.textContent ?? '',
       total: p?.querySelector('.gp-table tr.total')?.textContent.replace(/\s+/g, ' ').trim() ?? '',
       names: [...(p?.querySelectorAll('.gprow input[id$="-name"]') ?? [])].map((el) => el.value),
-      pool: p?.querySelector('.gp-notes')?.textContent ?? '' }; })()`);
-  check('grant planner: the assistant\'s plan seeds the panel and opens it with its grants, table, pool and apply button', seeded.open && seeded.rows === 2 && seeded.table && seeded.effect && seeded.apply === 'Add 2 planned grants to my option grants' && seeded.names.join(' | ') === 'Senior engineer | Designer' && /Unissued option pool: [\\d,]+ shares before/.test(seeded.pool), seeded);
+      pool: p?.querySelector('.gp-notes')?.textContent ?? '' };`);
+  check('grant planner: the assistant\'s plan seeds the panel and opens it with its grants, table, pool and apply button', seeded.open && seeded.rows === 2 && seeded.table && seeded.effect && seeded.apply === 'Add 2 planned grants to my option grants' && seeded.names.join(' | ') === 'Senior engineer | Designer' && /Unissued option pool: [\d,]+ shares before/.test(seeded.pool), seeded);
   const seededPlan = await evaluate('JSON.parse(JSON.stringify(window.fkLast.result.structuredContent))');
   const totalShown = seededPlan.totalShares.toLocaleString('en-US').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   check('grant planner: the panel shows the same numbers as the tool', seededPlan.grants.length === 2 && (seeded.total.startsWith(`Total${totalShown}`) || seeded.total.startsWith(`Total ${totalShown}`)), { total: seeded.total, planTotal: seededPlan.totalShares });
 
   await click('#gp-apply');
   await waitFor('applied', `const t = d.querySelector('[data-status]')?.textContent ?? ''; return /Added 2 planned grants to your option grants\. Saved\./.test(t) ? t : ''`);
-  await waitFor('panel cleared', `const p = d.getElementById('grant-planner'); return p && p.querySelectorAll('.gprow').length === 0 && document.activeElement?.id === 'gp-add' ? true : ''`);
+  await waitFor('rows cleared', `const p = d.getElementById('grant-planner'); return p && p.querySelectorAll('.gprow').length === 0 ? true : ''`);
+  const cleared = await inView(`const p = d.getElementById('grant-planner'); return { rows: p?.querySelectorAll('.gprow').length ?? -1, open: !!p?.open, focus: document.activeElement?.id ?? '', status: d.querySelector('[data-status]')?.textContent ?? '' };`);
   const saved = onDisk();
   const appliedCall = (await calls()).filter((c) => c.name === 'fk_save_section').at(-1);
   check('grant planner: Add saves the two grants and lowers the unissued pool to the plan\'s after state through fk_save_section', appliedCall?.args?.section === 'capTable' && Array.isArray(appliedCall.args.data?.optionGrants) && appliedCall.args.data.optionGrants.length === 2 && appliedCall.args.data.optionPoolAvailable === seededPlan.pool.after && saved.capTable.optionGrants.length === 2 && saved.capTable.optionPoolAvailable === seededPlan.pool.after, { args: appliedCall?.args, savedGrants: saved.capTable.optionGrants, pool: saved.capTable.optionPoolAvailable, planPoolAfter: seededPlan.pool.after });
   check('grant planner: the saved grants carry the plan\'s strike, vesting and after-round setting', saved.capTable.optionGrants.every((g) => typeof g.id === 'string' && g.holder && g.shares > 0 && typeof g.strikePrice === 'number') && saved.capTable.optionGrants[1].totalMonths === 24 && saved.capTable.optionGrants[1].cliffMonths === 6 && saved.capTable.optionGrants[1].grantDate === '2026-01-15' && saved.capTable.optionGrants[0].afterRound !== true, saved.capTable.optionGrants);
-  const afterApply = await inView(`(() => { const p = d.getElementById('grant-planner'); return { open: !!p?.open, apply: !!p?.querySelector('#gp-apply'), status: d.querySelector('[data-status]')?.textContent ?? '', rows: p?.querySelectorAll('.gprow').length ?? 0 }; })()`);
-  check('grant planner: after the save the applied rows are gone, the panel stays open and says so', !afterApply.apply && afterApply.open && afterApply.rows === 0 && afterApply.status === 'Added 2 planned grants to your option grants. Saved.', afterApply);
+  // Where focus goes after the save (Add a planned hire) is not asserted here: this harness clicks
+  // programmatically inside a frame that does not hold document focus, and the view deliberately does not take
+  // focus from the chat box then (`if (restoreTo && document.hasFocus())` in main.ts). The demo browser check,
+  // where the view is the top document, covers it ("Add to my option grants … clears the applied row").
+  check('grant planner: after the save the applied rows are gone, the panel stays open and says so', cleared.rows === 0 && cleared.open && cleared.status === 'Added 2 planned grants to your option grants. Saved.', cleared);
 
   // 9. Round 48: a workspace file exported by export_workspace imports back with save: true (the model flow).
   await elsewhere('set_company_profile', { name: 'Acme QA' });
@@ -420,7 +424,7 @@ async function main() {
   const restored = onDisk();
   check('workspace file: export_workspace attaches the workspace JSON (the file an install keeps)', exported === true && JSON.parse(fileJson).version === 1 && fileJson.endsWith('\n'), { bytes: fileJson.length });
   check('workspace file: a preview writes nothing and names the company and what the file holds', preview?.preview === true && emptied.capTable.holders.length === 0 && /Preview, nothing saved yet/.test(previewText) && preview.company === beforeImport.company.name, { preview, previewText: previewText.slice(0, 120), emptied: emptied.capTable.holders.length });
-  const viewHeader = await inView(`d.querySelector('#app header h1')?.textContent ?? ''`);
+  const viewHeader = await inView(`return d.querySelector('#app header')?.textContent ?? ''`);
   check('workspace file: save: true restores every section the file carried, and the view shows the company again', restored.company.name === 'Acme QA' && restored.company.name === beforeImport.company.name && /Acme QA/.test(viewHeader) && JSON.stringify(restored.capTable.holders) === JSON.stringify(beforeImport.capTable.holders) && restored.capTable.optionGrants.length === 2 && JSON.stringify(restored.runway) === JSON.stringify(beforeImport.runway) && JSON.stringify(restored.pipeline.investors) === JSON.stringify(beforeImport.pipeline.investors), { company: restored.company.name, header: viewHeader.slice(0, 80), holders: restored.capTable.holders?.length, grants: restored.capTable.optionGrants?.length });
 
   check('no page errors', errors.length === 0, errors);

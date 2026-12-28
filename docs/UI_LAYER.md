@@ -502,10 +502,9 @@ allowed / Discard
 Since round 48 it also checks the Grant planner's **Add to my option grants** save through
 `fk_save_section` (the plan's grants and the plan's `pool.after`, the applied rows cleared) and a
 workspace file through `export_workspace` → `import_workspace` (attached file, a preview that writes
-nothing, `save: true` restoring every section), 22 checks. The last completed run (`view-e2e` 14/14)
-was 2026-12-15, with the `--host` suite 8/8 and the `?selftest` what-if leg passing (`STATUS.md`,
-demo and verification pass); the round-48 checks (22) were queued behind a long sibling job holding
-the machine-wide headless lock (see the round-48 QA log).
+nothing, `save: true` restoring every section), 22 checks. `view-e2e` 22/22 was last run on
+2026-12-28 (round-48 QA) with the browser check 65/65; the `--host` suite 8/8 and the `?selftest`
+what-if leg passed on 2026-12-15 (`STATUS.md`, demo and verification pass).
 
 ## Known limits
 

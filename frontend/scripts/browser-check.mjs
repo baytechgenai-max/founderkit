@@ -966,11 +966,14 @@ async function grantPlanner(page) {
   const reopened = await page.eval(`({ open: document.getElementById('grant-planner')?.open ?? null, focus: document.activeElement?.tagName ?? '' })`);
   check('grant planner: the disclosure has a name and toggles by keyboard', /Grant planner: plan option grants for planned hires/.test(summary.name) && summary.tabbable === 0 && closed === false && reopened.open === true && reopened.focus === 'SUMMARY', { summary, closed, reopened });
 
-  // Tab order: from the first row's name field every control in the row is reachable, then its remove button and the next row.
+  // Tab order: from the first row's name field every control in the row is reachable, then its remove button and the
+  // next row. A date input holds several tab stops of its own (month, day, year), so repeated ids are collapsed.
   await page.eval(`document.getElementById('gp-r1-name').focus()`);
   const seen = [];
-  for (let i = 0; i < 10; i++) {
-    seen.push(await page.eval(`document.activeElement?.id ?? ''`));
+  for (let i = 0; i < 20; i++) {
+    const id = await page.eval(`document.activeElement?.id ?? ''`);
+    if (seen[seen.length - 1] !== id) seen.push(id);
+    if (id === 'gp-r2-name') break;
     await page.key('Tab', 'Tab', 9);
   }
   const rowOrder = ['gp-r1-name', 'gp-r1-mode', 'gp-r1-amount', 'gp-r1-strike', 'gp-r1-months', 'gp-r1-cliff', 'gp-r1-date', 'gp-r1-after', 'gp-r1-remove', 'gp-r2-name'];
@@ -986,13 +989,14 @@ async function grantPlanner(page) {
   check('grant planner: a zero-share row says what is wrong, is linked by aria-describedby and is left out of the plan', /Shares must be a whole number from 1/.test(badRow.msg) && badRow.linked === 'gp-r1-msg' && /1 planned hire not counted yet/.test(badRow.status) && /150,000/.test(badRow.total), badRow);
 
   // A bad default (cliff longer than the vesting period): the whole plan is refused as a role=alert banner, then fixed.
-  await page.eval(`(() => { const el = document.getElementById('gp-cliff'); el.value = '999'; el.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+  // 60 is a whole number of months (within the 0-600 range) but longer than the 48-month default vesting.
+  await page.eval(`(() => { const el = document.getElementById('gp-cliff'); el.value = '60'; el.dispatchEvent(new Event('change', { bubbles: true })); })()`);
   await page.flush();
-  const badDefault = await page.eval(`(() => { const b = document.getElementById('grant-planner .gp-banner'); return { role: b?.getAttribute('role') ?? '', text: b?.textContent ?? '', plan: !!document.querySelector('#grant-planner .gp-table') }; })()`);
+  const badDefault = await page.eval(`(() => { const b = document.querySelector('#grant-planner .gp-banner'); return { role: b?.getAttribute('role') ?? '', text: b?.textContent ?? '', plan: !!document.querySelector('#grant-planner .gp-table') }; })()`);
   await page.eval(`(() => { const el = document.getElementById('gp-cliff'); el.value = '12'; el.dispatchEvent(new Event('change', { bubbles: true })); })()`);
   await page.flush();
-  const fixedDefault = await page.eval(`({ banner: !!document.querySelector('#grant-planner .gp-banner'), plan: !!document.querySelector('#grant-planner .gp-table') })`);
-  check('grant planner: a bad default is an alert banner that names the problem, and the plan comes back when it is fixed', badDefault.role === 'alert' && /Cliff \(months\) \(999\) cannot be longer than Vesting \(months\) \(48\)/.test(badDefault.text) && !badDefault.plan && !fixedDefault.banner && fixedDefault.plan, { badDefault, fixedDefault });
+  const fixedDefault = await page.eval(`({ banner: !!document.querySelector('#grant-planner .gp-banner'), plan: !!document.querySelector('#grant-planner .gp-table'), cliff: document.getElementById('gp-cliff')?.value ?? '' })`);
+  check('grant planner: a bad default is an alert banner that names the problem, and the plan comes back when it is fixed', badDefault.role === 'alert' && /Cliff \(months\) \(60\) cannot be longer than Vesting \(months\) \(48\)/.test(badDefault.text) && !badDefault.plan && !fixedDefault.banner && fixedDefault.plan && fixedDefault.cliff === '12', { badDefault, fixedDefault });
 
   // Desktop: the panel and its tables stay inside the page, and the sideways-scrolling regions are focusable and named.
   await page.viewport(1280, 900, false);
