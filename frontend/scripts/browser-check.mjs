@@ -954,6 +954,56 @@ async function grantPlanner(page) {
   await page.flush();
   const applied = await page.eval(`({ rows: document.querySelectorAll('#grant-planner .gprow').length, open: !!document.getElementById('grant-planner')?.open, empty: document.querySelector('#grant-planner .gp-empty')?.textContent ?? '', status: document.querySelector('[data-status]')?.textContent ?? '', focus: document.activeElement?.id ?? '' })`);
   check('grant planner: Add to my option grants in the demo applies locally, clears the applied row (the unfinished one stays) and says it is not saved', applied.rows === 1 && applied.open && /1 planned hire not counted yet/.test(applied.empty) && /Added 1 planned grant to your option grants\. \(demo, not saved\)/.test(applied.status) && applied.focus === 'gp-add', applied);
+
+  // The disclosure itself: a named summary, closed by a click and reopened from the keyboard.
+  await page.goto('?ui=classic&grantplan', '#captable');
+  const summary = await page.eval(`(() => { const d = document.getElementById('grant-planner'); const s = d?.querySelector('summary'); return { open: !!d?.open, name: (s?.textContent ?? '').trim(), tabbable: s?.tabIndex ?? -1 }; })()`);
+  await page.click('#grant-planner > summary');
+  const closed = await page.eval(`document.getElementById('grant-planner')?.open ?? null`);
+  await page.eval(`document.getElementById('grant-planner')?.querySelector('summary').focus()`);
+  await page.key('Enter', 'Enter', 13);
+  await page.flush();
+  const reopened = await page.eval(`({ open: document.getElementById('grant-planner')?.open ?? null, focus: document.activeElement?.tagName ?? '' })`);
+  check('grant planner: the disclosure has a name and toggles by keyboard', /Grant planner: plan option grants for planned hires/.test(summary.name) && summary.tabbable === 0 && closed === false && reopened.open === true && reopened.focus === 'SUMMARY', { summary, closed, reopened });
+
+  // Tab order: from the first row's name field every control in the row is reachable, then its remove button and the next row.
+  await page.eval(`document.getElementById('gp-r1-name').focus()`);
+  const seen = [];
+  for (let i = 0; i < 10; i++) {
+    seen.push(await page.eval(`document.activeElement?.id ?? ''`));
+    await page.key('Tab', 'Tab', 9);
+  }
+  const rowOrder = ['gp-r1-name', 'gp-r1-mode', 'gp-r1-amount', 'gp-r1-strike', 'gp-r1-months', 'gp-r1-cliff', 'gp-r1-date', 'gp-r1-after', 'gp-r1-remove', 'gp-r2-name'];
+  check('grant planner: Tab walks every control of a planned hire in order, then its remove button and the next row', rowOrder.every((id, i) => seen[i] === id), { seen, rowOrder });
+
+  // A bad value: the row is marked, its message is linked with aria-describedby and announced; the plan drops it.
+  // Row 1 is the percent grant; switch it to shares first so a 0 is a shares error.
+  await page.eval(`(() => { const el = document.getElementById('gp-r1-mode'); el.value = 'shares'; el.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+  await page.flush();
+  await page.eval(`(() => { const el = document.getElementById('gp-r1-amount'); el.value = '0'; el.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+  await page.flush();
+  const badRow = await page.eval(`({ msg: document.getElementById('gp-r1-msg')?.textContent ?? '', linked: (document.querySelector('#gp-r1-name')?.closest('.gprow')?.getAttribute('aria-describedby') ?? ''), status: document.querySelector('[data-status]')?.textContent ?? '', total: document.querySelector('#grant-planner .gp-table tr.total')?.textContent.replace(/\\s+/g, ' ').trim() ?? '' })`);
+  check('grant planner: a zero-share row says what is wrong, is linked by aria-describedby and is left out of the plan', /Shares must be a whole number from 1/.test(badRow.msg) && badRow.linked === 'gp-r1-msg' && /1 planned hire not counted yet/.test(badRow.status) && /150,000/.test(badRow.total), badRow);
+
+  // A bad default (cliff longer than the vesting period): the whole plan is refused as a role=alert banner, then fixed.
+  await page.eval(`(() => { const el = document.getElementById('gp-cliff'); el.value = '999'; el.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+  await page.flush();
+  const badDefault = await page.eval(`(() => { const b = document.getElementById('grant-planner .gp-banner'); return { role: b?.getAttribute('role') ?? '', text: b?.textContent ?? '', plan: !!document.querySelector('#grant-planner .gp-table') }; })()`);
+  await page.eval(`(() => { const el = document.getElementById('gp-cliff'); el.value = '12'; el.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+  await page.flush();
+  const fixedDefault = await page.eval(`({ banner: !!document.querySelector('#grant-planner .gp-banner'), plan: !!document.querySelector('#grant-planner .gp-table') })`);
+  check('grant planner: a bad default is an alert banner that names the problem, and the plan comes back when it is fixed', badDefault.role === 'alert' && /Cliff \(months\) \(999\) cannot be longer than Vesting \(months\) \(48\)/.test(badDefault.text) && !badDefault.plan && !fixedDefault.banner && fixedDefault.plan, { badDefault, fixedDefault });
+
+  // Desktop: the panel and its tables stay inside the page, and the sideways-scrolling regions are focusable and named.
+  await page.viewport(1280, 900, false);
+  await page.goto('?ui=classic&grantplan', '#captable');
+  const desktop = await page.eval(`(() => {
+    const regions = [...document.querySelectorAll('#grant-planner [role=region]')].map((r) => ({ label: r.getAttribute('aria-label') ?? '', tab: r.getAttribute('tabindex') ?? '', sw: r.scrollWidth, w: r.clientWidth }));
+    return { sw: document.documentElement.scrollWidth, w: window.innerWidth, rows: document.querySelectorAll('#grant-planner .gprow').length, tiles: document.querySelectorAll('#grant-planner .gp-tile, #grant-planner .tile').length, regions };
+  })()`);
+  const regionsOk = desktop.regions.length === 2 && desktop.regions.every((r) => r.tab === '0' && /scrollable/.test(r.label));
+  check('grant planner: at 1280 px the panel fits, its tables scroll inside two named focusable regions and the plan keeps its rows and tiles', desktop.sw <= desktop.w + 1 && desktop.rows === 2 && desktop.tiles === 4 && regionsOk, desktop);
+  await page.viewport(390, 800, false);
 }
 
 const suites = { clickSwallow, tabFlow, liveRegion, keyboard, layouts, responsive, longText, a11y, axe, fieldErrors, whatIf, recentViews, shareRounding, hostSave, grantPlanner };

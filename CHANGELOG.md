@@ -45,6 +45,47 @@ All notable changes are listed here. Versions follow semantic versioning.
   `frontend/test/grant-planner-panel.test.ts` (20), `code/test/grant-plan.test.ts` (+4, apply invariant) and
   `backend/test/equity-grant-planner.test.ts` (+1, result fields the view seeds from).
 
+- **QA round 48 fixes** (merged-tree QA of the 41-tool server and the round-48 view and tools; two real bugs):
+  - `remove_investor` no longer writes for a removal that removes nothing: a name or id that matches no investor
+    returned "No investor matched. Nothing was removed." after `store.update` had already written the workspace, so
+    on a fresh install it saved the sample to disk and every miss bumped `updatedAt`. The match now runs inside the
+    update and a miss throws before anything is written (`backend/src/tools/pipeline.ts`); the message and the
+    reply for a real removal are unchanged (found by the new fuzz test, which compares the workspace file before
+    and after every refused call).
+  - A workspace file (or a hand-edited `workspace.json`) could carry company and round text longer than any tool
+    accepts (a 5,000-character company name, a 50-character currency): `repairWorkspace` kept it, and it reached
+    every header, summary, view and the export file name. The repair now cuts them to the schema lengths (company
+    name 80, currency 5, stage 40, pipeline round name 80, priced-round name and investor 80, an investor's firm 80,
+    next step 200, notes 2,000 and intro 120, a hire title or one-off label 80), as it already did for holder and
+    investor names (`backend/src/store.ts`; README updated; test in `backend/test/store.test.ts`).
+  - An unknown field on a tool with no fields says "This tool takes no fields." instead of "Valid fields: ."
+    (`backend/src/tools/schemas.ts`; `export_workspace` is the only such tool).
+  - The workspace file's `Left out:` line now says a row "could not be read (or is beyond the limit saved in one
+    file)", because the store's repair also caps lists (100 convertible notes, 200 sent updates, ...), and those
+    rows were reported as invalid (`backend/src/tools/workspace.ts`; README updated).
+  - `backend/test/mcp-fuzz.test.ts` (12 tests): every one of the 41 tools through a real MCP client with
+    malformed arguments — each top-level parameter replaced with null, empty/primitive/array/object values, NaN,
+    ±Infinity, ±1e20, prototype keys and values, `__proto__`/`constructor`/`toString`, missing required fields,
+    unknown fields, 100,000-character strings, control characters and lone surrogates, 2,000-element arrays — plus
+    every nested path of 15 row/object tools, non-object arguments, hostile `import_workspace` documents (not
+    JSON, arrays, wrong versions, `1e999`, 50,000-deep arrays and objects, prototype keys in sections, 300
+    holders, control characters, the 5,000,000-character limit), `fk_save_section` / `fk_save_investor` /
+    `fk_import_holders` hostile data and row operations, `starter_scenarios` ids (case/whitespace/zero-width/
+    control/`toString`), `fk_get_state` views and `equity_grant_planner` edges. Each call must resolve to a clean
+    refusal or a valid result: no thrown exception text, stack frame, source path or scratch-home path in a
+    refusal, no non-finite numbers in `structuredContent`, no prototype pollution, no unhandled rejection, and the
+    workspace file still valid JSON (and byte for byte the same after a refusal).
+  - `frontend/scripts/browser-check.mjs`: five more Grant planner checks (the disclosure's name and keyboard
+    toggle; Tab order through every control of a planned hire, its remove button and the next row; a zero-share
+    row's message linked by `aria-describedby` and left out of the plan; a bad default as a `role=alert` banner
+    that clears; 1280 px layout with two named focusable scroll regions) — 60 -> 65 checks.
+  - `backend/scripts/view-e2e.mjs`: eight more checks over the real MCP host — an `equity_grant_planner` result
+    seeds and opens the Grant planner, its table shows the tool's own total, **Add to my option grants** saves the
+    grants and the pool's after state through `fk_save_section` (the saved `optionPoolAvailable` equals the plan's
+    `pool.after`), the saved grants carry their strike, vesting and after-round setting, the applied rows clear
+    and the panel stays open; `export_workspace` attaches the workspace JSON, a preview writes nothing, and
+    `save: true` restores every section — 14 -> 22 checks.
+
 - **QA round 47 fixes** (merged-tree QA of `starter_scenarios` and `equity_grant_planner`):
   - What-if Keep (`frontend/src/ui/whatif.ts`, `frontend/src/ui/sync.ts`) now sends `delta: false`, and
     `withSyncArgs` keeps a caller's own `delta`, so the reply is the whole saved workspace. Before, the

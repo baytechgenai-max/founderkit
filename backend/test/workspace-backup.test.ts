@@ -308,13 +308,13 @@ describe('import_workspace over MCP: export -> import round trip', () => {
       const imp = await call('import_workspace', { json, save: true });
       expect(imp.isError).toBeFalsy();
       const text = textOf(imp);
-      expect(text).toContain('Left out: 2 of 3 shareholder rows in the file were not valid and were left out.');
-      expect(text).toContain('Left out: 1 of 2 SAFE rows in the file were not valid and were left out.');
-      expect(text).toContain('Left out: 1 of 2 option grant rows in the file were not valid and were left out.');
-      expect(text).toContain('Left out: 1 of 2 hire rows in the file were not valid and were left out.');
-      expect(text).toContain('Left out: 1 of 1 raise row in the file was not valid and was left out.');
-      expect(text).toContain('Left out: 1 of 2 investor rows in the file were not valid and were left out.');
-      expect(text).toContain('Left out: 1 of 1 sent update row in the file was not valid and was left out.');
+      expect(text).toContain('Left out: 2 of 3 shareholder rows in the file could not be read (or are beyond the limit saved in one file) and were left out.');
+      expect(text).toContain('Left out: 1 of 2 SAFE rows in the file could not be read (or are beyond the limit saved in one file) and were left out.');
+      expect(text).toContain('Left out: 1 of 2 option grant rows in the file could not be read (or are beyond the limit saved in one file) and were left out.');
+      expect(text).toContain('Left out: 1 of 2 hire rows in the file could not be read (or are beyond the limit saved in one file) and were left out.');
+      expect(text).toContain('Left out: 1 of 1 raise row in the file could not be read (or is beyond the limit saved in one file) and was left out.');
+      expect(text).toContain('Left out: 1 of 2 investor rows in the file could not be read (or are beyond the limit saved in one file) and were left out.');
+      expect(text).toContain('Left out: 1 of 1 sent update row in the file could not be read (or is beyond the limit saved in one file) and was left out.');
       expect(imp.structuredContent.workspaceImport.dropped).toEqual([
         { label: 'shareholder', total: 3, dropped: 2 },
         { label: 'option grant', total: 2, dropped: 1 },

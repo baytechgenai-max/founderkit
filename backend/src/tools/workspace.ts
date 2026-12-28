@@ -77,7 +77,8 @@ export function droppedRows(file: unknown, repaired: Workspace): DroppedRows[] {
 
 const droppedLines = (dropped: readonly DroppedRows[]): string[] =>
   dropped.map(
-    (d) => `Left out: ${d.dropped} of ${d.total} ${d.label} ${d.total === 1 ? 'row in the file was not valid and was' : 'rows in the file were not valid and were'} left out.`,
+    (d) =>
+      `Left out: ${d.dropped} of ${d.total} ${d.label} ${d.total === 1 ? 'row in the file could not be read (or is beyond the limit saved in one file) and was' : 'rows in the file could not be read (or are beyond the limit saved in one file) and were'} left out.`,
   );
 
 /** "Acme Robotics (USD, seed)": the company as the preview and the import note name it. */

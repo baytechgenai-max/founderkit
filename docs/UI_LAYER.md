@@ -480,7 +480,9 @@ field messages (read back from Chrome's accessibility tree), what-if Keep / Disc
 on `?whatif`, share rounding (a typed fraction; the `?fractional` state) and the grant planner
 (`grantPlanner`, on `?grantplan` at 390 px: seeded rows and tables, a typed edit committed on Tab
 updates the plan and announces it, a row without a name is skipped with its message, Add / remove
-with focus kept, and the demo Apply). Its shared route
+with focus kept, the demo Apply, the disclosure's name and keyboard toggle, Tab order through every
+row control, a zero-share row's linked message, a bad default as a `role=alert` banner, and the
+1280 px layout with its two named focusable scroll regions). Its shared route
 list covers the update view, the five cap-table panels
 (`?termsheet`, `?audit`, `?investorreturns`, `?foundersplit`, `?grantplan`), `?whatif` and the empty workspace; the
 long-text suite adds 80-character names with no spaces (through the view's own add
@@ -497,8 +499,13 @@ stdio and checks compact replies, rapid edits, a same-field refusal plus reload,
 field-level merge, a section changed elsewhere, a stage change, and Keep refused /
 allowed / Discard
 (`npm run build`, then `node --experimental-websocket backend/scripts/view-e2e.mjs --port 9541`).
-All three were run on 2026-12-15 on the current build: `view-e2e` 14/14, the `--host` suite 8/8 and the
-`?selftest` what-if leg passing (`STATUS.md`, demo and verification pass).
+Since round 48 it also checks the Grant planner's **Add to my option grants** save through
+`fk_save_section` (the plan's grants and the plan's `pool.after`, the applied rows cleared) and a
+workspace file through `export_workspace` → `import_workspace` (attached file, a preview that writes
+nothing, `save: true` restoring every section), 22 checks. The last completed run (`view-e2e` 14/14)
+was 2026-12-15, with the `--host` suite 8/8 and the `?selftest` what-if leg passing (`STATUS.md`,
+demo and verification pass); the round-48 checks (22) were queued behind a long sibling job holding
+the machine-wide headless lock (see the round-48 QA log).
 
 ## Known limits
 

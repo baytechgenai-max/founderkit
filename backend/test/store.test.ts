@@ -137,6 +137,34 @@ describe('store', () => {
     expect(ws.metrics.churnedMrr).toBe(0);
   });
 
+  it('clamps the company name, currency, stage and round name to the lengths the tools accept', () => {
+    // QA round 48: a workspace file (import_workspace) or a hand-edited workspace.json could carry longer text than
+    // any tool accepts (company 80 / currency 5 / stage 40 / round name 80). It reached every header, summary and the
+    // export file name; the repair now cuts it to the same lengths.
+    const ws = repairWorkspace({
+      company: { name: 'N'.repeat(5000), currency: 'C'.repeat(50), stage: 'S'.repeat(200) },
+      capTable: { holders: [], round: { name: 'R'.repeat(500), preMoney: 1, investment: 1 } },
+      pipeline: { roundName: 'P'.repeat(500) },
+    });
+    expect(ws.company.name).toBe('N'.repeat(80));
+    expect(ws.company.currency).toBe('C'.repeat(5));
+    expect(ws.company.stage).toBe('S'.repeat(40));
+    expect(ws.pipeline.roundName).toBe('P'.repeat(80));
+    expect(ws.capTable.round?.name).toBe('R'.repeat(80));
+    // The row text the tools cap too (a whole workspace travels in every result).
+    const rows = repairWorkspace({
+      runway: { hires: [{ month: 1, monthlyCost: 1, title: 'T'.repeat(500) }], oneOffs: [{ month: 1, amount: 1, label: 'L'.repeat(500) }] },
+      pipeline: { investors: [{ name: 'I', firm: 'F'.repeat(500), nextStep: 'S'.repeat(500), notes: 'N'.repeat(5000), intro: 'X'.repeat(500), lastContact: '2026-01-01extra' }] },
+    });
+    expect(rows.runway.hires?.[0]?.title).toBe('T'.repeat(80));
+    expect(rows.runway.oneOffs?.[0]?.label).toBe('L'.repeat(80));
+    expect(rows.pipeline.investors[0]!.firm).toBe('F'.repeat(80));
+    expect(rows.pipeline.investors[0]!.nextStep).toBe('S'.repeat(200));
+    expect(rows.pipeline.investors[0]!.notes).toBe('N'.repeat(2000));
+    expect(rows.pipeline.investors[0]!.intro).toBe('X'.repeat(120));
+    expect(rows.pipeline.investors[0]!.lastContact).toBe('2026-01-01');
+  });
+
   it('repairs partial or hand-edited workspaces', () => {
     const ws = repairWorkspace({
       company: { name: 'Acme' },

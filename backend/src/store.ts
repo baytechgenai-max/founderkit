@@ -213,7 +213,7 @@ function repairHire(input: unknown): Hire | null {
     id: strOr(h.id) || undefined,
     month: monthNo(h.month),
     monthlyCost: Math.max(0, numOr(h.monthlyCost)),
-    title: strOr(h.title) || undefined,
+    title: strOr(h.title).slice(0, 80) || undefined,
   };
 }
 
@@ -224,7 +224,7 @@ function repairCashEvent(input: unknown): CashEvent | null {
     id: strOr(e.id) || undefined,
     month: monthNo(e.month),
     amount: Math.max(0, numOr(e.amount)),
-    label: strOr(e.label) || undefined,
+    label: strOr(e.label).slice(0, 80) || undefined,
   };
 }
 
@@ -511,8 +511,9 @@ function repairRound(input: unknown): PricedRound | null {
   const round = dict(input);
   if (!(numOr(round.preMoney) > 0 && numOr(round.investment) > 0)) return null;
   const out: PricedRound = {
-    name: strOr(round.name) || undefined,
-    investor: strOr(round.investor) || undefined,
+    // 80 characters, as the tool schemas accept for a round and investor name (label).
+    name: strOr(round.name).slice(0, 80) || undefined,
+    investor: strOr(round.investor).slice(0, 80) || undefined,
     preMoney: numOr(round.preMoney),
     investment: numOr(round.investment),
     targetPoolPct: clamp(numOr(round.targetPoolPct), 0, 50),
@@ -540,8 +541,8 @@ function repairCapTable(input: unknown, base: CapTableInput): CapTableInput {
   const repairedRound: PricedRound | null =
     numOr(round.preMoney) > 0 && numOr(round.investment) > 0
       ? {
-          name: strOr(round.name) || undefined,
-          investor: strOr(round.investor) || undefined,
+          name: strOr(round.name).slice(0, 80) || undefined,
+          investor: strOr(round.investor).slice(0, 80) || undefined,
           preMoney: numOr(round.preMoney),
           investment: numOr(round.investment),
           targetPoolPct: clamp(numOr(round.targetPoolPct), 0, 50),
@@ -644,14 +645,16 @@ export function repairInvestor(input: unknown): Investor | null {
     // An empty id is filled in by `withRowIds` (derived, so it is the same on every load).
     id: strOr(i.id),
     name: strOr(i.name).slice(0, 80),
-    firm: strOr(i.firm) || undefined,
+    // The lengths the tool schemas accept (investorShape): a workspace file can carry longer text, and a whole
+    // workspace travels in every result.
+    firm: strOr(i.firm).slice(0, 80) || undefined,
     stage: isStage(i.stage) ? i.stage : 'target',
     checkSize: typeof i.checkSize === 'number' && Number.isFinite(i.checkSize) ? Math.max(0, i.checkSize) : undefined,
-    lastContact: typeof i.lastContact === 'string' ? i.lastContact : undefined,
-    nextStep: strOr(i.nextStep) || undefined,
-    nextStepBy: typeof i.nextStepBy === 'string' ? i.nextStepBy : undefined,
-    notes: strOr(i.notes) || undefined,
-    intro: strOr(i.intro) || undefined,
+    lastContact: typeof i.lastContact === 'string' ? i.lastContact.slice(0, 10) : undefined,
+    nextStep: strOr(i.nextStep).slice(0, 200) || undefined,
+    nextStepBy: typeof i.nextStepBy === 'string' ? i.nextStepBy.slice(0, 10) : undefined,
+    notes: strOr(i.notes).slice(0, 2000) || undefined,
+    intro: strOr(i.intro).slice(0, 120) || undefined,
     createdAt: strOr(i.createdAt) || undefined,
     updatedAt: strOr(i.updatedAt) || undefined,
   };
@@ -774,15 +777,17 @@ export function repairWorkspace(input: unknown): Workspace {
     version: 1,
     isSample: w.isSample === true,
     company: {
-      name: strOr(company.name) || base.company.name,
-      currency: strOr(company.currency) || base.company.currency,
-      stage: strOr(company.stage) || undefined,
+      // The same lengths the tool schemas accept (companyShape: name 80, currency 5, stage 40): a workspace file
+      // can carry longer text, and it would reach every header, summary, view and the export file name.
+      name: strOr(company.name).slice(0, 80) || base.company.name,
+      currency: strOr(company.currency).slice(0, 5) || base.company.currency,
+      stage: strOr(company.stage).slice(0, 40) || undefined,
     },
     runway: repairRunway(w.runway, base.runway),
     capTable: repairCapTable(w.capTable, base.capTable),
     metrics: repairMetrics(w.metrics, base.metrics),
     pipeline: {
-      roundName: strOr(pipeline.roundName) || undefined,
+      roundName: strOr(pipeline.roundName).slice(0, 80) || undefined,
       target: numOr(pipeline.target) > 0 ? numOr(pipeline.target) : null,
       investors,
     },
